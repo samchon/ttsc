@@ -17,20 +17,18 @@ import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runT
  *    directory with no config above it.
  * 3. Reject unknown transform, fix/watch, four solution-build spellings and two
  *    truncated configs, retaining attributed errors and no outputs.
- * 4. Preserve the authored sentinel and restore both streams after all cases.
+ * 4. Preserve the authored sentinel through all cases.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc, printHelp, admission adapters and project resolver. Wrapper help requires status zero, empty stderr and literal public syntax/headings. ShowConfig, listFilesOnly and bare build require status two, empty stdout and exact missing-project stderr. Transform and fix/watch require exact errors. Four solution spellings require refusal, explicit-project advice, no TS6369 and no referenced outputs. Two truncated configs require independently specified comma-versus-closing-brace diagnostics with their config path and no dist/main.js. The sentinel stays unchanged.
  * @evidence contracts/testing.md#independent-expectations Public syntax and error literals define the interface. Authored config-free ancestry requires missing-project errors and supplies independent path attribution. Authored reference configs and valid sources begin without outputs; JSON ending after a value requires a comma while JSON ending after a trailing comma requires its closing brace, and both must reject before emission. The sentinel has independently authored bytes.
  * @evidence contracts/testing.md#distinguishing-cases Successful wrapper help contrasts with missing-project failures. Unknown command differs from admitted fix with invalid watch; leading/trailing build, short alias and check preserve solution admission. Two malformed configs contrast default and explicit emit. Independent collection retains all twelve requests. The compiler's own `--all` and `--init` belong to test_one_shot_build_follows_every_answer_of_its_programs.
- * @evidence contracts/testing.md#execution-ownership The unit TestExecutor calls this export and its synchronous owning dispatcher. Admission or project-read failures precede compiler selection; wrapper help calls no compiler. Actual source stdout/stderr writes are captured and restored in finally. No native process, product build or installed consumer is used.
+ * @evidence contracts/testing.md#execution-ownership The unit TestExecutor calls this export and its synchronous owning dispatcher. Admission or project-read failures precede compiler selection; wrapper help calls no compiler. The dispatcher writes to streams the case passes. No native process, product build or installed consumer is used.
  */
 export function test_terminal_dispatch_preserves_public_help_and_missing_project_errors(): void {
   const allocated = fs.mkdtempSync(
     path.join(os.tmpdir(), "ttsc-terminal-source-"),
   );
   const root = fs.realpathSync(allocated);
-  const writeOut = process.stdout.write;
-  const writeError = process.stderr.write;
   const sentinel = path.join(root, "sentinel.txt");
   const sentinelBytes = "terminal source input remains unchanged\n";
   const failures: Error[] = [];
@@ -43,16 +41,10 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
       failures.push(new Error(name, { cause }));
     }
   };
-  process.stdout.write = ((chunk: string | Uint8Array): boolean => {
-    stdout +=
-      typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-    return true;
-  }) as typeof process.stdout.write;
-  process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-    stderr +=
-      typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-    return true;
-  }) as typeof process.stderr.write;
+  const output = {
+    stderr: { write: (text: string) => (stderr += text) },
+    stdout: { write: (text: string) => (stdout += text) },
+  };
   try {
     for (let current = root; ; current = path.dirname(current)) {
       for (const name of ["tsconfig.json", "jsconfig.json"])
@@ -64,7 +56,7 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
       if (path.dirname(current) === current) break;
     }
     fs.writeFileSync(sentinel, sentinelBytes);
-    const helpStatus = runTtsc(["--help"]);
+    const helpStatus = runTtsc(["--help"], output);
     check("public wrapper help", () => {
       assert.equal(helpStatus, 0);
       assert.equal(stderr, "");
@@ -81,7 +73,7 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
     });
     for (const argv of [["--showConfig"], ["--listFilesOnly"], []]) {
       stdout = stderr = "";
-      const status = runTtsc(["--cwd", root, ...argv]);
+      const status = runTtsc(["--cwd", root, ...argv], output);
       check(`missing project / ${argv[0] ?? "ordinary build"}`, () => {
         assert.equal(status, 2);
         assert.equal(stdout, "");
@@ -103,7 +95,7 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
       ],
     ] as const) {
       stdout = stderr = "";
-      const status = runTtsc(argv);
+      const status = runTtsc(argv, output);
       check(`dispatcher rejection / ${argv[0]}`, () => {
         assert.equal(status, 2);
         assert.equal(stdout, "");
@@ -139,7 +131,7 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
       ["check", "--build", "--cwd", root],
     ]) {
       stdout = stderr = "";
-      const status = runTtsc(argv);
+      const status = runTtsc(argv, output);
       check(`solution admission / ${argv.join(" ")}`, () => {
         assert.equal(status, 2);
         assert.equal(stdout, "");
@@ -175,7 +167,7 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
     ] as const) {
       fs.writeFileSync(configPath, bytes);
       stdout = stderr = "";
-      const status = runTtsc(["--cwd", root, ...argv]);
+      const status = runTtsc(["--cwd", root, ...argv], output);
       check(`malformed configuration / ${argv[0] ?? "default"}`, () => {
         assert.equal(status, 2);
         assert.equal(stdout, "");
@@ -187,8 +179,6 @@ export function test_terminal_dispatch_preserves_public_help_and_missing_project
       });
     }
   } finally {
-    process.stdout.write = writeOut;
-    process.stderr.write = writeError;
     fs.rmSync(allocated, {
       recursive: true,
       force: true,

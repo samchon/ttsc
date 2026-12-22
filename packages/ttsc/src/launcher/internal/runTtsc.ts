@@ -45,6 +45,8 @@ import { runWatch } from "./watch/runWatch";
  * transaction against concurrent path replacement.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
+ * @param output - Streams of the reports, those of the process by default.
+ *   A watch always reports its cycles to the process.
  * @returns The selected lane's status, or `2` for an error caught by this
  *   entry.
  * @evidence contracts/common.md#principled-implementation Command and schema identities select the declared build, check, edit and cache lanes; emit tri-state and ordered passthrough values preserve compiler authority. Cleanup prevalidates the complete target population and protected physical identities before removals, without atomic replacement or rollback guarantees.
@@ -58,10 +60,11 @@ import { runWatch } from "./watch/runWatch";
  */
 export function runTtsc(
   argv: readonly string[] = process.argv.slice(2),
+  output: IOutput = process,
 ): number {
   try {
     if (argv.length === 0) {
-      return runCompatibleBuild([], "build");
+      return runCompatibleBuild([], "build", output);
     }
 
     const [command, ...rest] = argv as [string, ...string[]];
@@ -74,42 +77,42 @@ export function runTtsc(
     switch (leadingFlag ?? command) {
       case "--help":
       case "help":
-        printHelp();
+        printHelp(output);
         return 0;
       case "--version":
       case "version":
-        process.stdout.write(`${getCompilerVersionText()}\n`);
+        output.stdout.write(`${getCompilerVersionText()}\n`);
         return 0;
       case "build":
-        return runCompatibleBuild(rest, "build");
+        return runCompatibleBuild(rest, "build", output);
       case "check":
-        return runCompatibleBuild(rest, "check");
+        return runCompatibleBuild(rest, "check", output);
       case "fix":
-        return runCompatibleBuild(rest, "fix");
+        return runCompatibleBuild(rest, "fix", output);
       case "format":
-        return runCompatibleBuild(rest, "format");
+        return runCompatibleBuild(rest, "format", output);
       case "cache":
-        return runCache(rest);
+        return runCache(rest, output);
       case "clean":
-        return runClean(rest);
+        return runClean(rest, output);
       case "prepare":
-        return runPrepare(rest);
+        return runPrepare(rest, output);
       case "--tsconfig":
-        return runCompatibleBuild(argv, "build");
+        return runCompatibleBuild(argv, "build", output);
       default:
         if (isBuildAlias(command)) {
-          return runCompatibleBuild(argv, "build");
+          return runCompatibleBuild(argv, "build", output);
         }
-        process.stderr.write(
+        output.stderr.write(
           `ttsc: unknown command ${JSON.stringify(command)}\n`,
         );
-        process.stderr.write(
+        output.stderr.write(
           `ttsc: run "ttsc --help" to see supported commands\n`,
         );
         return 2;
     }
   } catch (error) {
-    process.stderr.write(`${formatError(error)}\n`);
+    output.stderr.write(`${formatError(error)}\n`);
     return 2;
   }
 }
@@ -130,6 +133,7 @@ function isBuildAlias(command: string): boolean {
 function runCompatibleBuild(
   argv: readonly string[],
   mode: TtscBuildMode,
+  output: IOutput,
 ): number {
   const checkOnly = mode !== "build";
   const options = prepareTtscBuildMode(
@@ -138,19 +142,19 @@ function runCompatibleBuild(
   );
   if (options.watch)
     return runWatch(options, checkOnly, (request) =>
-      runSingleFile(request, runSingleFileEmit.async),
+      runSingleFile(request, output, runSingleFileEmit.async),
     );
-  if (options.files.length !== 0) return runSingleFile(options);
+  if (options.files.length !== 0) return runSingleFile(options, output);
   const result = runBuild({
     ...options,
     checkWorkspaceProjects: createWorkspaceProjectChecks(options),
   });
-  if (result.stdout) process.stdout.write(result.stdout);
-  if (result.stderr) process.stderr.write(result.stderr);
+  if (result.stdout) output.stdout.write(result.stdout);
+  if (result.stderr) output.stderr.write(result.stderr);
   return result.status;
 }
 
-function runPrepare(argv: readonly string[]): number {
+function runPrepare(argv: readonly string[], output: IOutput): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const compiler = new TtscCompiler({
@@ -166,18 +170,18 @@ function runPrepare(argv: readonly string[]): number {
         tsconfig: options.tsconfig,
       }),
     );
-    process.stdout.write(
+    output.stdout.write(
       `ttsc: no source plugins found under ${formatProjectPath(cwd, projectRoot)}\n`,
     );
     return 0;
   }
   for (const target of prepared) {
-    process.stdout.write(`ttsc: prepared ${formatProjectPath(cwd, target)}\n`);
+    output.stdout.write(`ttsc: prepared ${formatProjectPath(cwd, target)}\n`);
   }
   return 0;
 }
 
-function runClean(argv: readonly string[]): number {
+function runClean(argv: readonly string[], output: IOutput): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
@@ -192,46 +196,46 @@ function runClean(argv: readonly string[]): number {
     others: legacyGlobalCacheTargets,
   });
   if (removed.length === 0 && kept.length === 0) {
-    process.stdout.write(
+    output.stdout.write(
       `ttsc: no cache directories found under ${projectRoot}\n`,
     );
   }
   for (const target of removed) {
-    process.stdout.write(`ttsc: removed ${formatProjectPath(cwd, target)}\n`);
+    output.stdout.write(`ttsc: removed ${formatProjectPath(cwd, target)}\n`);
   }
   for (const directory of kept) {
-    process.stdout.write(
+    output.stdout.write(
       `ttsc: kept ${formatProjectPath(cwd, directory)}: a run that may still be in progress owns it\n`,
     );
   }
   return 0;
 }
 
-function runCache(argv: readonly string[]): number {
+function runCache(argv: readonly string[], output: IOutput): number {
   const [command, ...rest] = argv as [string | undefined, ...string[]];
   const leadingFlag =
     command === undefined ? undefined : resolveFlagSpec(command)?.name;
   switch (leadingFlag ?? command) {
     case "paths":
-      return runCachePaths(rest);
+      return runCachePaths(rest, output);
     case "-h":
     case "--help":
     case "help":
     case undefined:
-      printCacheHelp();
+      printCacheHelp(output);
       return 0;
     default:
-      process.stderr.write(
+      output.stderr.write(
         `ttsc: unknown cache command ${JSON.stringify(command)}\n`,
       );
-      process.stderr.write(
+      output.stderr.write(
         `ttsc: run "ttsc cache --help" to see supported cache commands\n`,
       );
       return 2;
   }
 }
 
-function runCachePaths(argv: readonly string[]): number {
+function runCachePaths(argv: readonly string[], output: IOutput): number {
   const options = parseCachePathsArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const cacheDir = resolveCacheDir(cwd, options.cacheDir);
@@ -252,7 +256,7 @@ function runCachePaths(argv: readonly string[]): number {
   const requiredRoots = [paths.pluginRoot];
   const acceleratorRoots = [paths.goBuildRoot];
   if (options.json) {
-    process.stdout.write(
+    output.stdout.write(
       `${JSON.stringify(
         {
           cacheRoot: paths.root,
@@ -271,7 +275,7 @@ function runCachePaths(argv: readonly string[]): number {
     );
     return 0;
   }
-  process.stdout.write(
+  output.stdout.write(
     [
       "ttsc source-plugin cache paths:",
       `  cache root       ${paths.root}`,
@@ -389,8 +393,8 @@ function parseProjectArgs(argv: readonly string[]) {
   };
 }
 
-function printHelp(): void {
-  process.stdout.write(
+function printHelp(output: IOutput): void {
+  output.stdout.write(
     [
       "ttsc — standalone compiler adapter and plugin host for tsgo.",
       "",
@@ -442,11 +446,11 @@ function printHelp(): void {
       "  ttsc clean [options]       Delete source-plugin cache directories.",
     ].join("\n"),
   );
-  process.stdout.write("\n");
+  output.stdout.write("\n");
 }
 
-function printCacheHelp(): void {
-  process.stdout.write(
+function printCacheHelp(output: IOutput): void {
+  output.stdout.write(
     [
       "ttsc cache commands.",
       "",
@@ -461,7 +465,7 @@ function printCacheHelp(): void {
       "  --cache-dir <dir>     Use this cache root for source-plugin builds",
     ].join("\n"),
   );
-  process.stdout.write("\n");
+  output.stdout.write("\n");
 }
 
 /**
@@ -480,6 +484,7 @@ function runSingleFile(
       TtscSingleFileEmitOptions,
       "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
     >,
+  output: IOutput,
 ): number;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
@@ -487,6 +492,7 @@ function runSingleFile(
       TtscSingleFileEmitOptions,
       "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
     >,
+  output: IOutput,
   execute: typeof runSingleFileEmit.async,
 ): Promise<number>;
 function runSingleFile(
@@ -495,6 +501,7 @@ function runSingleFile(
       TtscSingleFileEmitOptions,
       "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
     >,
+  output: IOutput,
   execute:
     | typeof runSingleFileEmit
     | typeof runSingleFileEmit.async = runSingleFileEmit,
@@ -524,18 +531,16 @@ function runSingleFile(
   const result = execute({ ...options, cwd, file, out }, selection);
   const report = (): number => {
     if (options.quiet === false) {
-      process.stdout.write(
+      output.stdout.write(
         `// ttsc: tsconfig=${project.path} cwd=${cwd} emit=${emit}\n`,
       );
       if (out !== undefined) {
-        process.stdout.write(`// ttsc: emitted=1 files\n`);
-        process.stdout.write(`  + ${relativeToCwd(cwd, out) || out}\n`);
+        output.stdout.write(`// ttsc: emitted=1 files\n`);
+        output.stdout.write(`  + ${relativeToCwd(cwd, out) || out}\n`);
       }
     }
     if (out !== undefined) {
-      process.stdout.write(
-        `${relativeToCwd(cwd, out) || path.basename(out)}\n`,
-      );
+      output.stdout.write(`${relativeToCwd(cwd, out) || path.basename(out)}\n`);
     }
     return 0;
   };
@@ -547,4 +552,10 @@ function formatError(error: unknown): string {
     return error.message;
   }
   return String(error);
+}
+
+/** Where a command writes its reports. */
+interface IOutput {
+  stderr: { write(text: string): unknown };
+  stdout: { write(text: string): unknown };
 }

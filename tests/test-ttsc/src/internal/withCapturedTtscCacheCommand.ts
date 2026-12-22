@@ -50,8 +50,6 @@ export function withCapturedTtscCacheCommand(
       value: process.env[name],
     };
   });
-  const writeOut = process.stdout.write;
-  const writeError = process.stderr.write;
   let stdout = "";
   let stderr = "";
   try {
@@ -73,28 +71,14 @@ export function withCapturedTtscCacheCommand(
         }),
         target,
       );
-    process.stdout.write = ((chunk: string | Uint8Array): boolean => {
-      stdout +=
-        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      return true;
-    }) as typeof process.stdout.write;
-    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
-      stderr +=
-        typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
-      return true;
-    }) as typeof process.stderr.write;
-    return {
-      status: (inputs.run ?? ((command) => command()))(() => runTtsc(argv)),
-      get stdout() {
-        return stdout;
-      },
-      get stderr() {
-        return stderr;
-      },
-    };
+    const status = (inputs.run ?? ((command) => command()))(() =>
+      runTtsc(argv, {
+        stderr: { write: (text) => (stderr += text) },
+        stdout: { write: (text) => (stdout += text) },
+      }),
+    );
+    return { status, stderr, stdout };
   } finally {
-    process.stdout.write = writeOut;
-    process.stderr.write = writeError;
     for (const record of previous) {
       if (record.present && record.value !== undefined)
         process.env[record.name] = record.value;
