@@ -22,9 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Report the same member with compiler separators. Expect no new probes or
  *    repeated project root publication.
- * 2. Extend the same report array and check that the new member is watched. No
- *    report so far listed the plugin's sources, which are still watched
- *    (samchon/ttsc#2702).
+ * 2. Extend the same report array and check that the new member is watched. This
+ *    report lists no plugin source: they are watched, also a directory created
+ *    between their first listing and their watch (samchon/ttsc#2702).
  * 3. Edit a source of the referenced project, and assert the next refresh lists
  *    that project alone and watches what it gained.
  * 4. Change the selection, and assert the referenced project is listed again.
@@ -66,6 +66,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
   let pluginListings = 0;
   const plugin = path.dirname(write("plugin/main.go", "package main\n"));
   const nested = write("plugin/rules/rule.go", "package rules\n");
+  const late = path.join(plugin, "late", "late.go");
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -84,7 +85,12 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
       onProjectInputWatchRoots: () => ++publications,
       onTopologyChange: () => undefined,
     },
-    recorder.openDirectoryWatch,
+    (location, ...rest) => {
+      // Created after the plugin was listed, and before anything hears it.
+      if (location === plugin && !fs.existsSync(late))
+        write("plugin/late/late.go", "package late\n");
+      return recorder.openDirectoryWatch(location, ...rest);
+    },
     recorder.openFileWatch,
     ((directory: fs.PathLike, ...args: unknown[]) => {
       if (String(directory).startsWith(plugin)) ++pluginListings;
@@ -127,8 +133,6 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     await topology.whenIdle();
     topology.setExtraInputs([plugin]);
     await topology.whenIdle();
-    assert.notEqual(pluginListings, 0);
-    pluginListings = 0;
     const registered = publications;
     assert.ok(registered > 0);
 
@@ -151,6 +155,8 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     );
 
     // 2. A moved report is applied.
+    assert.notEqual(pluginListings, 0);
+    pluginListings = 0;
     report.push(added);
     await refresh(report);
     assert.ok(
@@ -164,6 +170,7 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
       "no report lists the plugin's sources (samchon/ttsc#2702)",
     );
     assert.ok(await heard(added), "the gained member is watched");
+    assert.ok(await heard(late), "and so is what the first listing missed");
     assert.ok(await heard(nested), "and so are the plugin's sources");
 
     // 3. A referenced project is listed again once its own source moved.

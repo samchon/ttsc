@@ -342,7 +342,10 @@ export class WatchTopology {
   private pluginDirectoriesSettled = false;
   /**
    * Whether a package may have to be released that the last report did not
-   * decide: a directory was observed since, or changed while the build ran.
+   * decide: a directory was observed since, or changed while the build ran. One
+   * an installed declaration names is decided. If an edit of that declaration
+   * drops the name and moves no member, its watches stay until the membership
+   * moves, which costs less than reading every declaration for each report.
    */
   private releasePending = false;
   /**
@@ -3990,7 +3993,8 @@ export class WatchTopology {
     const appeared: [string, string][] = [];
     let racedAliases: Set<string> | undefined;
     // Withdrawn below by an input that is missing or moved while it was read,
-    // and by a watch that fails, already while they are opened.
+    // by a watch that is new, so that the next sync lists what it missed, and by
+    // one that fails, already while they are opened.
     this.pluginDirectoriesSettled = true;
     for (const input of this.extraInputs) {
       const inputKey = this.pathKey(input);
@@ -4102,6 +4106,8 @@ export class WatchTopology {
       this.extraWatchers,
       directories,
       (location, key) => {
+        // Nothing heard what appeared in it since it was listed above.
+        this.pluginDirectoriesSettled = false;
         const byteWatch = byteWatches.get(key);
         if (byteWatch !== undefined)
           return this.openFileWatch(
