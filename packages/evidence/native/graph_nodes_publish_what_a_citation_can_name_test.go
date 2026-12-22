@@ -27,6 +27,7 @@ import (
 //  2. Take the published nodes.
 //  3. Assert the document and its headings arrive with their kinds, readable
 //     names, and containment.
+//  4. Ask for the node kind of every symbol of every artifact.
 //
 // @evidence contracts/testing.md#behavioral-verification runGraphNodes runs the graph rule over docs/pricing.md (an H1 and an H2 with anchor sale-price) and a cited TypeScript interface, requires a silent graph, and then requires GraphNodes to publish docs/pricing.md as a Markdown document with a file, and docs/pricing.md#sale-price as a Markdown section whose readable name contains `Sale Price`, whose line is positive and whose parent is the document or its H1. A new heading text at the same anchor keeps the addresses and changes the name.
 // @evidence contracts/testing.md#independent-expectations The graph reports; the linter judges. What crosses this boundary is what an artifact IS — its address, what kind of thing it is, its readable name, where it lives, and what contains it. What must never cross is what this rule concluded about it: coverage, exclusions, cardinality, a diagnostic. A consumer holding any of those would hold a second answer to a question this rule already answers as a compile error, and only one of the two would be maintained. Literal document and heading addresses, heading text, kinds, and allowed parents independently constrain the published nodes. The negative guard checks verdict words in addresses; it does not prove the absence of every possible verdict encoding.
@@ -97,6 +98,28 @@ export interface ISale {
   for _, node := range renamed {
     if node.Address == section.Address && (!strings.Contains(node.Readable, "Offered Price") || strings.Contains(node.Readable, "Sale Price")) {
       t.Fatalf("the renamed heading arrived as %q", node.Readable)
+    }
+  }
+
+  // Every symbol of every kind has its own node kind, and no other has one.
+  for _, c := range []struct {
+    artifact artifactKind
+    symbol   string
+    want     rule.GraphNodeKind
+  }{
+    {artifactMarkdown, "file", "markdown_document"},
+    {artifactMarkdown, "h4", "markdown_section"},
+    {artifactPrisma, "model", "prisma_model"},
+    {artifactPrisma, "column", "prisma_column"},
+    {artifactPrisma, "relation", "prisma_relation"},
+    {artifactPrisma, "enum", ""},
+    {artifactSwagger, "operation", "swagger_operation"},
+    {artifactSwagger, "schema", ""},
+    {artifactTypeScript, "type", ""},
+  } {
+    kind, published := graphNodeKindOf(&evidenceUnit{Type: c.artifact, Symbol: c.symbol})
+    if kind != c.want || published != (c.want != "") {
+      t.Errorf("%s %s is published as %q, %t", c.artifact, c.symbol, kind, published)
     }
   }
 
