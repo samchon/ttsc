@@ -521,7 +521,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
       continue
     }
     if trackPublicShape {
-      shape, err := s.compiler.Program().DeclarationShapeDigest(source)
+      shape, err := publicShape(s.compiler.Program(), source)
       if err != nil {
         return nil, err
       }
@@ -581,7 +581,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
       if source == nil {
         return &graphChange{mode: serveModeRebuild, full: true}, nil
       }
-      shape, err := s.compiler.Program().DeclarationShapeDigest(source)
+      shape, err := publicShape(s.compiler.Program(), source)
       if err != nil {
         mode = serveModeRebuild
         full = true
@@ -613,6 +613,16 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     }
   }
   return &graphChange{mode: mode, files: paths, publicFiles: publicFiles, full: full}, nil
+}
+
+// publicShape is what the facts of other files take from source: the types it
+// makes public and the declarations behind their members (samchon/ttsc#2554).
+func publicShape(program *driver.Program, source *shimast.SourceFile) (string, error) {
+  shape, err := program.DeclarationShapeDigest(source)
+  if err != nil {
+    return "", err
+  }
+  return shape + "\x00" + graph.PublicMemberIdentities(program, source), nil
 }
 
 // reload replaces the compiler session with one built from the disk. The files

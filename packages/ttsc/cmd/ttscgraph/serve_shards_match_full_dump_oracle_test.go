@@ -24,7 +24,8 @@ import (
 //     with a full projection of the same session.
 //  3. Edit a module augmentation and a global script whose readers import
 //     neither, and turn the script into a module. A body edit of the script
-//     extracts that file alone. Write a syntax error and repair it, add a file, remove and restore the
+//     extracts that file alone. Replace the private object and class behind an
+//     unmoved public shape. Write a syntax error and repair it, add a file, remove and restore the
 //     linked package's folder, delete the file and change a compiler option.
 //     Compare each with a session opened afterwards.
 //  4. After every step, and in a one-shot dump, look for the two findings of files
@@ -32,7 +33,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states.
 // @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone. TS2318 follows from the selected lib, TS2322 from the authored assignment, and tsc reports neither beside a syntax error.
-// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
+// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, edits that reach files without an import, private declarations that move while the declaration output stays equal, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   root := t.TempDir()
@@ -66,6 +67,23 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "modelReader.ts"), "import { Model } from './model';\nexport function read(model: Model): number { return model.extra.mark; }\n")
   writeGraphFile(t, global, script("GlobalOne", "return new GlobalOne();"))
   writeGraphFile(t, filepath.Join(root, "src", "globalReader.ts"), "export const globalMark = pickGlobal().mark;\n")
+
+  // The public shape of this file prints the members of what each export
+  // returns, and never says which private declaration they belong to.
+  private := filepath.Join(root, "src", "private.ts")
+  hidden := func(object, class, returned, body string) string {
+    return "const " + object + " = { run(): number { " + body + " } };\n" +
+      "const second = { run(): number { return 2; } };\n" +
+      "const " + class + " = class { go(): number { return 3; } };\n" +
+      "interface Holder { held: ReturnType<typeof pick> }\n" +
+      "function pick() { return " + returned + "; }\n" +
+      "export function make() { return [pick()]; }\n" +
+      "export function build() { return new " + class + "(); }\n" +
+      "export type Held = Holder;\n"
+  }
+  writeGraphFile(t, private, hidden("first", "Hidden", "first", "return 1;"))
+  writeGraphFile(t, filepath.Join(root, "src", "privateReader.ts"), "import { build, make } from './private';\nexport function readPrivate(): number { return make()[0]!.run() + build().go(); }\n")
+  writeGraphFile(t, filepath.Join(root, "src", "heldReader.ts"), "import type { Held } from './private';\nexport function readHeld(value: Held): number { return value.held.run(); }\n")
 
   // The selected lib has no IterableIterator. Whoever first needs the type of
   // the call reports that without a file, and the graph needs it too.
@@ -141,6 +159,24 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     {"a script that became a module", func() error {
       return os.WriteFile(global, []byte(script("GlobalTwo", "return new GlobalTwo();")+"export {};\n"), 0o644)
     }, serveModeRebuild},
+    {"a private body", func() error {
+      return os.WriteFile(private, []byte(hidden("first", "Hidden", "first", "const one = 1; return one;")), 0o644)
+    }, serveModeIncremental},
+    {"a renamed private object", func() error {
+      return os.WriteFile(private, []byte(hidden("renamed", "Hidden", "renamed", "return 1;")), 0o644)
+    }, serveModeIncremental},
+    {"another private object", func() error {
+      return os.WriteFile(private, []byte(hidden("renamed", "Hidden", "second", "return 1;")), 0o644)
+    }, serveModeIncremental},
+    {"an unnamed object", func() error {
+      return os.WriteFile(private, []byte(hidden("renamed", "Hidden", "{ run(): number { return 4; } }", "return 1;")), 0o644)
+    }, serveModeIncremental},
+    {"a named object again", func() error {
+      return os.WriteFile(private, []byte(hidden("renamed", "Hidden", "renamed", "return 1;")), 0o644)
+    }, serveModeIncremental},
+    {"a renamed private class", func() error {
+      return os.WriteFile(private, []byte(hidden("renamed", "Moved", "renamed", "return 1;")), 0o644)
+    }, serveModeIncremental},
     {"a syntax error", func() error {
       return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = ; } }\n"), 0o644)
     }, serveModeIncremental},
@@ -164,8 +200,8 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
     if err != nil || snapshot == nil || !changed || stage.mode != "" && mode != stage.mode {
       t.Fatalf("%s: snapshot:%v mode:%q changed:%v error:%v", stage.name, snapshot != nil, mode, changed, err)
     }
-    if extracted := session.graphStore.extractedFiles; stage.name == "a script's body" && len(extracted) != 1 {
-      t.Fatalf("%s extracted %v, want the script alone", stage.name, extracted)
+    if extracted := session.graphStore.extractedFiles; (stage.name == "a script's body" || stage.name == "a private body") && len(extracted) != 1 {
+      t.Fatalf("%s extracted %v, want the edited file alone", stage.name, extracted)
     }
     requireStandingFindings(stage.name, committedServeDiagnostics(session), stage.name == "a syntax error")
     fresh, err := newGraphSession(root, "tsconfig.json")
