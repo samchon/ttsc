@@ -62,6 +62,17 @@ interface IReadSource {
   digest: string;
 }
 
+/** What reads a remote document: the request, and the signal that ends it. */
+interface ISwaggerTransport {
+  fetch: (source: string, init: { signal: AbortSignal }) => Promise<Response>;
+  deadline: (milliseconds: number) => AbortSignal;
+}
+
+const NATIVE_TRANSPORT: ISwaggerTransport = {
+  fetch: (source, init) => fetch(source, init),
+  deadline: (milliseconds) => AbortSignal.timeout(milliseconds),
+};
+
 /**
  * Loads and normalizes every configured Swagger source for the native rule.
  *
@@ -95,16 +106,23 @@ interface IReadSource {
  *
  * @internal
  */
-export const loadSwaggerOperations = async (request: {
-  root: string;
-  sources: string[];
-}) => {
+export const loadSwaggerOperations = async (
+  request: {
+    root: string;
+    sources: string[];
+  },
+  transport: ISwaggerTransport = NATIVE_TRANSPORT,
+) => {
   const loaded: Array<ISwaggerDocumentInventory | ISwaggerDocumentProblem> =
     await Promise.all(
       request.sources.map(async (source) => {
         let digest: string = "";
         try {
-          const read: IReadSource = await readSource(request.root, source);
+          const read: IReadSource = await readSource(
+            request.root,
+            source,
+            transport,
+          );
           digest = read.digest;
           const input: unknown = parse(read.text);
           const normalized = normalizeSwaggerDocument(input, componentAt);
@@ -133,12 +151,13 @@ export const loadSwaggerOperations = async (request: {
 const readSource = async (
   root: string,
   source: string,
+  transport: ISwaggerTransport,
 ): Promise<IReadSource> => {
   if (source.includes("://")) {
     const location: URL = new URL(source);
     if (location.protocol !== "http:" && location.protocol !== "https:")
       throw new Error("only http: and https: URLs are supported");
-    return { text: await readRemoteSource(source), digest: "" };
+    return { text: await readRemoteSource(source, transport), digest: "" };
   }
 
   // A local document may sit anywhere on the filesystem, including above the
@@ -199,14 +218,20 @@ const documentSizeError = (): Error =>
     `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
   );
 
-const readRemoteSource = async (source: string): Promise<string> => {
-  const response: Response = await fetch(source, {
-    signal: AbortSignal.timeout(REMOTE_TIMEOUT_MILLISECONDS),
+const readRemoteSource = async (
+  source: string,
+  transport: ISwaggerTransport,
+): Promise<string> => {
+  const response: Response = await transport.fetch(source, {
+    signal: transport.deadline(REMOTE_TIMEOUT_MILLISECONDS),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    // An unread body holds the connection, and the connection the process.
+    await response.body?.cancel();
     throw new Error(
       `HTTP ${response.status} ${response.statusText || "response"}`,
     );
+  }
   if (response.body === null) return "";
 
   const reader: ReadableStreamDefaultReader<Uint8Array> =
