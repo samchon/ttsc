@@ -911,6 +911,8 @@ function evaluateConfigPlugins(
  * @evidence contracts/common.md#clear-and-simple-design One function owns a single request and its answer; what follows from the answer belongs to describeLintPlugin.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The supplied host replaces only the process start and the variables, and the production host is the default.
  * @evidence contracts/common.md#meaningful-documentation The comment names the request, the answer and the role of the host argument.
+ *
+ * @internal
  */
 export function evaluateConfigWithTtsx(
   context: TtscPluginFactoryContext<ITtscLintPluginConfig>,
