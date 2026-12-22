@@ -192,6 +192,14 @@ export async function test_a_new_record_tells_the_modules_cached_from_the_old_on
     const left = restoredModules.inherit(routing, without);
     assert.deepEqual(left, without, "a config that changed goes");
     assert.deepEqual(await tell(routing, left), modules);
+
+    const environment = { ...without, environmentInputs: { MODE: "other" } };
+    assert.deepEqual(await tell(without, environment), modules);
+    restoredModules.toldAll(record);
+    assert.deepEqual(await tell(without, environment), [], "told by a start");
+    // The delivery may have left the record's bytes as they were.
+    restoredModules.delivered(record);
+    assert.deepEqual(await tell(without, environment), modules, "delivered");
   } finally {
     project.release();
   }

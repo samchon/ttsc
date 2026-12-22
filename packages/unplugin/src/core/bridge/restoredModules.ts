@@ -126,7 +126,7 @@ export namespace restoredModules {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed move reaches the caller, and a matcher that throws reaches the module.
    * @evidence contracts/common.md#meaningful-documentation The tags say why one matcher suffices and what a failure requires.
    * @evidence contracts/portability.md#os-neutral-implementation Signals are native files moved in place, and no time is compared.
-   * @evidence contracts/performance.md#efficient-algorithms The matcher answers all modules after one pass. A module that changed itself is asked separately.
+   * @evidence contracts/performance.md#efficient-algorithms The matcher answers all modules after one pass over its graph.
    * @evidence contracts/performance.md#reuse-equivalent-work Equal states move nothing, and no states are compared when the project has no module signals.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The lists are local to the call.
    */
@@ -213,21 +213,14 @@ function inputsOf(
   }));
 }
 
-/**
- * Whether a change reaches a module. Its own text does not count, because its
- * host compares that itself.
- */
+/** A matcher that cannot answer reaches the module. */
 function reaches(
   affected: NonNullable<TtscProjectRegistration["affected"]>,
   module: string,
   changed: ReadonlySet<string>,
 ): boolean {
-  const others = changed.has(module)
-    ? new Set([...changed].filter((file) => file !== module))
-    : changed;
-  if (others.size === 0) return false;
   try {
-    return affected(module, others);
+    return affected(module, changed);
   } catch {
     return true;
   }
