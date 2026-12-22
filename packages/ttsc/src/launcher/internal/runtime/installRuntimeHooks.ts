@@ -14,6 +14,7 @@ import type { readProjectConfig } from "../../../compiler/internal/project/readP
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { realPath } from "../../../internal/pathIdentity/realPath";
+import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import { inlineServedSourceMap } from "../inlineServedSourceMap";
@@ -2135,9 +2136,7 @@ function hintDependencyProject(
   const projects = [
     ...managed.systemProjectRoots!,
     path.dirname(tsconfig),
-    ...runtimeBuildPath().systemTempOutsideProject.invocationRoot(
-      process.cwd(),
-    ),
+    ...systemTempOutsideProject.invocationRoot(process.cwd()),
   ];
   RuntimeDependencyPrebuild[kind](runDir, tsconfig, (directory) =>
     systemRuntimeRunCanChange(directory, root, projects),
@@ -2267,7 +2266,6 @@ function dependencyCachePaths(
     resolveTsgo,
     runtimeExecutableIdentity,
     systemRuntimeRunCanChange,
-    systemTempOutsideProject,
   } = runtimeBuildPath();
   let compilerProof: string | undefined;
   try {
