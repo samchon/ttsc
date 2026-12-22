@@ -924,7 +924,7 @@ func main() {
   }
   // A linked declaration whose signature drifted from its compiler target
   // still links, then corrupts arguments at run time; refuse it outright.
-  if err := checkLinknameSignatures(*shimRoot); err != nil {
+  if err := checkLinknameSignatures(*shimRoot, loadBridge); err != nil {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(2)
   }

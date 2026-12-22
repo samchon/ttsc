@@ -21,10 +21,7 @@ func spawnContentMapper(command []string, dir string, stderr io.Writer) (io.Read
   if len(command) == 0 {
     return nil, errors.New("content mapper declares no command to run")
   }
-  cmd := exec.Command(command[0], command[1:]...)
-  cmd.Dir = dir
-  cmd.Stderr = stderr
-  cmd.WaitDelay = time.Second
+  cmd := contentMapperCommand(command, dir, stderr)
   stdin, err := cmd.StdinPipe()
   if err != nil {
     return nil, err
@@ -37,6 +34,14 @@ func spawnContentMapper(command []string, dir string, stderr io.Writer) (io.Read
     return nil, err
   }
   return &contentMapperProcess{cmd: cmd, stdin: stdin, stdout: stdout}, nil
+}
+
+func contentMapperCommand(command []string, dir string, stderr io.Writer) *exec.Cmd {
+  cmd := exec.Command(command[0], command[1:]...)
+  cmd.Dir = dir
+  cmd.Stderr = stderr
+  cmd.WaitDelay = time.Second
+  return cmd
 }
 
 // contentMapperProcess adapts a mapper's stdout (read) and stdin (write) into
@@ -59,11 +64,17 @@ func (p *contentMapperProcess) ExitCode() (int, bool) {
   return p.cmd.ProcessState.ExitCode(), true
 }
 
-// Close kills and reaps the process. Its own exit status is not a close error.
+// Close kills and reaps the process.
 func (p *contentMapperProcess) Close() error {
   _ = p.stdin.Close()
   _ = p.cmd.Process.Kill()
-  err := p.cmd.Wait()
+  return contentMapperCloseError(p.cmd.Wait())
+}
+
+// contentMapperCloseError reads the end of a mapper that Close killed. Its exit
+// status is the kill, and a descendant that still holds its output is not ttsc's;
+// neither is a close error.
+func contentMapperCloseError(err error) error {
   if _, ok := errors.AsType[*exec.ExitError](err); ok {
     return nil
   }

@@ -8,6 +8,7 @@ import (
   "fmt"
   "io"
   "net/textproto"
+  "slices"
   "strconv"
   "strings"
   "sync"
@@ -35,6 +36,14 @@ type Mapper struct {
 type Log struct {
   mutex   sync.Mutex
   methods []string
+  starts  []string
+}
+
+// Starts returns each started command with its directory, as "directory: command".
+func (l *Log) Starts() []string {
+  l.mutex.Lock()
+  defer l.mutex.Unlock()
+  return slices.Clone(l.starts)
 }
 
 // Count returns how many requests of method arrived.
@@ -67,6 +76,9 @@ func Serve(t *testing.T, mapper Mapper) *Log {
     if len(command) == 0 {
       return nil, fmt.Errorf("content mapper declares no command to run")
     }
+    log.mutex.Lock()
+    log.starts = append(log.starts, directory+": "+strings.Join(command, " "))
+    log.mutex.Unlock()
     requests, toMapper := io.Pipe()
     fromMapper, answers := io.Pipe()
     served := make(chan struct{})

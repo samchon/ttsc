@@ -51,7 +51,7 @@ func TestResidentSkipsARequestCancelledWhileItWaits(t *testing.T) {
   if got := <-results; !got.served || !errors.Is(got.err, context.Canceled) {
     t.Fatalf("a cancelled request returned served=%v err=%v", got.served, got.err)
   }
-  if resident.cmd != nil || source.serveUnsupported[key] {
+  if resident.process != nil || source.serveUnsupported[key] {
     t.Fatal("a cancelled request reached the plugin process")
   }
 }

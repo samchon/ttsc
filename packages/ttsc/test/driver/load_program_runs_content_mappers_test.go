@@ -107,6 +107,12 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
     t.Fatal(err)
   }
 
+  // One mapper process each for the Program and the session, started as the
+  // package declares it and in the package's own directory.
+  starts := log.Starts()
+  if len(starts) != 2 || starts[0] != starts[1] || !strings.HasSuffix(filepath.ToSlash(starts[0]), "/node_modules/sql-mapper: mapper") {
+    t.Fatalf("mapper processes started: %q", starts)
+  }
   if opened, closed := log.Count("openProject"), log.Count("closeProject"); opened != 2 || closed != opened {
     t.Fatalf("the Program and the session opened %d mapper projects and closed %d, want 2 of each: %s", opened, closed, log.Methods())
   }

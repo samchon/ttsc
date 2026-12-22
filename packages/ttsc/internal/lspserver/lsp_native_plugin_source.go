@@ -12,8 +12,6 @@ import (
   "sync"
   "sync/atomic"
   "time"
-
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
 const nativePluginCommandStdoutLimit = 4 * 1024 * 1024
@@ -141,6 +139,9 @@ type NativePluginSourceOptions struct {
   // Tsconfig preserves the client's selected config spelling independently of
   // any physical config path supplied by the manifest context.
   Tsconfig string
+
+  // processes replaces the native processes; the zero value selects them.
+  processes pluginProcesses
 }
 
 // NativePluginSource implements PluginSource by delegating to native sidecars
@@ -238,6 +239,9 @@ type NativePluginSource struct {
   processContext  context.Context
   cancelProcesses context.CancelFunc
   closed          bool
+
+  // processes runs the plugin commands; read it through operations.
+  processes pluginProcesses
 }
 
 type limitedBuffer struct {
@@ -346,6 +350,7 @@ func NewNativePluginSource(opts NativePluginSourceOptions) (*NativePluginSource,
     clientTsconfig:     opts.Tsconfig,
     clientCwd:          opts.Cwd,
     owners:             map[string]NativeLSPPluginEntry{},
+    processes:          opts.processes,
   }
   accepted := false
   defer func() {
@@ -1107,6 +1112,9 @@ func (s *NativePluginSource) runWithStdin(plugin NativeLSPPluginEntry, command s
   // processes. WaitDelay bounds pipe draining after exit or cancellation when
   // a descendant inherited the child's output handles.
   ctx := s.commandContext()
+  if err := ctx.Err(); err != nil {
+    return nil, err
+  }
   allArgs := nativePluginCommandArgs(plugin, command, s.cwd, s.tsconfig, s.pluginsJSON, s.projectContextJSON, args)
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
   cmd.WaitDelay = time.Second
@@ -1119,10 +1127,7 @@ func (s *NativePluginSource) runWithStdin(plugin NativeLSPPluginEntry, command s
   stderr := limitedBuffer{limit: nativePluginCommandStderrLimit}
   cmd.Stdout = &stdout
   cmd.Stderr = &stderr
-  observation := e2etrace.BeginCommand(cmd, "Run")
-  err := cmd.Run()
-  observation.Result(err)
-  observation.Output(stdout.Bytes(), stderr.Bytes(), stdout.truncated, stderr.truncated)
+  err := s.operations().run(cmd)
   return nativePluginCommandResult(plugin, command, err, &stdout, &stderr)
 }
 

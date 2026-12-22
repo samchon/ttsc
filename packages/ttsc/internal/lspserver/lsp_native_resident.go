@@ -5,15 +5,12 @@ import (
   "context"
   "encoding/json"
   "fmt"
-  "io"
   "os"
   "os/exec"
   "strings"
   "sync"
   "sync/atomic"
   "time"
-
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
 // The serve verbs below are routed to the resident daemon because they load a
@@ -83,13 +80,10 @@ type serveClientResponse struct {
 type residentSidecar struct {
   mu               sync.Mutex
   pendingMu        sync.Mutex
-  cmd              *exec.Cmd
-  stdin            io.WriteCloser
+  process          *residentProcess
   stdout           *bufio.Reader
   everServed       atomic.Bool
-  output           io.ReadCloser
   stopClosingPipes func() bool
-  observation      *e2etrace.Command
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
   // set for a change the proxy cannot localize.
@@ -189,7 +183,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   if err := request.Err(); err != nil {
     return serveClientResponse{}, err
   }
-  if sc.cmd == nil {
+  if sc.process == nil {
     if err := sc.spawn(s, plugin); err != nil {
       return serveClientResponse{}, err
     }
@@ -215,7 +209,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
     return serveClientResponse{}, err
   }
   line = append(line, '\n')
-  if _, err := sc.stdin.Write(line); err != nil {
+  if _, err := sc.process.stdin.Write(line); err != nil {
     sc.kill()
     return serveClientResponse{}, err
   }
@@ -262,6 +256,9 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
     allArgs = append(allArgs, "--project-context-json="+s.projectContextJSON)
   }
   ctx := s.commandContext()
+  if err := ctx.Err(); err != nil {
+    return err
+  }
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
   cmd.WaitDelay = time.Second
   cmd.Dir = s.cwd
@@ -269,31 +266,15 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
   // Drain the child's stderr to the source log so its pipe cannot fill and block
   // the child, and so a resident rule panic is still visible.
   cmd.Stderr = residentStderr{s: s, label: pluginLabel(plugin)}
-  stdin, err := cmd.StdinPipe()
+  process, err := s.operations().start(cmd)
   if err != nil {
     return err
   }
-  stdout, err := cmd.StdoutPipe()
-  if err != nil {
-    _ = stdin.Close()
-    return err
-  }
-  observation := e2etrace.BeginCommand(cmd, "Start")
-  err = cmd.Start()
-  observation.Result(err)
-  if err != nil {
-    _ = stdin.Close()
-    _ = stdout.Close()
-    return err
-  }
-  sc.cmd = cmd
-  sc.observation = observation
-  sc.stdin = stdin
-  sc.stdout = bufio.NewReader(stdout)
-  sc.output = stdout
+  sc.process = process
+  sc.stdout = bufio.NewReader(process.stdout)
   sc.stopClosingPipes = context.AfterFunc(ctx, func() {
-    _ = stdin.Close()
-    _ = stdout.Close()
+    _ = process.stdin.Close()
+    _ = process.stdout.Close()
   })
   return nil
 }
@@ -305,23 +286,13 @@ func (sc *residentSidecar) kill() {
     sc.stopClosingPipes()
     sc.stopClosingPipes = nil
   }
-  if sc.stdin != nil {
-    _ = sc.stdin.Close()
+  if sc.process != nil {
+    _ = sc.process.stdin.Close()
+    _ = sc.process.stdout.Close()
+    sc.process.retire()
   }
-  if sc.output != nil {
-    _ = sc.output.Close()
-  }
-  if sc.cmd != nil && sc.cmd.Process != nil {
-    _ = sc.cmd.Process.Kill()
-    sc.observation.BeginWait()
-    waitErr := sc.cmd.Wait()
-    sc.observation.Result(waitErr)
-  }
-  sc.cmd = nil
-  sc.observation = nil
-  sc.stdin = nil
+  sc.process = nil
   sc.stdout = nil
-  sc.output = nil
 }
 
 // InvalidateResidentPrograms queues supplied changed URIs for existing residents,
