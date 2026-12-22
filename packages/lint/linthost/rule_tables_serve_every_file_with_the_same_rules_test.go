@@ -5,6 +5,8 @@ import (
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // TestRuleTablesServeEveryFileWithTheSameRules verifies files that enable the
@@ -19,6 +21,7 @@ import (
 //  2. Require one table for the first two and another for the last.
 //  3. Walk them and require the Contexts and calls of the visited rules only,
 //     with one Context for both kinds of one rule.
+//  4. Bind one file for each cache scope and require the rules of that scope.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine binds and walks parsed files with registered rules that record the Context of each call.
 // @evidence contracts/testing.md#independent-expectations The authored sources fix which rules meet a node; table identity and the number of Contexts follow from the enabled rules alone.
@@ -70,5 +73,31 @@ func TestRuleTablesServeEveryFileWithTheSameRules(t *testing.T) {
   }
   if got := calls[both.name]; len(got) != 6 || got[0] != got[1] || got[1] == got[2] || got[4] != got[5] {
     t.Errorf("a rule did not keep one Context per file over its kinds: %v", got)
+  }
+
+  // Each scope list numbers its rules from zero, so the first rule of either
+  // list sets the same bit.
+  ast, types := record("test/table-ast"), record("test/table-types")
+  ast.scope, types.scope = publicrule.FileCacheAST, publicrule.FileCacheTypes
+  scoped := newPassRuleEngine(t, ast, types)
+  resolved := ResolvedRuleConfig{Rules: RuleConfig{ast.name: SeverityError, types.name: SeverityError}}
+  for _, row := range []struct {
+    scopes ruleScopes
+    want   []string
+  }{
+    {scopes: astScope, want: []string{ast.name}},
+    {scopes: typeScope, want: []string{types.name}},
+    {scopes: everyScope, want: []string{ast.name, types.name}},
+  } {
+    f := &fileLint{lint: &packageLint{engine: scoped}, file: files[0], scopes: row.scopes}
+    f.entry.resolved = resolved
+    var bound []string
+    for _, rule := range scoped.bindFileRules(f, &f.syntax, bothPasses).rules {
+      bound = append(bound, rule.name)
+    }
+    slices.Sort(bound)
+    if !slices.Equal(bound, row.want) {
+      t.Errorf("scopes %b bind %v, want %v", row.scopes, bound, row.want)
+    }
   }
 }
