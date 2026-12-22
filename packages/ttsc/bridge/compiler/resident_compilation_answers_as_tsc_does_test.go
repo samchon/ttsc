@@ -795,10 +795,11 @@ var latestDeclaration = regexp.MustCompile(`"latestChangedDtsFile":"[^"]*"`)
 
 // withoutStatedDifferences takes out of both build informations what
 // ResidentCompilation says it records otherwise than tsc: the signatures of
-// files without a written declaration and, in a project that writes none, the
-// results of files that tsc still has to check or whose diagnostics it keeps
-// although they have to be found again. Everything else stays compared, above
-// all a result that the resident compile claims against a diagnostic of tsc.
+// files without a written declaration, the former ones among them, and, in a
+// project that writes none, the results of files that tsc still has to check or
+// whose diagnostics it keeps although they have to be found again. Everything
+// else stays compared, above all a result that the resident compile claims
+// against a diagnostic of tsc.
 func withoutStatedDifferences(t *testing.T, own, tsc string) (string, string) {
   t.Helper()
   decode := func(text string) (document map[string]any, infos []any) {
@@ -830,6 +831,22 @@ func withoutStatedDifferences(t *testing.T, own, tsc string) (string, string) {
     if !declares || refused[index+1] {
       delete(ourInfos[index].(map[string]any), "signature")
       delete(theirInfos[index].(map[string]any), "signature")
+    }
+  }
+  // A declaration that cannot be written keeps the signature of the former one,
+  // which a build that finds no build information does not know.
+  for _, document := range []map[string]any{ours, theirs} {
+    const written = "emitSignatures"
+    entries, _ := document[written].([]any)
+    kept := slices.DeleteFunc(slices.Clone(entries), func(entry any) bool {
+      if pair, ok := entry.([]any); ok {
+        entry = pair[0]
+      }
+      file, _ := entry.(float64)
+      return refused[int(file)]
+    })
+    if document[written] = kept; len(kept) == 0 {
+      delete(document, written)
     }
   }
   if !declares {

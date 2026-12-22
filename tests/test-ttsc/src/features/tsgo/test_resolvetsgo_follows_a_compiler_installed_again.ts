@@ -16,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Link one version, resolve it, link the next one and resolve that.
  * 2. Move the platform package to a nested place and back, resolving each time.
  * 3. Remove the former version and resolve once more.
- * 4. After each, require that the executable is the last file the caller hears
- *    of, since one replaced alone is seen in no other file.
+ * 4. After each, require that the executable is the last file the caller hears of,
+ *    since one replaced alone is seen in no other file.
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver answers in one process over package trees that change between its calls.
  * @evidence contracts/testing.md#independent-expectations Versions and places are authored here, and every expected path is joined from them.
