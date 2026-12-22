@@ -184,20 +184,17 @@ async function verifyMissingServe(): Promise<void> {
       const port = await admitted(ports, 1);
       const later = daemon.ask("graph-nodes", false);
       let settlements = 0;
-      for (const ask of [first, later])
-        void ask.then(
-          () => {
-            settlements++;
-          },
-          () => {
-            settlements++;
-          },
-        );
+      const settled = () => {
+        settlements++;
+      };
+      for (const ask of [first, later]) void ask.then(settled, settled);
       if (outcome === "transport")
         port.events.error(new Error("authored read failure"));
       else port.events.exit(2, null);
+      // A shutdown meanwhile waits for the same end.
+      if (outcome === "unjoined") void daemon.close().then(settled, settled);
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-      assert.equal(settlements, 0, "fallback published before release");
+      assert.equal(settlements, 0, "settled before the sidecar was gone");
       assert.equal(port.writes.length, 1, "queued ask reached failed daemon");
       assert.equal(port.closed, 1);
       // However it ended, the direct command can answer once it is gone.
