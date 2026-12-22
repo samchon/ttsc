@@ -41,6 +41,17 @@ export class CapabilityPluginResolver {
   private readonly exits = new Map<Worker, Promise<void>>();
 
   /**
+   * @param edge What the owner takes from its process: the environment of each
+   *   request and the start of a native command.
+   */
+  public constructor(
+    private readonly edge: ICapabilityEdge = {
+      env: () => process.env,
+      execute: OwnedNativeProcess.run,
+    },
+  ) {}
+
+  /**
    * Resolve through the SDK owner, retaining this exact answer's opaque proof.
    *
    * @evidence contracts/common.md#principled-implementation The original resolver creates the answer and closure; worker-generation-qualified handles prevent a restarted worker from reinterpreting an earlier proof number.
@@ -121,7 +132,7 @@ export class CapabilityPluginResolver {
     const abort = () => controller.abort(request.signal?.reason);
     request.signal?.addEventListener("abort", abort, { once: true });
     if (request.signal?.aborted) abort();
-    const operation = OwnedNativeProcess.run(
+    const operation = this.edge.execute(
       command,
       args,
       options,
@@ -289,7 +300,7 @@ export class CapabilityPluginResolver {
             }
             let retirement: "joined" | "not-started" | "unknown" =
               "not-started";
-            const operation = OwnedNativeProcess.run(
+            const operation = this.edge.execute(
               reply.command,
               reply.args,
               reply.options,
@@ -393,7 +404,7 @@ export class CapabilityPluginResolver {
             id,
             cancel,
             taskToken,
-            env: { ...process.env },
+            env: { ...this.edge.env() },
           });
         } catch (error) {
           failed(error instanceof Error ? error : new Error(String(error)));
@@ -514,6 +525,15 @@ export namespace CapabilityPluginResolver {
      */
     readonly release: () => Promise<void>;
   }
+}
+
+/** Where a resolver meets its process. */
+interface ICapabilityEdge {
+  /** Environment of the next request, read once per request. */
+  env: () => NodeJS.ProcessEnv;
+
+  /** Runs one command and reports how its native boundary ended. */
+  execute: typeof OwnedNativeProcess.run;
 }
 
 interface WorkerReply {
