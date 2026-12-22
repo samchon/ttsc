@@ -1478,12 +1478,7 @@ export function prepareSnapshot(
       version: SNAPSHOT_VERSION,
       volatile,
     };
-    writeSnapshotDocument(
-      path.join(directory, MAIN_SNAPSHOT),
-      pending,
-      operations,
-      held.assert,
-    );
+    held.publish(path.join(directory, MAIN_SNAPSHOT), pending);
     for (const file of [
       ...workers.paths.filter(isClaimedWorkerSnapshot),
       ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
@@ -1537,10 +1532,19 @@ export function prepareSnapshot(
 interface SnapshotCompactionLock {
   /**
    * Throw once another process took the lock. A holder that slept calls it
-   * directly before each change its successor could have made already. A
-   * takeover between the call and that one change stays possible.
+   * directly before each file it removes. A takeover between the call and that
+   * one removal does no harm: the names of merged files are unique, and what
+   * they recorded is in the successor's document or in what this holder keeps.
    */
   assert: () => void;
+
+  /**
+   * Replace `file` with `document`, or throw when the lock is no longer this
+   * holder's. The document is written inside the lock directory and renamed from
+   * there. Losing the lock moves that directory away, so a holder that slept
+   * until then has nothing left to rename.
+   */
+  publish: (file: string, document: SnapshotDocument) => void;
 
   /** Retire the lock, or throw when it is no longer this holder's. */
   release: () => void;
@@ -1613,6 +1617,13 @@ function acquireSnapshotCompactionLock(
   };
   return {
     assert,
+    publish: (file, document) =>
+      writeSnapshotDocument(file, document, operations, {
+        temp: path.join(lock, pendingSnapshotName(token)),
+        // A lock lost before the write leaves the document in the directory of
+        // the successor, where only this check stops the rename.
+        permit: assert,
+      }),
     release: () => {
       assert();
       const retired = path.join(
@@ -1627,6 +1638,11 @@ function acquireSnapshotCompactionLock(
       }
     },
   };
+}
+
+/** The name of a holder's unpublished document inside its lock directory. */
+function pendingSnapshotName(token: string): string {
+  return `main-${token}.json`;
 }
 
 /**
@@ -1662,7 +1678,8 @@ function readSnapshotCompactionOwner(
  * The dead owner's random token also names its quarantine. At most one
  * contender can move the fixed lock there. The quarantine remains as a tiny
  * election record, so a delayed contender can never move a newer owner's lock
- * after the first contender has recovered the fixed name.
+ * after the first contender has recovered the fixed name. A document the owner
+ * left unpublished is removed from it.
  */
 function reapDeadSnapshotCompactionLock(lock: string): void {
   const record = readSnapshotCompactionOwner(lock);
@@ -1673,8 +1690,12 @@ function reapDeadSnapshotCompactionLock(lock: string): void {
   );
   try {
     fs.renameSync(lock, quarantine);
+    fs.rmSync(path.join(quarantine, pendingSnapshotName(record.token)), {
+      force: true,
+    });
   } catch {
-    // Another contender recovered this owner, or the lock changed after read.
+    // Another contender recovered this owner, the lock changed after the read,
+    // or the document is locked and stays in the quarantine.
   }
 }
 
@@ -2779,19 +2800,20 @@ function isNativePredicateRequests(
 }
 
 /**
- * Write a snapshot document atomically (unique temp file, then rename).
- * `permit` runs between the two and throws to keep the present document.
+ * Write a snapshot document atomically (temp file, then rename). The temp file
+ * has a unique name beside `file` unless `via` names another. `via.permit` runs
+ * between the two steps and throws to keep the present document.
  */
 function writeSnapshotDocument(
   file: string,
   document: SnapshotDocument | KeyBaselineDocument,
   operations: SnapshotWriteOperations = fs,
-  permit: () => void = () => undefined,
+  via?: { temp: string; permit: () => void },
 ): void {
-  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  const temp = via?.temp ?? `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
     operations.writeFileSync(temp, JSON.stringify(document), "utf8");
-    permit();
+    via?.permit();
     operations.renameSync(temp, file);
   } catch (error) {
     operations.rmSync(temp, { force: true });
