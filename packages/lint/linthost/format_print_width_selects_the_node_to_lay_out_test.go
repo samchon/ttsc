@@ -59,7 +59,7 @@ func TestFormatPrintWidthSelectsTheNodeToLayOut(t *testing.T) {
     t.Fatal(err)
   }
   for call, want := range map[string]string{
-    `process([1, 2, 3], "hello", "world")`:                         "process(\n  [1, 2, 3],\n  \"hello\",\n  \"world\",\n);\n",
+    `process([1, 2, 3], "hello", "world")`:                          "process(\n  [1, 2, 3],\n  \"hello\",\n  \"world\",\n);\n",
     `process({ alpha: 1, bravo: 2, charlie: 3 }, "hello", "world")`: "process(\n  {\n    alpha: 1,\n    bravo: 2,\n    charlie: 3,\n  },\n  \"hello\",\n  \"world\",\n);\n",
   } {
     source := call + ";\n"

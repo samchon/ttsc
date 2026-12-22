@@ -53,6 +53,7 @@ func TestCommandFixAppliesNativeAutofixes(t *testing.T) {
   broken := filepath.Join(root, "src", "broken.ts")
   const guessed = "var broken = 1;\nconst = ;\nexport {};\n"
   writeFile(t, broken, guessed)
+  writeFile(t, filepath.Join(root, "src", "main.ts"), "import \"./broken\";\n")
   code, _, stderr = runCommand(t, []string{
     "fix",
     "--cwd", root,

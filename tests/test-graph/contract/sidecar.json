@@ -42,7 +42,8 @@
             ]
           }
         },
-        "code": 0
+        "code": 0,
+        "keepsOverlays": true
       }
     },
     {
@@ -54,12 +55,13 @@
           { "address": "docs/model.md#reading", "kind": "markdown_section", "readable": "Reading", "parent": "docs/model.md", "file": "docs/model.md", "line": 3 }
         ],
         "code": 0,
-        "pendingSources": ["/project/src/events/**/*.ts"]
+        "pendingSources": ["/project/src/events/**/*.ts"],
+        "keepsOverlays": true
       }
     },
     {
       "request": "{\"invalidate\":true,\"verb\":\"\"}",
-      "reply": { "result": null, "code": 0 }
+      "reply": { "result": null, "code": 0, "keepsOverlays": true }
     }
   ]
 }

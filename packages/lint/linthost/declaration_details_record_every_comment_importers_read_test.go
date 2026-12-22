@@ -34,14 +34,17 @@ func TestDeclarationDetailsRecordEveryCommentImportersRead(t *testing.T) {
     {"function after another signature", "export declare function g(): void;\n", "export function f(): void {}\n", false, true},
     {"function", "", "export function f(): void {}\n", false, true},
     {"variable", "", "export const v = 1;\n", false, true},
-    {"enum member", "export enum E { ", "A, B }\n", false, true},
-    {"type literal's member", "export type T = { ", "a: number };\n", false, true},
-    {"interface member", "export interface I { ", "a: number }\n", false, true},
-    {"object's property", "export const o = { ", "a: 1 };\n", false, true},
-    {"inferred result's property", "export function f() { return { ", "a: 1 }; }\n", false, true},
+    // Behind a token of its own line the compiler reads no documentation, except
+    // in front of an export specifier.
+    {"enum member", "export enum E {\n  ", "A, B }\n", false, true},
+    {"type literal's member", "export type T = {\n  ", "a: number };\n", false, true},
+    {"interface member", "export interface I {\n  ", "a: number }\n", false, true},
+    {"interface member behind its brace", "export interface I { ", "a: number }\n", false, false},
+    {"object's property", "export const o = {\n  ", "a: 1 };\n", false, true},
+    {"inferred result's property", "export function f() { return {\n  ", "a: 1 }; }\n", false, true},
     {"export specifier", "const a = 1;\nexport { ", "a };\n", false, true},
-    {"namespace member", "export namespace N { ", "export const a = 1; }\n", false, true},
-    {"local of a hidden body", "export function f(): void { ", "const a = 1; }\n", false, false},
+    {"namespace member", "export namespace N {\n  ", "export const a = 1; }\n", false, true},
+    {"local of a hidden body", "export function f(): void {\n  ", "const a = 1; }\n", false, false},
   } {
     t.Run(c.name, func(t *testing.T) {
       plain := parseTSFile(t, "/project/a.ts", c.before+c.after)

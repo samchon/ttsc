@@ -198,7 +198,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
       []string{"constructor() {" + statements + "}", "get b() {" + statements + "}", "set b(c) {" + statements + "}"}},
     row{"max-statements", "class A { constructor() {" + statements[2:] + "} }", nil},
     row{"max-statements", nested, []string{nested}},
-    row{"max-statements", "function f() { if (a) {" + statements[4:] + "} class A { static {" + statements + "} } }", nil})
+    row{"max-statements", "function f() { if (a) {" + statements[6:] + "} class A { static {" + statements + "} } }", nil})
 
   for _, row := range rows {
     engine, err := newRuleSnapshotEngine(row.rule, nil)

@@ -78,7 +78,7 @@ func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
 // is bound once, so the walk allocates only what it records.
 type sourceLayoutWalker struct {
   file   *shimast.SourceFile
-  src   string
+  src    string
   depth  int
   layout *sourceLayout
   visit  func(*shimast.Node) bool

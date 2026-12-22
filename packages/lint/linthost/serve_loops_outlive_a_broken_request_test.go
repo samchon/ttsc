@@ -43,6 +43,7 @@ func (brokenMetadataRule) Check(*Context, *shimast.Node) {}
 //     be built, and good ones around them. Require each status and reason, and a
 //     new Program after the panic.
 //  3. Enable a rule that needs a checker of its own over a Program without one.
+//     The same Program must get one.
 //  4. Send the editor host the same broken requests.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs both production loops and request handlers over authored lines and a real project.
@@ -134,7 +135,7 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
       want:  "[typescript/await-thenable]",
       loads: 2,
     },
-    {line: "{}", rules: map[string]string{typed: "error"}, want: "a checker: true", loads: 3},
+    {line: "{}", rules: map[string]string{typed: "error"}, want: "a checker: true", loads: 2},
   } {
     if step.rules != nil {
       seedLintRules(t, root, step.rules)

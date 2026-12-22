@@ -109,7 +109,7 @@ func TestASTSelectorTriesOnlyTheKindsItCanMatch(t *testing.T) {
     {name: "tanstack-query/no-rest-destructuring", source: "import { useQuery } from '@tanstack/react-query';\nconst query = useQuery({});\nconst { data, ...rest } = query;\n", listed: 1},
     {name: "no-irregular-whitespace", source: "const a = '\u00a0';\n", empty: 1},
     {name: "unicorn/string-content", options: `{"patterns":{"no":"yes"}}`, source: "const a = 'no';\n", listed: 1},
-    {name: "unicorn/template-indent", source: "const a = dedent`\n        b\n`;\n", listed: 1},
+    {name: "unicorn/template-indent", source: "if (a) {\n  b;\n}\nconst c = dedent`\n        d\n`;\n", listed: 1},
   } {
     file := parseTSXFile(t, "/virtual/rule.tsx", rule.source)
     for _, nodes := range []*fileNodes{newFileNodes(file), {}} {

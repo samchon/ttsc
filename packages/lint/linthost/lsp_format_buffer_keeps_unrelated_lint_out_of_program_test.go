@@ -10,13 +10,13 @@ import (
 // TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram verifies a dirty buffer
 // and a saved document with only builtin formatters need no compiler Program.
 //
-// 1. Format a dirty buffer with checker rules and an unavailable compiler input.
-// 2. Require the exact editor edit and unchanged disk twin.
-// 3. Do the same for the saved document, which the command reads from disk, and
-//    count two parses for one settling edit and one for a formatted document.
-// 4. Format a script that names a variable `await` and a JavaScript text with a
-//    type, as `ttsc format` does, and leave a text with a syntax error alone.
-// 5. Reject invalid options for an ordinary lint rule before formatting.
+//  1. Format a dirty buffer with checker rules and an unavailable compiler input.
+//  2. Require the exact editor edit and unchanged disk twin.
+//  3. Do the same for the saved document, which the command reads from disk, and
+//     count two parses for one settling edit and one for a formatted document.
+//  4. Format a script that names a variable `await` and a JavaScript text with a
+//     type, as `ttsc format` does, and leave a text with a syntax error alone.
+//  5. Reject invalid options for an ordinary lint rule before formatting.
 //
 // @evidence contracts/testing.md#behavioral-verification The real lsp-execute-command validates the lint configuration and returns authored semicolon edits with the disk file unchanged. Configured project callbacks stay at zero, and the compiler config's absent root would fail if unrelated lint forced Program loading.
 // @evidence contracts/testing.md#independent-expectations Authored buffer lines and disk text define separate exact results. The invalid no-var option has a literal expected error and nonzero exit.

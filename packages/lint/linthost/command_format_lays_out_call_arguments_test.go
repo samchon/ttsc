@@ -491,11 +491,13 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
       broken = callee + "(\n  " + description + ",\n  " + callback + " {\n    run();\n  },\n  " + rest + ",\n);\n"
       rest = ", " + rest
     }
-    whole := callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
+    src := callee + "(" + description + ", " + callback + " {\n  run();\n}" + rest + ");\n"
+    want := broken
     if hugs {
-      whole, broken = broken, whole
+      // No edit widens the widest line, so an exploded call would stay.
+      src, want = callee+"("+description+", "+callback+" { run(); }"+rest+");\n", src
     }
-    cases = append(cases, formatCase{name: callee + description[:1] + callback + rest, src: whole, want: broken})
+    cases = append(cases, formatCase{name: callee + description[:1] + callback + rest, src: src, want: want})
   }
   for _, callee := range []string{
     "it", "it.only", "it.skip", "describe", "describe.only", "describe.skip", "test", "test.only", "test.skip",
