@@ -188,14 +188,17 @@ async function verifyBuilds(): Promise<void> {
       { changed: [at("peer.ts")], complete: true },
     ]);
 
-    // 6.
+    // 6. The two later changes arrive during a build. Outside one, a machine that
+    // stalls between them would rightly build each.
+    watch.next(() => {
+      watch.delegate.onChange();
+      watch.edit("main.ts");
+      return {};
+    });
     watch.delegate.onChange();
-    assert.equal(await watch.settle(), 12);
-    assert.deepEqual(builds.splice(0), [{ delegated: true }]);
-    watch.delegate.onChange();
-    watch.edit("main.ts");
     assert.equal(await watch.settle(), 13);
     assert.deepEqual(builds.splice(0), [
+      { delegated: true },
       { changed: [at("main.ts")], complete: true },
     ]);
 
