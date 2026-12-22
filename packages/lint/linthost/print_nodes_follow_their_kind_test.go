@@ -132,7 +132,7 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
 
   ctx := NewPrintContext(parseTS(t, "x;\n"), DefaultPrintOptions())
   for name, print := range map[string]func(*PrintContext, *shimast.Node) (Doc, bool){
-    "array": printArrayLiteral, "arrow": printArrowFunction, "block": printBlock,
+    "any": PrintNode, "array": printArrayLiteral, "arrow": printArrowFunction, "block": printBlock,
     "exports": printNamedExports, "expression": printExpressionStatement, "function": printFunctionExpression,
     "import": printImportDeclaration, "imports": printNamedImports, "object": printObjectLiteral,
     "parenthesized": printParenthesizedExpression, "return": printReturnStatement,
