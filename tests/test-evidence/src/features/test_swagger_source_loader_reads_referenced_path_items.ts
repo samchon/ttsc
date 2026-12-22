@@ -230,7 +230,7 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       }),
       "split.json": main(withOwn("number"), {
         "/a": { $ref: "parts/my%20holder.json#/items/a~1b" },
-        "/b": { $ref: "parts/hop.yaml", summary: "Own" },
+        "/b": { $ref: "parts/hop.yaml#", summary: "Own" },
         "/c": { $ref: "./parts/../parts/my%20holder.json#/item" },
         "/d": { $ref: "parts/hop.yaml?v=1", post: own },
         "/e": { $ref: "parts/one.yaml#/item" },
@@ -249,6 +249,8 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       }),
       "torn.json": main({}, { "/a": { $ref: "parts/torn.yaml" } }),
       "parts/torn.yaml": "get: {\n",
+      "empty.json": main({}, { "/a": { $ref: "parts/empty.yaml" } }),
+      "parts/empty.yaml": "",
       "legacy-inline.json": legacyMain("string", {
         "/a": { ...legacy, post: legacyOwn },
       }),
@@ -389,6 +391,12 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
     assert.deepEqual(torn.problems[0]!.references, [
       referred("parts/torn.yaml"),
     ]);
+    // An empty file parses to null, which has no properties to ask for.
+    const empty = await load(["empty.json"], {});
+    assert.equal(
+      empty.problems[0]!.message,
+      "OpenAPI path '/a' refers to 'parts/empty.yaml', which names no path item",
+    );
 
     const address = "https://user:pass@example.com/items.json?key=1";
     const served = await load(["served.json"], { [address]: holder });
