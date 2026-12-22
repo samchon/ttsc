@@ -243,7 +243,8 @@ func newSessionOracle(t *testing.T, seed uint64) *sessionOracle {
   o.write("lib/library.d.ts", oracleLibrary)
   o.session = newIncrementalSession(t, root)
   // A library without a required global would end every report before the check.
-  if !containsCode(o.session.Program().Diagnostics(), 2322) {
+  // Under nodenext an import without an extension is the first error (2835).
+  if report := o.session.Program().Diagnostics(); !containsCode(report, 2322) && !containsCode(report, 2835) {
     t.Fatal("the project reports no type error")
   }
   o.ask()

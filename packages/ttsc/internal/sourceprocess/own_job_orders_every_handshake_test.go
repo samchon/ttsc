@@ -119,7 +119,7 @@ type authoredJob struct {
   // alive counts the processes that termination leaves for one more poll each.
   alive uint32
 
-  authorize                                map[byte]error
+  authorize                               map[byte]error
   enroll, terminate, wait, count, release error
 
   record   string
