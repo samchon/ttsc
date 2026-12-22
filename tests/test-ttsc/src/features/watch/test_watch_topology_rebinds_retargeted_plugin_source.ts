@@ -16,8 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Retarget the link to an identical tree and deliver the replacement event.
  * 3. Deliver a source edit through the new physical watcher.
  * 4. Observe a missing target appearing and recover from a retarget during
- *    enumeration without a link event. Verify idle and close ownership of that
- *    retry and exercise raw target recovery where supported.
+ *    enumeration without a link event. One during that retry is found by the
+ *    next refresh. Verify idle and close ownership of the retry and exercise
+ *    raw target recovery where supported.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained WatchTopology reconciles a native directory junction or symlink while a supplied observer records the physical subscriptions and delivers events.
  * @evidence contracts/testing.md#independent-expectations The actual link target and the missing selected directory are checked before delivering their event. Exact registration handles establish which watch receives it and which must retire.
@@ -111,11 +112,16 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
       path.dirname(target),
     );
   };
-  const moveAfterListing = (prior: string, next: string): void => {
+  const moveAfterListing = (
+    prior: string,
+    next: string,
+    ...later: string[]
+  ): void => {
     afterDirectoryRead = (directory) => {
       if (directory !== prior) return;
       afterDirectoryRead = undefined;
       retarget(next);
+      if (later.length !== 0) moveAfterListing(next, later[0]!);
     };
   };
   let byteFixture: { root: Buffer; source: Buffer; file: Buffer } | undefined;
@@ -198,6 +204,24 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
     const barrierWatch = watchAt(barrierTarget);
     assert.deepEqual(changes, [{ kind: "plugin", path: alias }]);
 
+    // The link moves again during the one retry, so the next refresh looks.
+    const [retried, settled] = ["retried", "settled"].map((name) =>
+      path.join(root, name, "src"),
+    ) as [string, string];
+    for (const directory of [retried, settled])
+      fs.mkdirSync(directory, { recursive: true });
+    moveAfterListing(barrierTarget, retried, settled);
+    barrierWatch.listener("rename", null);
+    await topology.whenIdle();
+    assert.equal(afterDirectoryRead, undefined);
+    assert.ok(
+      !watchers.some(({ active, location }) => active && location === settled),
+      "a moving link is not followed without end",
+    );
+    topology.refresh(false);
+    await topology.whenIdle();
+    const settledWatch = watchAt(settled);
+
     const closeWithPendingRetry = async (directory: string): Promise<void> => {
       const closeTarget = path.join(root, "close", "src");
       const closeExtra = path.join(root, "close-extra");
@@ -218,7 +242,7 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
       assert.deepEqual(changes, []);
     };
     if (process.platform === "win32") {
-      await closeWithPendingRetry(barrierTarget);
+      await closeWithPendingRetry(settled);
       return;
     }
     const raw = Buffer.from([0xff, 0x2d, 0x72, 0x61, 0x77]);
@@ -227,7 +251,7 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
       fs.mkdirSync(rawParent);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EILSEQ") {
-        await closeWithPendingRetry(barrierTarget);
+        await closeWithPendingRetry(settled);
         return;
       }
       throw error;
@@ -243,7 +267,7 @@ export async function test_watch_topology_rebinds_retargeted_plugin_source(): Pr
     assert.ok(linkWatch.active);
     linkWatch.listener("rename", path.basename(link));
     await flush();
-    assert.equal(barrierWatch.active, false);
+    assert.equal(settledWatch.active, false);
     const waiting = byteWatches.find(
       (watcher) => watcher.active && watcher.location.equals(rawParent),
     );

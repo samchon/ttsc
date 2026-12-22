@@ -38,6 +38,8 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 7. Put a link in a directory's place while the watch above it ends instead of
  *    naming it. The next report asks for the case policies again and watches the
  *    link's target.
+ * 8. End the watch of a plugin source twice without an event in between. The next
+ *    report opens it again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watchers over real links and renamed directories, and authored events reach it only through a watcher it holds at that moment.
  * @evidence contracts/testing.md#independent-expectations The created layout fixes which physical directories need a watcher and which declared path each edit belongs to; a stub listing supplies the authored members.
@@ -60,7 +62,12 @@ async function end(): Promise<void> {
   const feature = path.join(source, "feature", "value.ts");
   const target = path.join(base, "target");
   const members = [path.join(source, "main.ts"), feature];
-  for (const file of [...members, path.join(target, "value.ts")]) {
+  const plugin = path.join(base, "plugin");
+  for (const file of [
+    ...members,
+    path.join(target, "value.ts"),
+    path.join(plugin, "rule.go"),
+  ]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "export {};\n", "utf8");
   }
@@ -129,6 +136,18 @@ async function end(): Promise<void> {
     behind.listener("change", path.basename(feature));
     await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "compiler", path: feature }]);
+
+    // 8.
+    topology.setExtraInputs([plugin]);
+    await topology.whenIdle();
+    const listens = () => active().find(({ location }) => location === plugin);
+    for (const reopened of [true, false]) {
+      listens()!.fail(new Error("ended"));
+      await topology.whenIdle();
+      assert.equal(listens() !== undefined, reopened);
+    }
+    await report();
+    assert.ok(listens() !== undefined, "a build opens the plugin's watch again");
   } finally {
     topology.close();
     assert.deepEqual(active(), []);

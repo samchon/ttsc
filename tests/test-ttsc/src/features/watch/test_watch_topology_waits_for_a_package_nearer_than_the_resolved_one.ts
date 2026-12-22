@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { WatchFileSnapshot } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
@@ -26,7 +27,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    about, since an installed declaration may have looked for it. A build that
  *    began after it stood ends the watch inside it, one that began before does
  *    not, and its removal and return are asked about again. One that an installed
- *    declaration names stays watched (samchon/ttsc#2595).
+ *    declaration names stays watched (samchon/ttsc#2595), and a further build
+ *    over the same members asks the disk nothing about it (samchon/ttsc#2702).
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
  *    starts.
  * 3. Create the first package empty, put another empty directory in its place,
@@ -122,6 +124,7 @@ async function wait(
     const recorder = recordWatchers(watchDirectoryThroughFsWatch);
     const asked: string[] = [];
     const changes: WatchInputChange[] = [];
+    const looked: string[] = [];
     let program = list();
     const topology = new WatchTopology(
       { cwd: root, files: [], projectRoot: root, tsconfig },
@@ -149,7 +152,13 @@ async function wait(
       fs.readdirSync,
       list,
       undefined,
-      undefined,
+      {
+        ...WatchFileSnapshot,
+        stat: (location) => {
+          looked.push(location);
+          return WatchFileSnapshot.stat(location);
+        },
+      },
       async () => list(),
       undefined,
       { platform, streams: () => true },
@@ -170,6 +179,8 @@ async function wait(
     return {
       asked,
       builds,
+      /** The paths whose metadata the topology asked for. */
+      looked,
       /** Report the same members from a build that began then. */
       report: async (startedAt: number): Promise<void> => {
         const readSince = Date.now() + 5_000;
@@ -226,6 +237,13 @@ async function wait(
     assert.ok(!watch.watches(installed), named("nothing names it"));
     if (host !== "none")
       assert.ok(watch.watches(wanted), named("a declaration names it"));
+    watch.looked.length = 0;
+    await watch.report(Date.now() + 5_000);
+    assert.deepEqual(
+      watch.looked.filter((location) => location.startsWith(wanted)),
+      [],
+      named("the same members ask it for nothing (samchon/ttsc#2702)"),
+    );
     fs.rmSync(installed, { recursive: true });
     await expect(false, installed, "its removal");
     watch.asked.length = 0;
