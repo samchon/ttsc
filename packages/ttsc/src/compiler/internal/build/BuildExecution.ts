@@ -2863,17 +2863,11 @@ export namespace BuildExecution {
       "executable" | "projectRoot" | "tsgo"
     >,
   ): boolean {
+    const { executable, projectRoot, tsgo } = execution;
     try {
-      const { executable, tsgo } = selectCompiler(
-        options,
-        execution.projectRoot,
-      );
       return (
-        executable === execution.executable &&
-        tsgo.binary === execution.tsgo.binary &&
-        tsgo.gitHead === execution.tsgo.gitHead &&
-        tsgo.packageJson === execution.tsgo.packageJson &&
-        tsgo.version === execution.tsgo.version
+        JSON.stringify(selectCompiler(options, projectRoot)) ===
+        JSON.stringify({ executable, tsgo })
       );
     } catch {
       return false;
