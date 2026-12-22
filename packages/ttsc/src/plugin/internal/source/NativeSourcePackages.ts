@@ -424,6 +424,8 @@ export namespace NativeSourcePackages {
         projectRoot: opts.projectRoot,
         additionalProjectRoots: sourceRoots,
       });
+      // Go read the overlays in place, unlike the copied module, so they are
+      // observed once more. Copying them would cost more than this comparison.
       if (
         selection !== undefined &&
         copiesKeyed &&

@@ -25,6 +25,13 @@ import { readSourceBuildFile } from "./readSourceBuildFile";
  * Contributors are sorted by name; unique names remove input order dependence,
  * while equal-name rows retain the sort's input order.
  *
+ * The whole module enters the key, not only the packages the entry imports. An
+ * edit therefore rebuilds every plugin of that module, also one that does not
+ * import the edited file. Which files an entry imports is an answer of Go that
+ * any edit of the module can change, so a key of those files alone would need
+ * the import graph listed again first. Go's own cache keeps the packages that
+ * did not change, so such a rebuild compiles little and links.
+ *
  * Each source directory enters the key as its digest (`pluginSourceDigest`),
  * which the transform envelope reports, with the environment below, as the
  * state of directories selected by the loader's report policy. Supplied memo

@@ -239,7 +239,10 @@ export namespace SourcePluginWorkspace {
     // The Go tool sets the workspace's `go` directive: `go work use` raises it to
     // what every listed module declares. A fixed directive rejects a module that
     // declares a patch release (`go 1.26.0` against `go 1.26`), and a module the
-    // selected toolchain is too old for fails here with Go's own error.
+    // selected toolchain is too old for fails here with Go's own error. A cold
+    // build runs it after package selection did, because the two workspaces list
+    // different modules: selection reads the overlays in place, and a build adds
+    // its contributors and compiles copies.
     GoEnvironmentReading.reportWorkspaceSettings(
       goBinary,
       scratchDir,
