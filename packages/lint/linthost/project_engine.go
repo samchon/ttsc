@@ -209,10 +209,6 @@ func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCyc
     if !exists {
       continue
     }
-    if standing, ok := evaluation.standing[name]; ok {
-      results.byName[name] = standing
-      continue
-    }
     if standing, ok := e.standingProjectResult(adapter, setting, evaluation); ok {
       results.byName[name] = standing
       continue

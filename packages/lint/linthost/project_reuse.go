@@ -28,12 +28,19 @@ type projectEvaluation struct {
   // modules answers ProjectContext.ResolvedModule.
   modules func(importer string, specifier string) (string, bool)
   memo    *cycleMemo
-  // standing holds the results a caller already took over for this cycle.
-  standing map[string]projectCycleResult
+  // standing holds the answer for each rule already asked in this cycle. The
+  // question can repeat every read of the rule, so a refusal is kept too.
+  standing map[string]standingResult
 
   selected       bool
   projectSources []*shimast.SourceFile
   linked         map[string]string
+}
+
+// standingResult is the previous result of one rule, if ok says that it stands.
+type standingResult struct {
+  result projectCycleResult
+  ok     bool
 }
 
 // sources returns the rules' sources and the physical paths that differ from
@@ -49,31 +56,37 @@ func (e *projectEvaluation) sources(engine *Engine) ([]*shimast.SourceFile, map[
   return e.projectSources, e.linked
 }
 
-// standingProjectResult takes over the previous result of one rule.
+// standingProjectResult takes over the previous result of one rule. An
+// evaluation asks once for each rule.
 func (e *Engine) standingProjectResult(adapter projectRuleAdapter, setting ProjectRuleSetting, evaluation *projectEvaluation) (projectCycleResult, bool) {
   if evaluation.results == nil {
     return projectCycleResult{}, false
   }
-  reporter, ok := evaluation.results.reuse(adapter, setting, evaluation, e)
-  if !ok {
-    return projectCycleResult{}, false
+  answer, asked := evaluation.standing[adapter.name]
+  if !asked {
+    if reporter, ok := evaluation.results.reuse(adapter, setting, evaluation, e); ok {
+      answer = standingResult{ok: true, result: projectCycleResult{
+        severity: setting.Severity,
+        reporter: reporter,
+        identity: evaluation.identity,
+        options:  setting.Options,
+      }}
+    }
+    if evaluation.standing == nil {
+      evaluation.standing = map[string]standingResult{}
+    }
+    evaluation.standing[adapter.name] = answer
   }
-  return projectCycleResult{
-    severity: setting.Severity,
-    reporter: reporter,
-    identity: evaluation.identity,
-    options:  setting.Options,
-  }, true
+  return answer.result, answer.ok
 }
 
 // standingProjectResults takes over the results of every active project rule, or
-// returns nil when one of them has to run. The evaluation keeps what it took.
+// reports false when one of them has to run. The evaluation keeps each answer.
 func (e *Engine) standingProjectResults(evaluation *projectEvaluation) bool {
   if evaluation.results == nil {
     return false
   }
   evaluation.results.prepare(e)
-  evaluation.standing = map[string]projectCycleResult{}
   all := true
   for _, name := range allProjectRuleNames() {
     setting := e.projectSettings[name]
@@ -81,10 +94,7 @@ func (e *Engine) standingProjectResults(evaluation *projectEvaluation) bool {
     if !setting.Declared || setting.Severity == SeverityOff || !exists {
       continue
     }
-    standing, ok := e.standingProjectResult(adapter, setting, evaluation)
-    if ok {
-      evaluation.standing[name] = standing
-    }
+    _, ok := e.standingProjectResult(adapter, setting, evaluation)
     all = all && ok
   }
   return all

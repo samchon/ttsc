@@ -227,7 +227,11 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   cycle("an external write of the same text", external(document), 0)
   // Nothing names this change, as after lost events.
   writeFile(t, filepath.Join(api, "claim.txt"), "v3")
+  replays := sibling.projectResults.replays
   cycle("an unreported external edit", serveCheckRequest{}, 1)
+  if repeated := sibling.projectResults.replays - replays; repeated != 1 {
+    t.Fatalf("a package whose result fell repeated the reads %d times, want once", repeated)
+  }
   if err := os.Remove(document); err != nil {
     t.Fatal(err)
   }
