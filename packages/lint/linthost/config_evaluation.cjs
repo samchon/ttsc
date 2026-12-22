@@ -133,7 +133,10 @@ function reportLoaderFailure(error, outputPath) {
   process.exit(1);
 }
 
-async function resolveConfig(value, allowNamedConfig) {
+// resolveConfig unwraps module namespaces, factories and `default` members.
+// `enclosing` holds the objects whose `default` is being resolved: a CommonJS
+// module may name itself its own default, and such an object ends the walk.
+async function resolveConfig(value, allowNamedConfig, enclosing = new Set()) {
   let current = value;
   for (let i = 0; i < 8; i++) {
     if (typeof current === "function") {
@@ -141,6 +144,7 @@ async function resolveConfig(value, allowNamedConfig) {
       allowNamedConfig = false;
       continue;
     }
+    if (enclosing.has(current)) break;
     if (current !== null && typeof current === "object" && !Array.isArray(current)) {
       if (Object.prototype.hasOwnProperty.call(current, "default")) {
         const defaultValue = current.default;
@@ -149,7 +153,8 @@ async function resolveConfig(value, allowNamedConfig) {
           allowNamedConfig = false;
           continue;
         }
-        const normalizedDefault = await resolveConfig(defaultValue, false);
+        enclosing.add(current);
+        const normalizedDefault = await resolveConfig(defaultValue, false, enclosing);
         if (normalizedDefault !== null && typeof normalizedDefault === "object" && !Array.isArray(normalizedDefault)) {
           current = mergeConfigObjects(normalizedDefault, current);
           allowNamedConfig = false;

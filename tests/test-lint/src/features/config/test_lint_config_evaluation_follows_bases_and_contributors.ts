@@ -25,7 +25,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * @evidence contracts/testing.md#behavioral-verification The evaluation the loader processes run imports each authored config and returns its entries, value and records.
  * @evidence contracts/testing.md#independent-expectations Authored directories, literal values and the documented limit of 32 define every answer.
- * @evidence contracts/testing.md#distinguishing-cases Script, JSON, packaged and typed bases, a string and an object contributor, seven export forms, 32 against 33 configs, and each malformed value have an expectation of their own.
+ * @evidence contracts/testing.md#distinguishing-cases Script, JSON, packaged and typed bases, a string and an object contributor, seven export forms, a default that leads back to its own object, 32 against 33 configs, and each malformed value have an expectation of their own.
  * @evidence contracts/testing.md#execution-ownership Runs in the test process over trees of its own and starts nothing. The factory's use of the answer belongs to test_lint_descriptor_decides_from_supplied_evaluations.
  */
 export async function test_lint_config_evaluation_follows_bases_and_contributors(): Promise<void> {
@@ -145,6 +145,16 @@ export async function test_lint_config_evaluation_follows_bases_and_contributors
     [
       "merged.cjs",
       'module.exports = { default: { files: ["a"], rules: { a: "off" } }, rules: { b: "error" } };',
+      { files: ["a"], rules: { b: "error" } },
+    ],
+    [
+      "itself.cjs",
+      'const config = { rules: { b: "error" } }; config.default = config; module.exports = config;',
+      { rules: { b: "error" } },
+    ],
+    [
+      "circular.cjs",
+      'const a = { rules: { b: "error" } }; a.default = async () => ({ files: ["a"], default: a }); module.exports = a;',
       { files: ["a"], rules: { b: "error" } },
     ],
     [

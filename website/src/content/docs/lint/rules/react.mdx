@@ -72,9 +72,9 @@ const a = <button>Submit</button>;
 
 ### `react/display-name`
 
-Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named, either by passing a named function, assigning the call to a named binding, or setting an explicit `displayName`.
+Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named. Pass a named function, assign the call to a variable or property, or export it as the default.
 
-Anonymous wrappers leave the resulting component nameless in React DevTools and runtime stack frames.
+Anonymous wrappers leave the resulting component nameless in React DevTools and runtime stack frames. The rule does not follow a later `displayName` assignment.
 
 Example:
 
@@ -82,7 +82,7 @@ Example:
 import { memo } from "react";
 
 // reports: react/display-name (error)
-export default memo(() => <div />);
+register(memo(() => <div />));
 ```
 
 <a id="rule-react-exhaustive-deps"></a>
@@ -169,6 +169,8 @@ function Component(props: { value: { count: number } }) {
 
 Require `key` props on JSX elements produced from arrays or `.map(...)` calls, React uses the key to track list identity across renders.
 
+The callbacks of `.flatMap(...)` and `Array.from(items, callback)` count as well.
+
 Example:
 
 ```tsx
@@ -227,6 +229,8 @@ Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that do
 
 Without those tokens the opened page can navigate the originating window through `window.opener`, a phishing and tab-nabbing vector.
 
+A literal `href` without a scheme or host, such as `/about`, stays on the same site and needs no `rel`. An `href` the rule cannot read counts as external.
+
 Example:
 
 ```tsx
@@ -261,7 +265,7 @@ const a = <Missing />;
 
 Reject JSX fragments that wrap exactly one element child or have no meaningful content, the child (or nothing) can be returned directly.
 
-Covers both the short `<>...</>` form and explicit `<Fragment>` / `<React.Fragment>` elements.
+Covers both the short `<>...</>` form and explicit `<Fragment>` / `<React.Fragment>` elements. A fragment with a `key` is accepted, because the short form takes none.
 
 Example:
 
@@ -281,6 +285,8 @@ const a = (
 ### `react/no-array-index-key`
 
 Reject `key={index}` patterns inside JSX lists, array index keys reorder incorrectly on insertion.
+
+A string built from the index is reported too: a template, a concatenation, `String(index)` or `index.toString()`. The rule reads the callbacks of `map`, `flatMap` and `Array.from`.
 
 Example:
 
@@ -345,6 +351,8 @@ const a = <div dangerouslySetInnerHTML={{ __html: html }}>extra</div>;
 ### `react/no-direct-mutation-state`
 
 Reject direct writes to `this.state` outside constructor initialization. Use `this.setState(...)` instead.
+
+Assignments, `++`, `--` and `delete` are writes, also on a nested member such as `this.state.items[0]`.
 
 Example:
 

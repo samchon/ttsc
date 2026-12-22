@@ -130,72 +130,29 @@ func (c *Context) reactDeclaredNames() map[string]bool {
 }
 
 // reactExtrasFileDeclaredNames collects every name bound in the source file
-// by an import, function declaration, class declaration, variable
-// declaration, parameter, or enum declaration. It reads the whole file because
-// JSX names resolve lexically in the surrounding closure, not against a single
-// statement list.
+// by an import, a function or class, a variable, a parameter, an element of a
+// destructuring pattern or an enum. It reads the whole file because JSX names
+// resolve lexically in the surrounding closure, not against a single statement
+// list.
 func reactExtrasFileDeclaredNames(ctx *Context) map[string]bool {
   reactDeclaredNamesCollectCount.Add(1)
   names := map[string]bool{}
-  add := func(name string) {
-    if name != "" {
-      names[name] = true
-    }
-  }
   forEachFileNodeOf(ctx, []shimast.Kind{
     shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
     shimast.KindClassDeclaration,
+    shimast.KindClassExpression,
     shimast.KindVariableDeclaration,
     shimast.KindParameter,
+    shimast.KindBindingElement,
     shimast.KindEnumDeclaration,
     shimast.KindImportClause,
+    shimast.KindNamespaceImport,
+    shimast.KindImportSpecifier,
+    shimast.KindImportEqualsDeclaration,
   }, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindFunctionDeclaration:
-      if fn := child.AsFunctionDeclaration(); fn != nil {
-        add(identifierText(fn.Name()))
-      }
-    case shimast.KindClassDeclaration:
-      if cl := child.AsClassDeclaration(); cl != nil {
-        add(identifierText(cl.Name()))
-      }
-    case shimast.KindVariableDeclaration:
-      if v := child.AsVariableDeclaration(); v != nil {
-        add(identifierText(v.Name()))
-      }
-    case shimast.KindParameter:
-      if p := child.AsParameterDeclaration(); p != nil {
-        add(identifierText(p.Name()))
-      }
-    case shimast.KindEnumDeclaration:
-      if e := child.AsEnumDeclaration(); e != nil {
-        add(identifierText(e.Name()))
-      }
-    case shimast.KindImportClause:
-      clause := child.AsImportClause()
-      if clause == nil {
-        return
-      }
-      add(identifierText(clause.Name()))
-      if clause.NamedBindings == nil {
-        return
-      }
-      switch clause.NamedBindings.Kind {
-      case shimast.KindNamespaceImport:
-        if ns := clause.NamedBindings.AsNamespaceImport(); ns != nil {
-          add(identifierText(ns.Name()))
-        }
-      case shimast.KindNamedImports:
-        named := clause.NamedBindings.AsNamedImports()
-        if named == nil || named.Elements == nil {
-          return
-        }
-        for _, spec := range named.Elements.Nodes {
-          if s := spec.AsImportSpecifier(); s != nil {
-            add(identifierText(s.Name()))
-          }
-        }
-      }
+    if name := identifierText(child.Name()); name != "" {
+      names[name] = true
     }
   })
   return names

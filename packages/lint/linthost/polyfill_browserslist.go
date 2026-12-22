@@ -447,7 +447,8 @@ func browserslistNameMapper(name string, versions []string) []string {
 }
 
 // browserslistGetMajorVersions mirrors getMajorVersions with JS falsiness:
-// a missing, zero, or NaN minimum returns the whole released list.
+// a missing, zero, or NaN minimum returns the whole released list. A count of
+// zero reads past the last major, which is missing too.
 func browserslistGetMajorVersions(released []string, number int) []string {
   if len(released) == 0 {
     return []string{}
@@ -467,7 +468,7 @@ func browserslistGetMajorVersions(released []string, number int) []string {
     }
   }
   index := len(majors) - number
-  if index < 0 {
+  if index < 0 || index >= len(majors) {
     return released
   }
   minimum := majors[index]
