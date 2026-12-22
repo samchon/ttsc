@@ -43,6 +43,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 7. Start again over both packages standing without declarations. One gets them in
  *    a folder deep inside while the first build runs, the other afterwards: each
  *    starts a build (samchon/ttsc#2578).
+ * 8. Start again and create the first `node_modules` in the own folder of a package
+ *    whose members all lie deeper: an unrelated package in it is asked about,
+ *    and a member's package starts a build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order, written out over the same tree, fixes which copy each source receives.
@@ -395,4 +398,26 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
     () => create(unbuilt[0]!, "dist", "index.d.ts"),
     "declarations of a package that stood before the watch",
   );
+
+  // 8. No member lies in the package's own folder, only below it.
+  await waitPastFileTimeSlack(base);
+  const settled = openAll();
+  try {
+    for (const { builds, named, topology } of settled) {
+      topology.refresh(false);
+      assert.equal(await builds(), false, named("the listing of both"));
+    }
+    const own = path.join(unbuilt[0]!, "node_modules");
+    const other = create(own, "other", "index.d.ts");
+    for (const { asked, event, hosted, named } of settled) {
+      assert.equal(await event(own), false, named("no member's package"));
+      assert.equal(asked.includes(other), hosted, named("it is asked about"));
+    }
+    create(own, "@scope", "scoped", "index.d.ts");
+    const scope = path.join(own, "@scope");
+    for (const { event, named } of settled)
+      assert.equal(await event(scope), true, named("a member's package"));
+  } finally {
+    for (const { topology } of settled) topology.close();
+  }
 }
