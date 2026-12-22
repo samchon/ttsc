@@ -1,6 +1,7 @@
 package driver_test
 
 import (
+  "cmp"
   "slices"
   "strings"
   "testing"
@@ -12,7 +13,9 @@ type printerOptionCase struct {
   name string
   // options is spliced into the fixture tsconfig's `compilerOptions`.
   options string
-  source  string
+  // path is the project's only member, index.ts when empty.
+  path   string
+  source string
   // file is the emitted artifact the witnesses below are read from.
   file string
   want []string
@@ -68,9 +71,9 @@ export class Widget {
 //     negative twin one property away where it must not.
 //  3. Assert both lanes emitted the same artifact set with byte-identical text.
 //
-// @evidence contracts/testing.md#behavioral-verification Runs real raw and plugin-lane emits for nineteen authored option rows, checking literal required/forbidden tokens, prefixes and artifacts plus complete byte/set parity.
-// @evidence contracts/testing.md#independent-expectations Literal witnesses independently specify comments, helpers, numeric separator threshold, line endings, BOM and map options; the raw native emitter separately owns compatibility of remaining bytes.
-// @evidence contracts/testing.md#distinguishing-cases Positive/negative option twins and exact ES2020/ES2021 separator threshold distinguish forwarding errors; inline/external maps and BOM placement cover shared-artifact boundaries.
+// @evidence contracts/testing.md#behavioral-verification Runs real raw and plugin-lane emits for each authored option row, checking literal required/forbidden tokens, prefixes and artifacts plus complete byte/set parity.
+// @evidence contracts/testing.md#independent-expectations Literal witnesses independently specify comments, helpers, numeric separator threshold, line endings, BOM, map options and map roots; the raw native emitter separately owns compatibility of remaining bytes.
+// @evidence contracts/testing.md#distinguishing-cases Positive/negative option twins and exact ES2020/ES2021 separator threshold distinguish forwarding errors; inline/external maps, BOM placement, a nested member under each source and map root, and a JSON member cover shared-artifact boundaries.
 // @evidence contracts/testing.md#execution-ownership The owning Go unit uses actual emitter helpers with separately loaded Programs for raw/plugin lanes and local write maps, closes both Programs and invokes no native host.
 func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
   cases := []printerOptionCase{
@@ -238,12 +241,63 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
       want:       []string{"//# sourceMappingURL=data:application/json;base64,"},
       denyFiles:  []string{"index.js.map"},
     },
+    {
+      name:    "a_map_names_its_source_from_the_output_folder",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true`,
+      path:    "deep/index.ts",
+      source:  printerOptionComment,
+      file:    "index.js.map",
+      want:    []string{`"sourceRoot":""`, `"sources":["../../deep/index.ts"]`},
+    },
+    {
+      name:    "source_root_names_the_source_from_the_root_folder",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "sourceRoot": "https://example.test/src"`,
+      path:    "deep/index.ts",
+      source:  printerOptionComment,
+      file:    "index.js.map",
+      want:    []string{`"sourceRoot":"https://example.test/src/"`, `"sources":["deep/index.ts"]`},
+    },
+    {
+      name:    "a_relative_map_root_names_the_source_from_the_map_folder",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "maps/a b"`,
+      path:    "deep/index.ts",
+      source:  printerOptionComment,
+      file:    "index.js.map",
+      want:    []string{`"sources":["../../../deep/index.ts"]`},
+    },
+    {
+      name:    "a_relative_map_root_leads_from_the_script_to_the_map_folder",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "maps/a b"`,
+      path:    "deep/index.ts",
+      source:  printerOptionComment,
+      file:    "index.js",
+      want:    []string{"//# sourceMappingURL=../../maps/a%20b/deep/index.js.map"},
+    },
+    {
+      name:    "a_map_root_address_is_kept_whole",
+      options: `"target": "es2020", "rootDir": ".", "sourceMap": true, "mapRoot": "https://example.test/maps"`,
+      path:    "deep/index.ts",
+      source:  printerOptionComment,
+      file:    "index.js",
+      want:    []string{"//# sourceMappingURL=https://example.test/maps/deep/index.js.map"},
+    },
+    {
+      name:      "a_json_member_gets_no_map",
+      options:   `"target": "es2020", "sourceMap": true, "resolveJsonModule": true`,
+      path:      "data.json",
+      source:    "{ \"a\": 1 }\n",
+      file:      "data.json",
+      want:      []string{`"a": 1`},
+      deny:      []string{"sourceMappingURL"},
+      denyFiles: []string{"data.json.map"},
+    },
   }
 
   for _, testCase := range cases {
     t.Run(testCase.name, func(t *testing.T) {
       t.Parallel()
       root := t.TempDir()
+      member := cmp.Or(testCase.path, "index.ts")
       writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
     "lib":["es5"],"skipDefaultLibCheck":true,
@@ -252,10 +306,10 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
     "strict": true,
     `+testCase.options+`
   },
-  "files": ["index.ts"]
+  "files": ["`+member+`"]
 }
 `)
-      writeProjectFile(t, root, "index.ts", testCase.source)
+      writeProjectFile(t, root, member, testCase.source)
 
       plain := emitFixtureArtifacts(t, root, false)
       plugin := emitFixtureArtifacts(t, root, true)
