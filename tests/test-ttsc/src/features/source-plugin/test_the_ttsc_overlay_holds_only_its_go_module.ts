@@ -54,7 +54,10 @@ export function test_the_ttsc_overlay_holds_only_its_go_module(): void {
       "",
       ...["bridge", "shim"].flatMap((tree) =>
         fs
-          .readdirSync(path.join(ttsc, tree), { encoding: "utf8", recursive: true })
+          .readdirSync(path.join(ttsc, tree), {
+            encoding: "utf8",
+            recursive: true,
+          })
           .filter((file) => path.basename(file) === "go.mod")
           .map((file) =>
             path.posix.join(tree, ...path.dirname(file).split(path.sep)),
