@@ -18,7 +18,8 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * 1. Load several modules and a TypeScript one, which imports a built-in module and
  *    a type, under the real hooks and one that selects a file that is not there.
  *    Compare the report file with the snapshot the evaluator returns: the
- *    report is complete, and only the absent file is unstable in it.
+ *    report is complete, names the configs that chose the emit, and only the
+ *    absent file is unstable in it.
  * 2. Edit the TypeScript module, and give a directory as the report file, then
  *    none: the modules still run, and the edited one is new.
  * 3. Run a source whose emit holds what the compiler read from another file: the
@@ -47,28 +48,33 @@ export async function test_descriptor_evaluations_report_every_input_in_order():
 process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";
 for (const file of JSON.parse(process.argv[2])) values.push(require(file));
 try { require("./nowhere.cjs"); } catch (error) { values.push(error.code); }
-values.push(require("./settings").settings);
+values.push(require("./source/settings").settings);
 import("selected")
   .catch(() => {})
   .then(() => report({ values, observed: descriptorInputs() }));
 `,
   );
+  fs.mkdirSync(at("source"));
+  fs.writeFileSync(
+    at("base.json"),
+    '{"compilerOptions":{"module":"commonjs"}}',
+  );
   fs.writeFileSync(
     at("tsconfig.json"),
-    '{"compilerOptions":{"module":"commonjs"},"files":["settings.ts"]}',
+    '{"extends":"./base.json","files":["source/settings.ts"]}',
   );
   let settings = "one";
   const configure = (value: string, imports: string = ""): void => {
     settings = value;
     fs.writeFileSync(
-      at("settings.ts"),
+      at("source/settings.ts"),
       `${imports}export const settings = "${value}";\n`,
     );
     compiler.settle();
   };
   // Neither import leaves anything of another file in the output, so a
   // descriptor that has only such imports keeps its answer.
-  fs.writeFileSync(at("kind.ts"), 'export type Kind = "one";\n');
+  fs.writeFileSync(at("source/kind.ts"), 'export type Kind = "one";\n');
   configure(
     "one",
     'import { sep } from "node:path";\nimport type { Kind } from "./kind";\n',
@@ -133,7 +139,15 @@ import("selected")
     [...new Set(resolved.filter((file) => members.includes(file!)))],
     members,
   );
-  assert.ok(resolved.includes(at("settings.ts")));
+  // The source was compiled under a config, its base, and the absence of a
+  // nearer one, so each of them moves the answer too.
+  for (const file of [
+    "source/settings.ts",
+    "source/tsconfig.json",
+    "tsconfig.json",
+    "base.json",
+  ])
+    assert.ok(resolved.includes(at(file)), file);
   assert.deepEqual(
     records(whole)
       .filter((record) => record.unstable)
@@ -155,7 +169,7 @@ import("selected")
 
   // 3.The compiler's output names the content of each import it read, as an
   // inlined `const enum` does.
-  fs.writeFileSync(at("word.ts"), 'export const word = "one";\n');
+  fs.writeFileSync(at("source/word.ts"),'export const word = "one";\n');
   configure("three", 'import { word } from "./word";\n');
   assert.equal((await evaluate(at("emits.ndjson"))).complete, false);
 }

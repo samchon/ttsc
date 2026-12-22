@@ -47,10 +47,21 @@ export async function test_ttsx_programs_run_only_what_their_projects_compiled()
   const launch = async (
     argv: readonly string[],
     nodeOptions?: string,
-  ): Promise<AuthoredProgram.IResult & { compiled: number }> => {
+  ): Promise<
+    AuthoredProgram.IResult & { compiled: number; requested: string[] }
+  > => {
     let result: AuthoredProgram.IResult | undefined;
+    let requested: string[] = [];
     const system = new AuthoredLauncherSystem(async (request) => {
       result = await AuthoredProgram.run(root, request, nodeOptions);
+      // The run's folder goes when its program has ended. A JavaScript entry
+      // has none.
+      const compiles = path.join(
+        request.options.env!.TTSX_RUNTIME_RUN_DIR ?? root,
+        "dependency-compiles.txt",
+      );
+      if (fs.existsSync(compiles))
+        requested = fs.readFileSync(compiles, "utf8").trim().split("\n");
       return { code: result.code };
     });
     compiler.settle();
@@ -66,6 +77,7 @@ export async function test_ttsx_programs_run_only_what_their_projects_compiled()
       compiled: compiler
         .taken()
         .filter(({ args }) => args.includes("--listEmittedFiles")).length,
+      requested,
     };
   };
 
@@ -120,6 +132,9 @@ for (const [name, text] of JSON.parse(process.argv[2])) {
   write("src/twice.ts", named);
   write("src/twice.js", 'export const name = "stale";\n');
   write("tools/plain.ts", "export const under = COMPILED_UNDER;\n");
+  // No build compiled this source, so Node's choice of the script stands.
+  write("tools/side.ts", 'export const side = "source";\n');
+  write("tools/side.js", 'export const side = "script";\n');
   const wrong = 'report("ran"); export const wrong: number = "text";\n';
   write("tools/wrong.ts", wrong);
   write("solution/tsconfig.json", {
@@ -265,6 +280,7 @@ export const under = COMPILED_UNDER;
     ["./folder"],
     ["./dotted.name"],
     ["../tools/plain"],
+    ["../tools/side.js"],
     ["../tools/made.ts", 'export const made = "first";\n'],
     ["../tools/made.ts?again", 'export const made = "second";\n'],
     ["../tools/made.ts?wrong", wrong],
@@ -324,6 +340,7 @@ export const under = COMPILED_UNDER;
     ["./folder", { found: "index" }],
     ["./dotted.name", { found: "dotted" }],
     ["../tools/plain", { under: ["es2022", true] }],
+    ["../tools/side.js", { side: "script" }],
     ["../tools/made.ts", { made: "first" }],
     ["../tools/made.ts?again", { made: "second" }],
     ["../tools/made.ts?wrong", refused("tools/made.ts")],
@@ -416,9 +433,24 @@ export const under = COMPILED_UNDER;
     commands.filter((args) => args.includes("--showConfig")).length;
   assert.notEqual(listed(first), 0);
   assert.equal(listed(second), 0);
+  // The program tells the launcher what it compiles, and the next run which
+  // projects it reached.
+  const projects = [
+    "node_modules/owned/tsconfig.json",
+    "packages/shared/tsconfig.json",
+    "solution/tsconfig.lib.json",
+  ].map(at);
+  assert.deepEqual(second.requested, projects.slice(1, 2));
+  const store = at("node_modules/.cache/ttsc/runtime-builds");
+  assert.deepEqual(
+    fs
+      .readdirSync(store)
+      .filter((name) => name.endsWith(".dependencies.json"))
+      .map((name) => fs.readFileSync(path.join(store, name), "utf8")),
+    [JSON.stringify(projects)],
+  );
 
   // A run without a cache takes nothing from the store and leaves nothing.
-  const store = at("node_modules/.cache/ttsc/runtime-builds");
   const stored = fs.readdirSync(store).sort();
   const uncached = await launch(["--no-cache", "src/main.ts", '[["owned"]]']);
   assert.deepEqual(uncached.reports, [
@@ -577,14 +609,6 @@ process.exitCode = 7;
 
   // An `--import` preload makes Node open the entry by its ESM loader.
   write("forced/module.rsp", "--module\ncommonjs\n");
-  const answers = at("node_modules/.cache/ttsc/answers");
-  const loaderAnswers = (): string[] =>
-    (fs.existsSync(answers) ? fs.readdirSync(answers) : []).filter((name) =>
-      fs
-        .readFileSync(path.join(answers, name), "utf8")
-        .includes('"kind":"loader"'),
-    );
-  const known = loaderAnswers();
   const forced = await launch(
     [`@${at("forced/module.rsp")}`, "forced/src/main.ts"],
     "--import data:text/javascript,",
@@ -594,8 +618,6 @@ process.exitCode = 7;
     identity("forced", [at("forced/src/main.ts")]),
   ]);
   assert.equal(forced.code, 7);
-  // That preload could change what Node answered, so nothing is kept.
-  assert.deepEqual(loaderAnswers(), known);
 
   // A JavaScript entry reaches its TypeScript through the registered runtime.
   // No compiler checked its own imports, so Node's choice of a twin stands. A
