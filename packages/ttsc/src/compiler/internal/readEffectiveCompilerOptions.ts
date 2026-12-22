@@ -217,15 +217,7 @@ function shownPremises(
       file,
       (JSON.parse(observation) as [string, string, string])[2],
     ]);
-    return [
-      compiler,
-      project.path,
-      cwd,
-      passthrough,
-      responses,
-      texts.files,
-      texts.packages,
-    ];
+    return [compiler, project.path, cwd, passthrough, responses, texts];
   } catch {
     return undefined;
   }

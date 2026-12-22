@@ -196,6 +196,16 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "open/nested/package.json": '{"main":"entry.json"}',
       "open/nested/entry.json": "{}",
       "open/nested/tsconfig.json": "{}",
+      "named.json/package.json": '{"name":"named.json","main":"entry.json"}',
+      "named.json/entry.json": "{}",
+      "named.json/tsconfig.json": "{}",
+      // Nearer packages that decide nothing, before farther ones that would.
+      "../deep/node_modules/index/package.json":
+        '{"name":"index","main":"entry.json","typesVersions":{}}',
+      "../deep/node_modules/index/entry.json": "{}",
+      "../deep/node_modules/lost/package.json":
+        '{"name":"lost","main":"entry.json"}',
+      "../deep/node_modules/lost/entry.json": "{}",
     });
     const modules = path.join(root, "node_modules");
     const scope = path.join(root, "package.json");
@@ -296,6 +306,7 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       [false, "sealed/strict", "sealed/strict.json"],
       [false, "gated", "gated/root.json"],
       [false, "beside", "beside.json"],
+      [false, "named.json", "named.json/entry.json", "named.json/package.json"],
       [false, "self/base.json", "../base.json"],
     ] as const) {
       let unproven = 0;
@@ -341,6 +352,26 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
         ["node_modules/stem/package.json", "read"],
         ["node_modules/stem/configs/base.json", "read"],
       ],
+    );
+    for (const name of ["index", "lost"])
+      assert.equal(
+        resolveTsconfigExtends(path.join(root, "deep", "tsconfig.json"), name),
+        path.join(root, "deep", "node_modules", name, "entry.json"),
+        `${name}: a nearer package Node decides`,
+      );
+    // Packages do not lie in a `node_modules` of `node_modules` itself.
+    kinds.length = 0;
+    resolveTsconfigExtends(
+      path.join(modules, "stem", "configs", "base.json"),
+      "exact",
+      (file, kind) => kinds.push([file, kind]),
+    );
+    assert.equal(kinds.at(-1)![0], path.join(modules, "exact", "settings.json"));
+    assert.deepEqual(
+      kinds.filter(([file]) =>
+        file.startsWith(path.join(modules, "node_modules")),
+      ),
+      [],
     );
     assert.throws(() => resolveTsconfigExtends(tsconfig, "void"), {
       message: `ttsc: extended tsconfig not found: ${path.join(modules, "void", "configs")}`,

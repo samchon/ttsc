@@ -198,6 +198,19 @@ export function test_readprojectconfig_preserves_shared_ancestor_observations():
         tsconfig,
       );
   });
+  check("a manifest that selected a config counts whole wherever else it is a scope", () => {
+    const inner = path.join(root, "node_modules", "inner");
+    fs.mkdirSync(inner);
+    write(inner, "package.json", { name: "inner", tsconfig: "./base.json" });
+    write(inner, "base.json", { extends: "example-preset" });
+    write(project, "nested.json", { extends: "inner" });
+    assert.equal(
+      read("nested.json").configPackageInputs?.get(
+        path.join(inner, "package.json"),
+      ),
+      "read",
+    );
+  });
   check("next invocation observes changed ancestor bytes", () => {
     write(shared, "foundation.json", { compilerOptions: { strict: false } });
     assert.equal(read().compilerOptions.strict, false);

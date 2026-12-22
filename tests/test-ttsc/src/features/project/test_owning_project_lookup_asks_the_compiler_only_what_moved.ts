@@ -145,6 +145,16 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
     }).asked,
     ["tsconfig.json", "tsconfig.lib.json"],
   );
+  // A config that moves while it is read is not kept under its older state.
+  const text = fs.readFileSync(nearest, "utf8");
+  const racing: NonNullable<Props["configs"]> = new Map();
+  lookup({
+    configs: racing,
+    parsed: {
+      get: () => void fs.writeFileSync(nearest, `${text} `),
+    } as unknown as NonNullable<Props["parsed"]>,
+  });
+  assert.equal(racing.has(nearest), false);
   const expansions: NonNullable<Props["expansions"]> = new Map();
   assert.deepEqual(lookup({ expansions }).asked, everything);
   const kept = expansions.get(library);

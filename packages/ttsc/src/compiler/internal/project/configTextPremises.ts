@@ -6,13 +6,12 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 
 /**
  * Every file the options of `project` come from, by content: each config of its
- * chain, each candidate its `extends` could select, and where the files of an
- * extended package lead.
+ * chain by its physical path, and each candidate its `extends` could select.
  *
  * A chain with a config named through a link anywhere in its path, and one
  * whose package lookup Node decided, cannot be listed so. A package the
- * compiler's own rule selected is looked up again by each reading, and stands
- * by where its files lead (samchon/ttsc#2602).
+ * compiler's own rule selected is looked up again by each reading, so the
+ * physical config it leads to stands for the whole lookup (samchon/ttsc#2602).
  *
  * The places a search looked in before it found `config` are left out: the
  * options are those of the config, whichever way a run came to it, and each
@@ -38,9 +37,7 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 export function configTextPremises(
   config: string,
   project: ITtscParsedProjectConfig,
-):
-  | { files: [string, string | null][]; packages: [string, string][] }
-  | undefined {
+): [string, string | null][] | undefined {
   const packaged = project.configPackageInputs;
   if (project.configInputsComplete !== true || packaged === undefined)
     return undefined;
@@ -57,11 +54,7 @@ export function configTextPremises(
     if (text === undefined) return undefined;
     files.push([file, text]);
   }
-  const packages: [string, string][] = [];
-  for (const [file, kind] of packaged)
-    if (kind === "read")
-      packages.push([file, resolvePhysicalProjectPath(file, "extended config")]);
-  return { files, packages };
+  return files;
 }
 
 /**
@@ -73,7 +66,6 @@ export function configTextPremises(
 function inputText(file: string): string | null | undefined {
   const stats = fs.lstatSync(file, { throwIfNoEntry: false });
   if (stats === undefined) return null;
-  if (stats.isSymbolicLink()) return undefined;
   if (stats.isDirectory()) return "directory";
   if (resolvePhysicalProjectPath(file, "extended config") !== file)
     return undefined;

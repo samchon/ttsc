@@ -203,7 +203,7 @@ export namespace ProjectRootFiles {
                 ],
           );
         }
-      return [compiler, config, texts.files, texts.packages, directories];
+      return [compiler, config, texts, directories];
     } catch {
       return undefined;
     }

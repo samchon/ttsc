@@ -224,7 +224,8 @@ export function test_shown_options_outlive_the_run_that_asked_for_them(): void {
   // 4. Inputs that cannot be named.
   write("custom/tsc", "");
   const always = (name: string, ...props: Parameters<typeof read>): void => {
-    for (let turn = 0; turn < 2; turn++)
+    // The first start of a compiler can make it executable, which moves it.
+    for (let turn = 0; turn < 3; turn++)
       assert.equal(ask(...props)[0], 1, name);
   };
   always("a custom compiler", args, at("custom/tsc"));
