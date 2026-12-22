@@ -199,6 +199,12 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
     const pool = process.env.TTSC_TRANSFORM_POOL;
     assert.ok(pool, "the pool opens below a deep directory");
     const [address, key] = JSON.parse(pool) as [string, string];
+    if (process.platform !== "win32")
+      assert.match(
+        path.basename(path.dirname(address)),
+        new RegExp(`^ttsc-pool-p${process.pid}-[0-9a-f]{8}-`),
+        "the socket directory names its owner, so a later process collects it",
+      );
     const own = () => {
       throw new Error("the session owner starts the hosts");
     };

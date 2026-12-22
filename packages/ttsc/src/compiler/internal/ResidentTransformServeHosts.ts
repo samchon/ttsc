@@ -11,6 +11,7 @@ import net from "node:net";
 import os, { availableParallelism } from "node:os";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import type { StartHostProcess } from "./StartHostProcess";
@@ -497,7 +498,8 @@ export namespace ResidentTransformServeHosts {
    * than a socket path may be, as below a deep macOS temporary directory, in a
    * private directory this process makes below the system temporary directory
    * or `/tmp`. `mkdtemp` creates that directory for this user alone, as the
-   * supplied directory is.
+   * supplied directory is. It names this process, so a later one collects what
+   * a killed session owner left (`OwnedTempDirectory`).
    */
   function socketAddress(
     directory: string,
@@ -507,15 +509,20 @@ export namespace ResidentTransformServeHosts {
     if (Buffer.byteLength(preferred) <= SOCKET_PATH_LIMIT)
       return { address: preferred, scratch: undefined };
     for (const base of new Set([os.tmpdir(), "/tmp"])) {
-      const prefix = path.join(base, "ttsc-pool-");
-      // mkdtemp appends six characters.
+      const prefix = "ttsc-pool-";
+      // The shortest name the directory can get rules out a base for nothing.
       if (
-        Buffer.byteLength(path.join(prefix + "XXXXXX", id)) > SOCKET_PATH_LIMIT
+        Buffer.byteLength(path.join(base, `${prefix}XXXXXX`, id)) >
+        SOCKET_PATH_LIMIT
       )
         continue;
       try {
-        const scratch = fs.mkdtempSync(prefix);
-        return { address: path.join(scratch, id), scratch };
+        // The name also holds the owner, and the path is the physical one.
+        const scratch = OwnedTempDirectory.create(prefix, base);
+        const address = path.join(scratch, id);
+        if (Buffer.byteLength(address) <= SOCKET_PATH_LIMIT)
+          return { address, scratch };
+        removeScratch(scratch);
       } catch {
         // Try the next base.
       }
