@@ -243,6 +243,10 @@ type Proxy struct {
   // other per-uri document state.
   documentText map[string]string
 
+  // decodeParams reads the params of a document notification; nil is
+  // json.Unmarshal.
+  decodeParams func([]byte, any) error
+
   projectRefreshMu                   sync.Mutex
   projectRefreshTimer                *time.Timer
   projectDiagnosticsRefresh          coalescingRefresh
@@ -528,16 +532,26 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidOpen:
     if env.IsNotification() {
-      p.cacheDidOpenText(env)
-      if err := p.publishPluginDiagnosticsForDidOpen(env); err != nil {
-        return false, err
+      if opened, ok := p.decodeDocumentNotification(env); ok {
+        p.cacheDidOpenText(opened)
+        if err := p.publishPluginDiagnosticsForDidOpen(opened); err != nil {
+          return false, err
+        }
       }
     }
   case methodDidSave:
     if env.IsNotification() {
-      p.invalidateResidentPlugins(env)
+      saved, ok := p.decodeDocumentNotification(env)
+      if ok {
+        p.invalidateResidentPluginsForURIs(saved.TextDocument.URI)
+      } else {
+        // A save that names no document may be any document.
+        p.invalidateResidentPluginsForURIs()
+      }
       p.refreshPluginCompletionHints()
-      p.publishPluginDiagnosticsForDocumentNotification(env)
+      if ok {
+        p.publishPluginDiagnosticsForSavedDocument(saved)
+      }
       p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeConfiguration:
@@ -557,15 +571,25 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
       // updates the Program incrementally once the edit reaches disk. No corpus
       // refresh either, for the same reason plus a sharper one: a refresh spawns
       // a sidecar per plugin, and completion is on the live-buffer hot path.
-      p.cacheDidChangeText(env)
-      if err := p.markDocumentDirty(env); err != nil {
-        return false, err
+      changed, ok := p.decodeDocumentNotification(env)
+      if uri := changed.TextDocument.URI; uri != "" {
+        if ok {
+          p.cacheDidChangeText(changed)
+        } else {
+          // The edit is lost, so the cached text is no longer the buffer.
+          p.evictDocumentText(uri)
+        }
+        if err := p.markDocumentDirty(uri, changed.TextDocument.Version); err != nil {
+          return false, err
+        }
       }
     }
   case methodDidClose:
     if env.IsNotification() {
-      p.evictDocumentText(env)
-      p.clearDocumentDiagnostics(env)
+      if closed, ok := p.decodeDocumentNotification(env); ok {
+        p.evictDocumentText(closed.TextDocument.URI)
+        p.clearDocumentDiagnostics(closed.TextDocument.URI)
+      }
       p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeWatchedFiles:
@@ -1467,32 +1491,13 @@ func (p *Proxy) prepareUpstreamPublishDiagnostics(env Envelope) func() {
   }
 }
 
-func (p *Proxy) publishPluginDiagnosticsForDocumentNotification(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) publishPluginDiagnosticsForSavedDocument(params documentNotification) {
   p.markDocumentClean(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
   go p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
 }
 
-func (p *Proxy) publishPluginDiagnosticsForDidOpen(env Envelope) error {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-      Text    string `json:"text"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return nil
-  }
+func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) error {
   if !documentTextMatchesDisk(params.TextDocument.URI, params.TextDocument.Text) {
     if p.markDocumentDirtyURI(params.TextDocument.URI, params.TextDocument.Version) {
       return p.writePublishDiagnostics(params.TextDocument.URI, params.TextDocument.Version, []json.RawMessage{})
@@ -1691,38 +1696,21 @@ func (p *Proxy) publishDiagnosticsBody(uri string, version *int, diagnostics []j
   return body
 }
 
-func (p *Proxy) clearDocumentDiagnostics(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) clearDocumentDiagnostics(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  delete(p.upstreamDiagnostics, params.TextDocument.URI)
-  delete(p.pluginDiagnostics, params.TextDocument.URI)
-  delete(p.dirtyDocuments, params.TextDocument.URI)
-  delete(p.dirtyVersions, params.TextDocument.URI)
-  p.diagnosticGeneration[params.TextDocument.URI]++
-  p.documentGeneration[params.TextDocument.URI]++
+  delete(p.upstreamDiagnostics, uri)
+  delete(p.pluginDiagnostics, uri)
+  delete(p.dirtyDocuments, uri)
+  delete(p.dirtyVersions, uri)
+  p.diagnosticGeneration[uri]++
+  p.documentGeneration[uri]++
 }
 
 // cacheDidOpenText stores the buffer text the editor opened so the
 // formatting handler can format the live document. didOpen always carries the
 // full text, so the cache is unconditionally trustworthy here.
-func (p *Proxy) cacheDidOpenText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI  string `json:"uri"`
-      Text string `json:"text"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) cacheDidOpenText(params documentNotification) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   p.documentText[params.TextDocument.URI] = params.TextDocument.Text
@@ -1743,19 +1731,7 @@ func (p *Proxy) cacheDidOpenText(env Envelope) {
 // arrives with no base — never opened, or a gap left the cache stale — the
 // proxy cannot patch reliably, so it drops the entry and the formatting handler
 // falls back to reading disk.
-func (p *Proxy) cacheDidChangeText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-    ContentChanges []struct {
-      Range *lspRangeWire `json:"range"`
-      Text  string        `json:"text"`
-    } `json:"contentChanges"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) cacheDidChangeText(params documentNotification) {
   if len(params.ContentChanges) == 0 {
     return
   }
@@ -1878,18 +1854,10 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
 
 // evictDocumentText drops the cached buffer for a closed document so a later
 // reopen does not format against the previous session's text.
-func (p *Proxy) evictDocumentText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) evictDocumentText(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  delete(p.documentText, params.TextDocument.URI)
+  delete(p.documentText, uri)
 }
 
 // cachedDocumentText returns the cached buffer text for uri and whether an
@@ -1901,21 +1869,11 @@ func (p *Proxy) cachedDocumentText(uri string) (string, bool) {
   return text, ok
 }
 
-func (p *Proxy) markDocumentDirty(env Envelope) error {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
+func (p *Proxy) markDocumentDirty(uri string, version *int) error {
+  if !p.markDocumentDirtyURI(uri, version) {
     return nil
   }
-  cleared := p.markDocumentDirtyURI(params.TextDocument.URI, params.TextDocument.Version)
-  if !cleared {
-    return nil
-  }
-  return p.writePublishDiagnostics(params.TextDocument.URI, params.TextDocument.Version, []json.RawMessage{})
+  return p.writePublishDiagnostics(uri, version, []json.RawMessage{})
 }
 
 func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
@@ -2438,29 +2396,6 @@ func (p *Proxy) setUpstreamCodeActionProvider(value any) {
   p.capabilityMu.Lock()
   defer p.capabilityMu.Unlock()
   p.upstreamCodeActionProvider = provides
-}
-
-// invalidateResidentPlugins tells a resident plugin source that a document
-// changed on disk, passing the saved document's URI so the daemon can update
-// that file incrementally; an unparseable notification falls back to a full
-// invalidation. Optional-interface assertion for the same reason
-// pluginCodeActionKinds uses one: a PluginSource without a resident daemon
-// (NullPluginSource, or one built before this) is simply unaffected.
-func (p *Proxy) invalidateResidentPlugins(env Envelope) {
-  source, ok := p.residentInvalidator()
-  if !ok {
-    return
-  }
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if len(env.Params) > 0 && json.Unmarshal(env.Params, &params) == nil && params.TextDocument.URI != "" {
-    source.InvalidateResidentPrograms(params.TextDocument.URI)
-    return
-  }
-  source.InvalidateResidentPrograms()
 }
 
 // residentInvalidator is the optional capability a PluginSource exposes to
