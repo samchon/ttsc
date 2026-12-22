@@ -69,6 +69,8 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-dupe-keys", "f({ set a(v) {}, a() {} });", []string{"a() {}"}},
     {"no-dupe-keys", "f({ get a() { return 1; }, set a(v) {}, get a() { return 2; }, a });", []string{"get a() { return 2; }", "a"}},
     {"no-dupe-keys", "f({ get a() { return 1; }, set a(v) {}, ...a, ...a, b: { a: 1 } });", nil},
+    {"no-dupe-keys", "({ a: b, a: c } = d); [{ a: b, a: c }] = d; for ({ a: b, a: c } of d) {} f({ __proto__: a, ['__proto__']: 1 });", nil},
+    {"no-dupe-keys", "({ a = { b: 1, b: 2 } } = d); ({ a: 1, a: 2 }).c = d; f({ ['__proto__']: 1, ['__proto__']: 2 });", []string{"b: 2", "a: 2", "['__proto__']: 2"}},
 
     {"prefer-object-spread", "Object.assign({}, a); Object.assign(({}), a, b);", []string{"Object.assign({}, a)", "Object.assign(({}), a, b)"}},
     {"prefer-object-spread", "Object.assign({}, ...a); Object.assign({}, a, ...b); Object.assign(a, b); Object.assign({});", nil},
@@ -79,6 +81,8 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-unsafe-optional-chaining", "new (a?.b)(); (a?.b)`c`; [...a?.b]; f(...a?.b);", []string{"(a?.b)", "(a?.b)", "a?.b", "a?.b"}},
     {"no-unsafe-optional-chaining", "x in a?.b; x instanceof a?.b; for (const x of a?.b) {} class C extends (a?.b) {}", []string{"a?.b", "a?.b", "a?.b", "(a?.b)"}},
     {"no-unsafe-optional-chaining", "const { c } = a?.b; const [d] = a?.b; ({ c } = a?.b); [d] = a?.b;", []string{"a?.b", "a?.b", "a?.b", "a?.b"}},
+    {"no-unsafe-optional-chaining", "function f({ c } = a?.b) {} ([c] = a?.b) => c; const { x: { c } = a?.b, y: [d] = a?.b } = z; ({ x: { c } = a?.b } = z);", []string{"a?.b", "a?.b", "a?.b", "a?.b", "a?.b"}},
+    {"no-unsafe-optional-chaining", "function f(c = a?.b, { d }) {} const { x = a?.b, y: c = a?.b } = z; const [, e = a?.b] = z;", nil},
     {"no-unsafe-optional-chaining", "(c && a?.b).d; (a?.b && c).d; (c || a?.b).d; (c ? a?.b : 1).d; (c, a?.b).d;", []string{"(c && a?.b).d", "(a?.b && c).d", "(c || a?.b).d", "(c ? a?.b : 1).d", "(c, a?.b).d"}},
     {"no-unsafe-optional-chaining", "(c ? 1 : a?.b).d; (c ?? a?.b).d;", []string{"(c ? 1 : a?.b).d", "(c ?? a?.b).d"}},
     {"no-unsafe-optional-chaining", "async () => (await a?.b).c;", []string{"(await a?.b).c"}},

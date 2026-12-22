@@ -164,6 +164,7 @@ func (noEqNull) Check(ctx *Context, node *shimast.Node) {
 }
 
 func isNullLiteral(node *shimast.Node) bool {
+  node = stripParens(node)
   return node != nil && node.Kind == shimast.KindNullKeyword
 }
 
@@ -404,7 +405,9 @@ func (noLoneBlocks) Check(ctx *Context, node *shimast.Node) {
         return
       }
     }
-    if stmt.Kind == shimast.KindClassDeclaration || stmt.Kind == shimast.KindFunctionDeclaration {
+    switch stmt.Kind {
+    case shimast.KindClassDeclaration, shimast.KindFunctionDeclaration, shimast.KindEnumDeclaration,
+      shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration:
       return
     }
   }
@@ -553,7 +556,7 @@ func (noNew) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Expression == nil {
     return
   }
-  if stmt.Expression.Kind == shimast.KindNewExpression {
+  if stripParens(stmt.Expression).Kind == shimast.KindNewExpression {
     ctx.Report(node, "Do not use 'new' for side effects.")
   }
 }
@@ -572,7 +575,7 @@ func (noNewFunc) Check(ctx *Context, node *shimast.Node) {
   } else {
     callee = node.AsCallExpression().Expression
   }
-  if identifierText(callee) == "Function" {
+  if identifierText(stripParens(callee)) == "Function" {
     ctx.Report(node, "The Function constructor is eval.")
   }
 }
@@ -604,7 +607,7 @@ func (noObjectConstructor) Check(ctx *Context, node *shimast.Node) {
   if argCount != 0 {
     return // 1+ args is a "make a wrapper", not "make an empty object".
   }
-  if identifierText(callee) == "Object" {
+  if identifierText(stripParens(callee)) == "Object" {
     ctx.Report(node, "The object literal notation {} is preferable.")
   }
 }

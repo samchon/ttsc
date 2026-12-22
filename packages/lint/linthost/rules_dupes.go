@@ -46,7 +46,8 @@ func (noDupeKeys) Name() string           { return "no-dupe-keys" }
 func (noDupeKeys) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindObjectLiteralExpression} }
 func (noDupeKeys) Check(ctx *Context, node *shimast.Node) {
   obj := node.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
+  // An assignment pattern may read one property twice.
+  if obj == nil || obj.Properties == nil || isDestructuringAssignmentTarget(node) {
     return
   }
   // A getter and a setter share a key. Every other pair, such as a getter
@@ -60,6 +61,9 @@ func (noDupeKeys) Check(ctx *Context, node *shimast.Node) {
     key := staticPropertyKey(ctx.File, prop.Name())
     if key == "" {
       continue
+    }
+    if key == "__proto__" && prop.Kind == shimast.KindPropertyAssignment && prop.Name().Kind != shimast.KindComputedPropertyName {
+      continue // Sets the prototype and creates no property.
     }
     kind := value
     switch prop.Kind {

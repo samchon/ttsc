@@ -488,6 +488,8 @@ func (noUnsafeOptionalChaining) Visits() []shimast.Kind {
     shimast.KindSpreadElement,
     shimast.KindBinaryExpression,
     shimast.KindVariableDeclaration,
+    shimast.KindParameter,
+    shimast.KindBindingElement,
     shimast.KindForOfStatement,
     shimast.KindHeritageClause,
   }
@@ -551,10 +553,10 @@ func optionalChainForbiddenOperand(node *shimast.Node) *shimast.Node {
     return node.AsSpreadElement().Expression
   case shimast.KindForOfStatement:
     return node.AsForInOrOfStatement().Expression
-  case shimast.KindVariableDeclaration:
-    declaration := node.AsVariableDeclaration()
-    if name := declaration.Name(); name != nil && name.Kind != shimast.KindIdentifier {
-      return declaration.Initializer
+  case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindBindingElement:
+    // An array hole is a binding element without a name.
+    if name := node.Name(); name != nil && name.Kind != shimast.KindIdentifier {
+      return node.Initializer()
     }
   case shimast.KindBinaryExpression:
     expression := node.AsBinaryExpression()
