@@ -53,7 +53,7 @@ func (reader refusingReader) WalkDir(name string, visit fs.WalkDirFunc) error {
  *
  * @evidence contracts/testing.md#behavioral-verification The graph rule and the Prisma address collector run over a reader that refuses one directory. Each names that directory in exactly one message, reports neither an empty glob nor the machine's absolute path as its own spelling, and records exactly one failed Prisma base without addresses.
  * @evidence contracts/testing.md#independent-expectations Every expected spelling is an authored literal relative to the project: the declared root, or the path through it. The refusal is a permission error the case makes.
- * @evidence contracts/testing.md#distinguishing-cases A refused root and a refused entry differ, as do a root in the project and one above it, a glob that opens with a wildcard and one that opens with a name, and a claim and a reference. The same trees without a refusal report no failure.
+ * @evidence contracts/testing.md#distinguishing-cases A refused root and a refused entry differ, as do a root in the project and one above it, a glob that opens with a wildcard and one that opens with a name, and a claim and a reference. A refused directory that no Prisma glob reaches is neither listed nor reported. The same trees without a refusal report no failure.
  * @evidence contracts/testing.md#execution-ownership The rule runs in the Go test process over a temporary tree. Nothing is started, and no permission changes.
  */
 func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
@@ -149,5 +149,25 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
         t.Errorf("refused=%v %s: %d addresses, %d failed bases, problems %+v, want %q", denied, scenario.refused, len(addresses), len(failed), reported, scenario.want)
       }
     }
+  }
+
+  // No glob reaches the documents beside the schema, so nobody lists them.
+  inputs := newRefusingInputs("project/docs")
+  config, problems := decodeGraphConfig(json.RawMessage(strings.Replace(claimed, "REFERENCE", `{"type":"prisma","files":["prisma/**/*.prisma"],"symbol":"model"}`, 1)))
+  if len(problems) != 0 {
+    t.Fatal(problems)
+  }
+  config.inputs = evidenceInputReader{host: rule.NewProjectInputTrace(inputs)}
+  resolveGraphBases(root, &config)
+  addresses, failed, reported := configuredPrismaAddressesWithHealth(config)
+  if len(addresses) != 1 || len(failed) != 0 || len(reported) != 0 {
+    t.Errorf("an unrelated refusal: %d addresses, %d failed bases, problems %+v", len(addresses), len(failed), reported)
+  }
+  listed := map[string]bool{}
+  for directory := range inputs.listings {
+    listed[filepath.Base(directory)] = true
+  }
+  if listed["docs"] || !listed["private"] {
+    t.Errorf("the Prisma walk listed %v", listed)
   }
 }
