@@ -2,10 +2,11 @@ package evidence
 
 import (
   "crypto/sha256"
+  "slices"
   "sync/atomic"
 )
 
-// prismaCapture owns the schema files and the parse of one Check.
+// prismaCapture owns the walks, the schema files and the parse of one Check.
 //
 // A Check asks for Prisma populations more than once, because a Prisma claim
 // has to be materialized before it is known to be active. Every request reads
@@ -17,9 +18,73 @@ type prismaCapture struct {
   // parsed holds the files of the accepted schema, which outcome describes.
   parsed  []string
   outcome prismaSetOutcome
+  // rejected is set while the last schema asked for is one the parser refused.
+  rejected bool
   // failure is why the loader gave no answer. The same process would fail
   // again within one Check.
   failure string
+  // listings holds the last walk of each base, by its directory and by the
+  // spelling its messages use.
+  listings map[[2]string]prismaCapturedListing
+}
+
+type prismaCapturedListing struct {
+  prismaListing
+  globs map[string]bool
+}
+
+// list walks a base once for every request that selects no more of it. The
+// first request of a Check takes the claims with their references, and each
+// later one takes a part of them, which its own globs filter out.
+func (capture *prismaCapture) list(base populationBase, globs populationGlobs) prismaListing {
+  key := [2]string{base.Absolute, base.Declared}
+  if known, walked := capture.listings[key]; walked && !slices.ContainsFunc(globs, func(files globSet) bool {
+    return !known.globs[files.key()]
+  }) {
+    return known.prismaListing
+  }
+  listing := prismaCapturedListing{prismaListing: listPrismaBase(base, globs), globs: map[string]bool{}}
+  for _, files := range globs {
+    listing.globs[files.key()] = true
+  }
+  if capture.listings == nil {
+    capture.listings = map[[2]string]prismaCapturedListing{}
+  }
+  capture.listings[key] = listing
+  return listing.prismaListing
+}
+
+// provesClaims reports whether the text of a refused schema alone shows that
+// every given claim is active. inventories are those of the refused load.
+//
+// The parser says nothing about a part of a schema it refuses. A model written
+// in a file of a claim still settles that claim: parsed alone, the files either
+// hold that unit or are refused as well, and a refused population is active.
+// Nothing else can be read from the text. A block may be a model by its look
+// only, whether a member is a column or a relation depends on other blocks, and
+// files without a model may be the ones the parser refused.
+func (capture *prismaCapture) provesClaims(claims graphConfig, inventories map[string]*artifactInventory) bool {
+  if !capture.rejected {
+    return false
+  }
+  for _, claim := range claims.Claims {
+    if !claim.Symbols.contains("model") || !slices.ContainsFunc(matchingInventoryPaths(inventories, claim.Base, claim.Files), func(key string) bool {
+      source := inventories[key].Path
+      file, captured := capture.files[source]
+      return captured && file.err == nil && prismaScans.scan(source, file).publishesModel()
+    }) {
+      return false
+    }
+  }
+  return true
+}
+
+// publishesModel reports whether the file writes a model or view, and no tag
+// that could withdraw it.
+func (scan prismaFileScan) publishesModel() bool {
+  return scan.Models && !slices.ContainsFunc(scan.Comments, func(run prismaCommentRun) bool {
+    return commentHidingTag(run.Body) != ""
+  })
 }
 
 type prismaCapturedFile struct {
@@ -60,6 +125,7 @@ func (capture *prismaCapture) read(root string, source string) prismaCapturedFil
 // accept keeps the models of a schema the parser took. A refused schema says
 // nothing about a part of it.
 func (capture *prismaCapture) accept(sources []string, outcome prismaSetOutcome) {
+  capture.rejected = outcome.Rejected
   if !outcome.Rejected {
     capture.parsed, capture.outcome = sources, outcome
   }

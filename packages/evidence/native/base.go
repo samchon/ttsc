@@ -532,8 +532,8 @@ func describeBaseDirectoryProblem(
 // for this answer, where resolving the leaf alone cost two. It is paid per call
 // rather than per file, and the call count is the graph's own shape rather than
 // this function's. Markdown captures the first resolution for each base within
-// one Check. Prisma resolves each load, at most twice for a claim base and once
-// for a reference base. TypeScript asks twice those numbers: its gate asks beside the
+// one Check, and so does Prisma. TypeScript asks twice for a claim base and once
+// for a reference base, and doubles that: its gate asks beside the
 // pass that builds its match table and whose governance pass builds one more
 // from the configuration as declared. All of it stays off the loop this feeds,
 // which is every source file of the project.

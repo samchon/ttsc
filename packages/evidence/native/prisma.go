@@ -113,7 +113,8 @@ func loadPrismaInventories(
   if !configuresPrisma(config) {
     return map[string]*artifactInventory{}, nil
   }
-  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config)
+  capture := prismaCaptureOf(captures, config.inputs)
+  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config, capture)
   inventories := map[string]*artifactInventory{}
   for _, base := range failedBases {
     recordPopulationFailure(inventories, artifactPrisma, base)
@@ -142,7 +143,6 @@ func loadPrismaInventories(
   // The bridge owns additional module/file reads outside this native reader.
   // Neither a memo hit nor a later disk hash proves those producer inputs.
   config.inputs.Unavailable()
-  capture := prismaCaptureOf(captures, config.inputs)
   if capture.failure != "" {
     return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
@@ -264,74 +264,29 @@ func configuredPrismaAddresses(
 // failed rather than as healthy and empty.
 func configuredPrismaAddressesWithHealth(
   config graphConfig,
+  captures ...*prismaCapture,
 ) ([]artifactAddress, []populationBase, graphDiagnostics) {
+  capture := prismaCaptureOf(captures, config.inputs)
   addresses := []artifactAddress{}
   failedBases := []populationBase{}
   problems := graphDiagnostics{}
   for _, base := range configuredBases(config, artifactPrisma) {
-    severity := populationSeverity(config, artifactPrisma, base, "", "*", false)
-    if problem := baseDirectoryProblem(base, artifactPrisma); problem != "" {
-      problems = problems.add(severity, problem)
-      failedBases = append(failedBases, base)
-      continue
-    }
-    baseFailed := false
-    from, resolved := resolvedBaseDirectory(base)
-    if !resolved {
-      problems = problems.add(severity, unresolvedBaseProblem(base, artifactPrisma))
-      failedBases = append(failedBases, base)
-      continue
-    }
     globs := configuredGlobs(config, artifactPrisma, base)
-    err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
-      if walkErr != nil {
-        // The walk root belongs to its population by construction, so a
-        // failure to list it is a failure of the population. The relevance test
-        // below is written for an entry inside the base and reached the base
-        // itself only by accident, on a decision the glob shape made;
-        // `loadMarkdownBase` records that history in full. Leaving this
-        // exemption in one walker would decide an identical filesystem state by
-        // artifact kind.
-        if current == from {
-          return walkErr
-        }
-        problem, relevant := unreadableEntryProblem(
-          base,
-          from,
-          "Prisma",
-          current,
-          walkErr,
-          func(relative string) bool {
-            return globs.matches(relative) || globs.couldMatchDescendant(relative)
-          },
-        )
-        if relevant {
-          baseFailed = true
-          relative, _ := relativeProjectPath(from, current)
-          problems = problems.add(populationSeverity(config, artifactPrisma, base, relative, "*", true), problem)
-        }
-        return filepath.SkipDir
+    listing := capture.list(base, globs)
+    baseFailed := listing.refusal != ""
+    for _, relative := range listing.files {
+      if globs.matches(relative) {
+        addresses = append(addresses, base.addressOf(relative))
       }
-      if entry.IsDir() {
-        if current == from {
-          return nil
-        }
-        relative, ok := relativeProjectPath(from, current)
-        if !ok || !globs.couldMatchDescendant(relative) {
-          return filepath.SkipDir
-        }
-        return nil
+    }
+    for _, entry := range listing.unreadable {
+      if globs.matches(entry.relative) || globs.couldMatchDescendant(entry.relative) {
+        baseFailed = true
+        problems = problems.add(populationSeverity(config, artifactPrisma, base, entry.relative, "*", true), entry.problem)
       }
-      relative, ok := relativeProjectPath(from, current)
-      if !ok || !globs.matches(relative) {
-        return nil
-      }
-      addresses = append(addresses, base.addressOf(relative))
-      return nil
-    })
-    if err != nil {
-      baseFailed = true
-      problems = problems.add(severity, unlistableBaseProblem(base, "Prisma", err))
+    }
+    if listing.refusal != "" {
+      problems = problems.add(populationSeverity(config, artifactPrisma, base, "", "*", false), listing.refusal)
     }
     if baseFailed {
       failedBases = append(failedBases, base)
@@ -341,6 +296,76 @@ func configuredPrismaAddressesWithHealth(
     return addresses[left].Key < addresses[right].Key
   })
   return addresses, failedBases, problems
+}
+
+// prismaListing is what one walk of a base found under the globs it was made
+// for.
+type prismaListing struct {
+  files      []string
+  unreadable []unreadablePrismaEntry
+  // refusal is why the base itself could not be walked, or not to its end.
+  refusal string
+}
+
+type unreadablePrismaEntry struct {
+  relative string
+  problem  string
+}
+
+func listPrismaBase(base populationBase, globs populationGlobs) prismaListing {
+  listing := prismaListing{}
+  if listing.refusal = baseDirectoryProblem(base, artifactPrisma); listing.refusal != "" {
+    return listing
+  }
+  from, resolved := resolvedBaseDirectory(base)
+  if !resolved {
+    listing.refusal = unresolvedBaseProblem(base, artifactPrisma)
+    return listing
+  }
+  err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
+    if walkErr != nil {
+      // The walk root belongs to its population by construction, so a
+      // failure to list it is a failure of the population. The relevance test
+      // below is written for an entry inside the base and reached the base
+      // itself only by accident, on a decision the glob shape made;
+      // `loadMarkdownBase` records that history in full. Leaving this
+      // exemption in one walker would decide an identical filesystem state by
+      // artifact kind.
+      if current == from {
+        return walkErr
+      }
+      problem, relevant := unreadableEntryProblem(
+        base,
+        from,
+        "Prisma",
+        current,
+        walkErr,
+        func(relative string) bool {
+          return globs.matches(relative) || globs.couldMatchDescendant(relative)
+        },
+      )
+      if relevant {
+        relative, _ := relativeProjectPath(from, current)
+        listing.unreadable = append(listing.unreadable, unreadablePrismaEntry{relative: relative, problem: problem})
+      }
+      return filepath.SkipDir
+    }
+    relative, ok := relativeProjectPath(from, current)
+    if entry.IsDir() {
+      if current != from && (!ok || !globs.couldMatchDescendant(relative)) {
+        return filepath.SkipDir
+      }
+      return nil
+    }
+    if ok && globs.matches(relative) {
+      listing.files = append(listing.files, relative)
+    }
+    return nil
+  })
+  if err != nil {
+    listing.refusal = unlistableBaseProblem(base, "Prisma", err)
+  }
+  return listing
 }
 
 // prismaSourceSet is the parser's input: one spelling per physical schema file,

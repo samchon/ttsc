@@ -109,10 +109,13 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   prismaSnapshot := newPrismaCapture(config.inputs)
   prisma, prismaProblems := loadPrismaInventories(root, prismaConfig, prismaSnapshot)
   // A reference that failed may belong to a claim that turns out inactive, so
-  // the claims are then judged by their own files.
+  // the claims are then judged by their own files. A refused schema costs a
+  // second process here, because only the parser can say what those files hold.
+  // The text spares it when a model stands in the files of every claim.
   prismaClaims, prismaClaimProblems := prisma, prismaProblems
   prismaClaimConfig := claimPopulationConfig(config, artifactPrisma)
-  if len(prismaProblems) != 0 && !samePrismaPopulations(prismaClaimConfig, prismaConfig) {
+  if len(prismaProblems) != 0 && !samePrismaPopulations(prismaClaimConfig, prismaConfig) &&
+    !prismaSnapshot.provesClaims(prismaClaimConfig, prisma) {
     prismaClaims, prismaClaimProblems = loadPrismaInventories(root, prismaClaimConfig, prismaSnapshot)
   }
   diagnostics = append(

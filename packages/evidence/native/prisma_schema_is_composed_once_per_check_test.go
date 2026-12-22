@@ -4,8 +4,11 @@ import (
   "encoding/json"
   "errors"
   "io"
+  "io/fs"
+  "os"
   "os/exec"
   "path"
+  "path/filepath"
   "slices"
   "strings"
   "testing"
@@ -14,10 +17,23 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// schemaReads counts the schema files a Check reads through its host.
+// schemaReads counts the schema files a Check reads through its host, and the
+// listings of their directory.
 type schemaReads struct {
   rule.ProjectInputReader
-  count int
+  count    int
+  listings int
+}
+
+func (inputs *schemaReads) ReadDir(name string) ([]os.DirEntry, error) {
+  if filepath.Base(name) == "prisma" {
+    inputs.listings++
+  }
+  return inputs.ProjectInputReader.ReadDir(name)
+}
+
+func (inputs *schemaReads) WalkDir(name string, visit fs.WalkDirFunc) error {
+  return rule.WalkProjectInputs(inputs, name, visit)
 }
 
 func (inputs *schemaReads) ReadFile(name string) ([]byte, error) {
@@ -36,11 +52,11 @@ func (inputs *schemaReads) ReadFile(name string) ([]byte, error) {
  *
  * 1. Supply a parser that refuses `Sale` without the file of `Seller`.
  * 2. Check claims and references over parts of that schema.
- * 3. Count processes, reads and scans, then edit a source and a schema file.
+ * 3. Count processes, listings, reads and scans, then edit a source and a schema file.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied process. Every step compares its findings, the processes it asked, the schema files it read and the files it scanned.
- * @evidence contracts/testing.md#independent-expectations The files of a Prisma schema share one namespace, so a valid schema needs one process however it is divided. Each file is read once per Check, and scanned once per text. All counts and messages are literals.
- * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once. A syntax error outside the claim is the only finding, a reference of an inactive claim starts nothing, and a finding follows a file that was renamed or that moved while it was parsed.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied process. Every step compares its findings, the processes it asked, the listings of the schema directory, the schema files it read and the files it scanned.
+ * @evidence contracts/testing.md#independent-expectations The files of a Prisma schema share one namespace, so a valid schema needs one process however it is divided. Its directory is listed once and each file read once per Check, and each text is scanned once. All counts and messages are literals.
+ * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once. A syntax error outside the claim is the only finding and costs one process, because the text of the claim shows its model, while a withdrawn model, a claim of columns and a claim without a model still ask the parser. A reference of an inactive claim starts nothing, and a finding follows a file that was renamed or that moved while it was parsed.
  * @evidence contracts/testing.md#execution-ownership TestPrismaSchemaIsComposedOncePerCheck is a Go unit entry in the native test process. The parser is a function, so no process starts.
  */
 func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
@@ -50,6 +66,7 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
     broken = "model Seller {\n"
     lost   = "// @evidence docs/a.md#a Lost.\n"
     empty  = "enum Kind {\n  A\n}\n"
+    kept   = "model Kept {\n  id Int @id\n}\n"
     run    = "/**\n * @evidence prisma:Sale Reads it.\n * @evidence prisma:Seller Reads it.\n */\nexport function run(): void {}\n"
 
     reader   = `{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"prisma","files":["prisma/s*.prisma"],"symbol":"model"}}`
@@ -91,6 +108,14 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         {name: "first", work: [3]int{2, 2, 1}},
         {name: "again", work: [3]int{0, 2, 0}},
       }},
+    {name: "a withdrawn model whose reference is refused", claims: []string{claim("empty", `"reference":{"type":"prisma","files":["prisma/sale.prisma"],"symbol":"model"}`)},
+      files: map[string]string{"prisma/empty.prisma": "/// @internal\n" + kept}, steps: []step{
+        {name: "first", work: [3]int{2, 2, 1}},
+      }},
+    {name: "a claim of columns whose reference is refused", claims: []string{strings.Replace(claim("empty", `"reference":{"type":"prisma","files":["prisma/sale.prisma"],"symbol":"model"}`), `"model"`, `"column"`, 1)},
+      files: map[string]string{"prisma/empty.prisma": kept}, steps: []step{
+        {name: "first", work: [3]int{2, 2, 1}},
+      }},
     {name: "an inactive claim whose reference holds a misplaced tag", claims: []string{claim("empty", `"reference":{"type":"prisma","files":["prisma/seller.prisma"],"symbol":"model"}`)},
       files: map[string]string{"prisma/empty.prisma": empty, "prisma/seller.prisma": lost + seller}, steps: []step{
         {name: "first", work: [3]int{1, 2, 2}},
@@ -102,7 +127,7 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
     }},
     {name: "a syntax error outside the claim", claims: []string{claim("sale", document), reader},
       files: map[string]string{"prisma/seller.prisma": broken}, steps: []step{
-        {name: "first", work: [3]int{2, 2, 0}, findings: []string{
+        {name: "first", work: [3]int{1, 2, 1}, findings: []string{
           "Evidence graph could not parse the configured Prisma schema: Unexpected token. Fix the schema so Prisma can read it.",
         }},
       }},
@@ -180,7 +205,7 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         if step.edit != nil {
           step.edit(g)
         }
-        reads.count, processes = 0, 0
+        reads.count, reads.listings, processes = 0, 0, 0
         scans := prismaScans.scans.Load()
         reporter, _ := g.check()
         if !slices.Equal(reporter.messages, step.findings) {
@@ -188,6 +213,9 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
         }
         if work := [3]int{processes, reads.count, int(prismaScans.scans.Load() - scans)}; work != step.work {
           t.Errorf("%s: processes, reads and scans are %v, want %v", step.name, work, step.work)
+        }
+        if want := min(1, step.work[1]); reads.listings != want {
+          t.Errorf("%s: the schema directory was listed %d times, want %d", step.name, reads.listings, want)
         }
       }
     })
