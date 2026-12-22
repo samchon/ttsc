@@ -116,11 +116,11 @@ type reactHooksAnalyzer struct {
 }
 
 type reactHooksFunction struct {
-  node        *shimast.Node
-  body        *shimast.Node
-  name        string
-  component   bool
-  hook        bool
+  node      *shimast.Node
+  body      *shimast.Node
+  name      string
+  component bool
+  hook      bool
   // The sets hold the declared names, so that a shadowing one is not taken for
   // them.
   props       map[*shimast.Node]bool

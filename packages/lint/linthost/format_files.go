@@ -121,9 +121,11 @@ var formatObserved *formatWork
 
 // formatWork counts what formatProject did. Loaded is the files read and parsed
 // for the first time, Parsed every further parse. Known is the files whose text
-// an earlier command settled, which are read and nothing else.
+// an earlier command settled, which are read and nothing else. Program reports
+// whether the compiler's Program of the project was built.
 type formatWork struct {
   Loaded, Known, Walks, Parsed, Written int
+  Program                               bool
 }
 
 // formattedSource is one source text brought to its settled form.
@@ -179,7 +181,7 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
   outcome, work := formatter.publish(diskSources, results)
   formatter.settled.save(time.Now())
   if formatObserved != nil {
-    work.Loaded = int(loaded.Load())
+    work.Loaded, work.Program = int(loaded.Load()), project.tsProgram != nil
     *formatObserved = work
   }
   return outcome, 0

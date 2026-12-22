@@ -109,7 +109,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
 
     // Rewrites that the code can take.
     {"no-magic-numbers", "const a = -5, b = +5, c = 5 as const, d = (-5); enum E { A = -5 } parseInt(a, 10); Number.parseInt(a, 16); a[2]; f(-1);", nil},
-    {"no-magic-numbers", "let a = -5; f(5); parseInt(10, b); g(a, 10); const b = 5 * c;", []string{"-5", "5", "10", "10", "5"}},
+    {"no-magic-numbers", "let a = -5; f(5); parseInt(10, b); g(a, 10); const b = 5 * c; d = a.b * 6;", []string{"-5", "5", "10", "10", "5", "6"}},
     {"no-magic-numbers", "f({ a: 5, b: (-5), c: 5 as const, 6: a, 7() {}, [8]: b, [9]() {} }); a.b = 5; a[b] += 5; const { 5: c } = a; f(0n, -1n);", nil},
     {"no-magic-numbers", "<C size={5} data={f(6)}>{7}</C>;", []string{"6"}},
     {"no-magic-numbers", "a = 5; (a) = 6; [a.b = 7] = c; ({ a = 8 } = c); const { b = 9 } = c; f({ a: 10 + b }); class A { c = 11; [12]() {} }", []string{"5", "6", "7", "8", "9", "10", "11", "12"}},
@@ -130,7 +130,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"prefer-arrow-callback", "f(a || function () { b; }); f(a ? (function () { c; }) : d); new F(a, a ?? function () { e; });", []string{"function () { b; }", "function () { c; }", "function () { e; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(this)); f(a || (function () { this.b; }).bind(this));", []string{"function () { this.a; }", "function () { this.b; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(b)); f(function () { this.a; }.bind(this, b)); f(function () { arguments; }.bind(this)); f(function () { this.a; }.bind(b).bind(this));", nil},
-    {"prefer-arrow-callback", "f(function () {}.name); f(function () {}.bind); f((a, function () {})); f([function () {}]); f(function* () {}); (function () {})(); const h = function () {}.bind(this);", nil},
+    {"prefer-arrow-callback", "f(function () {}.name); f(function () {}.bind); f(function () {}.call(a)); f((a, function () {})); f([function () {}]); f(function* () {}); (function () {})(); const h = function () {}.bind(this);", nil},
     {"no-useless-assignment", "function f() { let x; x = 1; x = g(); function g() { return x; } }", nil},
     {"no-useless-assignment", "function* f() { let x; const h = () => x; x = 1; x = new g(); h(); x = 2; x = g`a`; h(); x = 3; x = yield; }", nil},
     {"no-useless-assignment", "function f() { let x; try { x = 1; x = g(); } catch { return x; } }", nil},
@@ -188,6 +188,7 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     row{"max-depth", "class A { constructor() { " + deep + " } get b() { " + deep + " } set b(c) { " + deep + " } }", []string{"if (b) {}", "if (b) {}", "if (b) {}"}},
     row{"max-depth", deep + " class A { static { " + deep + " } }", []string{"if (b) {}", "if (b) {}"}},
     row{"max-depth", "if (a) { if (b) { class A { static { if (c) { if (d) { if (e) {} } } } } } }", nil},
+    row{"max-depth", "if (a) { if (b) { f(() => { if (c) { if (d) { if (e) {} } } }); } }", nil},
     row{"max-lines-per-function", "class A { constructor() {" + lines + "} get b() {" + lines + "} set b(c) {" + lines + "} }",
       []string{"constructor() {" + lines + "}", "get b() {" + lines + "}", "set b(c) {" + lines + "}"}},
     row{"max-lines-per-function", "class A { constructor() {" + lines[1:] + "} } (function () {" + lines + "})(); (() => {" + lines + "})();", nil},

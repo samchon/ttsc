@@ -1171,18 +1171,8 @@ func storybookContextNameFromBinding(node *shimast.Node) string {
   if node == nil || node.Kind != shimast.KindObjectBindingPattern {
     return ""
   }
-  children := node.Children()
-  if children == nil {
-    return ""
-  }
-  for _, child := range children.Nodes {
-    if child == nil || child.Kind != shimast.KindBindingElement {
-      continue
-    }
-    binding := child.AsBindingElement()
-    if binding == nil {
-      continue
-    }
+  for _, element := range node.AsBindingPattern().Elements.Nodes {
+    binding := element.AsBindingElement()
     property := binding.PropertyName
     if property == nil {
       property = binding.Name()

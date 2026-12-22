@@ -17,8 +17,8 @@ import (
 //     import that leaves the project, two neighbors with a syntax error and a
 //     script that uses `await` as a name. The project also lists a missing file
 //     and a JavaScript file it does not allow.
-//  2. Require the authored edits, zero project callbacks, four loaded files, one
-//     parse for each second pass and one for each text that is no valid module.
+//  2. Require the authored edits, zero project callbacks, no Program, four
+//     loaded files, one parse for each second pass and one for each text that is no valid module.
 //     The imported, the broken and the JavaScript file keep their text, and the
 //     errors come in path order.
 //  3. Format the settled project and require the same bytes, the same write
