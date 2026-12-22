@@ -11,9 +11,9 @@ import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
  * ambient TEMP can be a missing or redirected project path. Resolve both sides
  * before allocation and fall back to an existing platform temp directory. On
  * Windows the account profile still supplies a candidate when USERPROFILE was
- * redirected. A Git worktree or workspace declaration expands a nested
- * project's boundary. The temp path's ancestry also exposes projects outside
- * the invocation directory. An operation that reads several projects can supply
+ * redirected. The temp path's ancestry exposes every marked project around it:
+ * the Git worktree or workspace of a nested project, and projects outside the
+ * invocation directory. An operation that reads several projects can supply
  * their roots together. A temp candidate needs a lossless string spelling.
  *
  * The OS account's home directory, read from the account database rather than
@@ -28,12 +28,12 @@ import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
  * owner of private state shares one placement policy instead of failing or
  * turning its state off. The call throws only when that is unavailable too.
  *
- * @evidence contracts/common.md#principled-implementation Both sides are physically resolved. Supplied project roots, a marked invocation directory, their worktree boundaries and project markers along the temp ancestry block placement for every candidate, including the Windows account temp supplied independently of USERPROFILE. Only the OS account home's own markers are exempt. The ignored installation cache is the one project location the #1888 policy admits.
+ * @evidence contracts/common.md#principled-implementation Both sides are physically resolved. Supplied project roots, a marked invocation directory and project markers along the temp ancestry, worktree and workspace boundaries included, block placement for every candidate, including the Windows account temp supplied independently of USERPROFILE. Only the OS account home's own markers are exempt. The ignored installation cache is the one project location the #1888 policy admits.
  * @evidence contracts/common.md#clear-and-simple-design One selector serves every owner of private state, with the installation directory as its last candidate. Each caller owns any required mkdir, payload and cleanup below the returned physical path.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The function never creates a missing TEMP. The only directory inside a project it returns is the physically verified private directory below `node_modules`.
  * @evidence contracts/common.md#meaningful-documentation The prose states why ambient TEMP is insufficient, what expands the project boundary, which markers and roots do not, and the installation fallback.
- * @evidence contracts/portability.md#os-neutral-implementation Native realpath expands links and junctions. Candidate paths must round-trip through strings, and a raw POSIX project root can still contribute ancestors representable by a string.
- * @evidence contracts/performance.md#efficient-algorithms Bounded candidate and project ancestry walks use filesystem lookups without enumerating directories or reading manifests. Windows account lookup runs only after the ambient candidates are refused. The account home is resolved once per process.
+ * @evidence contracts/portability.md#os-neutral-implementation Native realpath expands links and junctions. Candidate paths must round-trip through strings, so a raw POSIX project root contains none of them.
+ * @evidence contracts/performance.md#efficient-algorithms Each supplied root costs one realpath, and only the ancestry of a candidate is searched for markers, without enumerating directories or reading manifests. Windows account lookup runs only after the ambient candidates are refused. The account home is resolved once per process.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A changed mount or TEMP setting requires a fresh observation.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the installation fallback creates directories, and only after every system candidate was refused. No handle is retained.
  */
@@ -63,7 +63,7 @@ export function systemTempOutsideProject(
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing and excluded system candidates are skipped without writing, and a qualified parent cannot stand in for child qualification. Only the installation directory is created, after every system candidate.
  * @evidence contracts/common.md#meaningful-documentation The comments describe preference order, child ownership, and the shared scope boundary.
  * @evidence contracts/portability.md#os-neutral-implementation Lossless native realpath and path-relative checks establish physical parent identity. Child and marker checks use raw POSIX bytes when a selected project lacks a native string spelling. The account home comes from the OS account database on every platform.
- * @evidence contracts/performance.md#efficient-algorithms Bounded candidate lists and ancestor walks use metadata, without enumeration. Later candidates are observed only on demand. A child check walks its ancestors and reobserves nominated roots.
+ * @evidence contracts/performance.md#efficient-algorithms Bounded candidate lists and the walk above each candidate use metadata, without enumeration, and the number of project roots adds no walk. Later candidates are observed only on demand. A child check walks its ancestors and reobserves nominated roots.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each iteration qualifies the current layout independently.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Traversal-local path sets are released when iteration ends. No handle is acquired, and the installation directory persists as ignored project cache.
  */
@@ -96,21 +96,15 @@ export namespace systemTempOutsideProject {
       ...OwnedSynchronousProcess.additionalProjectRoots(),
     ])) {
       const physical = RuntimeFilesystem.realpathWitness(input);
-      const raw = RuntimeFilesystem.rawRealpath(physical);
-      let directory = raw === undefined ? physical : stringAncestor(raw);
-      if (raw === undefined && path.dirname(directory) !== directory)
-        roots.add(directory);
-      for (;;) {
-        if (
-          directory !== home &&
-          (fs.existsSync(path.join(directory, ".git")) ||
-            fs.existsSync(path.join(directory, "pnpm-workspace.yaml")))
-        )
-          roots.add(directory);
-        const parent = path.dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-      }
+      // A marked directory above this root matters only to a candidate inside
+      // it, whose own ancestry `markedAncestry` reads below. Looking for it here
+      // repeats that for every root, and a plugin build has dozens (#2770).
+      // A root without a string spelling contains no candidate.
+      if (
+        RuntimeFilesystem.rawRealpath(physical) === undefined &&
+        path.dirname(physical) !== physical
+      )
+        roots.add(physical);
     }
     const seen = new Set<string>();
     for (const candidate of temporaries) {
@@ -375,18 +369,6 @@ function accountHome(): string | undefined {
     home = { value };
   }
   return home.value;
-}
-
-/** Find the first POSIX ancestor a string-addressable candidate could share. */
-function stringAncestor(raw: Buffer): string {
-  // A representable path cannot descend through a raw component. A higher
-  // workspace marker can still place it inside the same checkout.
-  let bytes = raw;
-  for (;;) {
-    bytes = bytes.subarray(0, Math.max(1, bytes.lastIndexOf(0x2f)));
-    const spelling = bytes.toString();
-    if (Buffer.from(spelling).equals(bytes)) return spelling;
-  }
 }
 
 function* temporaryCandidates(): Generator<string> {
