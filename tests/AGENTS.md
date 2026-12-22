@@ -4,7 +4,7 @@
 
 ## Cases
 
-Export `test_<name>` from `src/features/**/test_<name>.ts`. An E2E case keeps its scenarios in `<package>/scenes/case_*.ts` and its inputs in `fixtures/<package>/`. Register it as a boundary in `runCandidateBoundaries` and plan its ID per cell in `migration/ci-coverage.json`.
+Export `test_<name>` from `src/features/**/test_<name>.ts`. An E2E case keeps its scenarios in `<package>/scenes/case_*.ts` and its inputs in `fixtures/<package>/`. Register it as a boundary in `runCandidateBoundaries` and plan its ID per cell in `migration/ci-coverage.json`. Give a long case that needs no installed SDK `"lane": "companion"`, which a cell runs in a second process.
 
 Reuse `utils` and the program's own `internal/`, never another program's.
 
@@ -15,6 +15,10 @@ Reuse `utils` and the program's own `internal/`, never another program's.
 ```powershell
 pnpm --filter @ttsc/test-unplugin start --include=x,y
 ```
+
+`pnpm test:units` runs the unit programs together. Every unit run executes its files in up to four worker processes, one file at a time per worker. A worker serves one program and keeps its loaded modules between files, while its temporary folder is its own. So a case must not depend on another case's order, state or fixed paths and ports.
+
+A case returns `false` only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run. That file also names the slowest cases, which start first.
 
 Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
 

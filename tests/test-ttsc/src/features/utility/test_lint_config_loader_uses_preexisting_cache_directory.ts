@@ -31,12 +31,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export async function test_lint_config_loader_uses_preexisting_cache_directory(): Promise<void | false> {
   if (process.platform !== "win32") return false;
 
-  const parent = path.join(
-    TestProject.WORKSPACE_ROOT,
-    "node_modules",
-    ".cache",
+  // The case compares its ancestor's metadata, so no other case may share it.
+  const parent = TestProject.tmpdir(
+    "lint-config-scratch-",
+    path.join(TestProject.WORKSPACE_ROOT, "node_modules", ".cache"),
   );
-  const project = TestProject.tmpdir("lint-config-scratch-", parent);
+  const project = path.join(parent, "project");
+  fs.mkdirSync(project);
   const config = path.join(project, "lint.config.ts");
   const identities = path.join(project, "identities");
   const nodeModules = path.join(project, "node_modules");

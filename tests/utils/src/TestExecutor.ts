@@ -1,25 +1,22 @@
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import os from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
-import { E2eProcessTrace } from "./E2eProcessTrace";
-
-const traceRuntime = createRequire(import.meta.url)(
-  E2eProcessTrace.runtimePath,
-);
+import { TestRunRoot } from "./TestRunRoot";
+import { UnitWorkerPool } from "./internal/UnitWorkerPool";
+import { unitPopulation } from "./internal/unitPopulation";
 
 /**
  * Runs package-shaped suites and collects their ordered named operations.
  *
  * @evidence contracts/common.md#principled-implementation The namespace exposes the existing runner and its location contract as one package entry.
- * @evidence contracts/common.md#clear-and-simple-design Main owns suite discovery/invocation, while collectPhases owns callback settlement without discovering or retrying tests.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Named exports execute normally; tracing observes actual invocation without substituting results.
+ * @evidence contracts/common.md#clear-and-simple-design Main owns suite discovery, printing and the verdict and leaves processes to UnitWorkerPool, while collectPhases owns callback settlement without discovering or retrying tests.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Named exports execute normally in the workers, and every selected file must settle once for a run to succeed.
  * @evidence contracts/common.md#meaningful-documentation The headline identifies the suite runner and main documents failure isolation and unfinished-run detection.
- * @evidence contracts/portability.md#os-neutral-implementation Native directory paths and module URLs are separated by main through Node path and URL APIs.
- * @evidence contracts/performance.md#efficient-algorithms Main visits each directory entry once per supplied location, then imports each selected module and invokes its test exports sequentially.
- * @evidence contracts/performance.md#reuse-equivalent-work Node module identity shares helpers; test outcomes are always recomputed and overlapping supplied locations are not deduplicated.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Run-local paths and failures are released after settlement; the exit guard is removed on completion. Actual test resources remain with case owners.
+ * @evidence contracts/portability.md#os-neutral-implementation Main keeps native paths throughout; the worker converts a file to its module URL.
+ * @evidence contracts/performance.md#efficient-algorithms Main visits each directory entry once per supplied location, and a bounded number of files run at the same time.
+ * @evidence contracts/performance.md#reuse-equivalent-work A worker shares loaded helpers between its files and all workers share one plugin cache; test outcomes are always recomputed and overlapping supplied locations are not deduplicated.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Workers are joined before main returns, their files belong to the run root, and the exit guard is removed on completion. Actual test resources remain with case owners.
  */
 export namespace TestExecutor {
   /**
@@ -120,10 +117,10 @@ export namespace TestExecutor {
    * Feature-module trees selected by the owning test package.
    *
    * @evidence contracts/common.md#principled-implementation A single location or list represents the runner's supported discovery roots without confusing a string with iterable path characters.
-   * @evidence contracts/common.md#clear-and-simple-design One field leaves discovery and execution policy in main.
+   * @evidence contracts/common.md#clear-and-simple-design Two fields name the trees and their package and leave discovery and execution policy in main.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Locations select actual modules, not expected outcomes or fabricated executions.
-   * @evidence contracts/common.md#meaningful-documentation The interface identifies package-selected feature roots; location accepts one root or several.
-   * @evidence contracts/portability.md#os-neutral-implementation Location strings retain native filesystem spelling for the runner; conversion to module URLs belongs to main.
+   * @evidence contracts/common.md#meaningful-documentation The interface identifies package-selected feature roots; location accepts one root or several, and directory states its default.
+   * @evidence contracts/portability.md#os-neutral-implementation Both members retain native filesystem spelling for the runner; conversion to module URLs belongs to the worker.
    * @evidenceExclude contracts/performance.md#efficient-algorithms TestExecutor.IProps defines a representation; it chooses no processing algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work TestExecutor.IProps defines no computation-sharing or invalidation policy.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources TestExecutor.IProps carries data or signatures; acquisition and release remain with the implementing operation.
@@ -134,44 +131,38 @@ export namespace TestExecutor {
      * visited.
      */
     location: string | string[];
+
+    /** Folder the cases run in; the current working directory by default. */
+    directory?: string;
   }
 
   /**
    * Execute every selected test export, retaining each failure's identity.
    *
-   * Files are selected before import. Each file must export a callable named
-   * after its basename. An import or registration failure blocks only that
-   * file; remaining files and locations still execute. Nested causes are
-   * printed as each result arrives, so later discovery failures cannot hide
-   * them. Existing opt-in tracing records real import start/return/throw
-   * separately from the subsequent test invocation, so an unfinished module
-   * evaluation is not mislabeled as an already entered test body. CI unit
-   * receipts use a separate writer from process and product observations.
+   * Files are selected before any runs. Each must export a callable named after
+   * its basename. An import, registration or test failure, or a worker that
+   * ends early, fails only that file; all others still execute. A file's output
+   * and nested causes are printed together when it settles. A case may skip, by
+   * returning `false`, only where the population expects it to.
    *
-   * @evidence contracts/common.md#principled-implementation A single walk selects the TypeScript file prefix and substring filters before the exported-function loop. Native ESM imports retain real file URL and module identity. A selected module without its basename callable fails even if another callable runs elsewhere. Import, registration and invocation failures remain errors while independent entries continue.
-   * @evidence contracts/common.md#clear-and-simple-design One walk and two loops own discovery and execution without another runner or per-file directory rescans; existing package entries still provide locations and named exports.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. Returned false is reported as skipped without coverage; an empty selection or unfinished process is an error. Opt-in actual file/export invocation and outcome markers do not certify assertions or count native children.
-   * @evidence contracts/common.md#meaningful-documentation Documents selection before import, the file-level failure boundary and immediate nested error output; callers supply feature locations.
-   * @evidence contracts/portability.md#os-neutral-implementation Native paths address directories and pathToFileURL supplies the module URL on Windows and POSIX. Directory links are not traversed, matching the former lstat-based discovery.
-   * @evidence contracts/performance.md#efficient-algorithms One traversal visits each directory entry and each selected file is imported once. Executions run sequentially; retained paths grow with selected files and errors with failed entries. Enabled observation adds two events proportional to actual file/name text; disabled tracing performs no sink IO.
-   * @evidence contracts/performance.md#reuse-equivalent-work Node module caching shares imported helpers across cases and discovery runs once per location; test results are never reused.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Synchronous directory reads leave no handle open; enabled marker files append/close through the bounded private runtime. Test children belong to their case owners. Paths and errors last through this run and the exit guard is removed on normal completion; nested error output is not separately capped and markers do not prove descendant closure.
+   * @param props One package's trees, or those of several packages that share
+   *   one pool.
+   * @param population Expected skips and slow cases, by test name.
+   * @evidence contracts/common.md#principled-implementation One walk selects the TypeScript file prefix and substring filters before the pool runs a file. Import, registration and invocation failures, early worker ends and unexpected skips are failures while independent files continue, and the verdict also requires every selected file to have settled once.
+   * @evidence contracts/common.md#clear-and-simple-design Main discovers, prints and judges; the pool owns processes and the worker owns import and invocation. Package entries still provide only their locations.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
+   * @evidence contracts/common.md#meaningful-documentation Documents selection before execution, the file-level failure boundary, grouped output and the condition for a skip.
+   * @evidence contracts/portability.md#os-neutral-implementation Native paths address directories and files on Windows and POSIX. Directory links are not traversed, matching the former lstat-based discovery.
+   * @evidence contracts/performance.md#efficient-algorithms One traversal visits each directory entry. At most four files, and no more than the available cores, run at the same time; retained results grow with the selected files.
+   * @evidence contracts/performance.md#reuse-equivalent-work Workers of a run share the plugin cache that TTSC_TEST_CACHE_DIR names, so equal native hosts are linked once; test results are never reused.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The run root owns the shared cache and every worker folder and is released when this process exits. The exit guard is removed on normal completion.
    */
-  export const main = async (props: IProps): Promise<void> => {
-    const trace = (
-      process.env.TTSC_UNIT_TRACE ? traceRuntime.unitReceipts : traceRuntime
-    ) as {
-      begin(): string | undefined;
-      record(
-        event: string,
-        invocation: string | undefined,
-        fields: Record<string, unknown>,
-      ): void;
-    };
+  export const main = async (
+    props: IProps | readonly IProps[],
+    population: typeof unitPopulation = unitPopulation,
+  ): Promise<void> => {
     const include = getArguments("include");
     const exclude = getArguments("exclude");
-    const locations =
-      typeof props.location === "string" ? [props.location] : props.location;
     const selected = (name: string): boolean =>
       name.startsWith("test_") &&
       name.endsWith(".ts") &&
@@ -189,141 +180,135 @@ export namespace TestExecutor {
       }
     };
     process.on("exit", guard);
-    const failures: Error[] = [];
-    let executed = 0;
-    let skipped = 0;
-    const fail = (name: string, cause: unknown): void => {
-      const error = new Error(name, { cause });
-      failures.push(error);
-      console.dir(error, { depth: null });
+    const failures: string[] = [];
+    const fail = (message: string, cause?: unknown): void => {
+      failures.push(message);
+      console.dir(new Error(message, { cause }), { depth: null });
     };
-    for (const location of locations) {
-      const files: string[] = [];
-      const visit = (directory: string): void => {
-        let entries: fs.Dirent[];
-        try {
-          entries = fs.readdirSync(directory, { withFileTypes: true });
-        } catch (error) {
-          fail(`Test discovery failed under ${directory}`, error);
-          return;
-        }
-        for (const entry of entries) {
-          const file = path.join(directory, entry.name);
-          if (entry.isDirectory()) visit(file);
-          else if (entry.isFile() && selected(entry.name)) files.push(file);
-        }
-      };
-      try {
-        if (fs.statSync(location).isFile()) {
-          if (selected(path.basename(location))) files.push(location);
-        } else visit(location);
-      } catch (error) {
-        fail(`Test discovery failed under ${location}`, error);
-      }
-      for (const file of files) {
-        let exports: Record<string, unknown>;
-        const moduleUrl = pathToFileURL(file).href;
-        const importInvocation = trace.begin();
-        trace.record("test-import", importInvocation, {
-          pid: process.pid,
-          data: {
-            writerRuntime: process.version,
+
+    const suites = Array.isArray(props) ? props : [props as IProps];
+    const cases: UnitWorkerPool.ICase[] = [];
+    for (const suite of suites)
+      for (const location of [suite.location].flat()) {
+        const select = (file: string): void => {
+          const name = path.basename(file, ".ts");
+          cases.push({
             file,
-            moduleUrl,
-            phase: "started",
-          },
-        });
-        try {
-          exports = await import(moduleUrl);
-          trace.record("test-import", importInvocation, {
-            pid: process.pid,
-            data: {
-              writerRuntime: process.version,
-              file,
-              moduleUrl,
-              phase: "returned",
-            },
+            directory: suite.directory ?? process.cwd(),
+            seconds: population.slow[name] ?? ORDINARY_SECONDS,
           });
-        } catch (error) {
-          trace.record("test-import", importInvocation, {
-            pid: process.pid,
-            data: {
-              writerRuntime: process.version,
-              file,
-              moduleUrl,
-              phase: "threw",
-              error: String(error),
-            },
-          });
-          fail(`Test import failed: ${file}`, error);
-          continue;
-        }
-        const expected = path.basename(file, ".ts");
-        if (typeof exports[expected] !== "function") {
-          fail(`Missing callable export ${expected} in ${file}`, undefined);
-          continue;
-        }
-        for (const [name, run] of Object.entries(exports)) {
-          if (!name.startsWith("test_") || typeof run !== "function") continue;
-          const before = Date.now();
-          executed++;
-          const invocation = trace.begin();
-          trace.record("test-invocation", invocation, {
-            pid: process.pid,
-            data: { writerRuntime: process.version, file, name },
-          });
+        };
+        const visit = (directory: string): void => {
+          let entries: fs.Dirent[];
           try {
-            const value = await run();
-            trace.record("test-result", invocation, {
-              pid: process.pid,
-              data: {
-                writerRuntime: process.version,
-                file,
-                name,
-                outcome: value === false ? "skipped" : "returned",
-                assertionCoverageCertified: false,
-              },
-            });
-            if (value === false) {
-              skipped++;
-              console.log(
-                `  - ${name}: SKIPPED (returned false; no coverage claimed)`,
-              );
-            } else
-              console.log(
-                `  - \x1b[32m${name}\x1b[0m: \x1b[33m${(Date.now() - before).toLocaleString()} ms\x1b[0m`,
-              );
+            entries = fs.readdirSync(directory, { withFileTypes: true });
           } catch (error) {
-            trace.record("test-result", invocation, {
-              pid: process.pid,
-              data: {
-                writerRuntime: process.version,
-                file,
-                name,
-                outcome: "threw",
-                assertionCoverageCertified: false,
-              },
-            });
-            fail(`Test failed: ${name} (${file})`, error);
+            fail(`Test discovery failed under ${directory}`, error);
+            return;
           }
+          for (const entry of entries) {
+            const file = path.join(directory, entry.name);
+            if (entry.isDirectory()) visit(file);
+            else if (entry.isFile() && selected(entry.name)) select(file);
+          }
+        };
+        try {
+          if (!fs.statSync(location).isFile()) visit(location);
+          else if (selected(path.basename(location))) select(location);
+        } catch (error) {
+          fail(`Test discovery failed under ${location}`, error);
         }
       }
-    }
-    if (executed === 0)
+
+    const root = TestRunRoot.bind();
+    const cache =
+      process.env.TTSC_TEST_CACHE_DIR || path.join(root, "plugin-cache");
+    fs.mkdirSync(cache, { recursive: true });
+    const size = Math.min(MAXIMUM_WORKERS, os.availableParallelism());
+    const settled = new Map<UnitWorkerPool.ICase, number>();
+    const results: UnitWorkerPool.IResult[] = [];
+    await UnitWorkerPool.run({
+      cases,
+      size,
+      root,
+      environment: { ...process.env, TTSC_TEST_CACHE_DIR: cache },
+      limit: CASE_LIMIT_MS,
+      notice: CASE_NOTICE_MS,
+      onSettled: (unit, outcomes, output) => {
+        settled.set(unit, (settled.get(unit) ?? 0) + 1);
+        process.stdout.write(output);
+        for (const outcome of outcomes) {
+          results.push(outcome);
+          const { name, status } = outcome;
+          const mustSkip =
+            population.skips[name]?.includes(process.platform) ?? false;
+          if (status === "failed") {
+            failures.push(`${name} (${unit.file})`);
+            console.log(`  - \x1b[31m${name}\x1b[0m: FAILED`);
+          } else if (mustSkip !== (status === "skipped"))
+            fail(
+              mustSkip
+                ? `${name} ran on ${process.platform}, where unitPopulation expects it to skip`
+                : `${name} skipped on ${process.platform}, where it must run`,
+            );
+          else if (status === "skipped")
+            console.log(
+              `  - ${name}: SKIPPED (returned false; no coverage claimed)`,
+            );
+          else
+            console.log(
+              `  - \x1b[32m${name}\x1b[0m: \x1b[33m${outcome.milliseconds.toLocaleString()} ms\x1b[0m`,
+            );
+        }
+      },
+      onNotice: (unit, milliseconds) =>
+        console.log(
+          `  … ${path.basename(unit.file, ".ts")} still runs after ${milliseconds.toLocaleString()} ms`,
+        ),
+      onBroken: (message, output) => {
+        process.stdout.write(output);
+        fail(message);
+      },
+    });
+
+    if (cases.length === 0)
       fail(
         include.length
           ? `No tests matched --include=${include.join(",")}`
-          : `No tests were discovered under ${locations.join(", ")}`,
-        undefined,
+          : `No tests were discovered under ${suites.flatMap((suite) => suite.location).join(", ")}`,
       );
+    for (const unit of cases)
+      if (settled.get(unit) !== 1)
+        fail(`${unit.file} settled ${settled.get(unit) ?? 0} times`);
+    if (results.length > SLOWEST) {
+      console.log("Slowest cases");
+      for (const { name, milliseconds } of results
+        .toSorted((left, right) => right.milliseconds - left.milliseconds)
+        .slice(0, SLOWEST))
+        console.log(`  ${milliseconds.toLocaleString()} ms ${name}`);
+    }
     console.log(failures.length ? "Failed" : "Success");
+    for (const failure of failures) console.log(`  - ${failure}`);
+    const skipped = results.filter(({ status }) => status === "skipped").length;
     if (skipped)
       console.log(`${skipped} case(s) skipped; no coverage claimed.`);
-    console.log("Elapsed time", (Date.now() - started).toLocaleString(), "ms");
+    console.log(
+      "Elapsed time",
+      (Date.now() - started).toLocaleString(),
+      `ms, up to ${size} workers`,
+    );
     finished = true;
     process.removeListener("exit", guard);
     if (failures.length) process.exitCode = 1;
   };
+
+  const MAXIMUM_WORKERS = 4;
+  const SLOWEST = 20;
+  // A case that hangs must not take the results of all others with it.
+  const CASE_LIMIT_MS = 600_000;
+  const CASE_NOTICE_MS = 60_000;
+  // Three quarters of the cases take less than this.
+  const ORDINARY_SECONDS = 0.05;
 
   /** Read repeatable comma-separated filters from the current invocation. */
   function getArguments(key: string): string[] {

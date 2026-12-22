@@ -28,11 +28,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls SourcePluginWorkspace.materialize and pluginSourceDigest on a real read-only directory tree, then writes into the copy, repeats materialize over it and removes the scratch root with fs.rmSync.
  * @evidence contracts/testing.md#independent-expectations Authored source files and literal owner permission masks (0o700 for directories, 0o200 for files) define the expected writable copy independently of materialize; digest equality checks content preservation.
- * @evidence contracts/testing.md#distinguishing-cases Nested read-only subdirectories and read-only files materialized once, overwritten by a second materialize, written into, and removed cleanly; skipped only on Windows or root where POSIX read-only modes do not enforce write denial.
+ * @evidence contracts/testing.md#distinguishing-cases Nested read-only subdirectories and read-only files materialized once, overwritten by a second materialize, written into, and removed cleanly; the case reports its skip on Windows, which has no such modes.
  * @evidence contracts/testing.md#execution-ownership A unit test over one owned temporary directory; it spawns no Go process, builds no binary and restores source permissions in finally so exit cleanup removes the tree.
  */
-export function test_materialize_makes_read_only_source_copies_writable_and_removable(): void {
-  if (process.platform === "win32" || process.getuid?.() === 0) return;
+export function test_materialize_makes_read_only_source_copies_writable_and_removable(): void | false {
+  // Windows has no permission modes that deny a write to the owner.
+  if (process.platform === "win32") return false;
 
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-materialize-readonly-"),

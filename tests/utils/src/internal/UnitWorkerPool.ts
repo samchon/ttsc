@@ -1,0 +1,371 @@
+import { type ChildProcess, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import type { Duplex } from "node:stream";
+import { fileURLToPath } from "node:url";
+
+/**
+ * Runs unit case files in a bounded pool of worker processes.
+ *
+ * Cases change the environment, the working directory, signal handlers and
+ * builtin functions, so two of them may overlap only in separate processes. A
+ * worker belongs to one test package, runs one file at a time in that package's
+ * folder and allocates in its own temporary folder. Commands travel over a
+ * plain pipe instead of Node's IPC channel, because the product reads
+ * `process.send` and `process.connected`.
+ *
+ * @evidence contracts/common.md#principled-implementation Process separation isolates the state cases mutate; each file's outcome comes from the report of the worker that ran it or from that worker's actual end.
+ * @evidence contracts/common.md#clear-and-simple-design The pool owns scheduling, worker lifetime and output capture. Discovery, printing and the verdict belong to TestExecutor, and importing and running a file belong to unitWorker.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No case is retried after it was entered, and a worker that ends early fails its case instead of passing as finished.
+ * @evidence contracts/common.md#meaningful-documentation The paragraph states why cases need processes, what a worker owns and why the pipe is not an IPC channel.
+ * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both.
+ * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. Known slow files start first, which bounds the time a worker runs alone at the end.
+ * @evidence contracts/performance.md#reuse-equivalent-work One worker loads the product once for all files it runs. Outcomes are never reused.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Every worker is retired and joined before the run resolves, and a worker whose case exceeds its limit is ended. Temporary folders and logs belong to the caller's run root.
+ */
+export namespace UnitWorkerPool {
+  /**
+   * One case file and what its scheduling needs.
+   *
+   * @evidence contracts/common.md#principled-implementation The absolute file, its package folder and its expected duration are exactly the facts scheduling and spawning read.
+   * @evidence contracts/common.md#clear-and-simple-design Three fields describe one unit of work without its outcome.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The expected duration orders work only and never replaces a measurement.
+   * @evidence contracts/common.md#meaningful-documentation Each member states its meaning and its unit.
+   * @evidence contracts/portability.md#os-neutral-implementation Both paths keep the native spelling the caller discovered.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The interface holds data and chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The interface owns no resource.
+   */
+  export interface ICase {
+    /** Absolute path of the case file. */
+    file: string;
+    /** Folder of its test package; the worker's working directory. */
+    directory: string;
+    /** Expected seconds, used only to start slow files first. */
+    seconds: number;
+  }
+
+  /**
+   * Outcome of one exported test, or of a file that could not run its tests.
+   *
+   * @evidence contracts/common.md#principled-implementation Returned, skipped and failed are the three outcomes an invocation can have; the duration is the worker's own measurement.
+   * @evidence contracts/common.md#clear-and-simple-design One flat record serves reports, printing and the verdict.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A skip stays distinct from a return, so it never counts as coverage.
+   * @evidence contracts/common.md#meaningful-documentation The headline names both producers of the record.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The record holds no path or platform fact.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The interface holds data and chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The interface owns no resource.
+   */
+  export interface IResult {
+    name: string;
+    status: "returned" | "skipped" | "failed";
+    milliseconds: number;
+  }
+
+  /**
+   * Names the next file to a worker.
+   *
+   * @evidence contracts/common.md#principled-implementation A worker needs only the file; its folder and environment were fixed when it started.
+   * @evidence contracts/common.md#clear-and-simple-design One field forms the whole command, and closing the pipe is the end command.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The command carries no expected outcome.
+   * @evidence contracts/common.md#meaningful-documentation The headline states direction and purpose.
+   * @evidence contracts/portability.md#os-neutral-implementation The path keeps its native spelling; the worker converts it to a module URL.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The interface holds data and chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The interface owns no resource.
+   */
+  export interface ICommand {
+    file: string;
+  }
+
+  /**
+   * Tells the pool that a worker entered or settled the file it was given.
+   *
+   * `entered` separates a worker that died in this file from one that an
+   * earlier file broke.
+   *
+   * @evidence contracts/common.md#principled-implementation Entry and settlement are the two events that decide whom an early end belongs to.
+   * @evidence contracts/common.md#clear-and-simple-design A discriminated union carries results only where they exist.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing report is never read as success.
+   * @evidence contracts/common.md#meaningful-documentation The paragraph explains why entry is reported at all.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The union holds no path or platform fact.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The union holds data and chooses no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The union defines no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The union owns no resource.
+   */
+  export type Report =
+    | { type: "entered" }
+    | { type: "settled"; results: IResult[] };
+
+  /**
+   * What the pool runs and whom it tells.
+   *
+   * @evidence contracts/common.md#principled-implementation The caller supplies the work, the bound, the run root and the environment it owns; the pool derives each worker's private folder from them.
+   * @evidence contracts/common.md#clear-and-simple-design Callbacks deliver each outcome as it happens and leave formatting to the caller.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No member can suppress or rewrite an outcome.
+   * @evidence contracts/common.md#meaningful-documentation Every member states its meaning, and the limits state their unit.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths keep their native spelling and the environment is passed through without shell syntax.
+   * @evidence contracts/performance.md#efficient-algorithms `size` bounds the overlapping processes and `limit` the time one file may hold a worker.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources `root` names the caller-owned folder that holds every worker's files.
+   */
+  export interface IProps {
+    cases: readonly ICase[];
+    /** Most workers that run a case at the same time. */
+    size: number;
+    /** Existing folder for the workers' temporary folders and logs. */
+    root: string;
+    /** Environment of the workers, before their temporary folders. */
+    environment: NodeJS.ProcessEnv;
+    /** Milliseconds one file may run before its worker is ended. */
+    limit: number;
+    /** Milliseconds after which, and again after which, a file is announced. */
+    notice: number;
+    /** Receives each file's outcome and everything it printed, once. */
+    onSettled: (unit: ICase, results: IResult[], output: string) => void;
+    /** Receives a file that is still running, and for how long. */
+    onNotice: (unit: ICase, milliseconds: number) => void;
+    /** Receives a worker that broke outside a file, and what it printed. */
+    onBroken: (message: string, output: string) => void;
+  }
+
+  /**
+   * Run every case file once and join all workers.
+   *
+   * @evidence contracts/common.md#principled-implementation Each of `size` lanes keeps one worker, hands it one file and waits for that file's settlement or the worker's end before it goes on.
+   * @evidence contracts/common.md#clear-and-simple-design Lanes share one queue per package and one choice rule; there is no priority, retry or dependency between cases.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A file returns to the queue only when its worker ended before it entered the file, and the end is reported as a failure of its own.
+   * @evidence contracts/common.md#meaningful-documentation The headline states completion: every file ran and no worker is left.
+   * @evidence contracts/portability.md#os-neutral-implementation Workers are spawned without a shell and observed through Node's process and stream events on every platform.
+   * @evidence contracts/performance.md#efficient-algorithms Sorting costs O(N log N) and every choice of a package O(P) for P packages; the rest is one round trip per file.
+   * @evidence contracts/performance.md#reuse-equivalent-work A lane keeps its worker while the package has files, so the product is loaded once per worker instead of once per file.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources All lanes and retirements are awaited, and the exit listener that ends the workers of an interrupted run is removed.
+   */
+  export async function run(props: IProps): Promise<void> {
+    const queues = new Map<string, ICase[]>();
+    for (const unit of props.cases) {
+      const queue = queues.get(unit.directory);
+      if (queue) queue.push(unit);
+      else queues.set(unit.directory, [unit]);
+    }
+    for (const queue of queues.values())
+      queue.sort((left, right) => right.seconds - left.seconds);
+
+    const active = new Map<string, number>();
+    /** The package with the most waiting work per worker that would share it. */
+    const choose = (): string | undefined => {
+      let chosen: string | undefined;
+      let most = 0;
+      for (const [directory, queue] of queues) {
+        const waiting = queue.reduce((sum, unit) => sum + unit.seconds, 0);
+        const share = waiting / ((active.get(directory) ?? 0) + 1);
+        if (queue.length && (chosen === undefined || share > most)) {
+          chosen = directory;
+          most = share;
+        }
+      }
+      return chosen;
+    };
+
+    const workers = new Set<Worker>();
+    const interrupt = (): void => {
+      for (const worker of workers) worker.kill();
+    };
+    // A signal ends Node without an exit event, which would leave the workers.
+    const stop = (): void => process.exit(1);
+    process.once("exit", interrupt);
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+    const retirements: Promise<void>[] = [];
+    const lane = async (): Promise<void> => {
+      for (
+        let directory = choose();
+        directory !== undefined;
+        directory = choose()
+      ) {
+        const queue = queues.get(directory)!;
+        const worker = new Worker(props, directory);
+        workers.add(worker);
+        active.set(directory, (active.get(directory) ?? 0) + 1);
+        while (worker.alive && queue.length) {
+          const unit = queue.shift()!;
+          if (!(await worker.settle(unit))) queue.unshift(unit);
+        }
+        active.set(directory, active.get(directory)! - 1);
+        retirements.push(
+          worker.retire().finally(() => void workers.delete(worker)),
+        );
+      }
+    };
+    try {
+      await Promise.all(
+        Array.from({ length: Math.min(props.size, props.cases.length) }, lane),
+      );
+      await Promise.all(retirements);
+    } finally {
+      process.removeListener("exit", interrupt);
+      process.removeListener("SIGINT", stop);
+      process.removeListener("SIGTERM", stop);
+      interrupt();
+    }
+  }
+
+  const LOADER = new URL(
+    "../../../../config/register-unit-loader.mjs",
+    import.meta.url,
+  ).href;
+  const ENTRY = fileURLToPath(new URL("./unitWorker.ts", import.meta.url));
+  const TEMPORARY = ["TEMP", "TMP", "TMPDIR"];
+
+  /** One worker process, its pipe and the log that holds its output. */
+  class Worker {
+    /** Whether the worker can still take a file. */
+    public alive = true;
+
+    private readonly child: ChildProcess;
+    private readonly channel: Duplex;
+    private readonly log: number;
+    private readonly closed: Promise<string>;
+    private printed = 0;
+    private pending = "";
+    private listener: ((report: Report) => void) | undefined;
+    private previous: ICase | undefined;
+    /** Whether a failure already told the caller how the worker ended. */
+    private explained = false;
+
+    public constructor(
+      private readonly props: IProps,
+      private readonly directory: string,
+    ) {
+      const temporary = fs.mkdtempSync(path.join(props.root, "w"));
+      // A file keeps both streams in order, and unlike a pipe it cannot be held
+      // open by a process that outlives the worker.
+      this.log = fs.openSync(`${temporary}.log`, "a+");
+      this.child = spawn(process.execPath, ["--import", LOADER, ENTRY], {
+        cwd: directory,
+        env: {
+          // Windows matches names in any case, so replace every spelling.
+          ...Object.fromEntries(
+            Object.entries(props.environment).filter(
+              ([name]) => !TEMPORARY.includes(name.toUpperCase()),
+            ),
+          ),
+          ...Object.fromEntries(TEMPORARY.map((name) => [name, temporary])),
+        },
+        stdio: ["ignore", this.log, this.log, "pipe"],
+        windowsHide: true,
+      });
+      this.channel = this.child.stdio[3] as Duplex;
+      this.channel.setEncoding("utf8");
+      this.channel.on("data", (text: string) => this.receive(text));
+      // The end of the worker is read from its close event alone.
+      this.channel.on("error", () => undefined);
+      this.closed = new Promise((resolve) => {
+        const end = (reason: string): void => {
+          this.alive = false;
+          resolve(reason);
+        };
+        this.child.once("error", (error) => end(String(error)));
+        this.child.once("close", (code, signal) =>
+          end(signal ? `signal ${signal}` : `exit code ${code}`),
+        );
+      });
+    }
+
+    /**
+     * Run one file and report its outcome.
+     *
+     * @returns `false` if the worker ended before it entered the file, which
+     *   therefore has not run.
+     */
+    public async settle(unit: ICase): Promise<boolean> {
+      const { props } = this;
+      const started = Date.now();
+      let entered = false;
+      let exceeded = false;
+      const settled = new Promise<IResult[]>((resolve) => {
+        this.listener = (report) => {
+          if (report.type === "entered") entered = true;
+          else resolve(report.results);
+        };
+      });
+      const notice = setInterval(
+        () => props.onNotice(unit, Date.now() - started),
+        props.notice,
+      );
+      const limit = setTimeout(() => {
+        exceeded = true;
+        this.kill();
+      }, props.limit);
+      this.channel.write(
+        JSON.stringify({ file: unit.file } satisfies ICommand) + "\n",
+      );
+      const outcome = await Promise.race([settled, this.closed]);
+      clearInterval(notice);
+      clearTimeout(limit);
+      this.listener = undefined;
+
+      if (typeof outcome !== "string") {
+        this.previous = unit;
+        props.onSettled(unit, outcome, this.output());
+        return true;
+      }
+      this.explained = true;
+      if (!entered && !exceeded && this.previous !== undefined) {
+        props.onBroken(
+          `The worker ended after ${this.previous.file} (${outcome})`,
+          this.output(),
+        );
+        return false;
+      }
+      const reason = exceeded
+        ? `it ran longer than ${props.limit.toLocaleString()} ms`
+        : outcome;
+      props.onSettled(
+        unit,
+        [
+          {
+            name: path.basename(unit.file, ".ts"),
+            status: "failed",
+            milliseconds: Date.now() - started,
+          },
+        ],
+        `${this.output()}The worker ended before the case settled (${reason}): ${unit.file}\n`,
+      );
+      return true;
+    }
+
+    /** Let the worker end by itself, and report one that ends in failure. */
+    public async retire(): Promise<void> {
+      this.channel.end();
+      const reason = await this.closed;
+      if (!this.explained && reason !== "exit code 0")
+        this.props.onBroken(
+          `A worker of ${this.directory} ended with ${reason} after its cases, the last of them ${this.previous?.file}`,
+          this.output(),
+        );
+      this.channel.destroy();
+      fs.closeSync(this.log);
+    }
+
+    public kill(): void {
+      if (this.alive) this.child.kill("SIGKILL");
+    }
+
+    private receive(text: string): void {
+      const lines = (this.pending + text).split("\n");
+      this.pending = lines.pop()!;
+      for (const line of lines) this.listener?.(JSON.parse(line) as Report);
+    }
+
+    /** What the worker printed since the last call. */
+    private output(): string {
+      const length = fs.fstatSync(this.log).size - this.printed;
+      const bytes = Buffer.alloc(length);
+      const read = fs.readSync(this.log, bytes, 0, length, this.printed);
+      this.printed += read;
+      return bytes.toString("utf8", 0, read);
+    }
+  }
+}

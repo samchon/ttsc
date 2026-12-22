@@ -17,11 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the compiler source selector and real workspace materializer through the declared alias, comparing the owned result against the authored bytes.
  * @evidence contracts/testing.md#independent-expectations Literal byte paths and a fixed Go manifest define the expected selections and output. The copy is checked as a regular directory with a regular file.
- * @evidence contracts/testing.md#distinguishing-cases Two same-length non-UTF-8 targets with identical bytes require distinct physical witnesses. Only Windows and a native EILSEQ refusal skip the raw fixture.
+ * @evidence contracts/testing.md#distinguishing-cases Two same-length non-UTF-8 targets with identical bytes require distinct physical witnesses. Windows and macOS volumes cannot hold such a name, so the case reports its skip there.
  * @evidence contracts/testing.md#execution-ownership One private temporary tree contains the targets, alias and copies. Cleanup uses the authored byte paths without recursing through the alias, and no Go process is needed.
  */
-export function test_materialize_preserves_lexical_compiler_source_alias(): void {
-  if (process.platform === "win32") return;
+export function test_materialize_preserves_lexical_compiler_source_alias(): void | false {
+  // Windows names are UTF-16, and APFS stores only UTF-8 names.
+  if (process.platform !== "linux") return false;
 
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-materialize-raw-alias-"),
@@ -36,12 +37,7 @@ export function test_materialize_preserves_lexical_compiler_source_alias(): void
         Buffer.from(`${root}/`),
         Buffer.from([byte]),
       ]);
-      try {
-        fs.mkdirSync(directory);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EILSEQ") return;
-        throw error;
-      }
+      fs.mkdirSync(directory);
       const manifest = Buffer.concat([directory, Buffer.from("/go.mod")]);
       targets.push({ directory, manifest });
       fs.writeFileSync(manifest, contents);

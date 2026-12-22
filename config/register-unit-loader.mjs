@@ -179,14 +179,3 @@ registerHooks({
   },
 });
 process.setSourceMapsEnabled(true);
-
-// A unit program's run allocates under its own temporary root, which the next
-// run sweeps if this one dies before removing it.
-if (process.argv[1]) {
-  const tests = fileURLToPath(new URL("../tests/", import.meta.url));
-  const relative = path.relative(tests, path.resolve(process.argv[1]));
-  if (/^test-[^\\/]+[\\/]src[\\/]index\.ts$/.test(relative)) {
-    const { TestRunRoot } = await import("../tests/utils/src/TestRunRoot.ts");
-    TestRunRoot.bind();
-  }
-}
