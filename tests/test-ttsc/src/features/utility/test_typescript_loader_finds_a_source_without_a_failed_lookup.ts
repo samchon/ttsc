@@ -12,9 +12,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Resolve extensionless, exact, folder, package and missing specifiers for an
  *    import and a `require()`, and record what Node was asked.
- * 2. Resolve sources of this checkout for both kinds of module without asking
- *    Node, and require Node's own error for what is no source.
- * 3. Ask for the package type of folders that share a manifest, and count the
+ * 2. Ask for the package type of folders that share a manifest, and count the
  *    manifests read for lasting and for temporary folders.
  *
  * @evidence contracts/testing.md#behavioral-verification The repository's own loader functions run over real files; only Node's next resolver and the manifest reader are supplied.
@@ -84,37 +82,6 @@ export async function test_typescript_loader_finds_a_source_without_a_failed_loo
     required,
   ]);
   assert.deepEqual(ask("./absent", ["require"], []), ["./absent"]);
-
-  // Node is asked nothing about a source of the checkout, but still decides
-  // what no source answers.
-  const source = (...names: string[]): string =>
-    pathToFileURL(path.join(import.meta.dirname, "..", "..", ...names)).href;
-  for (const [conditions, specifier, found] of [
-    ["import", "../../internal/answerCommands", ["internal/answerCommands.ts"]],
-    ["require", "../../internal/answerCommands", ["internal/answerCommands.ts"]],
-    ["import", "../..", ["index.ts"]],
-  ] as const)
-    assert.deepEqual(
-      resolve(
-        specifier,
-        { conditions: [conditions], parentURL: import.meta.url },
-        () => assert.fail(`Node was asked for ${specifier}`),
-      ),
-      { shortCircuit: true, url: source(...found) },
-    );
-  for (const specifier of ["../../internal/absent", "../../internal", "node:fs"])
-    assert.throws(
-      () =>
-        resolve(
-          specifier,
-          { conditions: ["import"], parentURL: import.meta.url },
-          () => {
-            throw missing;
-          },
-        ),
-      (error) => error === missing,
-      specifier,
-    );
 
   const at = (...names: string[]): string => path.join(root, ...names);
   const manifests = new Map<string, { type: string }>([

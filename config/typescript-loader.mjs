@@ -84,28 +84,26 @@ export function load(url, context, nextLoad) {
  * rewrites the stack. These sources have one such import per declaration, so
  * the file is looked up first. A `require()` finds extensions by itself, so its
  * answer comes first.
- *
- * An authored source needs no answer of Node at all. No link lies among these
- * folders, so the file found is the module, for `import` and `require()` alike.
  */
 export function resolve(specifier, context, nextResolve) {
   const base = isExtensionlessFileSpecifier(specifier)
     ? resolveBasePath(specifier, context.parentURL)
     : undefined;
-  const url = base === undefined ? undefined : authoredSource(base);
-  if (url !== undefined) return { url, shortCircuit: true };
   // `require()` resolves filesystem paths and refuses a `file:` URL, while an
   // ESM import needs a URL for a Windows drive path.
   if (hasCondition(context, "require"))
     try {
       return nextResolve(specifier, context);
     } catch (error) {
-      const source = base === undefined ? undefined : findSource(base);
+      const source =
+        base === undefined ? undefined : candidates(base).find(isFile);
       if (source === undefined) throw error;
       return nextResolve(source, context);
     }
   const source =
-    base === undefined || isFile(base) ? undefined : findSource(base);
+    base === undefined || isFile(base)
+      ? undefined
+      : candidates(base).find(isFile);
   if (source !== undefined)
     return nextResolve(pathToFileURL(source).href, context);
   return nextResolve(
@@ -115,26 +113,6 @@ export function resolve(specifier, context, nextResolve) {
     context,
   );
 }
-
-/**
- * The URL of the authored source an extensionless path names, or `undefined`
- * outside the authored folders and where only Node can answer.
- *
- * Several modules import the same source, and none moves while a process runs,
- * so each is looked up once. A path without a source is asked again.
- */
-function authoredSource(base) {
-  const known = authoredSources.get(base);
-  if (known !== undefined) return known;
-  if (!isAuthored(base) || isFile(base)) return undefined;
-  const source = findSource(base);
-  if (source === undefined) return undefined;
-  const { href } = pathToFileURL(source);
-  authoredSources.set(base, href);
-  return href;
-}
-
-const authoredSources = new Map();
 
 /** Whether a hook context carries `condition`, given as an array or a set. */
 function hasCondition(context, condition) {
@@ -190,23 +168,18 @@ export function createPackageTypes(isLasting, read) {
 const checkout = fileURLToPath(new URL("../", import.meta.url));
 const AUTHORED =
   /^(?:benchmarks|packages|tests)[\\/][^\\/]+[\\/]src(?:[\\/]|$)/;
-
-/** Whether a normalized absolute path lies in a source folder of this checkout. */
-function isAuthored(file) {
-  return (
-    file.startsWith(checkout) && AUTHORED.test(file.slice(checkout.length))
-  );
-}
-
-const packageType = createPackageTypes(isAuthored, (directory) => {
-  const manifest = path.join(directory, "package.json");
-  if (!isFile(manifest)) return undefined;
-  try {
-    return JSON.parse(readFileSync(manifest, "utf8")) ?? {};
-  } catch {
-    return {};
-  }
-});
+const packageType = createPackageTypes(
+  (directory) => AUTHORED.test(path.relative(checkout, directory)),
+  (directory) => {
+    const manifest = path.join(directory, "package.json");
+    if (!isFile(manifest)) return undefined;
+    try {
+      return JSON.parse(readFileSync(manifest, "utf8")) ?? {};
+    } catch {
+      return {};
+    }
+  },
+);
 
 function isWindowsAbsoluteFileSpecifier(specifier) {
   return process.platform === "win32" && /^[a-zA-Z]:[\\/]/.test(specifier);
@@ -236,12 +209,11 @@ function resolveBasePath(specifier, parentURL) {
   return path.resolve(parent, specifier);
 }
 
-/** The first file an extensionless path can mean, or `undefined`. */
-function findSource(base) {
-  for (const extension of extensions)
-    for (const stem of [base, base + path.sep + "index"])
-      if (isFile(stem + extension)) return stem + extension;
-  return undefined;
+function candidates(base) {
+  return extensions.flatMap((extension) => [
+    `${base}${extension}`,
+    path.join(base, `index${extension}`),
+  ]);
 }
 
 function isFile(file) {
