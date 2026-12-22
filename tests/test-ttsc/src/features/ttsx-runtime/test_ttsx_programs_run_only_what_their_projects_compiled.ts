@@ -70,7 +70,13 @@ export async function test_ttsx_programs_run_only_what_their_projects_compiled()
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write("package.json", { name: "app", type: "module" });
   write("tsconfig.json", {
-    compilerOptions: { module: "nodenext", target: "es2022", strict: true },
+    compilerOptions: {
+      module: "nodenext",
+      outDir: "${configDir}/dist",
+      strict: true,
+      target: "es2022",
+      typeRoots: ["${configDir}/types", "./more"],
+    },
     include: ["src"],
   });
   write(
@@ -146,6 +152,16 @@ export const under = COMPILED_UNDER;
     "node_modules/owned/index.ts",
     'export const owned: number = "text";\nexport const under = COMPILED_UNDER;\n',
   );
+  // No config owns this one, so it is lowered alone.
+  write("node_modules/loose/package.json", {
+    name: "loose",
+    type: "module",
+    exports: "./index.ts",
+  });
+  write("node_modules/loose/index.ts", 'export const loose = "one";\n');
+  const lowered = ({ commands }: AuthoredProgram.IResult): number =>
+    commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
+      .length;
   const names = [
     ["./value.js"],
     ["./twin.ts"],
@@ -159,6 +175,7 @@ export const under = COMPILED_UNDER;
     ["shared"],
     ["raw"],
     ["owned"],
+    ["loose"],
     ["absent-package"],
     ["./absent"],
     ["./absent.js"],
@@ -189,6 +206,7 @@ export const under = COMPILED_UNDER;
     ["shared", { shared: 1, under: ["es2021", null] }],
     ["raw", { raw: "text", under: ["es2022", null] }],
     ["owned", { owned: "text", under: ["es2020", null] }],
+    ["loose", { loose: "one" }],
     ["absent-package", "ERR_MODULE_NOT_FOUND"],
     ["./absent", "ERR_MODULE_NOT_FOUND"],
     ["./absent.js", "ERR_MODULE_NOT_FOUND"],
@@ -197,11 +215,31 @@ export const under = COMPILED_UNDER;
   assert.equal(first.error, undefined);
   assert.deepEqual(first.reports, expected);
   assert.equal(first.compiled, 1);
+  assert.equal(lowered(first), 1);
+  // A file outside `include` is compiled by a config kept elsewhere, where the
+  // paths of the project's own config must still lead to the project.
+  const configs = at("node_modules/.cache/ttsc/ttsx-configs");
+  const kept = fs
+    .readdirSync(configs)
+    .filter((name) => name.endsWith(".tsconfig.json"))
+    .map(
+      (name) =>
+        JSON.parse(fs.readFileSync(path.join(configs, name), "utf8")) as {
+          compilerOptions: { typeRoots: string[] };
+        },
+    );
+  assert.notEqual(kept.length, 0);
+  for (const { compilerOptions } of kept)
+    assert.deepEqual(
+      compilerOptions.typeRoots.map((root) => path.resolve(root)),
+      [at("types"), at("more")],
+    );
+  assert.equal(fs.existsSync(at("dist")), false, "a run writes no outDir");
 
   // 3. An edited package is compiled again, and nothing else of the program.
   write("packages/shared/src/inner.ts", "export const inner = 2;\n");
   fs.rmSync(at("tools/made.ts"));
-  const later = ["shared", "owned", "../solution/lib/part.ts"];
+  const later = ["shared", "owned", "../solution/lib/part.ts", "loose"];
   const second = await launch([
     "src/main.ts",
     JSON.stringify(later.map((name) => [name])),
@@ -211,14 +249,20 @@ export const under = COMPILED_UNDER;
     ["shared", { shared: 2, under: ["es2021", null] }],
     ["owned", { owned: "text", under: ["es2020", null] }],
     ["../solution/lib/part.ts", { under: ["es2023", null] }],
+    ["loose", { loose: "one" }],
   ]);
   assert.equal(second.compiled, 0);
+  assert.equal(lowered(second), 0, "a lowered file outlives its run");
   assert.equal(
     second.commands.filter((args) => args.includes("--listEmittedFiles"))
       .length,
     1,
     JSON.stringify(second.commands),
   );
+  write("node_modules/loose/index.ts", 'export const loose = "two";\n');
+  const third = await launch(["src/main.ts", '[["loose"]]']);
+  assert.deepEqual(third.reports, [expected[0], ["loose", { loose: "two" }]]);
+  assert.equal(lowered(third), 1);
 
   // 4. A CommonJS entry is the main module of its program. Its format comes
   // from the package the link leads to.
