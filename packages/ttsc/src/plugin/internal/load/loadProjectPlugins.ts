@@ -612,6 +612,7 @@ export namespace loadProjectPlugins {
             request,
           };
         }),
+      effectiveEnv,
       identities,
       additionalProjectRoots,
     );
@@ -2860,13 +2861,15 @@ function errorMessage(error: unknown): string {
 
 function withPluginLoaderEnv<T>(
   run: () => T,
+  loadEnv: NodeJS.ProcessEnv,
   identities: PluginContentIdentities.Store | undefined,
   additionalProjectRoots: readonly string[],
 ): T {
   const previousNode = process.env.TTSC_NODE_BINARY;
   const previousTtsx = process.env.TTSC_TTSX_BINARY;
-  // A locator the host already carries needs no probe.
-  if (previousNode === undefined) {
+  // A locator the host already carries needs no probe, and neither does the
+  // host's own runtime when the load names another one (#2800).
+  if (previousNode === undefined && !loadEnv.TTSC_NODE_BINARY?.trim()) {
     const node = resolveNodeBinary(
       {},
       process.cwd(),

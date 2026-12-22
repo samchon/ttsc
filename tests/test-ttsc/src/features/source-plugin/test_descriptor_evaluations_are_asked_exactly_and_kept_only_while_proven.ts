@@ -22,7 +22,8 @@ type Reply = answerCommands.IReply | void;
  * cannot load. Both start a runtime, so an unchanged project must start neither
  * (samchon/ttsc#2298), and an answer that lacks one proof must never be served
  * again. The evaluators are answered here; their programs have a case of their
- * own.
+ * own. The runtime of the host matters only to a load whose environment names
+ * none (samchon/ttsc#2800).
  *
  * 1. Load a TypeScript descriptor and compare both requests: executable, program,
  *    directory, environment and streams.
@@ -48,6 +49,7 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     "plugin/index.ts": 'export { name } from "./name";\n',
     "plugin/index.cjs": "// descriptor\n",
     "tools/node": "authored node",
+    "tools/editor": "authored editor",
     "tools/bun": "authored bun",
     "tools/old": "authored older node",
     "tools/wrapper": "authored wrapper",
@@ -134,8 +136,12 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   };
   const answered = /plugin "kept" source does not exist/;
 
-  // 1. Both requests, in full.
+  // 1. Both requests, in full, and no question to the runtime of the host.
+  const probed = new Set<string>();
+  evaluator.probe = ({ binary }) => void probed.add(binary);
   const first = load("index.ts");
+  evaluator.probe = () => undefined;
+  assert.deepEqual([...probed], [node]);
   assert.match(first.message, answered);
   assert.equal(first.printed, "", "the attempt ttsx repeats prints nothing");
   assert.deepEqual(
@@ -499,6 +505,28 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
       );
   }
   assert.equal(load("index.cjs").count, 0);
+
+  // An editor that is no Node hosts a load whose environment names no runtime.
+  const [host, located] = [process.execPath, process.env.TTSC_NODE_BINARY];
+  evaluator.probe = ({ binary }) =>
+    binary === file("tools/editor")
+      ? { status: 1 }
+      : AuthoredDescriptorEvaluator.runtime(node);
+  fs.appendFileSync(file("plugin/index.cjs"), "// hosted\n");
+  process.execPath = file("tools/editor");
+  try {
+    const hosted = load("index.cjs", undefined, {
+      TTSC_NODE_BINARY: undefined,
+    });
+    assert.deepEqual(
+      hosted.evaluations.map(({ command }) => command.binary),
+      [node],
+    );
+  } finally {
+    process.execPath = host;
+  }
+  assert.equal(process.env.TTSC_NODE_BINARY, located, "lent for one load");
+  assert.equal(load("index.cjs").count, 0, "one runtime, one answer");
   fs.appendFileSync(file("plugin/index.cjs"), "// moved\n");
   assert.equal(load("index.cjs", reported).count, 1);
   assert.equal(load("index.cjs").count, 0, "the report's own proof suffices");
