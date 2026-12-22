@@ -89,8 +89,8 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"prefer-named-capture-group", "new RegExp; RegExp(a); RegExp('(a'); RegExp('a)(b'); RegExp('(?:a)'); new A('(a)'); a.RegExp('(a)'); function f(RegExp) { RegExp('(a)'); }", nil},
 
     {"prefer-rest-params", "function f() { return arguments; } function g() { return arguments[0]; } function h() { return { arguments }; } class A { constructor() { f(arguments); } b() { arguments; } }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
-    {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h() { arguments; arguments; }", []string{"arguments", "arguments", "arguments"}},
-    {"prefer-rest-params", "function f() { arguments.length; a.arguments; f({ arguments: 1 }); const { arguments: b } = a; } () => arguments; arguments; function g(): void;", nil},
+    {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h(a = arguments) { arguments[0]; arguments[1]; }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
+    {"prefer-rest-params", "function f() { arguments.length; a.arguments; f({ arguments: 1 }); const { arguments: b } = a; } () => arguments; arguments; function g(): void; function h(arguments) { arguments[0]; } function i() { var arguments = a; arguments[0]; }", nil},
 
     {"prefer-rest-params", "f(function () { arguments; }); f({ get a() { return arguments; }, set a(v) { arguments; } });", []string{"arguments", "arguments", "arguments"}},
 

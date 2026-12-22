@@ -8,8 +8,9 @@
 //
 // AST-only: each visited function-like that owns its own `arguments`
 // binding (function declaration, function expression, method, accessor,
-// constructor — i.e. NOT an arrow function) is scanned for an
-// `Identifier(arguments)` use inside its parameters and body. The walk
+// constructor — i.e. NOT an arrow function) is scanned for every
+// `Identifier(arguments)` use inside its parameters and body that no
+// declaration of the file binds, such as a parameter `arguments`. The walk
 // enters arrow functions, which share the binding, and stops at every
 // function that owns one. Names like `obj.arguments` or `{ arguments: 1 }`
 // are skipped because they reference an unrelated member. So are named
@@ -38,26 +39,22 @@ func (preferRestParams) Check(ctx *Context, node *shimast.Node) {
   if node.Body() == nil {
     return
   }
-  var use *shimast.Node
   var find func(*shimast.Node) bool
   find = func(child *shimast.Node) bool {
     if child.Kind != shimast.KindArrowFunction && isFunctionLikeKind(child) {
       return false
     }
-    if identifierText(child) == "arguments" && !preferRestParamsAllows(child) {
-      use = child
-      return true
+    if identifierText(child) == "arguments" && !preferRestParamsAllows(child) &&
+      lexicalScopesOf(ctx, child).bindingOf(child) == nil {
+      ctx.Report(child, "Use rest parameters (`...args`) instead of `arguments`.")
     }
-    return child.ForEachChild(find)
+    child.ForEachChild(find)
+    return false
   }
   for _, parameter := range node.Parameters() {
-    if find(parameter) {
-      break
-    }
+    find(parameter)
   }
-  if use != nil || find(node.Body()) {
-    ctx.Report(use, "Use rest parameters (`...args`) instead of `arguments`.")
-  }
+  find(node.Body())
 }
 
 // preferRestParamsAllows reports whether an identifier `arguments` names a
