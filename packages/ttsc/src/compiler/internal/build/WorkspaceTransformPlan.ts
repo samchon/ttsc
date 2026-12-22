@@ -234,6 +234,12 @@ export namespace WorkspaceTransformPlan {
       ? (operations.files ?? (plans ? programs.get(execution) : undefined))
       : [];
     let current = operations.files !== undefined || !reachable;
+    // The upstream compiler tells what joined only after it wrote the outputs,
+    // so a remembered list is confirmed before it emits if anything may have
+    // (samchon/ttsc#2585).
+    const unproved = (): boolean =>
+      !current &&
+      (compilers.length !== 0 || options.sourcesMayJoin?.(files!) === true);
     const physical = createPhysicalPathReader();
     for (;;) {
       if (files === undefined) {
@@ -264,7 +270,7 @@ export namespace WorkspaceTransformPlan {
         reachable &&
         compilers[0]?.capabilities?.residentBuild === true;
       if (owners.size === 0) {
-        if (!alone && !current && compilers.length !== 0) {
+        if (!alone && unproved()) {
           files = undefined;
           continue;
         }
@@ -319,7 +325,7 @@ export namespace WorkspaceTransformPlan {
         else projects.push({ cwd, tsconfig, sources });
       }
       if ((projects.length === 1 && !alone) || transforms.length === 0) {
-        if (current || compilers.length === 0) return yield* ordinary();
+        if (!unproved()) return yield* ordinary();
         files = undefined;
         continue;
       }

@@ -17,6 +17,7 @@ import type { BuildEdges } from "./BuildEdges";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
 import { CompilerProgramFiles } from "./CompilerProgramFiles";
+import { JoiningSourceScan } from "./JoiningSourceScan";
 import { NativePluginArguments } from "./NativePluginArguments";
 import { PassthroughFlags } from "./PassthroughFlags";
 import type { ResidentCheckWatchChange } from "./ResidentCheckWatchChange";
@@ -122,6 +123,9 @@ export class ResidentCheckWatchSession {
 
   /** The upstream incremental state of this session's checks and emits. */
   private readonly buildInfo = new WatchBuildInfo();
+
+  /** Whether an emit's changes may bring in a source, told before it runs. */
+  private readonly joining = new JoiningSourceScan();
 
   /** The end of the last compiler run's file list; see `RunBuildOptions`. */
   private readonly lastProgramFile: { file?: string } = {};
@@ -459,6 +463,11 @@ export class ResidentCheckWatchSession {
             watchWriteIfChanged: true,
             watchBuildInfoFile: emitBuildInfo,
             onWorkspaceEmit: () => this.buildInfo.discard("emit.tsbuildinfo"),
+            sourcesMayJoin: (files) =>
+              this.joining.joins(
+                this.pendingChanges.get(EMIT_HOST_ENTRY),
+                files,
+              ),
             residentBuild: (selected, context) => {
               asked = true;
               return this.runResidentBuild(
@@ -484,7 +493,8 @@ export class ResidentCheckWatchSession {
       this.assertOpen(generation);
       // An emit another producer owns needs no host, and nothing else would
       // take the changes kept for one.
-      if (!asked) this.retireEmitHost();
+      if (asked) this.joining.forget();
+      else this.retireEmitHost();
       if (this.emitHostKey === undefined)
         this.pendingChanges.delete(EMIT_HOST_ENTRY);
       own.emitted = emitted.status === 0;
@@ -724,6 +734,7 @@ export class ResidentCheckWatchSession {
     this.processes.clear();
     this.membershipHost = undefined;
     this.pendingChanges.clear();
+    this.joining.forget();
     this.emitHostKey = undefined;
     this.execution = undefined;
     this.binaries.clear();

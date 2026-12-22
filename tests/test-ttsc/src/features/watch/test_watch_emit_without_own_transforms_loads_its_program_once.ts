@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
@@ -24,12 +25,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Fail the compile that a source joins: the next save asks the host at once.
  * 5. Let a source of a package without transforms join: its project is loaded
  *    once, and every save is one compile.
- * 6. Edit the workspace manifest between the two plans of one cycle: the watch asks
+ * 6. Edit the entry's imports: one that no member answers lists before anything is
+ *    written, so a joining source is written by its host alone
+ *    (samchon/ttsc#2585). An import a member answers, one listed for already and a
+ *    rule's document list nothing; a lost Program and an unknown path do.
+ * 7. Edit the workspace manifest between the two plans of one cycle: the watch asks
  *    for another cycle, and for none without the edit (samchon/ttsc#2506).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and compiler lane run whole cycles over a real workspace; the compiler, the host and the plugin load are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Every start follows from the authored packages and the files each compile reports.
- * @evidence contracts/testing.md#distinguishing-cases A stable Program, a joined and a left source, a cut report, a failed compile, and packages with and without a transform.
+ * @evidence contracts/testing.md#distinguishing-cases A stable Program, a joined and a left source, a cut report, a failed compile, packages with and without a transform, and imports that are new, known, answered or builtin.
  * @evidence contracts/testing.md#execution-ownership One in-process unit owns its temporary workspace; no compiler, host or plugin build starts.
  */
 export async function test_watch_emit_without_own_transforms_loads_its_program_once(): Promise<void> {
@@ -39,6 +44,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       "pnpm-workspace.yaml": "packages:\n  - packages/*\n",
       "tsconfig.json": JSON.stringify({ compilerOptions: { outDir: "dist" } }),
       "src/index.ts": "export {};",
+      "src/helper.ts": "export {};",
       "packages/engine/package.json": "{}",
       "packages/engine/tsconfig.json": "{}",
       "packages/engine/index.ts": "export {};",
@@ -51,6 +57,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   );
   const at = (...parts: string[]): string => path.join(root, ...parts);
   const entry = at("src", "index.ts");
+  const helper = at("src", "helper.ts");
   const engine = at("packages", "engine", "index.ts");
   const view = at("packages", "view", "index.ts");
   const compiler = at("bin", "tsc");
@@ -142,7 +149,7 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     },
   });
   const save = async (
-    reload = false,
+    change: ResidentCheckWatchChange = { changed: [entry] },
   ): Promise<{ log: string[]; stdout: string }> => {
     log.length = 0;
     const { stdout } = await session.run(
@@ -158,11 +165,16 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
         quiet: true,
         tsconfig: at("tsconfig.json"),
       },
-      { changed: [entry], reload },
+      change,
     );
     return { log: [...log], stdout };
   };
-  const steps = async (): Promise<string[]> => (await save()).log;
+  const steps = async (change?: ResidentCheckWatchChange): Promise<string[]> =>
+    (await save(change)).log;
+  const edit = (text: string): Promise<string[]> => {
+    fs.writeFileSync(entry, text, "utf8");
+    return steps();
+  };
 
   try {
     // 1. The compile's own report spares every later listing.
@@ -199,22 +211,52 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     assert.deepEqual(await steps(), ["compile", "load view"]);
     assert.deepEqual(await steps(), ["compile"]);
 
-    // 6. A new session's compile finds the source its listing missed, so the
+    // 6. An import tells before the compile writes.
+    program = [entry, helper];
+    assert.deepEqual(await steps(), ["compile"]);
+    assert.deepEqual(await edit('import "./helper";'), ["compile"]);
+    program = [engine, entry, helper];
+    assert.deepEqual(await edit('import "../packages/engine";'), [
+      "list",
+      "load engine",
+      "host engine",
+    ]);
+    program = [entry, helper];
+    assert.deepEqual(await edit("export {};"), ["host engine"]);
+    for (const text of [
+      'import "./absent";',
+      'export * from "absent";',
+      '/// <reference path="./absent.ts" />',
+    ]) {
+      assert.deepEqual(await edit(text), ["list", "compile"], text);
+      assert.deepEqual(await edit(`${text}\n`), ["compile"], text);
+    }
+    assert.deepEqual(await edit('import "node:fs";'), ["compile"]);
+    const listing = ["list", "compile"];
+    const document = at("rules.md");
+    assert.deepEqual(await steps({ invalidate: true }), listing);
+    assert.deepEqual(await steps({ changed: [document] }), listing);
+    assert.deepEqual(
+      await steps({ changed: [document], external: [document] }),
+      ["compile"],
+    );
+
+    // 7. A new session's compile finds the source its listing missed, so the
     // plan runs twice and reads the workspace before and after the compile.
-    for (const edit of [undefined, "# edited\n"]) {
+    for (const edited of [undefined, "# edited\n"]) {
       program = [engine, entry];
       listed = [entry];
       whileCompiling = () => {
-        if (edit !== undefined) fs.appendFileSync(manifest, edit);
+        if (edited !== undefined) fs.appendFileSync(manifest, edited);
       };
       stale = 0;
-      assert.deepEqual((await save(true)).log, [
+      assert.deepEqual(await steps({ changed: [entry], reload: true }), [
         "list",
         "compile",
         "load engine",
         "host engine",
       ]);
-      assert.equal(stale, edit === undefined ? 0 : 1, `edit: ${edit}`);
+      assert.equal(stale, edited === undefined ? 0 : 1, `edit: ${edited}`);
     }
   } finally {
     await session.close();

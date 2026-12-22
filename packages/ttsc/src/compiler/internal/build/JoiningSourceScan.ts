@@ -1,0 +1,96 @@
+import path from "node:path";
+
+import type { ResidentCheckRequest } from "../ResidentCheckRequest";
+import { SourceImports } from "../input/SourceImports";
+
+/**
+ * Tell before an emit whether the changes since the last one can bring a source
+ * into the Program.
+ *
+ * The upstream compiler names its Program's files only after it wrote the
+ * outputs, so a source of another package that joined was written without that
+ * package's transforms first (samchon/ttsc#2585). A source joins through a move
+ * of membership or resolution, which the watch calls an invalidation or names
+ * by a path that is no member, or through a new import in an edited member.
+ *
+ * An import the source had at the last emit brings in nothing new. Of a source
+ * that was not read yet, one that a member plainly answers does not either. Any
+ * other import makes the caller list the Program, and is known from then on.
+ *
+ * @evidence contracts/common.md#principled-implementation Only a new import, or a change that is no edit of a member, can let a source join; both are read before the compiler writes.
+ * @evidence contracts/common.md#clear-and-simple-design The scan answers one question; the plan lists and the compile's own report stays the last word.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An import nobody plainly answers is never taken for a harmless one.
+ * @evidence contracts/common.md#meaningful-documentation The prose states both ways a source joins and what is remembered.
+ * @evidence contracts/portability.md#os-neutral-implementation Changed paths and members are compared as native paths; another spelling of a member only lists once more.
+ * @evidence contracts/performance.md#efficient-algorithms Only changed files are read, and the members are indexed only for an import not seen before.
+ * @evidence contracts/performance.md#reuse-equivalent-work Imports known from the last emit ask nothing again, so an unanswered one lists the Program once.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The imports of edited members are kept until another producer emits.
+ */
+export class JoiningSourceScan {
+  private readonly known = new Map<string, ReadonlySet<string>>();
+
+  /**
+   * Whether the changes may bring in a source the known members lack.
+   *
+   * @param change What changed since the last emit; none after a first one.
+   * @param members The files of the Program of the last emit.
+   * @evidence contracts/common.md#principled-implementation Every changed member is read, so all of their imports are known when the next edit is compared.
+   * @evidence contracts/common.md#clear-and-simple-design One pass over the changed paths decides.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A changed path that is no member, or cannot be read, counts as one that may.
+   * @evidence contracts/common.md#meaningful-documentation The parameters state which emit each belongs to.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are normalized before they are compared.
+   * @evidence contracts/performance.md#efficient-algorithms One reading per changed member and at most one index.
+   * @evidence contracts/performance.md#reuse-equivalent-work Imports the member already had are not looked up.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The index is dropped on return.
+   */
+  public joins(
+    change: ResidentCheckRequest | undefined,
+    members: readonly string[],
+  ): boolean {
+    let joins = change?.invalidate === true;
+    const changed = change?.changed ?? [];
+    if (changed.length === 0) return joins;
+    const named = new Set(members.map((file) => path.normalize(file)));
+    const external = new Set(change!.external);
+    let index: ReturnType<typeof SourceImports.index> | undefined;
+    for (const file of changed) {
+      if (!named.has(file)) {
+        joins ||= !external.has(file);
+        continue;
+      }
+      const source = SourceImports.read(file);
+      joins ||= source.missing;
+      const imports = new Set([
+        ...source.bindings,
+        ...source.effects,
+        ...source.references,
+      ]);
+      const last = this.known.get(file);
+      this.known.set(file, imports);
+      for (const specifier of imports) {
+        if (joins) break;
+        if (last?.has(specifier) === true) continue;
+        index ??= SourceImports.index(members);
+        joins = !SourceImports.answered(index, specifier);
+      }
+    }
+    return joins;
+  }
+
+  /**
+   * Forget every import. Called when another producer emitted, which takes the
+   * changes without this scan reading them.
+   *
+   * @evidence contracts/common.md#principled-implementation Imports compared across an unread edit could hide one that came back.
+   * @evidence contracts/common.md#clear-and-simple-design One call drops all.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is kept on the chance that it still holds.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when to call it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It touches no path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One clear.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work It ends reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The kept imports are released.
+   */
+  public forget(): void {
+    this.known.clear();
+  }
+}

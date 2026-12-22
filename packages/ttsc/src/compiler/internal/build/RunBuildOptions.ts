@@ -277,6 +277,14 @@ export type RunBuildOptions = TtscBuildOptions & {
    */
   residentPlanFile?: (name: `plan-${string}.json`) => string | undefined;
 
+  /**
+   * Whether what changed since the last emit may bring in a source that the
+   * given files of its Program lack. The transform plan then lists the Program
+   * before it lets the upstream compiler emit, whose own report comes after its
+   * outputs (samchon/ttsc#2585). Only the watch coordinator sets this.
+   */
+  sourcesMayJoin?: (files: readonly string[]) => boolean;
+
   /** Retire upstream incremental state when a workspace host takes over emit. */
   onWorkspaceEmit?: () => void;
 
