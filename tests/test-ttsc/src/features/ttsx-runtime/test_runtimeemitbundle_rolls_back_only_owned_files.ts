@@ -12,6 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Damage the second body so extraction fails after writing build info.
  * 2. Try to seed from a parked generation over existing build info.
  * 3. Remove the conflict and retry the same generation.
+ * 4. Seed another directory: nested outputs arrive, sources are named from there,
+ *    and a link or a missing build info leaves nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Real archive and incremental seed operations run in private directories.
  * @evidence contracts/testing.md#independent-expectations The destination starts empty, then owns a known string that a rejected seed must preserve.
@@ -62,4 +64,53 @@ export function test_runtimeemitbundle_rolls_back_only_owned_files(): void {
   fs.unlinkSync(existing);
   assert.deepEqual(restore()?.seededFiles, [info]);
   assert.equal(fs.readFileSync(existing, "utf8"), "{}");
+
+  // A parked generation of another directory arrives whole, and its build info
+  // names each source from the new one. A bare name would read as a library.
+  const emit = path.join(root, "deep", "emit");
+  fs.mkdirSync(emit, { recursive: true });
+  const adopt = () =>
+    RuntimeIncrementalState.seedEmitDir({
+      targetEmitDir: emit,
+      sourceEmitDir: parked,
+      relocatedEmittedSources: {},
+      fromDirectory: parked,
+    });
+  fs.writeFileSync(
+    path.join(parked, info),
+    JSON.stringify({ fileNames: ["../src/a.ts", "../deep/emit/own.ts"] }),
+  );
+  fs.symlinkSync(root, path.join(parked, "linked"), "junction");
+  assert.equal(adopt(), undefined, "a link is no output");
+  assert.deepEqual(fs.readdirSync(emit), []);
+  fs.unlinkSync(path.join(parked, "linked"));
+
+  fs.mkdirSync(path.join(parked, "sub"));
+  fs.writeFileSync(path.join(parked, "sub", "out.js"), "2");
+  assert.deepEqual(
+    [...adopt()!.seededFiles].sort(),
+    [info, path.join("sub", "out.js")].sort(),
+  );
+  assert.equal(fs.readFileSync(path.join(emit, "sub", "out.js"), "utf8"), "2");
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(emit, info), "utf8")).fileNames,
+    ["../../src/a.ts", "./own.ts"],
+  );
+
+  // Outputs without their build info prove nothing, wherever they come from.
+  fs.rmSync(emit, { recursive: true });
+  fs.mkdirSync(emit);
+  fs.unlinkSync(path.join(parked, info));
+  assert.equal(adopt(), undefined);
+  RuntimeEmitBundle.archive(document, [["out.js", Buffer.from("1")]], "record");
+  assert.equal(
+    RuntimeIncrementalState.seedEmitDir({
+      targetEmitDir: emit,
+      sourceEmitDir: emit,
+      relocatedEmittedSources: {},
+      fromBundle: { file: document, annex: "record" },
+    }),
+    undefined,
+  );
+  assert.deepEqual(fs.readdirSync(emit), []);
 }
