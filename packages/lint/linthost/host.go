@@ -644,8 +644,8 @@ func (p *program) runWriteScopedCycle(engine *Engine) []*Finding {
 // command can edit. Sibling findings were discarded by the command after a
 // full file walk; they cannot contribute an edit to this document. Project
 // rules still see all project-owned files and retain their cross-file results.
-// Each cascade pass has a fresh Program and cycle, so fixes never reuse a
-// project result from the preceding document state.
+// An update of the Program between two cascade passes drops its cycle, so fixes
+// never reuse a project result from the preceding document state.
 func (p *program) runDocumentWriteScopedCycle(engine *Engine, target *shimast.SourceFile) []*Finding {
   if p == nil || engine == nil || target == nil {
     return nil

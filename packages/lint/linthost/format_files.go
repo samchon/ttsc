@@ -92,9 +92,10 @@ func (e *Engine) formatsAlone() bool {
 var formatObserved *formatWork
 
 // formatWork counts what formatProject did. Loaded is the files read and parsed
-// for the first time, Parsed every further parse.
+// for the first time, Parsed every further parse. Known is the files whose text
+// an earlier command settled, which are read and nothing else.
 type formatWork struct {
-  Loaded, Walks, Parsed, Written int
+  Loaded, Known, Walks, Parsed, Written int
 }
 
 // formattedSource is one source text brought to its settled form.
@@ -102,6 +103,8 @@ type formattedSource struct {
   // file is nil once a file is known to need neither a write nor a report, so
   // that its tree does not stay until the last file is done.
   file *shimast.SourceFile
+  // known marks a text that was settled before and not parsed now.
+  known bool
   // text is the last text reached, equal to file's when nothing changed.
   text  string
   edits int
@@ -130,18 +133,21 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
   if engine.runsSerial() || project.parsed.CompilerOptions().SingleThreaded.IsTrue() {
     workers = 1
   }
-  formatter := fileFormatter{engine: engine, currentDirectory: project.cwd, cycle: &cycleMemo{}}
+  formatter := fileFormatter{engine: engine, currentDirectory: project.cwd, cycle: &cycleMemo{}, settled: opts.settledFormats}
   results := make([]formattedSource, len(names))
   var loaded atomic.Int32
   runWorkers(workers, len(names), func(i int) {
     // The compiler passes over a listed file that does not exist, too.
     if text, ok := osvfs.FS().ReadFile(names[i]); ok {
-      loaded.Add(1)
       results[i] = formatter.formatText(names[i], text)
+      if !results[i].known {
+        loaded.Add(1)
+      }
     }
   })
 
   outcome, work := formatter.publish(diskSources, results)
+  formatter.settled.save()
   if formatObserved != nil {
     work.Loaded = int(loaded.Load())
     *formatObserved = work
@@ -164,12 +170,22 @@ func formattableFileNames(selected []shimtspath.RootedFilePath, allowJS bool) []
 }
 
 // formatText formats the text of the file called name, and drops its tree when
-// nothing is left to do with it.
+// nothing is left to do with it. A text it already knows as settled is not even
+// parsed.
 func (f fileFormatter) formatText(name shimtspath.RootedFilePath, text string) formattedSource {
+  if f.settled != nil && f.settled.holds(f.settledFormatOf(string(name), text)) {
+    return formattedSource{known: true}
+  }
   file, parses := parseToFormat(name, text)
   result := f.format(file)
   result.parsed += parses - 1
-  if result.text == text && len(file.Diagnostics()) == 0 && result.unsettled == nil && result.corrupted == nil {
+  if len(file.Diagnostics()) != 0 || result.unsettled != nil || result.corrupted != nil {
+    return result
+  }
+  if f.settled != nil {
+    f.settled.add(f.settledFormatOf(string(name), result.text))
+  }
+  if result.text == text {
     return formattedSource{walks: result.walks, parsed: result.parsed}
   }
   return result
@@ -218,6 +234,8 @@ type fileFormatter struct {
   engine           *Engine
   currentDirectory string
   cycle            *cycleMemo
+  // settled remembers the texts that need no formatting, across commands.
+  settled *settledFormats
 }
 
 // publish writes the results in order and sums them up. It stops at the first
@@ -226,6 +244,9 @@ func (f fileFormatter) publish(sources sourceStore, results []formattedSource) (
   outcome, work := formatOutcome{}, formatWork{}
   for _, result := range results {
     if result.file == nil {
+      if result.known {
+        work.Known++
+      }
       work.Walks += result.walks
       work.Parsed += result.parsed
       continue

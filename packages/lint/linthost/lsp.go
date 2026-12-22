@@ -17,6 +17,7 @@ import (
   "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -1145,21 +1146,33 @@ func lspWorkspaceEditForSeededCommand(
     maxPasses = maxFormatPasses
   }
   converged := false
+  // One Program serves every pass and follows the document each pass wrote.
+  parsedFiles := shimcompiler.NewParsedFileCache()
+  var prog *program
+  defer func() {
+    observation.record("lsp-command-program-close-started", nil)
+    prog.close()
+    observation.record("lsp-command-program-close-returned", nil)
+  }()
   for pass := 0; pass < maxPasses; pass++ {
-    observation.record("lsp-command-program-started", map[string]any{"pass": pass, "needsRuleChecker": needsRuleChecker})
-    prog, parseDiags, err := loadProgram(tempRoot, tempTsconfig, loadProgramOptions{
-      forceNoEmit:      true,
-      needsRuleChecker: needsRuleChecker,
-      projectIdentity:  opts.projectIdentity,
-    })
-    observation.record("lsp-command-program-returned", map[string]any{"pass": pass, "parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
-    if err != nil {
-      fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
-      return nil, 2
-    }
-    if len(parseDiags) > 0 {
-      prog.close()
-      return nil, 0
+    if prog == nil {
+      observation.record("lsp-command-program-started", map[string]any{"pass": pass, "needsRuleChecker": needsRuleChecker})
+      commandWork.load()
+      loaded, parseDiags, err := loadProgram(tempRoot, tempTsconfig, loadProgramOptions{
+        forceNoEmit:      true,
+        needsRuleChecker: needsRuleChecker,
+        parsedFiles:      parsedFiles,
+        projectIdentity:  opts.projectIdentity,
+      })
+      observation.record("lsp-command-program-returned", map[string]any{"pass": pass, "parseDiagnostics": len(parseDiags), "error": fmt.Sprint(err)})
+      if err != nil {
+        fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
+        return nil, 2
+      }
+      prog = loaded
+      if len(parseDiags) > 0 {
+        return nil, 0
+      }
     }
     // The command target must resolve to a source file the temp program loaded.
     // A nil here means the temp workspace did not materialize the target under
@@ -1168,7 +1181,6 @@ func lspWorkspaceEditForSeededCommand(
     // nil edit the editor cannot distinguish from an already-clean document.
     targetFile := prog.findSourceFile(tempTarget)
     if targetFile == nil {
-      prog.close()
       fmt.Fprintf(stderr,
         "@ttsc/lint: LSP %s: target source file %s is not in the program\n",
         opts.command, tempTarget)
@@ -1178,7 +1190,6 @@ func lspWorkspaceEditForSeededCommand(
       // The tree of a text with syntax errors is a guess, so nothing is edited:
       // neither a saved or dirty document that arrives broken, nor one that a
       // rule's own edit broke in an earlier pass.
-      prog.close()
       return nil, 0
     }
     // Keep full project-rule/checker authority, but do not execute file rules
@@ -1187,9 +1198,6 @@ func lspWorkspaceEditForSeededCommand(
     observation.record("lsp-command-cycle-started", map[string]any{"pass": pass})
     findings := filterFindingsForPath(prog.runDocumentWriteScopedCycle(engine, targetFile), tempTarget)
     observation.record("lsp-command-cycle-returned", map[string]any{"pass": pass, "findings": len(findings)})
-    observation.record("lsp-command-program-close-started", map[string]any{"pass": pass})
-    prog.close()
-    observation.record("lsp-command-program-close-returned", map[string]any{"pass": pass})
     if opts.command == commandFormatDocument {
       findings = filterFormatFindings(findings)
     } else {
@@ -1204,6 +1212,13 @@ func lspWorkspaceEditForSeededCommand(
     if fixed == 0 {
       converged = true
       break
+    }
+    before := prog.tsProgram
+    if _, _, ok := prog.applyChangedSources([]string{string(targetFile.FileName())}, nil); !ok {
+      prog.close()
+      prog = nil
+    } else if commandWork != nil {
+      commandWork.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
   }
   if !converged {
@@ -1291,7 +1306,13 @@ func lspFormatText(opts *lspCommandOptions, target string, content string, engin
     return nil, 2
   }
   formatter := fileFormatter{engine: engine, currentDirectory: opts.cwd, cycle: &cycleMemo{}}
+  if editorLint != nil {
+    formatter.settled = editorLint.settledFormats
+  }
   result := formatter.formatText(name, content)
+  if result.known {
+    return nil, 0
+  }
   for range result.parsed + 1 {
     commandWork.parsed(1)
   }

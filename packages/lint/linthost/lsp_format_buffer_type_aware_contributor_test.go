@@ -2,6 +2,7 @@ package linthost
 
 import (
   "path/filepath"
+  "slices"
   "strings"
   "sync/atomic"
   "testing"
@@ -35,6 +36,8 @@ func init() {
 //
 //  1. Format a dirty editor buffer, whose imported value differs from disk,
 //     through the checker-backed contributor and require the exact FINAL text.
+//     The temporary project is loaded once, and each of the two edits parses the
+//     document alone (samchon/ttsc#2617).
 //  2. Format a syntactically invalid dirty buffer and require no changes, with
 //     the valid disk twin untouched in both cases. Save that text and require
 //     no changes from the saved document either.
@@ -62,9 +65,15 @@ const value = imported;
 const bufferOnly = "FINAL";
 `
 
+    work, previous := &lspCommandWork{}, commandWork
+    commandWork = work
+    t.Cleanup(func() { commandWork = previous })
     got := executeLSPFormatBufferAppliedTextForTest(t, root, uri, buffer, buffer)
     if got != want {
       t.Fatalf("type-aware dirty-buffer format:\nwant %q\ngot  %q", want, got)
+    }
+    if work.Loads != 1 || !slices.Equal(work.Parsed, []int{1, 1}) {
+      t.Fatalf("two edits took %+v, want 1 load and 1 parse for each", *work)
     }
     assertFileText(t, target, disk)
   })
@@ -111,8 +120,7 @@ func seedDirtyBufferFormatProject(t *testing.T, disk string) string {
 // number before it rewrites the stage marker. The output requires the dirty
 // source and both FIRST -> SECOND -> FINAL transitions; the type gate requires
 // a checker able to resolve this imported binding. Disk and buffer use the same
-// binding, so this does not independently prove checker provenance or count
-// Program rebuilds.
+// binding, so this does not independently prove checker provenance.
 type dirtyBufferFormatContributor struct{}
 
 func (dirtyBufferFormatContributor) Name() string {

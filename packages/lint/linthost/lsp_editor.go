@@ -46,6 +46,8 @@ type editorLintState struct {
   // follow the document's folder, its language and the editor settings, which
   // the generation of the lint config does not cover.
   formatOptions RuleOptionsMap
+  // settledFormats holds the texts a format command returned or left alone.
+  settledFormats *settledFormats
 }
 
 // overlaidBuffer is one buffer with every path the overlay holds it under. A
@@ -109,9 +111,10 @@ type cascadePass struct {
 
 func beginEditorLint() {
   editorLint = &editorLintState{
-    overlay:  driver.NewOverlayFS(osvfs.FS()),
-    parsed:   shimcompiler.NewParsedFileCache(),
-    overlaid: map[string]overlaidBuffer{},
+    overlay:        driver.NewOverlayFS(osvfs.FS()),
+    parsed:         shimcompiler.NewParsedFileCache(),
+    overlaid:       map[string]overlaidBuffer{},
+    settledFormats: newSettledFormats(),
   }
 }
 
