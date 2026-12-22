@@ -1406,7 +1406,7 @@ func (e *Engine) resetUnknownDirectives() {
 // records names that don't resolve to a registered rule. Called once
 // per file after `parseLintInlineDirectives`.
 func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) {
-  if e == nil || directives == nil {
+  if directives == nil {
     return
   }
   for _, rec := range directives.records {
@@ -1418,24 +1418,11 @@ func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) 
       if _, ok := registered.rules[name]; ok {
         continue
       }
-      e.recordUnknownDirectiveRule(name)
+      e.unknownDirectiveMu.Lock()
+      e.unknownDirectives[name] = struct{}{}
+      e.unknownDirectiveMu.Unlock()
     }
   }
-}
-
-// recordUnknownDirectiveRule remembers a rule name referenced by an
-// `// eslint-disable*` directive that does not resolve to a registered
-// rule. Each unique name is recorded once across the engine run.
-func (e *Engine) recordUnknownDirectiveRule(name string) {
-  if e == nil || name == "" {
-    return
-  }
-  e.unknownDirectiveMu.Lock()
-  defer e.unknownDirectiveMu.Unlock()
-  if e.unknownDirectives == nil {
-    e.unknownDirectives = make(map[string]struct{})
-  }
-  e.unknownDirectives[name] = struct{}{}
 }
 
 // NeedsTypeChecker reports whether any active rule requires Context.Checker.

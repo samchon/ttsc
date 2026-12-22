@@ -1356,10 +1356,6 @@ func (s *ConfigStore) Flatten() RuleConfig {
   return out
 }
 
-func (e ConfigEntry) matchesFile(fileName string) bool {
-  return e.matchesFileWith(fileName, nil)
-}
-
 func (e ConfigEntry) matchesFileWith(fileName string, matchCtx *configMatchContext) bool {
   if len(e.Files) > 0 && !matchAnyPatternWith(e.BaseDir, e.Files, fileName, matchCtx) {
     return false
@@ -1368,10 +1364,6 @@ func (e ConfigEntry) matchesFileWith(fileName string, matchCtx *configMatchConte
     return false
   }
   return true
-}
-
-func (e ConfigEntry) matchesIgnores(fileName string) bool {
-  return e.matchesIgnoresWith(fileName, nil)
 }
 
 func (e ConfigEntry) matchesIgnoresWith(fileName string, matchCtx *configMatchContext) bool {
@@ -1722,7 +1714,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     }
     merged := mergeRuleMaps(formatRulesRaw, rulesMap)
     if len(merged) > 0 {
-      parsed, entryOptions, err := parseExternalRuleMapInto(merged, path+".rules")
+      parsed, entryOptions, err := parseExternalRuleMapInto(merged)
       if err != nil {
         return err
       }
@@ -1741,39 +1733,22 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
 
 // parseExternalRuleMapInto parses one entry's rules and option tuples. Options
 // stay on the ConfigEntry that owns their files/ignores scope; no project-wide
-// mirror is created.
-func parseExternalRuleMapInto(raw any, path string) (RuleConfig, RuleOptionsMap, error) {
-  out := RuleConfig{}
-  entryOptions := RuleOptionsMap{}
-  if err := collectExternalRuleMapWithOptions(out, entryOptions, raw, path); err != nil {
-    return nil, nil, err
-  }
-  return out, entryOptions, nil
-}
-
-// collectExternalRuleMapWithOptions also records the rule's option payload
-// when the entry is a `[severity, ...options]` tuple. `opts` may be nil when
-// the caller does not need option capture.
-func collectExternalRuleMapWithOptions(out RuleConfig, opts RuleOptionsMap, raw any, path string) error {
-  dict, ok := raw.(map[string]any)
-  if !ok {
-    return fmt.Errorf("@ttsc/lint: %s must be a rules object, got %T", path, raw)
-  }
-  if err := validateCanonicalRuleNames(dict); err != nil {
-    return fmt.Errorf("%s: %w", path, err)
-  }
-  for name, value := range dict {
-    sev, ruleOpts, err := parseExternalRuleEntry(value)
+// mirror is created. The caller has rejected two spellings of one rule.
+func parseExternalRuleMapInto(entries map[string]any) (RuleConfig, RuleOptionsMap, error) {
+  rules := make(RuleConfig, len(entries))
+  options := RuleOptionsMap{}
+  for name, value := range entries {
+    severity, ruleOptions, err := parseRuleEntry(value)
     if err != nil {
-      return fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
+      return nil, nil, fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
     }
     canonical := normalizeBuiltinRuleName(name)
-    out[canonical] = sev
-    if opts != nil && len(ruleOpts) > 0 {
-      opts[canonical] = ruleOpts
+    rules[canonical] = severity
+    if len(ruleOptions) > 0 {
+      options[canonical] = ruleOptions
     }
   }
-  return nil
+  return rules, options, nil
 }
 
 // rejectUnknownConfigKeys surfaces typos in top-level config-file keys at the
@@ -2515,7 +2490,7 @@ func loadCachedConfigEvaluationWithPolicy(
   configEvalCacheMu.Unlock()
   if ok &&
     cached.DependenciesTracked == dependenciesRequired &&
-    cachedConfigEvaluationIsCurrent(cached) {
+    configDependencyDigestsAreCurrent(cached.Dependencies) {
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "memory-hit",
       "dependencies": cached.Dependencies, "dependenciesTracked": cached.DependenciesTracked,
@@ -2524,7 +2499,7 @@ func loadCachedConfigEvaluationWithPolicy(
   }
   if disk, hit := readConfigDiskCache(abs, key); hit &&
     disk.DependenciesTracked == dependenciesRequired &&
-    cachedConfigEvaluationIsCurrent(disk) {
+    configDependencyDigestsAreCurrent(disk.Dependencies) {
     configEvalCacheMu.Lock()
     configEvalCache[key] = disk
     configEvalCacheMu.Unlock()
@@ -2730,17 +2705,11 @@ func configDependencyDigest(
       } else {
         switch {
         case info.Mode()&os.ModeSymlink != 0:
-          kind = "symlink"
+          kind, target = "symlink", "<unreadable>"
         case info.IsDir():
           kind = "directory"
         case info.Mode().IsRegular():
           kind = "file"
-        }
-      }
-      if kind == "symlink" && target == "" {
-        target, err = os.Readlink(entryPath)
-        if err != nil {
-          target = "<unreadable>"
         }
       }
       h.Write([]byte(entry.Name()))
@@ -2809,14 +2778,6 @@ func configEntryDigest(location string) string {
   default:
     return hash("other\x00")
   }
-}
-
-func cachedConfigEvaluationIsCurrent(cached cachedConfigEvaluation) bool {
-  if !cached.DependenciesTracked {
-    return len(cached.Dependencies) == 0
-  }
-  normalized, ok := normalizeConfigDependencyFingerprints(cached.Dependencies)
-  return ok && configDependencyDigestsAreCurrent(normalized)
 }
 
 // readConfigDiskCache returns the cached evaluation for `key`, or false on any
@@ -3893,12 +3854,6 @@ func setEnv(env []string, key, value string) []string {
 }
 
 // ttsc:config-loader-shared end
-
-// parseExternalRuleEntry delegates to parseRuleEntry. It is kept under this
-// name because test files in the same package call it directly.
-func parseExternalRuleEntry(v any) (Severity, json.RawMessage, error) {
-  return parseRuleEntry(v)
-}
 
 // parseSeverity converts a raw config value to a Severity. Accepts the string
 // literals "off", "warn"/"warning", "error" and the numeric equivalents 0, 1,
