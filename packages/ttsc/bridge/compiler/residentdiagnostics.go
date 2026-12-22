@@ -1101,8 +1101,9 @@ func (s incrementalSnapshot) refusedOutputs(program *Program) (refused []tspath.
 
 // writeAgain has the next emit write every output of the refused files.
 // Upstream recorded the signature of a composite project's declaration before
-// it failed to write it, and would skip an equal one. It also keeps the stored
-// report where the file declares nothing.
+// it failed to write it, and would skip an equal one. In a project that emits no
+// declarations it also keeps the stored report, which would have every later
+// cycle write the outputs again.
 func (s incrementalSnapshot) writeAgain(program *Program, refused []tspath.PathKey) {
   for _, path := range refused {
     incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))

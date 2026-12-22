@@ -325,6 +325,10 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         project.disk.refused, project.forgets = nil, true
         project.compile(options+", then "+next.name, ResidentChange{Complete: true, Paths: next.move(project)})
         project.compile(options+", settled after "+next.name, ResidentChange{Complete: true})
+        // A report kept after its output was written has every cycle write it.
+        if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
+          t.Errorf("%s, settled after %s: %s again", options, next.name, project.disk.asked[index])
+        }
       }
     }
   })
