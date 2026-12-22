@@ -30,12 +30,14 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  * 4. Close both and require both directories gone and nothing new in the project.
  * 5. Beside them, break and fix one file of an emitting watch. Require the last
  *    good output to outlive the error, the other output to keep its time, and
- *    no build info in the project. Require one host for every save, which names
- *    the installed version, loads no Program again and is gone after close.
+ *    no build info in the project. Put a folder in the place of an output, then
+ *    take it away and edit the other file: the refused output must be there.
+ *    Require one host for every save, which names the installed version, loads
+ *    no Program again and is gone after close.
  *
  * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion. The emitting watch must keep the backdated output of the unedited file and the last good output of the edited one, while its resident host answers every save from the Program it loaded at startup.
  * @evidence contracts/testing.md#independent-expectations The expected diagnostic is the cold one-shot compiler's own line for the same source, the expected version is the installed manifest's, and the expected project contents are the files the test wrote. The launcher idle receipt separates startup reconciliation from the two saves, neither of which may list the project again.
- * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence, and the plugin-free emit of a changed, broken and fixed file; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
+ * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence, and the plugin-free emit of a changed, broken, fixed and refused file; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
  * @evidence contracts/testing.md#execution-ownership The watch-compiler-incremental-state receipt calls this export; all three WatchSessions are joined before the final assertions.
  * @evidence contracts/e2e.md#necessary-boundary Incremental state, membership reporting and temporary-directory ownership cross the real launcher, the installed tsgo and the topology worker; a unit cannot show two processes keeping separate state. Only the built helper beside the installed package can show that both hold one compiler commit.
  * @evidence contracts/e2e.md#shared-execution Two sessions share one temporary project for the concurrency case and one cold control run; the emitting session runs at the same time over its own project. No plugin cache is involved.
@@ -188,6 +190,23 @@ async function emitsStayIncremental(): Promise<void> {
       /exports\.value = 3;/,
     );
     assert.equal(fs.statSync(untouched).mtimeMs, kept, session.transcript());
+    // No system writes a file over a folder. The build that follows owes the
+    // refused output, although only another source changed.
+    fs.unlinkSync(edited);
+    fs.mkdirSync(edited);
+    fs.writeFileSync(source, "export const value: number = 4;\n");
+    await session.waitForBuilds(5);
+    await session.waitForIdle();
+    assert.match(session.transcript(), /TS5033/);
+    fs.rmdirSync(edited);
+    fs.writeFileSync(
+      path.join(root, "src", "other.ts"),
+      "export const other = 2;\n",
+    );
+    await session.waitForBuilds(6);
+    await session.waitForIdle();
+    assert.match(fs.readFileSync(edited, "utf8"), /exports\.value = 4;/);
+    assert.match(fs.readFileSync(untouched, "utf8"), /exports\.other = 2;/);
   } finally {
     await session.close();
   }
@@ -195,7 +214,7 @@ async function emitsStayIncremental(): Promise<void> {
   const loaded = startup.at(-1);
   assert.ok(loaded, transcript);
   const saves = compilerReplies(transcript).slice(startup.length);
-  assert.ok(saves.length >= 3, transcript);
+  assert.ok(saves.length >= 5, transcript);
   for (const reply of [loaded, ...saves]) {
     assert.equal(reply.compiler, version, transcript);
     assert.equal(reply.declined, false, transcript);
