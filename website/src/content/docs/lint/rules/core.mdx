@@ -135,7 +135,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`prefer-for-of`](#rule-prefer-for-of): Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop.
 - [`prefer-object-has-own`](#rule-prefer-object-has-own): Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.
 - [`prefer-object-spread`](#rule-prefer-object-spread): Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
-- [`prefer-named-capture-group`](#rule-prefer-named-capture-group): Reject regex literals with unnamed capturing groups `(...)`, prefer named groups `(?<name>...)`.
+- [`prefer-named-capture-group`](#rule-prefer-named-capture-group): Reject unnamed capturing groups `(...)` of a regex literal or a `RegExp` text, prefer named groups `(?<name>...)`.
 - [`prefer-numeric-literals`](#rule-prefer-numeric-literals): Prefer ES2015+ numeric literal forms over `parseInt(string, 2 | 8 | 16)`.
 - [`prefer-rest-params`](#rule-prefer-rest-params): Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`.
 - [`prefer-spread`](#rule-prefer-spread): Prefer spread arguments `f(...args)` over `f.apply(null, args)`.
@@ -2907,7 +2907,7 @@ const merged = Object.assign({}, source);
 
 ### `prefer-named-capture-group`
 
-Reject regex literals with unnamed capturing groups `(...)`, prefer named groups `(?<name>...)`.
+Reject every unnamed capturing group `(...)` of a regex literal or of a text given to `RegExp`, prefer named groups `(?<name>...)`.
 
 Example:
 

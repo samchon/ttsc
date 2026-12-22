@@ -85,6 +85,8 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
 
     {"prefer-named-capture-group", "f(/(a)/, /(?i:(a))/, /[(](a)/, /\\((a)/, /[[a]b](a)/v);", []string{"/(a)/", "/(?i:(a))/", "/[(](a)/", "/\\((a)/", "/[[a]b](a)/v"}},
     {"prefer-named-capture-group", "f(/(?i:a)/, /(?-i:a)/, /(?:a)/, /(?<a>b)/, /(?=a)(?!b)(?<=c)(?<!d)/, /[(a)]/, /\\(a\\)/, /[\\](]/);", nil},
+    {"prefer-named-capture-group", "f(/(a(b))(?<c>d)(e)/, new RegExp('(a)'), RegExp(`(a)`, b), new window.RegExp('(a)'), RegExp(/(a)/));", []string{"/(a(b))(?<c>d)(e)/", "/(a(b))(?<c>d)(e)/", "/(a(b))(?<c>d)(e)/", "new RegExp('(a)')", "RegExp(`(a)`, b)", "new window.RegExp('(a)')", "/(a)/"}},
+    {"prefer-named-capture-group", "new RegExp; RegExp(a); RegExp('(a'); RegExp('a)(b'); RegExp('(?:a)'); new A('(a)'); a.RegExp('(a)'); function f(RegExp) { RegExp('(a)'); }", nil},
 
     {"prefer-rest-params", "function f() { return arguments; } function g() { return arguments[0]; } function h() { return { arguments }; } class A { constructor() { f(arguments); } b() { arguments; } }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
     {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h() { arguments; arguments; }", []string{"arguments", "arguments", "arguments"}},
