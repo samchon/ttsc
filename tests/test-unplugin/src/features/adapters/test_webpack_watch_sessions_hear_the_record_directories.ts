@@ -9,10 +9,9 @@ import { watchProjectRecords } from "../../../../../packages/unplugin/src/core/w
  * The signals live below `node_modules`. A session that ignores them serves a
  * module compiled against a type that has changed (samchon/ttsc#2810).
  *
- * 1. Give each form that covers the directories, and assert which paths are still
- *    ignored.
- * 2. Give forms that ignore nothing, or nothing of the directories, and assert the
- *    options stay the same object.
+ * 1. Give each form, by directory and by file name, and assert which paths are
+ *    still ignored.
+ * 2. Give forms that ignore nothing, and assert the options stay the same object.
  * 3. Admit the directories twice, and before a session exists.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls watchProjectRecords on plain sessions and asks the resulting `ignored` about paths, as Watchpack does.
@@ -61,6 +60,16 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
       [library, neighbor],
       [git, source],
     ],
+    // Forms that look at the name alone (samchon/ttsc#2859).
+    ["**/*.signal", [neighbor], [library, git, source]],
+    [/\.signal$/, [neighbor], [library, git, source]],
+    [/[0-9a-z]\.signal$|HEAD/, [git, neighbor], [library, source]],
+    [
+      (file: string) => file.endsWith(".signal"),
+      [neighbor],
+      [library, git, source],
+    ],
+    ["**/dist/**", ["/app (1)/dist/a.js"], [library, git, source]],
   ] as const) {
     const options = { ignored: ignored as unknown, poll: 100 };
     const session = { watchOptions: options };
@@ -85,14 +94,7 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
     assert.equal(session.watchOptions, admitted, `${label}, admitted once`);
   }
 
-  for (const ignored of [
-    undefined,
-    "",
-    [],
-    /\.git/,
-    "**/dist/**",
-    () => false,
-  ]) {
+  for (const ignored of [undefined, "", []]) {
     const options = { ignored };
     const session = { watchOptions: options };
     watchProjectRecords(session, directories);

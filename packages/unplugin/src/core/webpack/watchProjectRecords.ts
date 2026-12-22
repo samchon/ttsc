@@ -11,6 +11,9 @@
  * The session's options get a pattern that passes over the record directories
  * and answers for every other path as the configured one does. Watchpack reads
  * a glob through `glob-to-regexp`, so a glob is translated by the same rules.
+ * Every configured form gets the exemption, because no test path could tell
+ * whether one covers a signal: it may look at the extension alone
+ * (samchon/ttsc#2859).
  *
  * @param watching The compiler's active session, whose public options are
  *   replaced before its first watch. Its caller's own object stays as it was.
@@ -21,8 +24,8 @@
  * @evidence contracts/common.md#meaningful-documentation The prose states which default hides the signals, what stays ignored and why globs are translated.
  * @evidence contracts/portability.md#os-neutral-implementation Watchpack compares paths with slashes and other watchers natively, so the exemption accepts both separators.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the pattern's text per session, and one prefix test more for each path the watcher asks about.
- * @evidence contracts/performance.md#reuse-equivalent-work Options that already let the directories through stay the same object, which keeps what Watchpack derived from them.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The options belong to the session and end with it.
+ * @evidence contracts/performance.md#reuse-equivalent-work Options made here stay the same object in the session's later builds, which keeps what Watchpack derived from them. So do options that ignore nothing.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The options belong to the session and are remembered weakly.
  */
 export function watchProjectRecords(
   watching: { watchOptions?: { ignored?: unknown } } | undefined,
@@ -30,31 +33,32 @@ export function watchProjectRecords(
 ): void {
   if (watching?.watchOptions === undefined) return;
   const options = watching.watchOptions;
-  const { ignored } = options;
   const records = insideOf(directories);
+  if (ADMITTED.get(options) === records) return;
+  const ignored = without(options.ignored, records);
+  if (ignored === undefined) return;
+  watching.watchOptions = { ...options, ignored };
+  ADMITTED.set(watching.watchOptions, records);
+}
+
+/** The options made here, each with the directories it lets through. */
+const ADMITTED = new WeakMap<object, string>();
+
+/** What `ignored` covers outside the records, or nothing if it covers nothing. */
+function without(
+  ignored: unknown,
+  records: string,
+): RegExp | ((file: string) => boolean) | undefined {
   if (typeof ignored === "function") {
     const ignores = ignored as (file: string) => boolean;
-    if (!directories.some((directory) => ignores(`${directory}/a`))) return;
     const recorded = new RegExp(`^(?:${records})`);
-    watching.watchOptions = {
-      ...options,
-      ignored: (file: string) => !recorded.test(file) && ignores(file),
-    };
-    return;
+    return (file) => !recorded.test(file) && ignores(file);
   }
   const pattern = patternOf(ignored);
-  if (
-    pattern === undefined ||
-    !directories.some((directory) => pattern.test(`${slashed(directory)}/a`))
-  )
-    return;
-  watching.watchOptions = {
-    ...options,
-    ignored: new RegExp(
-      `^(?!${records})[\\s\\S]*?(?:${pattern.source})`,
-      pattern.flags,
-    ),
-  };
+  return (
+    pattern &&
+    new RegExp(`^(?!${records})[\\s\\S]*?(?:${pattern.source})`, pattern.flags)
+  );
 }
 
 /** One expression for a declarative `ignored`, or none if it ignores nothing. */
