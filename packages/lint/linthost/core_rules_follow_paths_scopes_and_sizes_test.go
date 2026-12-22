@@ -95,6 +95,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-redeclare", "var a; for (var [{ c: a = 1 }, ...d] of e) {}", []string{"[{ c: a = 1 }, ...d]"}},
     {"no-redeclare", "function f({ a, b: [c] }) { var a; { var { c } = g; } }", []string{"var a;", "var { c } = g;"}},
     {"no-redeclare", "var a; var { a: b, c: { d } } = e; { let { a } = e; } function f({ a }) { var b; }", nil},
+    {"no-redeclare", "if (x) { var a; } var a = 1;", []string{"var a = 1;"}},
+    {"no-redeclare", "function f() { for (var a of b) {} function a() {} { var a = 1; } }", []string{"function a() {}", "var a = 1;"}},
     {"no-ex-assign", "try {} catch (e) { () => { var { e } = b; e = 1; }; }", nil},
 
     // Rewrites that the code can take.

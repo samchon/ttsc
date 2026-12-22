@@ -59,10 +59,11 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
     }
   }
 
-  // Pass 1: block-scoped declarations from the immediate statement
-  // list. `var` statements only contribute here in function-scope
-  // containers — inside a plain block they belong to the enclosing
-  // function scope and are reported there instead.
+  // The statements are read in source order, so that the later of two
+  // declarations reports. In a plain block a `var` belongs to the enclosing
+  // function scope and is reported there instead. A function scope (source
+  // file, module block, function body) also collects every `var` of the blocks
+  // inside a statement, up to the next function-like boundary.
   for _, stmt := range statements {
     if stmt == nil {
       continue
@@ -78,18 +79,7 @@ func (noRedeclare) Check(ctx *Context, node *shimast.Node) {
         report(name, stmt)
       }
     }
-  }
-
-  // Pass 2: var hoisting. Function scopes (source file, module block,
-  // function body) also collect every `var` declared in nested blocks
-  // up to the next function-like boundary. Top-level `var` statements
-  // are already reported in Pass 1, so this pass descends into each
-  // statement's children rather than visiting the statement itself.
-  if isFunctionScope {
-    for _, stmt := range statements {
-      if stmt == nil || stmt.Kind == shimast.KindVariableStatement {
-        continue
-      }
+    if isFunctionScope && stmt.Kind != shimast.KindVariableStatement {
       collectHoistedVarsInto(stmt, func(name string, declNode *shimast.Node) {
         if name != "" {
           report(name, declNode)
