@@ -638,7 +638,15 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         t.Errorf("%s: the previous Program is still held", c.name)
       }
     }
-    for range 2 {
+    // Rest after the load, after an edit whose reports stay stored, and after
+    // its repair.
+    for _, variant := range []int{-1, 2, 0} {
+      if variant >= 0 {
+        edited := project.compile("before the rest", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", variant)}})
+        if (edited.Status != 0) != (variant == 2) {
+          t.Fatalf("variant %d: status %d", variant, edited.Status)
+        }
+      }
       previous := weak.Make(project.host.program)
       project.disk.asked = nil
       project.host.Rest()

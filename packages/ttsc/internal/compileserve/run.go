@@ -56,6 +56,7 @@ type response struct {
 // state holds the compilation and counts how it was served.
 type state struct {
   // mutex keeps a release, which starts on its own goroutine, out of a request.
+  // A release that waited for a request rests what the request left.
   mutex sync.Mutex
   // foreign is true when the installed compiler is not the one linked here.
   foreign     bool
