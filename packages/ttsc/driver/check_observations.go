@@ -139,22 +139,25 @@ func WriteCheckRecoveryObservationsJSON(fileName string, program *Program, recov
     // a predicate that moved while the Program was in use withdraws it.
     compiler, compilerComplete = program.CompilerObservations()
   }
-  data, err := json.Marshal(struct {
-    linkedWorkspaceChecks
-    Graph                *TransformGraph    `json:"graph,omitempty"`
-    HostInputs           []string           `json:"hostInputs"`
-    HostInputHashes      map[string]*string `json:"hostInputHashes"`
-    HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
-    EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
-    ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
-    // CompilerObservations is every filesystem predicate the compiler asked for
-    // this Program, by native absolute path (Program.CompilerObservations). It
-    // is proof only while CompilerObservationsComplete is true.
-    CompilerObservations         map[string]TransformInputObservation `json:"compilerObservations,omitempty"`
-    CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
-  }{workspace, graph, inputs, hashes, realpaths, environment, complete, compiler, compilerComplete})
+  data, err := json.Marshal(checkObservationRecord{workspace, graph, inputs, hashes, realpaths, environment, complete, compiler, compilerComplete})
   if err != nil {
     return err
   }
   return writePrivateResult(fileName, data)
+}
+
+// checkObservationRecord is the document the launcher reads after a check.
+type checkObservationRecord struct {
+  linkedWorkspaceChecks
+  Graph                *TransformGraph    `json:"graph,omitempty"`
+  HostInputs           []string           `json:"hostInputs"`
+  HostInputHashes      map[string]*string `json:"hostInputHashes"`
+  HostInputRealpaths   map[string]*string `json:"hostInputRealpaths"`
+  EnvironmentInputs    map[string]*string `json:"environmentInputs,omitempty"`
+  ObservationsComplete *bool              `json:"observationsComplete,omitempty"`
+  // CompilerObservations is every filesystem predicate the compiler asked for
+  // this Program, by native absolute path (Program.CompilerObservations). It
+  // is proof only while CompilerObservationsComplete is true.
+  CompilerObservations         map[string]TransformInputObservation `json:"compilerObservations,omitempty"`
+  CompilerObservationsComplete bool                                 `json:"compilerObservationsComplete,omitempty"`
 }

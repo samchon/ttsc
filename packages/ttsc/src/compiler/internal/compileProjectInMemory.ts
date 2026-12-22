@@ -254,8 +254,17 @@ function compileProjectWithPlugins(
  * is rejected. On JSON parse failure throws a descriptive error using stderr
  * (preferred) or stdout as context, so callers see the original compiler error
  * rather than a generic JSON parse message.
+ *
+ * @evidence contracts/common.md#principled-implementation Compiler observations and program files count only when every entry is well formed; a malformed output map or provenance fails instead of losing an entry.
+ * @evidence contracts/common.md#clear-and-simple-design One decoder owns the host's compile envelope, apart from the process that carried it.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A malformed proof is dropped whole and only costs reuse; no value is guessed for it.
+ * @evidence contracts/common.md#meaningful-documentation The comment states which members may be absent and which text an unreadable envelope reports.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path rules decide absoluteness, and program files resolve to the host's spelling.
+ * @evidence contracts/performance.md#efficient-algorithms One parse and one pass over each member; costs follow the envelope's size.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each envelope is read once.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the returned values.
  */
-function parseNativeCompileOutput(
+export function parseNativeCompileOutput(
   stdout: string,
   stderr: string,
 ): {
