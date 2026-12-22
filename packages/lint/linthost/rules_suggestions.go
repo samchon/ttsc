@@ -389,6 +389,11 @@ func (noLoneBlocks) Check(ctx *Context, node *shimast.Node) {
   }
   switch parent.Kind {
   case shimast.KindBlock, shimast.KindSourceFile, shimast.KindModuleBlock:
+  case shimast.KindCaseClause, shimast.KindDefaultClause:
+    // A block that holds the whole clause gives it a scope.
+    if len(parent.Statements()) == 1 {
+      return
+    }
   default:
     // Block is the body of a control-flow statement (if/for/while/…) —
     // those braces are not lone; only report blocks nested inside another
@@ -571,7 +576,8 @@ func (noNew) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// noNewFunc: `new Function("...")` — a third form of dynamic eval.
+// noNewFunc: `new Function("...")` — a third form of dynamic eval. So is the
+// constructor called through `call`, `apply` or `bind`.
 type noNewFunc struct{}
 
 func (noNewFunc) Name() string { return "no-new-func" }
@@ -579,13 +585,14 @@ func (noNewFunc) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (noNewFunc) Check(ctx *Context, node *shimast.Node) {
-  var callee *shimast.Node
-  if node.Kind == shimast.KindNewExpression {
-    callee = node.AsNewExpression().Expression
-  } else {
-    callee = node.AsCallExpression().Expression
+  callee := node.Expression()
+  if node.Kind == shimast.KindCallExpression {
+    if object, method, ok := promisePropertyAccessParts(callee); ok &&
+      (method == "call" || method == "apply" || method == "bind") {
+      callee = object
+    }
   }
-  if identifierText(stripParens(callee)) == "Function" {
+  if readsGlobal(ctx, callee, "Function") != "" {
     ctx.Report(node, "The Function constructor is eval.")
   }
 }
@@ -599,25 +606,10 @@ func (noObjectConstructor) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (noObjectConstructor) Check(ctx *Context, node *shimast.Node) {
-  var callee *shimast.Node
-  var argCount int
-  if node.Kind == shimast.KindNewExpression {
-    ne := node.AsNewExpression()
-    callee = ne.Expression
-    if ne.Arguments != nil {
-      argCount = len(ne.Arguments.Nodes)
-    }
-  } else {
-    call := node.AsCallExpression()
-    callee = call.Expression
-    if call.Arguments != nil {
-      argCount = len(call.Arguments.Nodes)
-    }
-  }
-  if argCount != 0 {
+  if len(node.Arguments()) != 0 {
     return // 1+ args is a "make a wrapper", not "make an empty object".
   }
-  if identifierText(stripParens(callee)) == "Object" {
+  if readsGlobal(ctx, node.Expression(), "Object") != "" {
     ctx.Report(node, "The object literal notation {} is preferable.")
   }
 }
@@ -726,13 +718,7 @@ func (noRegexSpaces) Check(ctx *Context, node *shimast.Node) {
 // globalRegExpArguments returns the arguments of a call or a construction of
 // the global `RegExp`, and nil for every other node.
 func globalRegExpArguments(ctx *Context, node *shimast.Node) []*shimast.Node {
-  callee := stripParens(node.Expression())
-  if member, ok := referenceMemberParts(callee); ok {
-    if member.staticKey == nil || member.private || *member.staticKey != "RegExp" ||
-      !isGlobalObject(ctx, member.object, "window", "globalThis", "global", "self") {
-      return nil
-    }
-  } else if identifierText(callee) != "RegExp" || !namesGlobal(ctx, callee) {
+  if readsGlobal(ctx, node.Expression(), "RegExp") == "" {
     return nil
   }
   return node.Arguments()
@@ -1051,7 +1037,8 @@ func nodesShareLoc(a, b *shimast.Node) bool {
   return a == b || (a.Pos() == b.Pos() && a.End() == b.End())
 }
 
-// noUnneededTernary: `x ? true : false` → `Boolean(x)` / `!!x`.
+// noUnneededTernary: `x ? true : false` → `Boolean(x)` / `!!x`, and
+// `x ? true : true` → `true` where reading `x` does nothing.
 type noUnneededTernary struct{}
 
 func (noUnneededTernary) Name() string { return "no-unneeded-ternary" }
@@ -1067,11 +1054,20 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
   f := stripParens(cond.WhenFalse)
   tBool, tOk := isLiteralBoolean(t)
   fBool, fOk := isLiteralBoolean(f)
-  if !(tOk && fOk && tBool != fBool) {
+  if !tOk || !fOk {
     return
   }
   message := "Unnecessary use of conditional expression for boolean."
   src := ctx.File.Text()
+  if tBool == fBool {
+    start, end := tokenRange(ctx.File, node)
+    if identifierText(stripParens(cond.Condition)) == "" || start < 0 || hasCommentBetween(src, start, end) {
+      ctx.Report(node, message)
+      return
+    }
+    ctx.ReportFix(node, message, TextEdit{Pos: start, End: end, Text: nodeText(ctx.File, t)})
+    return
+  }
   condStart := shimscanner.SkipTrivia(src, cond.Condition.Pos())
   if condStart < 0 || condStart >= cond.Condition.End() {
     ctx.Report(node, message)
@@ -1625,14 +1621,9 @@ func (preferExponentiationOperator) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (preferExponentiationOperator) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
-    return
+  if readsGlobalMember(ctx, node.Expression(), "Math", "pow") {
+    ctx.Report(node, "Use the '**' operator instead of 'Math.pow'.")
   }
-  if !isMatchingPropertyAccess(call.Expression, "Math", "pow") {
-    return
-  }
-  ctx.Report(node, "Use the '**' operator instead of 'Math.pow'.")
 }
 
 // preferSpread: `fn.apply(null, args)` → `fn(...args)`.
@@ -2081,9 +2072,20 @@ func (yoda) Check(ctx *Context, node *shimast.Node) {
   if !isComparisonOperator(expr.OperatorToken.Kind) {
     return
   }
-  if isLiteralExpression(stripParens(expr.Left)) && !isLiteralExpression(stripParens(expr.Right)) {
+  if yodaLiteral(expr.Left) && !yodaLiteral(expr.Right) {
     ctx.Report(node, "Expected literal to be on the right side of comparison.")
   }
+}
+
+// yodaLiteral reports whether node is a literal or a negative number, which the
+// syntax spells as a sign before one.
+func yodaLiteral(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node != nil && node.Kind == shimast.KindPrefixUnaryExpression {
+    prefix := node.AsPrefixUnaryExpression()
+    return prefix.Operator == shimast.KindMinusToken && numericLiteralText(prefix.Operand) != ""
+  }
+  return isLiteralExpression(node)
 }
 
 func init() {

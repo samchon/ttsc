@@ -25,4 +25,8 @@ func TestNoUnneededTernaryUsesIntrinsicBooleanCoercion(t *testing.T) {
   assertFixSnapshot(t, "no-unneeded-ternary", `const out=(x=y) ? true : false;`, `const out=!!((x=y));`)
   assertFixSnapshot(t, "no-unneeded-ternary", `const out=a || b ? true : false;`, `const out=!!(a || b);`)
   assertFixSnapshot(t, "no-unneeded-ternary", `const out=a || b ? false : true;`, `const out=!(a || b);`)
+  // Two equal branches need no condition, unless reading it can have an effect.
+  assertFixSnapshot(t, "no-unneeded-ternary", `const out=a ? false : (false);`, `const out=false;`)
+  assertReportOnlySnapshot(t, "no-unneeded-ternary", `const out=a() ? true : true;`)
+  assertReportOnlySnapshot(t, "no-unneeded-ternary", `const out=a ? true : /* why */ true;`)
 }

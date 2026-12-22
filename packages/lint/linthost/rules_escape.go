@@ -89,7 +89,8 @@ const templateValidEscapes = stringValidEscapes
 // `/` are all literal in a class), so the in-class allowlist is narrower:
 // backslash, the class-delimiting `]`, the range operator `-`, and `^`
 // (which would otherwise turn the class into a negation if the escape
-// were stripped). Standard shorthand escapes (`\d`, `\w`, …) and the
+// were stripped). reportRegexEscapes judges the last two by their position.
+// Standard shorthand escapes (`\d`, `\w`, …) and the
 // Unicode/hex/control escapes are handled separately in
 // `isUselessRegexEscape` and apply in both contexts.
 const regexNonClassValidEscapes = "^$\\.*+?()[]{}|/-\n\r"
@@ -203,11 +204,12 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
   // REGEX_GENERAL_ESCAPES on that flag.
   unicodeSets := strings.IndexByte(raw[closing+1:], 'v') >= 0
   // Classes nest under `v` alone. Elsewhere `[` inside a class is a character.
-  classDepth := 0
+  classDepth, classStart := 0, 0
   for i := 0; i < len(body); i++ {
     ch := body[i]
     if ch == '[' && (classDepth == 0 || unicodeSets) {
       classDepth++
+      classStart = i + 1
       continue
     }
     if ch == ']' && classDepth > 0 {
@@ -223,7 +225,18 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
       i++
       continue
     }
-    if isUselessRegexEscape(next, inClass, unicodeSets) {
+    useless := isUselessRegexEscape(next, inClass, unicodeSets)
+    if inClass {
+      // `^` negates a class only as its first character, and `-` spans a range
+      // only between two others. A `v`-flag class reserves `-` everywhere.
+      switch next {
+      case '^':
+        useless = i != classStart
+      case '-':
+        useless = !unicodeSets && (i == classStart || i+2 < len(body) && body[i+2] == ']')
+      }
+    }
+    if useless {
       // base + 1 (for the leading `/`) + i is the byte offset of the
       // backslash in the source.
       pos := base + 1 + i

@@ -75,6 +75,13 @@ func TestNoUselessEscapeVFlagClassPreservesSyntaxCharEscapes(t *testing.T) {
     {"comma without a lower bound", `const re = /a{\,2}/;`, `const re = /a{,2}/;`},
     {"comma without a closing brace", `const re = /a{1\,b}/;`, `const re = /a{1,b}/;`},
     {"comma braces in a class", `const re = /[{1\,2}]/;`, `const re = /[{1,2}]/;`},
+    {"dash at the start of a class", `const re = /[\-a]/;`, `const re = /[-a]/;`},
+    {"dash at the end of a class", `const re = /[a\-]/u;`, `const re = /[a-]/u;`},
+    {"dash between characters", `const re = /[a\-b]|[^\-a]/;`, ""},
+    {"dash in a v class", `const re = /[\-a]|[a\-]/v;`, ""},
+    {"caret at the start of a class", `const re = /a[\^b]|[[\^b]]/v;`, ""},
+    {"caret behind the start", `const re = /[a\^]/;`, `const re = /[a^]/;`},
+    {"caret in a negated class", `const re = /[^\^]/;`, `const re = /[^^]/;`},
     {"expression in a JSX attribute", `const el = <input pattern={"\-"} />;`, `const el = <input pattern={"-"} />;`},
     {"JSX attribute string", `const el = <input pattern="\d+\.\d" title='\a' />;`, ""},
   } {

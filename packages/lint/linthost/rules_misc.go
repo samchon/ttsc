@@ -22,8 +22,7 @@ func (radix) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  name := callCalleeName(call)
-  if name != "parseInt" && name != "Number.parseInt" && !isMatchingPropertyAccess(call.Expression, "Number", "parseInt") {
+  if readsGlobal(ctx, call.Expression, "parseInt") == "" && !readsGlobalMember(ctx, call.Expression, "Number", "parseInt") {
     return
   }
   args := 0
@@ -85,13 +84,8 @@ type noNewWrappers struct{}
 func (noNewWrappers) Name() string           { return "no-new-wrappers" }
 func (noNewWrappers) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindNewExpression} }
 func (noNewWrappers) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
-    return
-  }
-  switch identifierText(ne.Expression) {
-  case "String", "Number", "Boolean":
-    ctx.Report(node, "Do not use "+identifierText(ne.Expression)+" as a constructor.")
+  if name := readsGlobal(ctx, node.Expression(), "String", "Number", "Boolean"); name != "" {
+    ctx.Report(node, "Do not use "+name+" as a constructor.")
   }
 }
 

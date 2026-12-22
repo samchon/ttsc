@@ -440,10 +440,7 @@ func (noAsyncPromiseExecutor) Visits() []shimast.Kind {
 }
 func (noAsyncPromiseExecutor) Check(ctx *Context, node *shimast.Node) {
   ne := node.AsNewExpression()
-  if ne == nil || identifierText(ne.Expression) != "Promise" {
-    return
-  }
-  if ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
+  if ne == nil || ne.Arguments == nil || len(ne.Arguments.Nodes) == 0 {
     return
   }
   executor := stripParens(ne.Arguments.Nodes[0])
@@ -453,7 +450,7 @@ func (noAsyncPromiseExecutor) Check(ctx *Context, node *shimast.Node) {
   if !isFunctionLikeKind(executor) {
     return
   }
-  if hasAsyncModifier(executor) {
+  if hasAsyncModifier(executor) && readsGlobal(ctx, ne.Expression, "Promise") != "" {
     ctx.Report(executor, "Promise executor functions should not be async.")
   }
 }
@@ -592,15 +589,8 @@ func (noObjCalls) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression, shimast.KindNewExpression}
 }
 func (noObjCalls) Check(ctx *Context, node *shimast.Node) {
-  var callee *shimast.Node
-  if node.Kind == shimast.KindCallExpression {
-    callee = node.AsCallExpression().Expression
-  } else {
-    callee = node.AsNewExpression().Expression
-  }
-  switch identifierText(callee) {
-  case "Math", "JSON", "Reflect", "Atomics", "Intl":
-    ctx.Report(node, "'"+identifierText(callee)+"' is not a function.")
+  if name := readsGlobal(ctx, node.Expression(), "Math", "JSON", "Reflect", "Atomics", "Intl"); name != "" {
+    ctx.Report(node, "'"+name+"' is not a function.")
   }
 }
 

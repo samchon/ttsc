@@ -38,43 +38,18 @@ func (noArrayConstructor) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindNewExpression, shimast.KindCallExpression}
 }
 func (noArrayConstructor) Check(ctx *Context, node *shimast.Node) {
-  var callee *shimast.Node
-  var argCount int
-  switch node.Kind {
-  case shimast.KindNewExpression:
-    ne := node.AsNewExpression()
-    if ne == nil {
-      return
-    }
-    if ne.TypeArguments != nil && len(ne.TypeArguments.Nodes) > 0 {
-      return // `new Array<string>()` is a typed empty array
-    }
-    callee = ne.Expression
-    if ne.Arguments != nil {
-      argCount = len(ne.Arguments.Nodes)
-    }
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if call.TypeArguments != nil && len(call.TypeArguments.Nodes) > 0 {
-      return
-    }
-    callee = call.Expression
-    if call.Arguments != nil {
-      argCount = len(call.Arguments.Nodes)
-    }
-  }
-  if identifierText(callee) != "Array" {
-    return
+  if len(node.TypeArguments()) != 0 {
+    return // `new Array<string>()` is a typed empty array
   }
   // Single-arg numeric — ambiguous (length vs single element). Skip
   // so existing patterns aren't flagged when the intent is preallocate.
-  if argCount == 1 {
+  // A spread is no single argument.
+  if arguments := node.Arguments(); len(arguments) == 1 && arguments[0].Kind != shimast.KindSpreadElement {
     return
   }
-  ctx.Report(node, "The array literal notation [] is preferable.")
+  if readsGlobal(ctx, node.Expression(), "Array") != "" {
+    ctx.Report(node, "The array literal notation [] is preferable.")
+  }
 }
 
 func init() {

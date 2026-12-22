@@ -391,12 +391,12 @@ func (useIsNaN) Visits() []shimast.Kind {
 func (useIsNaN) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindSwitchStatement:
-    if statement := node.AsSwitchStatement(); isNaNReference(statement.Expression) {
+    if statement := node.AsSwitchStatement(); isNaNReference(ctx, statement.Expression) {
       ctx.Report(statement.Expression, "'switch(NaN)' can never match a case clause. Use Number.isNaN instead of the switch.")
     }
     return
   case shimast.KindCaseClause:
-    if clause := node.AsCaseClause(); isNaNReference(clause.Expression) {
+    if clause := node.AsCaseClause(); isNaNReference(ctx, clause.Expression) {
       ctx.Report(clause.Expression, "'case NaN' can never match. Use Number.isNaN before the switch.")
     }
     return
@@ -408,15 +408,14 @@ func (useIsNaN) Check(ctx *Context, node *shimast.Node) {
   if !isComparisonOperator(expr.OperatorToken.Kind) {
     return
   }
-  if isNaNReference(expr.Left) || isNaNReference(expr.Right) {
+  if isNaNReference(ctx, expr.Left) || isNaNReference(ctx, expr.Right) {
     ctx.Report(node, "Use the isNaN function to compare with NaN.")
   }
 }
 
 // isNaNReference reports whether node is the global `NaN` or `Number.NaN`.
-func isNaNReference(node *shimast.Node) bool {
-  node = stripParens(node)
-  return identifierText(node) == "NaN" || isMatchingPropertyAccess(node, "Number", "NaN")
+func isNaNReference(ctx *Context, node *shimast.Node) bool {
+  return readsGlobal(ctx, node, "NaN") != "" || readsGlobalMember(ctx, node, "Number", "NaN")
 }
 
 // validTypeof: typeof expressions can only be compared to known type

@@ -1246,7 +1246,7 @@ func (noUndefInit) Check(ctx *Context, node *shimast.Node) {
     (!shimast.IsVar(list) && !shimast.IsLet(list)) {
     return
   }
-  if identifierText(decl.Initializer) == "undefined" {
+  if readsGlobal(ctx, decl.Initializer, "undefined") != "" {
     ctx.Report(decl.Initializer, "It's not necessary to initialize \"undefined\".")
   }
 }

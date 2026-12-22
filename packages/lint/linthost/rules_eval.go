@@ -90,6 +90,39 @@ func globalNameIn(ctx *Context, node *shimast.Node, names map[string]struct{}) s
   return name
 }
 
+// readsGlobal returns the name in names of the global that node reads, bare or
+// as a member of the global object, or "". The scopes of the file are asked only
+// for a matching name.
+func readsGlobal(ctx *Context, node *shimast.Node, names ...string) string {
+  node = stripParens(node)
+  if node == nil {
+    return ""
+  }
+  if member, ok := referenceMemberParts(node); ok {
+    if member.staticKey != nil && !member.private && slices.Contains(names, *member.staticKey) &&
+      isGlobalObject(ctx, member.object, "window", "globalThis", "global", "self") {
+      return *member.staticKey
+    }
+    return ""
+  }
+  if name := identifierText(node); slices.Contains(names, name) && namesGlobal(ctx, node) {
+    return name
+  }
+  return ""
+}
+
+// readsGlobalMember reports whether node reads member of the global named
+// object, as `Math.pow` and `Math["pow"]` do.
+func readsGlobalMember(ctx *Context, node *shimast.Node, object, member string) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  parts, ok := referenceMemberParts(node)
+  return ok && parts.staticKey != nil && !parts.private && *parts.staticKey == member &&
+    readsGlobal(ctx, parts.object, object) != ""
+}
+
 // isAmbientDeclaration reports whether node only states that something exists.
 func isAmbientDeclaration(node *shimast.Node) bool {
   for ; node != nil; node = node.Parent {
