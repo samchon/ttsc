@@ -311,11 +311,12 @@ export namespace RuntimeIncrementalState {
   /**
    * Seed a standalone check-only `.tsbuildinfo` (without any JS outputs) into
    * `targetDir/.ttsc.tsbuildinfo` when no verified emitted generation exists
-   * yet.
+   * yet. State that was written in `targetDir` itself is refused, since only
+   * another directory makes upstream emit every file again.
    *
    * @evidence contracts/common.md#principled-implementation Validates a checksummed identity-matched standalone build-info envelope and relocates it with outputsTravel false so upstream re-emits while reusing unchanged diagnostics.
    * @evidence contracts/common.md#clear-and-simple-design One function searches candidate keys, validates the envelope and writes one relocated target build-info file.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing or oversized state returns false and no output is claimed to travel with the check-only state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing, oversized or same-directory state returns false and no output is claimed to travel with the check-only state.
    * @evidence contracts/common.md#meaningful-documentation The doc comment and inline note explain the output-free seeding and why the emit location still changes.
    * @evidence contracts/portability.md#os-neutral-implementation Validates absolute native directories and relocates dot-relative paths using node:path.
    * @evidence contracts/performance.md#efficient-algorithms Reads one checksummed candidate envelope per attempt and writes one relocated build-info file.
@@ -367,7 +368,10 @@ export namespace RuntimeIncrementalState {
           entry?.identity !== props.identity ||
           typeof entry.buildInfo !== "string" ||
           typeof entry.buildInfoDir !== "string" ||
-          !path.isAbsolute(entry.buildInfoDir)
+          !path.isAbsolute(entry.buildInfoDir) ||
+          // State of this same directory would claim the outputs that went
+          // with its build, and nothing would be emitted (samchon/ttsc#2879).
+          path.resolve(entry.buildInfoDir) === path.resolve(props.targetDir)
         )
           continue;
         recordCacheFileUse(storeFile);

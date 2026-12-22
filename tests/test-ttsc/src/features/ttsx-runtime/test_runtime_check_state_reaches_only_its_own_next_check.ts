@@ -15,7 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Persist a build info without its outputs and seed it in another directory:
  *    sources are named from there and outputs where they were written.
- * 2. Seed for another identity, a missing key and a damaged file: nothing.
+ * 2. Seed for another identity, a missing key, a damaged file and the directory
+ *    the build info was written in: nothing.
  * 3. Open two check sessions at once: separate directories, and the next session
  *    of the identity starts with the persisted state.
  * 4. Publish under another key and read it as a candidate, and refuse a store
@@ -81,6 +82,18 @@ export function test_runtime_check_state_reaches_only_its_own_next_check(): void
     [path.join(root, "src", "a.ts"), path.join(root, "src"), from],
   );
   assert.equal(seeded.options.strict, true);
+  // In its own directory the state would claim the outputs that are gone.
+  fs.rmSync(sourceBuildInfoFile);
+  assert.equal(
+    RuntimeIncrementalState.seedCheckOnlyBuildInfo({
+      directory,
+      key: "a",
+      identity: "same",
+      targetDir: path.join(from, "..", "emit"),
+    }),
+    false,
+  );
+  assert.equal(fs.existsSync(sourceBuildInfoFile), false);
   const carried = JSON.parse(
     RuntimeIncrementalState.relocateBuildInfo(text, from, to),
   ) as Info;
