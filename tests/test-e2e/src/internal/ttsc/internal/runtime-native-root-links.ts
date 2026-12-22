@@ -271,11 +271,9 @@ export function verifyRuntimeCleanup(expected: {
       fs.realpathSync.native(child.cwd),
     );
     assert.ok(
-      [
-        "ttsx-esm-source-load",
-        "ttsx-commonjs-source-load",
-        "ttsx-commonjs-source-import",
-      ].includes(prepared.data.origin),
+      ["ttsx-esm-source-load", "ttsx-commonjs-source-load"].includes(
+        prepared.data.origin,
+      ),
     );
     assert.equal(
       prepared.data.selectedFormat,
