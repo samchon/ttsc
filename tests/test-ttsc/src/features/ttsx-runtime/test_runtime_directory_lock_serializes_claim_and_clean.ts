@@ -10,11 +10,11 @@ import { fileURLToPath } from "node:url";
  *
  * Workers load authored production TypeScript through the existing unit loader.
  * They call only withRuntimeDirectoryLock, not claim/clean CLIs or an installed
- * host. The 300ms non-entry witness is bounded and does not prove exclusion at
- * every possible scheduling interval; later entry distinguishes permanent
- * wait.
+ * host. The contender's second attempt follows a refused one, which shows that
+ * it met the held lock; its later entry distinguishes a wait from a permanent
+ * refusal.
  *
- * @evidence contracts/testing.md#behavioral-verification Two native Node workers require the actual withRuntimeDirectoryLock module and contend over one runtime path. Retains ready/attempting/release/entered filenames and literal bytes, the 300ms entered-absent observation, finally release and allSettled collection, both zero exits and eventual entered existence.
+ * @evidence contracts/testing.md#behavioral-verification Two native Node workers require the actual withRuntimeDirectoryLock module and contend over one runtime path. Retains ready/attempting/release/entered filenames and literal bytes, the entered-absent observation after a refused attempt, finally release and allSettled collection, both zero exits and eventual entered existence.
  * @evidence contracts/testing.md#independent-expectations Authored barrier files establish holder acquisition, contender attempt and release independently of lock decoding. Literal marker bytes, negative/positive existence and native process outcomes supply expectations; no script substitutes for the lock implementation.
  * @evidence contracts/testing.md#distinguishing-cases A held interval must prevent contender entry, while release must permit eventual entry and successful worker termination. Dead-predecessor recovery and real claim/clean transport are not exercised; the separate in-process claim-before-clean unit owns its own decision observations.
  * @evidence contracts/testing.md#execution-ownership This async source unit owns two actual Node process roles and loads the production source through config/register-unit-loader.mjs, with no guessed built path, install, native compiler, foreign replacement or synthetic PID. Generated CJS is private worker input, not a registered testcase. Finally releases the barrier and settles every acquired worker before root cleanup; timeout/SIGKILL requests termination but does not certify descendant cleanup or bound native IO. Stderr capture has no explicit byte quota, and cleanup/release/process failures remain named aggregate observations. Body existence is separate from selection/runtime execution.
@@ -51,6 +51,8 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
       failures.push(new Error(name, { cause }));
     }
   };
+  const candidates = new Set<string>();
+  let watcher: fs.FSWatcher | undefined;
   const waits = new AbortController();
   let results: PromiseSettledResult<Outcome>[] = [];
   try {
@@ -126,6 +128,9 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
       observe("holder ready bytes", () => {
         assert.equal(fs.readFileSync(ready, "utf8"), "ready");
       });
+      watcher = fs.watch(`${runtime}.lock`, (_event, name) => {
+        if (name?.startsWith("candidate-")) candidates.add(name);
+      });
       const contender = start("contender");
       workers.push(contender);
       await Promise.race([
@@ -139,7 +144,19 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
       observe("contender attempting bytes", () => {
         assert.equal(fs.readFileSync(attempting, "utf8"), "attempting");
       });
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // Every attempt creates its own candidate. The holder's one can still be
+      // reported here, so the third name is the contender's second attempt,
+      // which follows a refused one.
+      await Promise.race([
+        (async () => {
+          const deadline = Date.now() + 60_000;
+          while (candidates.size < 3 && !waits.signal.aborted) {
+            assert.ok(Date.now() < deadline, "the contender tries again");
+            await new Promise((resolve) => setTimeout(resolve, 5));
+          }
+        })(),
+        contender,
+      ]);
       observe("contender excluded during held interval", () => {
         assert.equal(
           fs.existsSync(entered),
@@ -153,6 +170,7 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
       );
     } finally {
       waits.abort();
+      watcher?.close();
       try {
         fs.writeFileSync(release, "release", "utf8");
       } catch (cause) {
