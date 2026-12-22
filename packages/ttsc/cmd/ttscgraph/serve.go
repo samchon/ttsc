@@ -1264,7 +1264,7 @@ func accessibleDirectoryEntriesHash(directory string) [sha256.Size]byte {
 func appendAncestorInputs(inputs []string, directory, stop string) []string {
   stop = filepath.Clean(stop)
   for current := filepath.Clean(directory); ; current = filepath.Dir(current) {
-    inputs = append(inputs, filepath.Join(current, "package.json"), filepath.Join(current, ".gitignore"))
+    inputs = append(inputs, filepath.Join(current, "package.json"))
     if current == stop || filepath.Dir(current) == current {
       return inputs
     }
