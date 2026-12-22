@@ -14,6 +14,10 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
  * compiler's own rule selected is looked up again by each reading, and stands
  * by where its files lead (samchon/ttsc#2602).
  *
+ * The places a search looked in before it found `config` are left out: the
+ * options are those of the config, whichever way a run came to it, and each
+ * run searches anew (samchon/ttsc#2618).
+ *
  * WARNING: `project` names the files and this reads their text later. Only two
  * equal answers, the second from a config read again, prove that the listed
  * files and their text belong together.
@@ -43,7 +47,10 @@ export function configTextPremises(
   const files: [string, string | null][] = [];
   for (const file of new Set([
     config,
-    ...project.configInputs!.filter((file) => !packaged.has(file)),
+    ...project.configInputs!.filter(
+      (file) =>
+        !packaged.has(file) && !project.configSelectionInputs?.has(file),
+    ),
     ...project.configPaths,
   ])) {
     const text = inputText(file);

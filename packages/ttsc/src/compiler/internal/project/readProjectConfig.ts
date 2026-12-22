@@ -83,7 +83,10 @@ export function readProjectConfig(
       displaced ||= path.dirname(config) !== path.dirname(canonical);
     },
   };
-  const identity = resolveProjectIdentity(opts, onInput);
+  const selectionInputs = new Set<string>();
+  const identity = resolveProjectIdentity(opts, (file) => {
+    selectionInputs.add(path.resolve(file));
+  });
   const tsconfig = identity.physicalConfigPath;
   const root = identity.physicalProjectRoot;
   chain.reach(identity.logicalConfigPath, tsconfig);
@@ -104,11 +107,20 @@ export function readProjectConfig(
   }
   return {
     configInputs: [
-      ...new Set([...configInputs, ...packageInputs.keys()]),
+      ...new Set([
+        ...selectionInputs,
+        ...configInputs,
+        ...packageInputs.keys(),
+      ]),
     ].sort(),
     configInputsComplete: proven && !(displaced && packageInputs.size !== 0),
     configPackageInputs: new Map(
       [...packageInputs].filter(([file]) => !configInputs.has(file)),
+    ),
+    configSelectionInputs: new Set(
+      [...selectionInputs].filter(
+        (file) => !configInputs.has(file) && !packageInputs.has(file),
+      ),
     ),
     configPaths: compilerOptions.configPaths,
     configFiles: new Map(

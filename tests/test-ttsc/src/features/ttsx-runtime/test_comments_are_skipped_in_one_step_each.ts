@@ -15,11 +15,11 @@ import { skipComments } from "../../../../../packages/ttsc/src/launcher/internal
  * hung. The steps are counted here, since a short banner hides the growth.
  *
  * 1. Skip each form of comment and white space, closed and open.
- * 2. Count the turns of the scan over a long banner and over many comments.
+ * 2. Count the steps of the scan over a long banner and over many comments.
  * 3. Give a module with long banners to every reader that looks past comments.
  *
  * @evidence contracts/testing.md#behavioral-verification The production scan and the three readers built on it run over authored text.
- * @evidence contracts/testing.md#independent-expectations Every index is counted by hand, and the turns follow from the number of comments, not from the length of the text.
+ * @evidence contracts/testing.md#independent-expectations Every index is counted by hand, and the steps follow from the number of comments, not from the length of the text.
  * @evidence contracts/testing.md#distinguishing-cases Line, block, empty, nested-looking and unclosed comments, each line terminator, a start inside the text, and a banner before a directive, behind a map comment and before more code.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; the inspector session ends in finally and no file is written.
  */
@@ -44,7 +44,7 @@ export async function test_comments_are_skipped_in_one_step_each(): Promise<void
   ] as const)
     assert.equal(skipComments(text, from), end, JSON.stringify(text));
 
-  // 2. How many turns it takes.
+  // 2. How many steps it takes.
   const banner = "/".repeat(100_000);
   const session = new Session();
   session.connect();
@@ -52,25 +52,27 @@ export async function test_comments_are_skipped_in_one_step_each(): Promise<void
     await session.post("Profiler.enable");
     await session.post("Profiler.startPreciseCoverage", {
       callCount: true,
-      detailed: true,
+      detailed: false,
     });
-    for (const [name, text, comments] of [
-      ["a banner", banner, 1],
-      ["a banner before code", `${banner}\nx`, 1],
-      ["many lines", "// a\n".repeat(1_000), 1_000],
-      ["many blocks", "/* a */ ".repeat(1_000), 1_000],
+    // One step passes white space, and one the rest of a line comment.
+    for (const [name, text, steps] of [
+      ["a banner", banner, 3],
+      ["a banner before code", `${banner}\nx`, 3],
+      ["many lines", "// a\n".repeat(1_000), 2_001],
+      ["many blocks", "/* a */ ".repeat(1_000), 1_001],
     ] as const) {
       await session.post("Profiler.takePreciseCoverage");
       skipComments(text, 0);
       const { result } = await session.post("Profiler.takePreciseCoverage");
-      const turns = Math.max(
-        ...result
+      assert.deepEqual(
+        result
           .filter(({ url }) => url.endsWith("/skipComments.ts"))
           .flatMap(({ functions }) => functions)
-          .filter(({ functionName }) => functionName === "skipComments")
-          .flatMap(({ ranges }) => ranges.map(({ count }) => count)),
+          .filter(({ functionName }) => functionName === "endOf")
+          .map(({ ranges }) => ranges[0]!.count),
+        [steps],
+        name,
       );
-      assert.ok(turns >= comments && turns <= comments + 1, `${name}: ${turns}`);
     }
     await session.post("Profiler.stopPreciseCoverage");
   } finally {

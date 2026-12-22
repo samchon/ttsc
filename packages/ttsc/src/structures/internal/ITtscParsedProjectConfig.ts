@@ -33,6 +33,13 @@ export interface ITtscParsedProjectConfig {
    */
   configPackageInputs?: ReadonlyMap<string, "absent" | "scope" | "read">;
 
+  /**
+   * The {@link configInputs} that only the search for this config asked, such as
+   * a missing nearer `tsconfig.json`. They decide which config was selected, not
+   * what it says.
+   */
+  configSelectionInputs?: ReadonlySet<string>;
+
   /** Every resolved tsconfig/jsconfig in the inherited `extends` chain. */
   configPaths: readonly string[];
 
