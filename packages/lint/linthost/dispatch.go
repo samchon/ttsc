@@ -11,6 +11,9 @@ import (
   "io"
   "os"
   "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 )
 
 // Version is the build banner string the `version` subcommand prints.
@@ -55,6 +58,39 @@ func Main(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work Valid routes share completed or in-flight contributor initialization through sync.Once because immutable init-time registries determine the same installed adapters. Each selected command retains its own config/Program reuse premises; returned exit codes or matching argv alone do not justify replaying effectful commands. Version and rejected verbs skip bootstrap.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Argv and output streams remain caller/process-owned. Bootstrap installs process-lifetime contributor adapters with no unregister or count cap; the selected command owns Program, temporary files, evaluator children or resident sessions and their release. The dispatcher returns that command's exit code and introduces no independent command-state cache, resource cap or cancellation deadline.
 func MainWithIO(args []string, stdout, stderr io.Writer) int {
+  return MainWithFiles(args, stdout, stderr, nil)
+}
+
+// ParsedFiles is what a host in one process keeps between its commands: a parse
+// cache, and the files that keep the cache's weak references alive.
+//
+// @evidence contracts/common.md#principled-implementation The compiler's cache proves each shared file by its parse options and current text; Keep supplies the strong reference a host without a resident Program lacks.
+// @evidence contracts/common.md#clear-and-simple-design Two methods name what the engine needs, so the package does not depend on its host.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The interface carries no claim that a file is unchanged; the cache compares the text.
+// @evidence contracts/common.md#meaningful-documentation The comment states who keeps the files and why two methods are needed.
+// @evidenceExclude contracts/performance.md#efficient-algorithms An interface chooses no algorithm.
+// @evidence contracts/performance.md#reuse-equivalent-work Every command of one host takes the files an earlier command parsed.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host decides how long the kept files live; the engine holds none after its command.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The interface touches no path.
+type ParsedFiles interface {
+  // Cache is the parse cache, or nil to parse every file.
+  Cache() *shimcompiler.ParsedFileCache
+  // Keep holds the files of the Program that a command loaded.
+  Keep(files []*shimast.SourceFile)
+}
+
+// MainWithFiles is MainWithIO for a host that shares parsed files among its
+// commands. A nil files shares nothing.
+//
+// @evidence contracts/common.md#principled-implementation Each project command loads its own Program over the host's cache and hands its files back, so a command sees the current filesystem and still parses only what changed.
+// @evidence contracts/common.md#clear-and-simple-design MainWithIO is this dispatcher without files, so the routes exist once.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The files are an argument of the call rather than package state another host could meet.
+// @evidence contracts/common.md#meaningful-documentation The comment states the difference to MainWithIO and the meaning of nil.
+// @evidence contracts/portability.md#os-neutral-implementation It forwards argv elements and constructs no shell text; the selected commands own native paths and the filesystem.
+// @evidence contracts/performance.md#efficient-algorithms Command selection has a fixed set of branches; a load compares the text of each file and parses the changed ones.
+// @evidence contracts/performance.md#reuse-equivalent-work Files with the same parse options and text are parsed once for all commands of the host.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The host owns the kept files and the streams; the command owns its Program and releases it before it returns.
+func MainWithFiles(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   if stdout == nil {
     stdout = io.Discard
   }
@@ -71,13 +107,13 @@ func MainWithIO(args []string, stdout, stderr io.Writer) int {
     return 0
   case "check":
     registerContributorsOnce()
-    return RunCheckWithIO(args[1:], stdout, stderr)
+    return checkProject(args[1:], stdout, stderr, nil, files)
   case "build":
     registerContributorsOnce()
-    return RunBuildWithIO(args[1:], stdout, stderr)
+    return buildProject(args[1:], stdout, stderr, files)
   case "transform":
     registerContributorsOnce()
-    return RunTransformWithIO(args[1:], stdout, stderr)
+    return transformFile(args[1:], stdout, stderr, files)
   default:
     fmt.Fprintf(stderr, "@ttsc/lint: command %q is unavailable in the browser host\n", args[0])
     return 2

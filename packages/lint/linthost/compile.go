@@ -73,6 +73,10 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
 }
 
 func runCheck(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery) int {
+  return checkProject(args, stdout, stderr, packages, nil)
+}
+
+func checkProject(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("check", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -82,6 +86,7 @@ func runCheck(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery) 
   opts.diagnosticReport = diagnosticcompletion.Capture("check", args)
   opts.batch = true
   opts.packages = packages
+  opts.parsedFiles = files
   return runProject(opts)
 }
 
@@ -113,11 +118,16 @@ func RunBuild(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares its Program across compiler and lint diagnostics and uses the config loader's recorded-dependency evaluation cache. The resident rule cache, when installed by its owner, establishes its own equivalence premises. This entry creates no additional cross-invocation Program/result cache; effectful diagnostics or emission are not replayed merely because flags match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Command writers remain caller-owned. After successful Program acquisition, runProject defers close to drop the standalone lint checker; Program/config/findings/output become reclaimable when no longer referenced. Config evaluator caches and any installed resident-rule memo retain state under their separate owners. No command history cache, global input/output byte cap or caller cancellation deadline is introduced here.
 func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
+  return buildProject(args, stdout, stderr, nil)
+}
+
+func buildProject(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("build", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
+  opts.parsedFiles = files
   return runProject(opts)
 }
 
@@ -152,6 +162,10 @@ func RunTransform(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation uses the same Program for compiler/lint diagnostics and target emission. Config evaluation and any installed resident rule memo retain their separate dependency/equivalence premises; this command adds no cross-invocation Program or emitted-output cache. Matching flags or target bytes alone do not justify replaying diagnostics or file writes.
 // @evidence contracts/performance.md#bound-retention-and-release-resources After successful Program acquisition a deferred close drops the standalone lint checker; Program and ordinary command references become reclaimable after their owners release them. The capture retains the last JavaScript string until output and return, and a file write adds a temporary byte conversion. Writers remain caller-owned, config/resident caches retain their own state, and no Program/output-size cap or caller cancellation deadline is established here.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
+  return transformFile(args, stdout, stderr, nil)
+}
+
+func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   semanticConfigPath := os.Getenv(semanticConfigPathEnv)
   fs := flag.NewFlagSet("transform", flag.ContinueOnError)
   fs.SetOutput(stderr)
@@ -201,7 +215,7 @@ func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
   engine.SetSerial(*singleThreaded)
   engine.SetCurrentDirectory(resolvedCwd)
 
-  prog, parseDiags, err := loadProgram(resolvedCwd, *tsconfig, loadProgramOptions{
+  prog, parseDiags, err := loadSharingProgram(files, resolvedCwd, *tsconfig, loadProgramOptions{
     forceEmit:          true,
     semanticConfigPath: semanticConfigPath,
     needsRuleChecker:   engine.needsStandalone,
@@ -305,8 +319,25 @@ type subcommandOpts struct {
   // settledFormats is what earlier format commands settled; nil remembers
   // nothing.
   settledFormats *settledFormats
-  stdout         io.Writer
-  stderr         io.Writer
+  // parsedFiles is what the host shares among its commands; nil shares nothing.
+  parsedFiles ParsedFiles
+  stdout      io.Writer
+  stderr      io.Writer
+}
+
+// loadSharingProgram is loadProgram over the files of the host's earlier
+// commands, and leaves this Program's files to the next one. The commands that
+// call it read and emit the trees and never change them.
+func loadSharingProgram(files ParsedFiles, cwd, tsconfig string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
+  if files == nil {
+    return loadProgram(cwd, tsconfig, options)
+  }
+  options.parsedFiles = files.Cache()
+  prog, diagnostics, err := loadProgram(cwd, tsconfig, options)
+  if prog != nil {
+    files.Keep(prog.tsProgram.SourceFiles())
+  }
+  return prog, diagnostics, err
 }
 
 // parseSubcommandFlags parses the shared flag set used by the `check`,
@@ -497,7 +528,7 @@ func runProject(opts *subcommandOpts) (code int) {
 
   // The findings of an earlier run can leave no rule that reads a checker.
   restoresFindings := opts.checkIncrementalDir != ""
-  prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
+  prog, parseDiags, err := loadSharingProgram(opts.parsedFiles, opts.cwd, opts.tsconfig, loadProgramOptions{
     forceEmit:          opts.emit,
     observeInputs:      opts.checkObservationsJSON != "",
     forceNoEmit:        opts.noEmit,

@@ -42,7 +42,7 @@ func (lintPlugin) Run(invocation *host.PluginInvocation) int {
   }
   defer release()
   dispatch := append([]string{command}, args...)
-  return linthost.MainWithIO(dispatch, invocation.Stdout, invocation.Stderr)
+  return linthost.MainWithFiles(dispatch, invocation.Stdout, invocation.Stderr, invocation.Files)
 }
 
 // ensureLintConfig selects the playground's rules unless the caller supplied a
