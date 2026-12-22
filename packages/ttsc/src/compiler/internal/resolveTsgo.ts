@@ -66,6 +66,8 @@ export function resolveTsgo(
      */
     resolveFrom?: string;
   } = {},
+  /** The system the platform package and its executable are named for. */
+  host: Pick<NodeJS.Process, "arch" | "platform"> = process,
 ): {
   /** Absolute path of the selected native `tsc`. */
   binary: string;
@@ -85,10 +87,10 @@ export function resolveTsgo(
   /** Version of the installed package; `"custom"` for a custom compiler. */
   version: string;
 } {
-  const explicit = overridden(opts);
-  if (explicit === undefined) return resolveInstalled(opts);
+  const explicit = overridden(opts, host.platform);
+  if (explicit === undefined) return resolveInstalled(opts, host);
   return (
-    installedAt(explicit, opts) ?? {
+    installedAt(explicit, opts, host) ?? {
       binary: explicit,
       packageJson: "",
       packageRoot: path.dirname(explicit),
@@ -120,18 +122,28 @@ export namespace resolveTsgo {
     cwd?: string;
     env?: NodeJS.ProcessEnv;
   }): string {
-    return overridden(opts) ?? resolveInstalled(opts).binary;
+    return (
+      overridden(opts, process.platform) ??
+      resolveInstalled(opts, process).binary
+    );
   }
 }
 
 /** The compiler the caller or its environment names, if any. */
-function overridden(opts: {
-  binary?: string;
-  env?: NodeJS.ProcessEnv;
-}): string | undefined {
+function overridden(
+  opts: {
+    binary?: string;
+    env?: NodeJS.ProcessEnv;
+  },
+  platform: NodeJS.Platform,
+): string | undefined {
   const explicit =
     opts.binary ??
-    SidecarEnvironment.read(opts.env ?? process.env, "TTSC_TSGO_BINARY");
+    SidecarEnvironment.read(
+      opts.env ?? process.env,
+      "TTSC_TSGO_BINARY",
+      platform,
+    );
   if (!explicit) return undefined;
   if (!path.isAbsolute(explicit) || !fs.existsSync(explicit)) {
     throw new Error(
@@ -145,9 +157,10 @@ function overridden(opts: {
 function installedAt(
   binary: string,
   opts: Parameters<typeof resolveInstalled>[0],
+  host: Parameters<typeof resolveInstalled>[1],
 ): ReturnType<typeof resolveInstalled> | undefined {
   try {
-    const installed = resolveInstalled(opts);
+    const installed = resolveInstalled(opts, host);
     return installed.binary === binary ||
       fs.realpathSync.native(installed.binary) ===
         fs.realpathSync.native(binary)
@@ -160,7 +173,10 @@ function installedAt(
 }
 
 /** Discover the installed compiler, ignoring every override. */
-function resolveInstalled(opts: { cwd?: string; resolveFrom?: string }) {
+function resolveInstalled(
+  opts: { cwd?: string; resolveFrom?: string },
+  host: Pick<NodeJS.Process, "arch" | "platform">,
+) {
   const cwd = path.resolve(opts.cwd ?? process.cwd());
   const selected =
     resolveNativeTypeScriptPackage(path.join(cwd, "package.json")) ??
@@ -180,7 +196,7 @@ function resolveInstalled(opts: { cwd?: string; resolveFrom?: string }) {
 
   const { packageJson, manifest } = selected;
   const packageRoot = path.dirname(packageJson);
-  const platformPackage = `@typescript/typescript-${process.platform}-${process.arch}`;
+  const platformPackage = `@typescript/typescript-${host.platform}-${host.arch}`;
   const platformResolver = createRequire(packageJson);
   let platformPackageJson: string;
   try {
@@ -200,7 +216,7 @@ function resolveInstalled(opts: { cwd?: string; resolveFrom?: string }) {
   const binary = path.join(
     platformRoot,
     "lib",
-    process.platform === "win32" ? "tsc.exe" : "tsc",
+    host.platform === "win32" ? "tsc.exe" : "tsc",
   );
   if (!fs.existsSync(binary)) {
     throw new Error(`ttsc: TypeScript executable not found: ${binary}`);

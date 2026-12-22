@@ -37,6 +37,7 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * --no-cache` is its opt-out.
  *
  * @param env Complete merged environment the build spawns its processes under.
+ * @param platform The system whose rule for variable names applies.
  * @returns Name-ordered rows; equal projections spawn equal compiles.
  * @evidence contracts/common.md#principled-implementation Each row belongs to a consumer that reads it: ttsc's control namespace by name, Node's module-loading variables for helper processes, and the upstream compiler's color decision reproduced from its own predicate order. Linked plugins declare further reads at their read site, which admission replays, so no variable enters by being merely present.
  * @evidence contracts/common.md#clear-and-simple-design One function owns which variables a runtime build is keyed by, so the snapshot builder and its test share a single rule.
@@ -49,22 +50,23 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  */
 export function runtimeBuildEnvironment(
   env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
 ): [string, string | boolean][] {
   const rows: [string, string | boolean][] = [];
-  const control = process.platform === "win32" ? /^TTS[CX]_/i : /^TTS[CX]_/;
+  const control = platform === "win32" ? /^TTS[CX]_/i : /^TTS[CX]_/;
   for (const [name, value] of Object.entries(env))
     if (
       value !== undefined &&
       control.test(name) &&
-      !runtimeBuildEnvironment.unkeyed(name)
+      !runtimeBuildEnvironment.unkeyed(name, platform)
     )
       rows.push([name, value]);
   for (const name of ["NODE_OPTIONS", "NODE_PATH"]) {
-    const value = SidecarEnvironment.read(env, name);
+    const value = SidecarEnvironment.read(env, name, platform);
     if (value !== undefined) rows.push([name, value]);
   }
   const read = (name: string): string =>
-    SidecarEnvironment.read(env, name) ?? "";
+    SidecarEnvironment.read(env, name, platform) ?? "";
   // Upstream `defaultIsPretty` and `createColors`, for an output that is not a
   // terminal: no color unless forced, and capabilities only under color.
   if (read("NO_COLOR") === "" && read("FORCE_COLOR") !== "") {
@@ -104,13 +106,14 @@ export namespace runtimeBuildEnvironment {
    * makes a build describe itself.
    *
    * @param name Variable name, matched case-insensitively on Windows.
+   * @param platform The system whose rule for variable names applies.
    */
-  export function unkeyed(name: string): boolean {
-    return UNKEYED.test(name);
+  export function unkeyed(
+    name: string,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    return UNKEYED.test(platform === "win32" ? name.toUpperCase() : name);
   }
 
-  const UNKEYED =
-    process.platform === "win32"
-      ? /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/i
-      : /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
+  const UNKEYED = /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
 }
