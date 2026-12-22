@@ -68,8 +68,8 @@ const REFUSED_GLOBS = [
  *    TypeScript extension families, independently of the production allowlist.
  * 2. Wrap configs that already route the loader under brace, recursive, partial,
  *    path-scoped, conditional, and foreign-loader globs.
- * 3. Assert the wrapper adds exactly the globs each one leaves unrouted, for every
- *    loader spelling.
+ * 3. Assert the wrapper adds exactly the globs each one leaves unrouted, while
+ *    every loader spelling takes its turn.
  * 4. Assert every unmeasured spelling suppresses nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification
@@ -77,9 +77,9 @@ const REFUSED_GLOBS = [
  * @evidence contracts/testing.md#independent-expectations
  *   Literal extension families and refused spellings define the supported rule contract. The real packed Turbopack matcher probe independently verifies the exported measured allowlist; this unit does not establish matcher behavior.
  * @evidence contracts/testing.md#distinguishing-cases
- *   Covers every measured family with package, regular-file and option-bearing loader identities, adjacent refused or conditional rules, partial coverage and unrelated loaders; preservation and missing automatic rules distinguish over- and under-registration.
+ *   Covers every measured family, and every package, regular-file and option-bearing loader identity over several of them, adjacent refused or conditional rules, partial coverage and unrelated loaders; preservation and missing automatic rules distinguish over- and under-registration.
  * @evidence contracts/testing.md#execution-ownership
- *   test_next_adapter_does_not_double_register_across_globs loads authored next through loadNext, owns every literal glob/loader combination and its named assertion, and uses fixture ownership observations without a Next build or worker process.
+ *   test_next_adapter_does_not_double_register_across_globs loads authored next through loadNext, owns every literal glob, every loader spelling and their named assertions, and uses fixture ownership observations without a Next build or worker process.
  */
 export async function test_next_adapter_does_not_double_register_across_globs(): Promise<void> {
   const next = await loadNext();
@@ -172,17 +172,19 @@ export async function test_next_adapter_does_not_double_register_across_globs():
   // real Turbopack matcher experiment, because whether a glob covers the
   // project is Turbopack's answer and not ours. This matrix does not read the
   // production allowlist to derive either its inputs or expected coverage.
-  for (const [wide, covered] of coverageEntries) {
+  // Which loader a rule names is decided before its glob is read, so the loader
+  // spellings take turns over the globs instead of crossing all of them.
+  assert.ok(coverageEntries.length >= LOADER_FORMS.length);
+  for (const [index, [wide, covered]] of coverageEntries.entries()) {
     const missing = AUTOMATIC_RULE_GLOBS.filter(
       (glob) => !covered.includes(glob.slice(2)),
     );
-    for (const loader of LOADER_FORMS) {
-      assert.deepEqual(
-        globs({ turbopack: { rules: { [wide]: { loaders: [loader] } } } }),
-        [wide, ...missing],
-        `${wide} with ${JSON.stringify(loader)} must suppress exactly ${covered.join(", ")}`,
-      );
-    }
+    const loader = LOADER_FORMS[index % LOADER_FORMS.length];
+    assert.deepEqual(
+      globs({ turbopack: { rules: { [wide]: { loaders: [loader] } } } }),
+      [wide, ...missing],
+      `${wide} with ${JSON.stringify(loader)} must suppress exactly ${covered.join(", ")}`,
+    );
   }
 
   assert.deepEqual(

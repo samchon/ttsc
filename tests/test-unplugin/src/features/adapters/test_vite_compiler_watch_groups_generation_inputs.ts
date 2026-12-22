@@ -245,13 +245,19 @@ function assertAffectedFilesMatchTheirWatchLists(root: string): void {
     inputs.map((right) => new Set([left, right])),
   );
   const answers = new Set<string>();
+  const lists = new Map(
+    files.map((file) => [
+      file,
+      authored.lists(file).map((input) => path.resolve(input)),
+    ]),
+  );
   for (const changed of changes) {
     const affected = authored.select(changed);
     const selected = files.filter(affected);
     assert.deepEqual(
       selected,
       files.filter((file) =>
-        authored.lists(file).some((input) => changed.has(path.resolve(input))),
+        lists.get(file)!.some((input) => changed.has(input)),
       ),
       `the change of ${[...changed].join(" and ")}`,
     );

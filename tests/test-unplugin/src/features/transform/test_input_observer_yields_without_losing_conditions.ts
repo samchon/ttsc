@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Large native waves yield to host turns without dropping late conditions.
@@ -19,14 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit invokes createInputObserver over temporary native files through supported watch/poll capabilities. It creates no real native watcher, host, compiler or producer; finally awaits both disposals and joins its timer work.
  */
 export async function test_input_observer_yields_without_losing_conditions(): Promise<void> {
+  // More inputs than one turn checks, so the wave yields before the last one.
+  const names = Array.from({ length: 80 }, (_, i) => `input-${i}.ts`);
   const root = TestProject.createProject(
-    Object.fromEntries(
-      Array.from({ length: 200 }, (_, i) => [`input-${i}.ts`, "before"]),
-    ),
+    Object.fromEntries(names.map((name) => [name, "before"])),
   );
-  const files = Array.from({ length: 200 }, (_, i) =>
-    path.join(root, `input-${i}.ts`),
-  );
+  const files = names.map((name) => path.join(root, name));
   const reports: string[][] = [];
   let emit!: (event: string, file: string | null) => void;
   let yielded = false;
@@ -148,7 +147,7 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
     );
     assert.ok(retiredPoll);
     retiredPoll();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     assert.equal(
       disposedReports,
       0,
