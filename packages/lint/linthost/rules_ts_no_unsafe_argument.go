@@ -33,15 +33,11 @@ func (noUnsafeArgument) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeArgument) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   callee, args, position := noUnsafeArgumentParts(node)
-  if callee == nil || len(args) == 0 {
+  if len(args) == 0 {
     return
   }
-  calleeType := ctx.Checker.GetTypeAtLocation(callee)
-  if calleeType == nil || typeIsUnsafeAny(calleeType) {
+  if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(callee)) {
     // Callee itself is `any` — no-unsafe-call handles that.
     return
   }
@@ -56,14 +52,11 @@ func (noUnsafeArgument) Check(ctx *Context, node *shimast.Node) {
   }
   for _, arg := range args {
     value := stripParens(arg)
-    if value == nil {
-      continue
-    }
     if value.Kind == shimast.KindSpreadElement {
-      spread := ctx.Checker.GetTypeAtLocation(stripParens(value.AsSpreadElement().Expression))
+      spread := ctx.Checker.GetTypeAtLocation(stripParens(value.Expression()))
       if typeIsUnsafeAny(spread) || noUnsafeAssignmentIsAnyArray(ctx.Checker, spread) {
         ctx.Report(arg, "Unsafe spread of an `any` value into the parameters of a call.")
-      } else if spread != nil && shimchecker.IsTupleType(spread) {
+      } else if shimchecker.IsTupleType(spread) {
         unsafe := false
         for _, element := range ctx.Checker.GetTypeArguments(spread) {
           unsafe = compare(nil, element) != nil || unsafe
@@ -92,26 +85,14 @@ func (noUnsafeArgument) Check(ctx *Context, node *shimast.Node) {
 // noUnsafeArgumentParts returns the callee and the arguments of a call, and the
 // parameter that takes the first one. A template tag gets the strings first.
 func noUnsafeArgumentParts(node *shimast.Node) (callee *shimast.Node, args []*shimast.Node, position int) {
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call.Arguments != nil {
-      args = call.Arguments.Nodes
-    }
-    return call.Expression, args, 0
-  case shimast.KindNewExpression:
-    construction := node.AsNewExpression()
-    if construction.Arguments != nil {
-      args = construction.Arguments.Nodes
-    }
-    return construction.Expression, args, 0
+  if node.Kind != shimast.KindTaggedTemplateExpression {
+    return node.Expression(), node.Arguments(), 0
   }
   tagged := node.AsTaggedTemplateExpression()
-  if tagged.Template == nil || tagged.Template.Kind != shimast.KindTemplateExpression {
-    return nil, nil, 0
-  }
-  for _, span := range tagged.Template.AsTemplateExpression().TemplateSpans.Nodes {
-    args = append(args, span.AsTemplateSpan().Expression)
+  if tagged.Template.Kind == shimast.KindTemplateExpression {
+    for _, span := range tagged.Template.AsTemplateExpression().TemplateSpans.Nodes {
+      args = append(args, span.Expression())
+    }
   }
   return tagged.Tag, args, 1
 }

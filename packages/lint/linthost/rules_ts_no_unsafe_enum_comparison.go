@@ -9,11 +9,6 @@
 // typescript-eslint:
 // https://typescript-eslint.io/rules/no-unsafe-enum-comparison/
 //
-// Type-aware. Without a Checker we cannot tell an enum-typed value
-// apart from a plain `string` / `number`, so Context.Checker == nil
-// short-circuits the visit the same way every other type-aware rule
-// in this package does.
-//
 // The matching algorithm mirrors typescript-eslint:
 //
 //   - one side must carry an enum type (TypeFlagsEnumLike — covers
@@ -25,6 +20,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -39,17 +36,11 @@ func (noUnsafeEnumComparison) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindSwitchStatement}
 }
 func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   if node.Kind == shimast.KindSwitchStatement {
     noUnsafeEnumComparisonCheckSwitch(ctx, node.AsSwitchStatement())
     return
   }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
-    return
-  }
   switch bin.OperatorToken.Kind {
   case shimast.KindEqualsEqualsToken,
     shimast.KindEqualsEqualsEqualsToken,
@@ -59,18 +50,13 @@ func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
     shimast.KindLessThanEqualsToken,
     shimast.KindGreaterThanToken,
     shimast.KindGreaterThanEqualsToken:
-  default:
-    return
+    noUnsafeEnumComparisonCheckPair(ctx, node, bin.Left, bin.Right)
   }
-  noUnsafeEnumComparisonCheckPair(ctx, node, bin.Left, bin.Right)
 }
 
 // noUnsafeEnumComparisonCheckSwitch compares the value of a switch with each of
 // its cases, as `===` would.
 func noUnsafeEnumComparisonCheckSwitch(ctx *Context, statement *shimast.SwitchStatement) {
-  if statement == nil || statement.CaseBlock == nil {
-    return
-  }
   for _, clause := range statement.CaseBlock.AsCaseBlock().Clauses.Nodes {
     if clause.Kind == shimast.KindCaseClause {
       expression := clause.AsCaseClause().Expression
@@ -82,12 +68,8 @@ func noUnsafeEnumComparisonCheckSwitch(ctx *Context, statement *shimast.SwitchSt
 // noUnsafeEnumComparisonCheckPair reports node when only one of the compared
 // expressions names the enum.
 func noUnsafeEnumComparisonCheckPair(ctx *Context, node, leftNode, rightNode *shimast.Node) {
-  left := ctx.Checker.GetTypeAtLocation(leftNode)
-  right := ctx.Checker.GetTypeAtLocation(rightNode)
-  if left == nil || right == nil {
-    return
-  }
-  left, right = typeBehindParameter(ctx.Checker, left), typeBehindParameter(ctx.Checker, right)
+  left := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(leftNode))
+  right := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(rightNode))
   if noUnsafeEnumComparisonSharesValue(left, right) {
     return
   }
@@ -169,21 +151,10 @@ func noUnsafeEnumComparisonValueKinds(t *shimchecker.Type) shimchecker.TypeFlags
 // the enum union type produced by `enum E { ... }` and the canonical
 // `TypeFlagsEnumLiteral`-tagged literal types for each member.
 func noUnsafeEnumComparisonHasEnum(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
   flags := t.Flags()
-  if flags&shimchecker.TypeFlagsEnumLike != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if noUnsafeEnumComparisonHasEnum(part) {
-        return true
-      }
-    }
-  }
-  return false
+  return flags&shimchecker.TypeFlagsEnumLike != 0 ||
+    flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 &&
+      slices.ContainsFunc(t.Types(), noUnsafeEnumComparisonHasEnum)
 }
 
 // noUnsafeEnumComparisonIsLoose reports whether t propagates from a
@@ -191,9 +162,6 @@ func noUnsafeEnumComparisonHasEnum(t *shimchecker.Type) bool {
 // `never`. The upstream rule keeps these silent so type-erasure paths
 // (`JSON.parse`, untyped APIs) don't light up everywhere.
 func noUnsafeEnumComparisonIsLoose(t *shimchecker.Type) bool {
-  if t == nil {
-    return true
-  }
   return t.Flags()&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0
 }
 
@@ -204,12 +172,8 @@ func noUnsafeEnumComparisonIsLoose(t *shimchecker.Type) bool {
 // — comparing those addresses tells us whether `Color.Red` and
 // `Color.Blue` come from the same enum.
 func noUnsafeEnumComparisonSharesEnum(a, b *shimchecker.Type) bool {
-  aDecl := noUnsafeEnumComparisonEnumDeclaration(a)
-  bDecl := noUnsafeEnumComparisonEnumDeclaration(b)
-  if aDecl == nil || bDecl == nil {
-    return false
-  }
-  return aDecl == bDecl
+  declaration := noUnsafeEnumComparisonEnumDeclaration(a)
+  return declaration != nil && declaration == noUnsafeEnumComparisonEnumDeclaration(b)
 }
 
 // noUnsafeEnumComparisonEnumDeclaration returns the EnumDeclaration
@@ -218,25 +182,15 @@ func noUnsafeEnumComparisonSharesEnum(a, b *shimchecker.Type) bool {
 // enum-literal member carry the enum's symbol via Type.Symbol; the
 // symbol's parent declaration is the EnumDeclaration we identify by.
 func noUnsafeEnumComparisonEnumDeclaration(t *shimchecker.Type) *shimast.Node {
-  if t == nil {
-    return nil
-  }
   flags := t.Flags()
   if flags&shimchecker.TypeFlagsEnumLike != 0 {
-    sym := t.Symbol()
-    if sym == nil {
-      return nil
-    }
-    for _, decl := range shimast.SymbolDeclarationsOf(sym) {
-      if decl == nil {
-        continue
-      }
+    for _, decl := range shimast.SymbolDeclarationsOf(t.Symbol()) {
       if decl.Kind == shimast.KindEnumDeclaration {
         return decl
       }
       // Enum member literal types carry the member symbol; walk
       // one level up to land on the surrounding EnumDeclaration.
-      if decl.Parent != nil && decl.Parent.Kind == shimast.KindEnumDeclaration {
+      if decl.Parent.Kind == shimast.KindEnumDeclaration {
         return decl.Parent
       }
     }
@@ -264,37 +218,16 @@ func noUnsafeEnumComparisonEnumDeclaration(t *shimchecker.Type) *shimast.Node {
 
 // noUnsafeEnumComparisonIsBareLiteralLike reports whether t is a plain
 // primitive or primitive literal of the given kinds — the widened side of
-// an enum comparison. Unions are considered bare when every constituent is.
+// an enum comparison — or holds one. The caller knows that t has no enum.
 // Pure `null` / `undefined` operands are exempt because they don't
 // share an enum's primitive widening — `color === null` is a real
 // nullability check, not a same-primitive mistake.
 func noUnsafeEnumComparisonIsBareLiteralLike(t *shimchecker.Type, kinds shimchecker.TypeFlags) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&shimchecker.TypeFlagsEnumLike != 0 {
-    return false
-  }
-  if flags&kinds != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    anyMatch := false
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if noUnsafeEnumComparisonHasEnum(part) {
-        return false
-      }
-      if noUnsafeEnumComparisonIsBareLiteralLike(part, kinds) {
-        anyMatch = true
-      }
-    }
-    return anyMatch
-  }
-  return false
+  return t.Flags()&kinds != 0 ||
+    t.Flags()&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 &&
+      slices.ContainsFunc(t.Types(), func(part *shimchecker.Type) bool {
+        return noUnsafeEnumComparisonIsBareLiteralLike(part, kinds)
+      })
 }
 
 func init() {

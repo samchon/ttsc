@@ -80,54 +80,46 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
 func requireAwaitIsAsyncGenerator(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindFunctionDeclaration:
-    decl := node.AsFunctionDeclaration()
-    return decl != nil && decl.AsteriskToken != nil
+    return node.AsFunctionDeclaration().AsteriskToken != nil
   case shimast.KindFunctionExpression:
-    expr := node.AsFunctionExpression()
-    return expr != nil && expr.AsteriskToken != nil
+    return node.AsFunctionExpression().AsteriskToken != nil
   case shimast.KindMethodDeclaration:
-    decl := node.AsMethodDeclaration()
-    return decl != nil && decl.AsteriskToken != nil
+    return node.AsMethodDeclaration().AsteriskToken != nil
   }
   return false
 }
 
 // requireAwaitBodyHasAwait reports whether body (or any descendant that
 // is not itself a nested function-like scope) contains an `await`
-// expression. The walker mirrors `walkFunctionBody` in rules_promise.go
-// but bails out early once an `await` is found.
+// expression.
 func requireAwaitBodyHasAwait(body *shimast.Node) bool {
-  found := false
-  var walk func(*shimast.Node)
-  walk = func(n *shimast.Node) {
-    if found || n == nil {
-      return
-    }
-    if n != body && isFunctionLikeKind(n) {
-      return
+  return anyOfFunctionBody(body, func(n *shimast.Node) bool {
+    switch n.Kind {
+    case shimast.KindAwaitExpression:
+      return true
+    case shimast.KindForOfStatement:
+      // `for await (const x of source)` awaits every step of the iteration. It
+      // is spelled as a for-of carrying an await modifier rather than as an
+      // AwaitExpression, so a walker that looks only for the expression form
+      // reports a function whose sole suspend point is the loop.
+      return n.AsForInOrOfStatement().AwaitModifier != nil
     }
     // `await using` awaits the disposal at the end of its block.
-    if n.Kind == shimast.KindAwaitExpression || isAwaitUsingDeclarationList(n) {
-      found = true
-      return
-    }
-    // `for await (const x of source)` awaits every step of the iteration. It
-    // is spelled as a for-of carrying an await modifier rather than as an
-    // AwaitExpression, so a walker that looks only for the expression form
-    // reports a function whose sole suspend point is the loop.
-    if n.Kind == shimast.KindForOfStatement {
-      if stmt := n.AsForInOrOfStatement(); stmt != nil && stmt.AwaitModifier != nil {
-        found = true
-        return
-      }
-    }
-    n.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
+    return isAwaitUsingDeclarationList(n)
+  })
+}
+
+// anyOfFunctionBody reports whether matches accepts body or a node inside that
+// no nested function owns. It stops at the first one.
+func anyOfFunctionBody(body *shimast.Node, matches func(*shimast.Node) bool) bool {
+  if matches(body) {
+    return true
   }
-  walk(body)
-  return found
+  var visit func(*shimast.Node) bool
+  visit = func(n *shimast.Node) bool {
+    return !isFunctionLikeKind(n) && (matches(n) || n.ForEachChild(visit))
+  }
+  return body.ForEachChild(visit)
 }
 
 // useUnknownInCatchCallbackVariable requires the parameter of `.catch`
@@ -153,49 +145,27 @@ func (useUnknownInCatchCallbackVariable) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (useUnknownInCatchCallbackVariable) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Arguments == nil {
-    return
-  }
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
+  receiver, method, ok := promisePropertyAccessParts(node.Expression())
   if !ok || (method != "catch" && method != "then") {
     return
   }
-  args := call.Arguments.Nodes
-  var callback *shimast.Node
-  switch method {
-  case "catch":
-    if len(args) < 1 {
-      return
-    }
-    callback = stripParens(args[0])
-  case "then":
-    if len(args) < 2 {
-      return
-    }
-    callback = stripParens(args[1])
+  args := node.Arguments()
+  position := 0
+  if method == "then" {
+    position = 1
   }
-  if callback == nil || !isFunctionLikeKind(callback) {
+  if len(args) <= position {
     return
   }
-  if receiver == nil {
+  callback := stripParens(args[position])
+  if !isFunctionLikeKind(callback) || len(callback.Parameters()) == 0 {
     return
   }
-  t := ctx.Checker.GetTypeAtLocation(receiver)
-  if t == nil || !isPromiseTypedExpression(ctx.Checker, t) {
+  if !isPromiseTypedExpression(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
     return
   }
   params := callback.Parameters()
-  if len(params) == 0 {
-    return
-  }
   param := params[0].AsParameterDeclaration()
-  if param == nil {
-    return
-  }
   if param.Type == nil {
     ctx.Report(params[0], "Catch callback parameter should be explicitly typed `unknown`.")
     return
@@ -218,11 +188,11 @@ func firstElementType(node *shimast.Node) *shimast.Node {
   case shimast.KindArrayType:
     return node.AsArrayTypeNode().ElementType
   case shimast.KindTupleType:
-    elements := node.AsTupleTypeNode().Elements
-    if elements == nil || len(elements.Nodes) == 0 {
+    elements := node.Elements()
+    if len(elements) == 0 {
       return nil
     }
-    first := elements.Nodes[0]
+    first := elements[0]
     if first.Kind == shimast.KindNamedTupleMember {
       return first.AsNamedTupleMember().Type
     }
@@ -245,14 +215,7 @@ func (onlyThrowError) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindThrowStatement}
 }
 func (onlyThrowError) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  stmt := node.AsThrowStatement()
-  if stmt == nil || stmt.Expression == nil {
-    return
-  }
-  if isNonErrorReason(ctx, stmt.Expression) {
+  if isNonErrorReason(ctx, node.Expression()) {
     ctx.Report(node, "Throw an Error object instead of a non-Error value.")
   }
 }
@@ -263,7 +226,7 @@ func (onlyThrowError) Check(ctx *Context, node *shimast.Node) {
 func isNonErrorReason(ctx *Context, value *shimast.Node) bool {
   value = stripParens(value)
   t := ctx.Checker.GetTypeAtLocation(value)
-  return t != nil && !isCaughtValue(ctx, value) && !typeDescends(ctx.Checker, t, func(part *shimchecker.Type) bool {
+  return !isCaughtValue(ctx, value) && !typeDescends(ctx.Checker, t, func(part *shimchecker.Type) bool {
     // `unknown` narrowed by truthiness is an empty type that nothing declares.
     return part.Flags()&(typeFlagsOpen|shimchecker.TypeFlagsNonPrimitive) != 0 ||
       part.Flags()&shimchecker.TypeFlagsObject != 0 && part.Symbol() == nil && len(ctx.Checker.GetPropertiesOfType(part)) == 0 ||
@@ -323,34 +286,13 @@ func init() {
 // A concise arrow body (`async () => g()`) is the returned expression itself
 // rather than a block, and is classified directly.
 func requireAwaitReturnsThenable(ctx *Context, body *shimast.Node) bool {
-  if ctx == nil || ctx.Checker == nil || body == nil {
-    return false
-  }
   if body.Kind != shimast.KindBlock {
     return requireAwaitExpressionIsThenable(ctx, body)
   }
-  thenable := false
-  var walk func(*shimast.Node)
-  walk = func(n *shimast.Node) {
-    if thenable || n == nil {
-      return
-    }
-    if n != body && isFunctionLikeKind(n) {
-      return
-    }
-    if n.Kind == shimast.KindReturnStatement {
-      if stmt := n.AsReturnStatement(); stmt != nil && requireAwaitExpressionIsThenable(ctx, stmt.Expression) {
-        thenable = true
-        return
-      }
-    }
-    n.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
-  }
-  walk(body)
-  return thenable
+  return anyOfFunctionBody(body, func(n *shimast.Node) bool {
+    return n.Kind == shimast.KindReturnStatement && n.Expression() != nil &&
+      requireAwaitExpressionIsThenable(ctx, n.Expression())
+  })
 }
 
 // requireAwaitExpressionIsThenable classifies one returned expression with the
@@ -359,12 +301,5 @@ func requireAwaitReturnsThenable(ctx *Context, body *shimast.Node) bool {
 // treated as thenable: the exemption must not depend on proving a union is
 // thenable in every branch.
 func requireAwaitExpressionIsThenable(ctx *Context, expr *shimast.Node) bool {
-  if expr == nil {
-    return false
-  }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if t == nil {
-    return false
-  }
-  return classifyPromiseAwaitability(ctx.Checker, expr, t) != promiseAwaitabilityNever
+  return classifyPromiseAwaitability(ctx.Checker, expr, ctx.Checker.GetTypeAtLocation(expr)) != promiseAwaitabilityNever
 }

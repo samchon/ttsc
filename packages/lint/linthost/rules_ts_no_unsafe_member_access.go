@@ -29,23 +29,10 @@ func (noUnsafeMemberAccess) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeMemberAccess) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
+  if noUnsafeMemberAccessNamesType(node) {
     return
   }
-  var receiver *shimast.Node
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    if access := node.AsPropertyAccessExpression(); access != nil {
-      receiver = access.Expression
-    }
-  case shimast.KindElementAccessExpression:
-    if access := node.AsElementAccessExpression(); access != nil {
-      receiver = access.Expression
-    }
-  }
-  if receiver == nil || noUnsafeMemberAccessNamesType(node) {
-    return
-  }
+  receiver := node.Expression()
   if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver)) && !noUnsafeMemberAccessInherits(ctx, receiver) {
     ctx.Report(node, "Unsafe member access on a value typed as `any`. Narrow the receiver to a concrete type before reading a property.")
   }
@@ -53,7 +40,7 @@ func (noUnsafeMemberAccess) Check(ctx *Context, node *shimast.Node) {
     return
   }
   key := node.AsElementAccessExpression().ArgumentExpression
-  if key != nil && typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(key)) {
+  if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(key)) {
     ctx.Report(key, "Unsafe member access by a key typed as `any`. Narrow the key to a concrete type before reading a property with it.")
   }
 }
@@ -63,9 +50,6 @@ func (noUnsafeMemberAccess) Check(ctx *Context, node *shimast.Node) {
 // is the cause.
 func noUnsafeMemberAccessInherits(ctx *Context, receiver *shimast.Node) bool {
   receiver = stripParens(receiver)
-  if receiver == nil {
-    return false
-  }
   switch receiver.Kind {
   case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
     return typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver.Expression()))
@@ -76,10 +60,10 @@ func noUnsafeMemberAccessInherits(ctx *Context, receiver *shimast.Node) bool {
 // noUnsafeMemberAccessNamesType reports whether node belongs to the dotted name
 // of an interface behind `implements`, or behind `extends` of an interface.
 func noUnsafeMemberAccessNamesType(node *shimast.Node) bool {
-  for node.Parent != nil && node.Parent.Kind == shimast.KindPropertyAccessExpression {
+  for node.Parent.Kind == shimast.KindPropertyAccessExpression {
     node = node.Parent
   }
-  return node.Parent != nil && node.Parent.Kind == shimast.KindExpressionWithTypeArguments &&
+  return node.Parent.Kind == shimast.KindExpressionWithTypeArguments &&
     isRestrictedTypeHeritage(node.Parent)
 }
 

@@ -42,10 +42,6 @@ func (noUnsafeAssignment) Visits() []shimast.Kind {
 }
 
 func (noUnsafeAssignment) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil || node == nil {
-    return
-  }
-
   switch node.Kind {
   case shimast.KindVariableDeclaration:
     noUnsafeAssignmentCheckVariable(ctx, node)
@@ -70,7 +66,7 @@ func (noUnsafeAssignment) Check(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckVariable(ctx *Context, node *shimast.Node) {
   decl := node.AsVariableDeclaration()
-  if decl == nil || decl.Name() == nil || decl.Initializer == nil {
+  if decl.Initializer == nil {
     return
   }
   comparison := noUnsafeAssignmentComparisonNone
@@ -82,7 +78,7 @@ func noUnsafeAssignmentCheckVariable(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckParameter(ctx *Context, node *shimast.Node) {
   decl := node.AsParameterDeclaration()
-  if decl == nil || decl.Name() == nil || decl.Initializer == nil {
+  if decl.Initializer == nil {
     return
   }
   // A default initializer is an AssignmentPattern upstream. The parameter has
@@ -98,7 +94,7 @@ func noUnsafeAssignmentCheckParameter(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckPropertyDeclaration(ctx *Context, node *shimast.Node) {
   decl := node.AsPropertyDeclaration()
-  if decl == nil || decl.Name() == nil || decl.Initializer == nil {
+  if decl.Initializer == nil {
     return
   }
   comparison := noUnsafeAssignmentComparisonNone
@@ -117,7 +113,7 @@ func noUnsafeAssignmentCheckPropertyDeclaration(ctx *Context, node *shimast.Node
 
 func noUnsafeAssignmentCheckBindingDefault(ctx *Context, node *shimast.Node) {
   binding := node.AsBindingElement()
-  if binding == nil || binding.Name() == nil || binding.Initializer == nil {
+  if binding.Initializer == nil {
     return
   }
   noUnsafeAssignmentCheckSite(
@@ -131,9 +127,7 @@ func noUnsafeAssignmentCheckBindingDefault(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckBinary(ctx *Context, node *shimast.Node) {
   expression := node.AsBinaryExpression()
-  if expression == nil || expression.OperatorToken == nil ||
-    expression.OperatorToken.Kind != shimast.KindEqualsToken ||
-    expression.Left == nil || expression.Right == nil {
+  if expression.OperatorToken.Kind != shimast.KindEqualsToken {
     return
   }
   noUnsafeAssignmentCheckSite(
@@ -146,17 +140,14 @@ func noUnsafeAssignmentCheckBinary(ctx *Context, node *shimast.Node) {
 }
 
 func noUnsafeAssignmentCheckObjectProperty(ctx *Context, node *shimast.Node) {
-  property := node.AsPropertyAssignment()
-  if property == nil || property.Name() == nil || property.Initializer == nil ||
-    node.Parent == nil || node.Parent.Kind != shimast.KindObjectLiteralExpression ||
-    isDestructuringAssignmentTarget(node) {
+  if isDestructuringAssignmentTarget(node) {
     return
   }
   receiverType := ctx.Checker.GetContextualTypeForObjectLiteralElement(node, 0)
   noUnsafeAssignmentCheck(
     ctx,
-    property.Name(),
-    property.Initializer,
+    node.Name(),
+    node.AsPropertyAssignment().Initializer,
     node,
     noUnsafeAssignmentComparisonBasic,
     receiverType,
@@ -165,10 +156,6 @@ func noUnsafeAssignmentCheckObjectProperty(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckShorthandProperty(ctx *Context, node *shimast.Node) {
   property := node.AsShorthandPropertyAssignment()
-  if property == nil || property.Name() == nil {
-    return
-  }
-
   // `{ value = fallback }` in a destructuring assignment is represented by a
   // shorthand property with an object-assignment initializer in the tsgo AST.
   if property.ObjectAssignmentInitializer != nil {
@@ -182,8 +169,7 @@ func noUnsafeAssignmentCheckShorthandProperty(ctx *Context, node *shimast.Node) 
     return
   }
 
-  if node.Parent == nil || node.Parent.Kind != shimast.KindObjectLiteralExpression ||
-    isDestructuringAssignmentTarget(node) {
+  if isDestructuringAssignmentTarget(node) {
     return
   }
   receiverType := ctx.Checker.GetContextualTypeForObjectLiteralElement(node, 0)
@@ -198,13 +184,10 @@ func noUnsafeAssignmentCheckShorthandProperty(ctx *Context, node *shimast.Node) 
 }
 
 func noUnsafeAssignmentCheckArraySpread(ctx *Context, node *shimast.Node) {
-  spread := node.AsSpreadElement()
-  if spread == nil || spread.Expression == nil || node.Parent == nil ||
-    node.Parent.Kind != shimast.KindArrayLiteralExpression ||
-    isDestructuringAssignmentTarget(node) {
+  if node.Parent.Kind != shimast.KindArrayLiteralExpression || isDestructuringAssignmentTarget(node) {
     return
   }
-  senderType := ctx.Checker.GetTypeAtLocation(spread.Expression)
+  senderType := ctx.Checker.GetTypeAtLocation(node.Expression())
   if typeIsUnsafeAny(senderType) || noUnsafeAssignmentIsAnyArray(ctx.Checker, senderType) {
     ctx.Report(node, "Unsafe spread of an `any` value in an array.")
   }
@@ -212,20 +195,19 @@ func noUnsafeAssignmentCheckArraySpread(ctx *Context, node *shimast.Node) {
 
 func noUnsafeAssignmentCheckJsxAttribute(ctx *Context, node *shimast.Node) {
   attribute := node.AsJsxAttribute()
-  if attribute == nil || attribute.Initializer == nil ||
-    attribute.Initializer.Kind != shimast.KindJsxExpression {
+  if attribute.Initializer == nil || attribute.Initializer.Kind != shimast.KindJsxExpression {
     return
   }
-  container := attribute.Initializer.AsJsxExpression()
-  if container == nil || container.Expression == nil {
+  value := attribute.Initializer.Expression()
+  if value == nil {
     return
   }
   receiverType := ctx.Checker.GetContextualTypeForJsxAttribute(node)
   noUnsafeAssignmentCheck(
     ctx,
     attribute.Name(),
-    container.Expression,
-    container.Expression,
+    value,
+    value,
     noUnsafeAssignmentComparisonBasic,
     receiverType,
   )
@@ -267,19 +249,11 @@ func noUnsafeAssignmentCheck(
   contextualReceiver *shimchecker.Type,
 ) bool {
   senderNode = stripParens(senderNode)
-  if receiverNode == nil || senderNode == nil {
-    return false
-  }
-
   receiverType := contextualReceiver
   if receiverType == nil {
     receiverType = ctx.Checker.GetTypeAtLocation(stripParens(receiverNode))
   }
   senderType := ctx.Checker.GetTypeAtLocation(senderNode)
-  if receiverType == nil || senderType == nil {
-    return false
-  }
-
   if typeIsUnsafeAny(senderType) {
     if noUnsafeAssignmentIsUnknown(receiverType) {
       return false
@@ -318,6 +292,9 @@ type noUnsafeAssignmentTypePair struct {
   receiver *shimchecker.Type
 }
 
+// noUnsafeAssignmentCompareTypes returns the types between which an `any` gets
+// lost when sender goes to receiver, or nil. A nil receiver is a place whose type
+// nobody knows.
 func noUnsafeAssignmentCompareTypes(
   checker *shimchecker.Checker,
   sender *shimchecker.Type,
@@ -325,7 +302,7 @@ func noUnsafeAssignmentCompareTypes(
   senderNode *shimast.Node,
   visited map[*shimchecker.Type]map[*shimchecker.Type]struct{},
 ) *noUnsafeAssignmentTypePair {
-  if sender == nil || receiver == nil {
+  if receiver == nil {
     return nil
   }
   if typeIsUnsafeAny(sender) {
@@ -373,13 +350,12 @@ func noUnsafeAssignmentCompareTypes(
 }
 
 func noUnsafeAssignmentIsTypeReference(value *shimchecker.Type) bool {
-  return value != nil &&
-    value.Flags()&shimchecker.TypeFlagsObject != 0 &&
+  return value.Flags()&shimchecker.TypeFlagsObject != 0 &&
     value.ObjectFlags()&shimchecker.ObjectFlagsReference != 0
 }
 
 func noUnsafeAssignmentIsUnknown(value *shimchecker.Type) bool {
-  return value != nil && value.Flags()&shimchecker.TypeFlagsUnknown != 0
+  return value.Flags()&shimchecker.TypeFlagsUnknown != 0
 }
 
 func noUnsafeAssignmentIsEmptyMapConstructor(node *shimast.Node) bool {
@@ -387,18 +363,11 @@ func noUnsafeAssignmentIsEmptyMapConstructor(node *shimast.Node) bool {
   if node == nil || node.Kind != shimast.KindNewExpression {
     return false
   }
-  expression := node.AsNewExpression()
-  if expression == nil || identifierText(expression.Expression) != "Map" ||
-    expression.TypeArguments != nil {
-    return false
-  }
-  return expression.Arguments == nil || len(expression.Arguments.Nodes) == 0
+  return identifierText(node.Expression()) == "Map" &&
+    node.TypeArgumentList() == nil && len(node.Arguments()) == 0
 }
 
 func noUnsafeAssignmentIsAnyArray(checker *shimchecker.Checker, value *shimchecker.Type) bool {
-  if checker == nil || value == nil {
-    return false
-  }
   return typeIsUnsafeAny(checker.GetElementTypeOfArrayType(value))
 }
 
@@ -408,9 +377,7 @@ func noUnsafeAssignmentCheckArrayDestructure(
   senderType *shimchecker.Type,
   senderNode *shimast.Node,
 ) bool {
-  if receiver == nil || senderType == nil ||
-    (receiver.Kind != shimast.KindArrayBindingPattern &&
-      receiver.Kind != shimast.KindArrayLiteralExpression) {
+  if receiver.Kind != shimast.KindArrayBindingPattern && receiver.Kind != shimast.KindArrayLiteralExpression {
     return false
   }
   if noUnsafeAssignmentIsAnyArray(ctx.Checker, senderType) {
@@ -422,11 +389,10 @@ func noUnsafeAssignmentCheckArrayDestructure(
   }
 
   senderElements := ctx.Checker.GetTypeArguments(senderType)
-  receiverElements := noUnsafeAssignmentArrayPatternElements(receiver)
   didReport := false
-  for index, element := range receiverElements {
-    if element == nil || index >= len(senderElements) {
-      continue
+  for index, element := range receiver.Elements() {
+    if index >= len(senderElements) {
+      break
     }
     target, reportingNode, canRecurse := noUnsafeAssignmentArrayPatternTarget(element)
     if target == nil {
@@ -449,22 +415,8 @@ func noUnsafeAssignmentCheckArrayDestructure(
   return didReport
 }
 
-func noUnsafeAssignmentArrayPatternElements(receiver *shimast.Node) []*shimast.Node {
-  switch receiver.Kind {
-  case shimast.KindArrayBindingPattern:
-    pattern := receiver.AsBindingPattern()
-    if pattern != nil && pattern.Elements != nil {
-      return pattern.Elements.Nodes
-    }
-  case shimast.KindArrayLiteralExpression:
-    pattern := receiver.AsArrayLiteralExpression()
-    if pattern != nil && pattern.Elements != nil {
-      return pattern.Elements.Nodes
-    }
-  }
-  return nil
-}
-
+// noUnsafeAssignmentArrayPatternTarget returns what takes the value of one
+// element, or no target for a hole and for a rest.
 func noUnsafeAssignmentArrayPatternTarget(element *shimast.Node) (
   target *shimast.Node,
   reportingNode *shimast.Node,
@@ -475,7 +427,7 @@ func noUnsafeAssignmentArrayPatternTarget(element *shimast.Node) (
     return nil, nil, false
   case shimast.KindBindingElement:
     binding := element.AsBindingElement()
-    if binding == nil || binding.DotDotDotToken != nil || binding.Name() == nil {
+    if binding.DotDotDotToken != nil || binding.Name() == nil {
       return nil, nil, false
     }
     if binding.Initializer != nil {
@@ -484,14 +436,11 @@ func noUnsafeAssignmentArrayPatternTarget(element *shimast.Node) (
     return binding.Name(), binding.Name(), true
   case shimast.KindBinaryExpression:
     expression := element.AsBinaryExpression()
-    if expression == nil || expression.OperatorToken == nil ||
-      expression.OperatorToken.Kind != shimast.KindEqualsToken {
-      return element, element, true
+    if expression.OperatorToken.Kind == shimast.KindEqualsToken {
+      return expression.Left, element, false
     }
-    return expression.Left, element, false
-  default:
-    return element, element, true
   }
+  return element, element, true
 }
 
 func noUnsafeAssignmentCheckObjectDestructure(
@@ -500,17 +449,21 @@ func noUnsafeAssignmentCheckObjectDestructure(
   senderType *shimchecker.Type,
   senderNode *shimast.Node,
 ) bool {
-  if receiver == nil || senderType == nil ||
-    (receiver.Kind != shimast.KindObjectBindingPattern &&
-      receiver.Kind != shimast.KindObjectLiteralExpression) {
-    return false
+  var properties []*shimast.Node
+  switch receiver.Kind {
+  case shimast.KindObjectBindingPattern:
+    properties = receiver.Elements()
+  case shimast.KindObjectLiteralExpression:
+    properties = receiver.Properties()
   }
-
   didReport := false
-  for _, property := range noUnsafeAssignmentObjectPatternProperties(receiver) {
+  for _, property := range properties {
     keyNode, target, reportingNode, canRecurse := noUnsafeAssignmentObjectPatternTarget(property)
+    if keyNode == nil {
+      continue
+    }
     key, ok := noUnsafeAssignmentPropertyName(keyNode)
-    if !ok || target == nil {
+    if !ok {
       continue
     }
     symbol := ctx.Checker.GetPropertyOfType(senderType, key)
@@ -518,9 +471,6 @@ func noUnsafeAssignmentCheckObjectDestructure(
       continue
     }
     propertyType := shimchecker.Checker_getTypeOfSymbolAtLocation(ctx.Checker, symbol, senderNode)
-    if propertyType == nil {
-      continue
-    }
     if typeIsUnsafeAny(propertyType) {
       ctx.Report(reportingNode, "Unsafe object destructuring of a property with an `any` value.")
       didReport = true
@@ -537,35 +487,18 @@ func noUnsafeAssignmentCheckObjectDestructure(
   return didReport
 }
 
-func noUnsafeAssignmentObjectPatternProperties(receiver *shimast.Node) []*shimast.Node {
-  switch receiver.Kind {
-  case shimast.KindObjectBindingPattern:
-    pattern := receiver.AsBindingPattern()
-    if pattern != nil && pattern.Elements != nil {
-      return pattern.Elements.Nodes
-    }
-  case shimast.KindObjectLiteralExpression:
-    pattern := receiver.AsObjectLiteralExpression()
-    if pattern != nil && pattern.Properties != nil {
-      return pattern.Properties.Nodes
-    }
-  }
-  return nil
-}
-
+// noUnsafeAssignmentObjectPatternTarget returns the key that one property reads
+// and what takes its value, or no key for a rest.
 func noUnsafeAssignmentObjectPatternTarget(property *shimast.Node) (
   key *shimast.Node,
   target *shimast.Node,
   reportingNode *shimast.Node,
   canRecurse bool,
 ) {
-  if property == nil {
-    return nil, nil, nil, false
-  }
   switch property.Kind {
   case shimast.KindBindingElement:
     binding := property.AsBindingElement()
-    if binding == nil || binding.DotDotDotToken != nil || binding.Name() == nil {
+    if binding.DotDotDotToken != nil {
       return nil, nil, nil, false
     }
     key = binding.PropertyName
@@ -578,16 +511,10 @@ func noUnsafeAssignmentObjectPatternTarget(property *shimast.Node) (
     return key, binding.Name(), binding.Name(), true
   case shimast.KindPropertyAssignment:
     assignment := property.AsPropertyAssignment()
-    if assignment == nil || assignment.Name() == nil || assignment.Initializer == nil {
-      return nil, nil, nil, false
-    }
     canRecurse = assignment.Initializer.Kind != shimast.KindBinaryExpression
     return assignment.Name(), assignment.Initializer, assignment.Initializer, canRecurse
   case shimast.KindShorthandPropertyAssignment:
     assignment := property.AsShorthandPropertyAssignment()
-    if assignment == nil || assignment.Name() == nil {
-      return nil, nil, nil, false
-    }
     if assignment.ObjectAssignmentInitializer != nil {
       return assignment.Name(), assignment.Name(), property, false
     }
@@ -598,9 +525,6 @@ func noUnsafeAssignmentObjectPatternTarget(property *shimast.Node) (
 
 func noUnsafeAssignmentPropertyName(node *shimast.Node) (string, bool) {
   node = stripParens(node)
-  if node == nil {
-    return "", false
-  }
   switch node.Kind {
   case shimast.KindIdentifier:
     return identifierText(node), true
@@ -615,10 +539,7 @@ func noUnsafeAssignmentPropertyName(node *shimast.Node) (string, bool) {
   case shimast.KindNullKeyword:
     return "null", true
   case shimast.KindComputedPropertyName:
-    computed := node.AsComputedPropertyName()
-    if computed != nil {
-      return noUnsafeAssignmentPropertyName(computed.Expression)
-    }
+    return noUnsafeAssignmentPropertyName(node.Expression())
   }
   return "", false
 }

@@ -4,10 +4,6 @@
 // migrates to whichever site reads the result. typescript-eslint:
 // https://typescript-eslint.io/rules/no-unsafe-return/
 //
-// Type-aware. Without a Checker we cannot tell `any` apart from a
-// concrete shape, so Context.Checker == nil short-circuits the visit
-// the same way `no-floating-promises` and `restrict-plus-operands` do.
-//
 // The rule judges the value of each `return` and of each arrow function without
 // a block by what the function promises: its written return type, or that of the
 // function type its place expects.
@@ -38,13 +34,10 @@ func (noUnsafeReturn) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindReturnStatement, shimast.KindArrowFunction}
 }
 func (noUnsafeReturn) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   fn, value := node, node.Body()
   if node.Kind == shimast.KindReturnStatement {
-    fn, value = nearestFunction(node), node.AsReturnStatement().Expression
-  } else if value != nil && value.Kind == shimast.KindBlock {
+    fn, value = nearestFunction(node), node.Expression()
+  } else if value.Kind == shimast.KindBlock {
     return
   }
   if fn == nil || value == nil {
@@ -64,9 +57,6 @@ func (noUnsafeReturn) Check(ctx *Context, node *shimast.Node) {
       }
     }
     promised = awaited
-  }
-  if returned == nil {
-    return
   }
   switch {
   case typeIsUnsafeAny(returned):
@@ -133,7 +123,7 @@ func noUnsafeReturnPromisedTypes(checker *shimchecker.Checker, fn *shimast.Node)
 // noUnsafeReturnAwaitedType returns what the Promise t holds, and any other type
 // as it is.
 func noUnsafeReturnAwaitedType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
-  for t != nil && noUnsafeAssignmentIsTypeReference(t) && isNativePromiseInstanceLike(checker, t) {
+  for noUnsafeAssignmentIsTypeReference(t) && isNativePromiseInstanceLike(checker, t) {
     arguments := checker.GetTypeArguments(t)
     if len(arguments) != 1 || arguments[0] == t {
       break

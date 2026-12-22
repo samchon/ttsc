@@ -35,26 +35,11 @@ func (noUnsafeCall) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeCall) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   var callee *shimast.Node
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    if call := node.AsCallExpression(); call != nil {
-      callee = call.Expression
-    }
-  case shimast.KindNewExpression:
-    if ne := node.AsNewExpression(); ne != nil {
-      callee = ne.Expression
-    }
-  case shimast.KindTaggedTemplateExpression:
-    if tag := node.AsTaggedTemplateExpression(); tag != nil {
-      callee = tag.Tag
-    }
-  }
-  if callee == nil {
-    return
+  if node.Kind == shimast.KindTaggedTemplateExpression {
+    callee = node.AsTaggedTemplateExpression().Tag
+  } else {
+    callee = node.Expression()
   }
   if callee.Kind == shimast.KindImportKeyword {
     // The keyword of `import(…)` has no type of its own.
@@ -77,9 +62,6 @@ const noUnsafeCallFunctionMessage = "Unsafe call of a value typed as `Function`,
 // or a type that extends it, without a signature that fits the call. `new` also
 // accepts a function, unless it returns nothing.
 func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.Type, construct bool) bool {
-  if t == nil {
-    return false
-  }
   t = typeBehindParameter(checker, t)
   isFunction := func(part *shimchecker.Type) bool { return typeIsLibraryInstance(checker, part, "Function") }
   if !typeDescends(checker, t, isFunction) ||
@@ -87,8 +69,7 @@ func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.
     return false
   }
   for _, signature := range checker.GetSignaturesOfType(t, shimchecker.SignatureKindCall) {
-    returned := checker.GetReturnTypeOfSignature(signature)
-    if !construct || returned == nil || returned.Flags()&shimchecker.TypeFlagsVoid == 0 {
+    if !construct || checker.GetReturnTypeOfSignature(signature).Flags()&shimchecker.TypeFlagsVoid == 0 {
       return false
     }
   }
@@ -98,14 +79,10 @@ func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.
 // typeIsUnsafeAny reports whether `t` carries the `any` flag — the only
 // shape these unsafe-* rules flag. `unknown` is intentionally NOT
 // included: it forces a narrowing assertion at the use site, which is
-// the safer ergonomic the upstream rules push toward. Returns false on
-// nil so an absent type silently bypasses the rule rather than firing
-// on every unanalysable expression.
+// the safer ergonomic the upstream rules push toward. A nil t, as of the
+// elements of a type that is no array, is not `any`.
 func typeIsUnsafeAny(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  return t.Flags()&shimchecker.TypeFlagsAny != 0
+  return t != nil && t.Flags()&shimchecker.TypeFlagsAny != 0
 }
 
 func init() {

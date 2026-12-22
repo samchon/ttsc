@@ -7,6 +7,7 @@ package linthost
 
 import (
   "encoding/json"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -71,44 +72,23 @@ func (noMisusedPromises) Visits() []shimast.Kind {
 }
 
 func (noMisusedPromises) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.Checker == nil || node == nil {
-    return
-  }
   options := noMisusedPromisesResolveOptions(ctx)
   switch node.Kind {
-  case shimast.KindIfStatement:
+  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindDoStatement:
     if options.checksConditionals {
-      if statement := node.AsIfStatement(); statement != nil {
-        noMisusedPromisesCheckConditional(ctx, statement.Expression, true)
-      }
-    }
-  case shimast.KindWhileStatement:
-    if options.checksConditionals {
-      if statement := node.AsWhileStatement(); statement != nil {
-        noMisusedPromisesCheckConditional(ctx, statement.Expression, true)
-      }
-    }
-  case shimast.KindDoStatement:
-    if options.checksConditionals {
-      if statement := node.AsDoStatement(); statement != nil {
-        noMisusedPromisesCheckConditional(ctx, statement.Expression, true)
-      }
+      noMisusedPromisesCheckConditional(ctx, node.Expression(), true)
     }
   case shimast.KindForStatement:
-    if options.checksConditionals {
-      if statement := node.AsForStatement(); statement != nil {
-        noMisusedPromisesCheckConditional(ctx, statement.Condition, true)
-      }
+    if condition := node.AsForStatement().Condition; options.checksConditionals && condition != nil {
+      noMisusedPromisesCheckConditional(ctx, condition, true)
     }
   case shimast.KindConditionalExpression:
     if options.checksConditionals {
-      if expression := node.AsConditionalExpression(); expression != nil {
-        noMisusedPromisesCheckConditional(ctx, expression.Condition, true)
-      }
+      noMisusedPromisesCheckConditional(ctx, node.AsConditionalExpression().Condition, true)
     }
   case shimast.KindPrefixUnaryExpression:
     if options.checksConditionals && !noMisusedPromisesConditionalOwnedByAncestor(node) {
-      if expression := node.AsPrefixUnaryExpression(); expression != nil && expression.Operator == shimast.KindExclamationToken {
+      if expression := node.AsPrefixUnaryExpression(); expression.Operator == shimast.KindExclamationToken {
         noMisusedPromisesCheckConditional(ctx, expression.Operand, true)
       }
     }
@@ -214,9 +194,6 @@ func noMisusedPromisesSetOption(target *bool, configured *bool) {
 
 func noMisusedPromisesCheckBinary(ctx *Context, node *shimast.Node, options noMisusedPromisesOptions) {
   expression := node.AsBinaryExpression()
-  if expression == nil || expression.OperatorToken == nil {
-    return
-  }
   switch expression.OperatorToken.Kind {
   case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
     if options.checksConditionals && !noMisusedPromisesConditionalOwnedByAncestor(node) {
@@ -240,71 +217,40 @@ func noMisusedPromisesConditionalOwnedByAncestor(node *shimast.Node) bool {
 // checked-node set without retaining state between Check calls. It reports
 // whether an ancestor's recursive conditional walk reaches node and whether
 // that walk is inside a test expression.
-func noMisusedPromisesConditionalContextFromAncestor(node *shimast.Node) (bool, bool) {
-  child := node
-  for parent := node.Parent; parent != nil; parent = parent.Parent {
-    if parent.Kind == shimast.KindParenthesizedExpression {
-      child = parent
-      continue
+func noMisusedPromisesConditionalContextFromAncestor(node *shimast.Node) (owned bool, tests bool) {
+  child, parent := node, node.Parent
+  for parent.Kind == shimast.KindParenthesizedExpression {
+    child, parent = parent, parent.Parent
+  }
+  switch parent.Kind {
+  case shimast.KindPrefixUnaryExpression:
+    negated := parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
+    return negated, negated
+  case shimast.KindBinaryExpression:
+    expression := parent.AsBinaryExpression()
+    switch expression.OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      parentOwned, parentTests := noMisusedPromisesConditionalContextFromAncestor(parent)
+      inTest := parentOwned && parentTests
+      if expression.Left == child && expression.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
+        return true, inTest
+      }
+      return inTest, inTest
     }
-    switch parent.Kind {
-    case shimast.KindPrefixUnaryExpression:
-      expression := parent.AsPrefixUnaryExpression()
-      if expression != nil && expression.Operator == shimast.KindExclamationToken && expression.Operand == child {
-        return true, true
-      }
-      return false, false
-    case shimast.KindBinaryExpression:
-      expression := parent.AsBinaryExpression()
-      if expression == nil || expression.OperatorToken == nil {
-        return false, false
-      }
-      switch expression.OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-        parentOwned, testExpression := noMisusedPromisesConditionalContextFromAncestor(parent)
-        if !parentOwned {
-          testExpression = false
-        }
-        if expression.Left == child {
-          return expression.OperatorToken.Kind != shimast.KindQuestionQuestionToken || testExpression, testExpression
-        }
-        if expression.Right == child {
-          return testExpression, testExpression
-        }
-        return false, false
-      }
-      return false, false
-    case shimast.KindConditionalExpression:
-      expression := parent.AsConditionalExpression()
-      return expression != nil && expression.Condition == child, true
-    case shimast.KindIfStatement:
-      statement := parent.AsIfStatement()
-      return statement != nil && statement.Expression == child, true
-    case shimast.KindWhileStatement:
-      statement := parent.AsWhileStatement()
-      return statement != nil && statement.Expression == child, true
-    case shimast.KindDoStatement:
-      statement := parent.AsDoStatement()
-      return statement != nil && statement.Expression == child, true
-    case shimast.KindForStatement:
-      statement := parent.AsForStatement()
-      return statement != nil && statement.Condition == child, true
-    }
-    return false, false
+  case shimast.KindConditionalExpression:
+    return parent.AsConditionalExpression().Condition == child, true
+  case shimast.KindIfStatement, shimast.KindWhileStatement, shimast.KindDoStatement:
+    return true, true
+  case shimast.KindForStatement:
+    return parent.AsForStatement().Condition == child, true
   }
   return false, false
 }
 
 func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, testExpression bool) {
   expression = stripParens(expression)
-  if expression == nil {
-    return
-  }
   if expression.Kind == shimast.KindBinaryExpression {
     binary := expression.AsBinaryExpression()
-    if binary == nil || binary.OperatorToken == nil {
-      return
-    }
     switch binary.OperatorToken.Kind {
     case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
       if binary.OperatorToken.Kind != shimast.KindQuestionQuestionToken || testExpression {
@@ -317,7 +263,7 @@ func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, t
     }
   }
   if expression.Kind == shimast.KindPrefixUnaryExpression {
-    if prefix := expression.AsPrefixUnaryExpression(); prefix != nil && prefix.Operator == shimast.KindExclamationToken {
+    if prefix := expression.AsPrefixUnaryExpression(); prefix.Operator == shimast.KindExclamationToken {
       noMisusedPromisesCheckConditional(ctx, prefix.Operand, true)
       return
     }
@@ -328,16 +274,7 @@ func noMisusedPromisesCheckConditional(ctx *Context, expression *shimast.Node, t
 }
 
 func noMisusedPromisesIsAlwaysThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
-  if checker == nil || node == nil {
-    return false
-  }
-  valueType := constrainedPromiseType(checker, checker.GetTypeAtLocation(node))
-  apparent := checker.GetApparentType(valueType)
-  parts := promiseUnionParts(apparent)
-  if len(parts) == 0 {
-    return false
-  }
-  for _, part := range parts {
+  for _, part := range promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node))) {
     if !isThenableAtLocation(checker, node, part) {
       return false
     }
@@ -346,18 +283,16 @@ func noMisusedPromisesIsAlwaysThenable(checker *shimchecker.Checker, node *shima
 }
 
 func noMisusedPromisesCheckPredicate(ctx *Context, node *shimast.Node) *shimast.Node {
-  if node.Kind != shimast.KindCallExpression {
+  arguments := node.Arguments()
+  if node.Kind != shimast.KindCallExpression || len(arguments) == 0 {
     return nil
   }
-  call := node.AsCallExpression()
-  if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  receiver, method := noMisusedPromisesStaticMemberParts(node.Expression())
+  if !noMisusedPromisesIsArrayPredicate(method) ||
+    !noMisusedPromisesTypeHasNativeArray(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
     return nil
   }
-  receiver, method, ok := noMisusedPromisesStaticMemberParts(call.Expression)
-  if !ok || !noMisusedPromisesIsArrayPredicate(method) || !noMisusedPromisesHasNativeArrayReceiver(ctx.Checker, receiver) {
-    return nil
-  }
-  callback := call.Arguments.Nodes[0]
+  callback := arguments[0]
   if noMisusedPromisesReturnsThenable(ctx.Checker, callback) {
     ctx.Report(callback, "Expected a non-Promise value to be returned from this predicate.")
     return callback
@@ -373,82 +308,35 @@ func noMisusedPromisesIsArrayPredicate(method string) bool {
   return false
 }
 
-func noMisusedPromisesStaticMemberParts(node *shimast.Node) (*shimast.Node, string, bool) {
+// noMisusedPromisesStaticMemberParts returns the object and the name of a
+// member access, or no name when the syntax does not tell it.
+func noMisusedPromisesStaticMemberParts(node *shimast.Node) (*shimast.Node, string) {
   node = stripParens(node)
-  if node == nil {
-    return nil, "", false
-  }
   switch node.Kind {
   case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return nil, "", false
-    }
-    method := identifierText(access.Name())
-    return access.Expression, method, method != ""
+    return node.Expression(), identifierText(node.Name())
   case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access == nil || access.ArgumentExpression == nil {
-      return nil, "", false
-    }
-    argument := stripParens(access.ArgumentExpression)
-    if argument == nil {
-      return nil, "", false
-    }
-    switch argument.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      method := stringLiteralText(argument)
-      return access.Expression, method, method != ""
-    }
+    return node.Expression(), stringLiteralText(stripParens(node.AsElementAccessExpression().ArgumentExpression))
   }
-  return nil, "", false
+  return nil, ""
 }
 
-func noMisusedPromisesHasNativeArrayReceiver(checker *shimchecker.Checker, node *shimast.Node) bool {
-  if checker == nil || node == nil {
-    return false
-  }
-  return noMisusedPromisesTypeHasNativeArray(
-    checker,
-    checker.GetTypeAtLocation(node),
-    map[*shimchecker.Type]struct{}{},
-  )
-}
-
-func noMisusedPromisesTypeHasNativeArray(
-  checker *shimchecker.Checker,
-  valueType *shimchecker.Type,
-  seen map[*shimchecker.Type]struct{},
-) bool {
-  if checker == nil || valueType == nil {
-    return false
-  }
-  if _, ok := seen[valueType]; ok {
-    return false
-  }
-  seen[valueType] = struct{}{}
-  defer delete(seen, valueType)
-
-  flags := valueType.Flags()
-  if flags&shimchecker.TypeFlagsTypeParameter != 0 {
-    constraint := checker.GetBaseConstraintOfType(valueType)
-    return constraint != nil && constraint != valueType &&
-      noMisusedPromisesTypeHasNativeArray(checker, constraint, seen)
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range valueType.Types() {
-      if noMisusedPromisesTypeHasNativeArray(checker, part, seen) {
-        return true
-      }
-    }
-    return false
+func noMisusedPromisesTypeHasNativeArray(checker *shimchecker.Checker, valueType *shimchecker.Type) bool {
+  valueType = constrainedPromiseType(checker, valueType)
+  if valueType.Flags()&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
+    return slices.ContainsFunc(valueType.Types(), func(part *shimchecker.Type) bool {
+      return noMisusedPromisesTypeHasNativeArray(checker, part)
+    })
   }
   return shimchecker.Checker_isArrayType(checker, valueType) || shimchecker.IsTupleType(valueType)
 }
 
 func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shimast.Node) {
-  expression, arguments, signatureKind := noMisusedPromisesCallParts(node)
-  if expression == nil || len(arguments) == 0 || noMisusedPromisesIsPromiseFinally(ctx.Checker, node, expression) {
+  expression, arguments, signatureKind := node.Expression(), node.Arguments(), shimchecker.SignatureKindCall
+  if node.Kind == shimast.KindNewExpression {
+    signatureKind = shimchecker.SignatureKindConstruct
+  }
+  if len(arguments) == 0 || noMisusedPromisesIsPromiseFinally(ctx.Checker, node, expression) {
     return
   }
   var calleeParts []*shimchecker.Type
@@ -464,9 +352,6 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
     acceptsThenable := false
     acceptsVoid := false
     classify := func(target *shimchecker.Type) {
-      if target == nil {
-        return
-      }
       if noMisusedPromisesIsThenableReturningFunctionType(ctx.Checker, node, target) {
         acceptsThenable = true
       } else if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, node, target) {
@@ -492,30 +377,8 @@ func noMisusedPromisesCheckArguments(ctx *Context, node, predicateArgument *shim
   }
 }
 
-func noMisusedPromisesCallParts(node *shimast.Node) (*shimast.Node, []*shimast.Node, shimchecker.SignatureKind) {
-  if node.Kind == shimast.KindCallExpression {
-    call := node.AsCallExpression()
-    if call == nil {
-      return nil, nil, shimchecker.SignatureKindCall
-    }
-    if call.Arguments == nil {
-      return call.Expression, nil, shimchecker.SignatureKindCall
-    }
-    return call.Expression, call.Arguments.Nodes, shimchecker.SignatureKindCall
-  }
-  if node.Kind == shimast.KindNewExpression {
-    construct := node.AsNewExpression()
-    if construct == nil {
-      return nil, nil, shimchecker.SignatureKindConstruct
-    }
-    if construct.Arguments == nil {
-      return construct.Expression, nil, shimchecker.SignatureKindConstruct
-    }
-    return construct.Expression, construct.Arguments.Nodes, shimchecker.SignatureKindConstruct
-  }
-  return nil, nil, shimchecker.SignatureKindCall
-}
-
+// noMisusedPromisesParameterTypeAt returns the type that signature declares for
+// the argument at index, or nil when it takes no such argument.
 func noMisusedPromisesParameterTypeAt(
   checker *shimchecker.Checker,
   location *shimast.Node,
@@ -523,16 +386,13 @@ func noMisusedPromisesParameterTypeAt(
   index int,
 ) *shimchecker.Type {
   parameters := shimchecker.Signature_parameters(signature)
-  if len(parameters) == 0 {
-    return nil
-  }
   last := len(parameters) - 1
   if shimchecker.Signature_hasRestParameter(signature) && index >= last {
     restType := constrainedPromiseType(
       checker,
       shimchecker.Checker_getTypeOfSymbolAtLocation(checker, parameters[last], location),
     )
-    if restType != nil && shimchecker.IsTupleType(restType) {
+    if shimchecker.IsTupleType(restType) {
       elements := checker.GetTypeArguments(restType)
       offset := index - last
       if offset >= len(elements) {
@@ -553,133 +413,86 @@ func noMisusedPromisesIsPromiseFinally(checker *shimchecker.Checker, node, expre
     return false
   }
   receiver, method, ok := promisePropertyAccessParts(expression)
-  if !ok || method != "finally" || receiver == nil {
-    return false
-  }
-  return isPromiseTypedExpression(checker, checker.GetTypeAtLocation(receiver))
+  return ok && method == "finally" && isPromiseTypedExpression(checker, checker.GetTypeAtLocation(receiver))
 }
 
 func noMisusedPromisesCheckSpread(ctx *Context, node *shimast.Node) {
-  spread := node.AsSpreadAssignment()
-  if spread != nil && spread.Expression != nil && noMisusedPromisesIsSometimesThenable(ctx.Checker, spread.Expression) {
-    ctx.Report(spread.Expression, "Expected a non-Promise value to be spread in an object.")
+  if spread := node.Expression(); noMisusedPromisesIsSometimesThenable(ctx.Checker, spread) {
+    ctx.Report(spread, "Expected a non-Promise value to be spread in an object.")
   }
 }
 
 func noMisusedPromisesIsSometimesThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
-  if checker == nil || node == nil {
-    return false
-  }
-  valueType := checker.GetApparentType(constrainedPromiseType(checker, checker.GetTypeAtLocation(node)))
-  for _, part := range promiseUnionParts(valueType) {
-    if isThenableAtLocation(checker, node, part) {
-      return true
-    }
-  }
-  return false
+  parts := promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
+  return slices.ContainsFunc(parts, func(part *shimchecker.Type) bool {
+    return isThenableAtLocation(checker, node, part)
+  })
 }
 
 func noMisusedPromisesCheckVariable(ctx *Context, node *shimast.Node) {
   declaration := node.AsVariableDeclaration()
-  if declaration == nil || declaration.Initializer == nil {
+  initializer := declaration.Initializer
+  if initializer == nil {
     return
   }
-  if noMisusedPromisesIsSyncUsingDeclaration(node) && noMisusedPromisesHasThenableDispose(ctx.Checker, declaration.Initializer) {
-    ctx.Report(declaration.Initializer, "Synchronous disposal cannot observe a Promise returned by `Symbol.dispose`.")
+  if noMisusedPromisesIsSyncUsingDeclaration(node) &&
+    noMisusedPromisesDisposeIs(ctx.Checker, initializer, noMisusedPromisesIsThenableReturningFunctionType) {
+    ctx.Report(initializer, "Synchronous disposal cannot observe a Promise returned by `Symbol.dispose`.")
     return
   }
-  if declaration.Type == nil || declaration.Name() == nil {
+  if declaration.Type == nil {
     return
   }
-  targetType := ctx.Checker.GetTypeAtLocation(declaration.Name())
-  if noMisusedPromisesHasVoidDispose(ctx.Checker, declaration.Name(), targetType) &&
-    noMisusedPromisesHasThenableDispose(ctx.Checker, declaration.Initializer) {
-    ctx.Report(declaration.Initializer, "Promise-returning `Symbol.dispose` assigned where synchronous disposal was expected.")
+  if noMisusedPromisesDisposeIs(ctx.Checker, declaration.Name(), noMisusedPromisesIsVoidReturningFunctionType) &&
+    noMisusedPromisesDisposeIs(ctx.Checker, initializer, noMisusedPromisesIsThenableReturningFunctionType) {
+    ctx.Report(initializer, "Promise-returning `Symbol.dispose` assigned where synchronous disposal was expected.")
     return
   }
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, declaration.Initializer, targetType) &&
-    noMisusedPromisesReturnsThenable(ctx.Checker, declaration.Initializer) {
-    ctx.Report(declaration.Initializer, "Promise-returning function assigned to a variable where a void return was expected.")
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, initializer, ctx.Checker.GetTypeAtLocation(declaration.Name())) &&
+    noMisusedPromisesReturnsThenable(ctx.Checker, initializer) {
+    ctx.Report(initializer, "Promise-returning function assigned to a variable where a void return was expected.")
   }
 }
 
+// noMisusedPromisesIsSyncUsingDeclaration reports whether node is a variable of
+// `using`. The parent of the variable of a `catch` clause is that clause.
 func noMisusedPromisesIsSyncUsingDeclaration(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil || node.Parent.Kind != shimast.KindVariableDeclarationList {
-    return false
-  }
-  flags := shimast.GetCombinedNodeFlags(node.Parent) & shimast.NodeFlagsBlockScoped
-  return flags == shimast.NodeFlagsUsing
+  return node.Parent.Kind == shimast.KindVariableDeclarationList &&
+    shimast.GetCombinedNodeFlags(node.Parent)&shimast.NodeFlagsBlockScoped == shimast.NodeFlagsUsing
 }
 
-func noMisusedPromisesHasThenableDispose(checker *shimchecker.Checker, initializer *shimast.Node) bool {
-  if checker == nil || initializer == nil {
-    return false
-  }
-  propertyName := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "dispose")
-  if propertyName == "" {
-    return false
-  }
-  valueType := checker.GetApparentType(checker.GetTypeAtLocation(initializer))
-  for _, part := range promiseUnionParts(valueType) {
-    property := checker.GetPropertyOfType(part, propertyName)
-    if property == nil {
-      continue
-    }
-    propertyType := shimchecker.Checker_getTypeOfSymbolAtLocation(checker, property, initializer)
-    if noMisusedPromisesIsThenableReturningFunctionType(checker, initializer, propertyType) {
-      return true
-    }
-  }
-  return false
-}
-
-func noMisusedPromisesHasVoidDispose(
+// noMisusedPromisesDisposeIs reports whether the value of node, or a part of
+// its union type, has a `Symbol.dispose` method whose type accepts takes.
+func noMisusedPromisesDisposeIs(
   checker *shimchecker.Checker,
-  location *shimast.Node,
-  valueType *shimchecker.Type,
+  node *shimast.Node,
+  accepts func(*shimchecker.Checker, *shimast.Node, *shimchecker.Type) bool,
 ) bool {
-  if checker == nil || location == nil || valueType == nil {
-    return false
-  }
   propertyName := shimchecker.Checker_getPropertyNameForKnownSymbolName(checker, "dispose")
-  if propertyName == "" {
-    return false
-  }
-  valueType = checker.GetApparentType(constrainedPromiseType(checker, valueType))
-  for _, part := range promiseUnionParts(valueType) {
+  parts := promiseUnionParts(checker.GetApparentType(checker.GetTypeAtLocation(node)))
+  return slices.ContainsFunc(parts, func(part *shimchecker.Type) bool {
     property := checker.GetPropertyOfType(part, propertyName)
-    if property == nil {
-      continue
-    }
-    propertyType := shimchecker.Checker_getTypeOfSymbolAtLocation(checker, property, location)
-    if noMisusedPromisesIsVoidReturningFunctionType(checker, location, propertyType) {
-      return true
-    }
-  }
-  return false
+    return property != nil &&
+      accepts(checker, node, shimchecker.Checker_getTypeOfSymbolAtLocation(checker, property, node))
+  })
 }
 
 func noMisusedPromisesCheckProperty(ctx *Context, node *shimast.Node) {
-  if node.Parent == nil || node.Parent.Kind != shimast.KindObjectLiteralExpression {
+  if node.Parent.Kind != shimast.KindObjectLiteralExpression {
     return
   }
-  var value *shimast.Node
+  value := node
   switch node.Kind {
   case shimast.KindPropertyAssignment:
-    if property := node.AsPropertyAssignment(); property != nil {
-      value = property.Initializer
-    }
+    value = node.AsPropertyAssignment().Initializer
   case shimast.KindShorthandPropertyAssignment:
-    if property := node.AsShorthandPropertyAssignment(); property != nil {
-      value = property.Name()
-    }
+    value = node.Name()
   case shimast.KindMethodDeclaration:
-    if name := node.Name(); name != nil && name.Kind == shimast.KindComputedPropertyName {
+    if node.Name().Kind == shimast.KindComputedPropertyName {
       return
     }
-    value = node
   }
-  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
+  if !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     return
   }
   targetType := ctx.Checker.GetContextualTypeForObjectLiteralElement(node, 0)
@@ -689,37 +502,36 @@ func noMisusedPromisesCheckProperty(ctx *Context, node *shimast.Node) {
 }
 
 func noMisusedPromisesCheckReturn(ctx *Context, node *shimast.Node) {
-  statement := node.AsReturnStatement()
-  if statement == nil || statement.Expression == nil ||
-    !noMisusedPromisesReturnsThenable(ctx.Checker, statement.Expression) {
+  value := node.Expression()
+  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     return
   }
-  targetType := ctx.Checker.GetContextualType(statement.Expression, 0)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, statement.Expression, targetType) {
-    ctx.Report(statement.Expression, "Promise-returning function returned where a void return was expected.")
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualType(value, 0)) {
+    ctx.Report(value, "Promise-returning function returned where a void return was expected.")
   }
 }
 
 func noMisusedPromisesCheckAttribute(ctx *Context, node *shimast.Node) {
-  attribute := node.AsJsxAttribute()
-  if attribute == nil || attribute.Initializer == nil || attribute.Initializer.Kind != shimast.KindJsxExpression {
+  initializer := node.AsJsxAttribute().Initializer
+  if initializer == nil || initializer.Kind != shimast.KindJsxExpression {
     return
   }
-  container := attribute.Initializer.AsJsxExpression()
-  if container == nil || container.Expression == nil ||
-    !noMisusedPromisesReturnsThenable(ctx.Checker, container.Expression) {
+  value := initializer.Expression()
+  if value == nil || !noMisusedPromisesReturnsThenable(ctx.Checker, value) {
     return
   }
-  targetType := ctx.Checker.GetContextualTypeForJsxAttribute(node)
-  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, container.Expression, targetType) {
-    ctx.Report(container.Expression, "Promise-returning function provided to an attribute where a void return was expected.")
+  if noMisusedPromisesIsVoidReturningFunctionType(ctx.Checker, value, ctx.Checker.GetContextualTypeForJsxAttribute(node)) {
+    ctx.Report(value, "Promise-returning function provided to an attribute where a void return was expected.")
   }
 }
 
 func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
-  members, heritage := noMisusedPromisesClassParts(node)
-  for _, member := range members {
-    if member == nil || member.Name() == nil || hasModifier(member, shimast.KindStaticKeyword) ||
+  heritage := noMisusedPromisesHeritage(node)
+  if len(heritage) == 0 {
+    return
+  }
+  for _, member := range containerMembers(node) {
+    if member.Name() == nil || hasModifier(member, shimast.KindStaticKeyword) ||
       !noMisusedPromisesReturnsThenable(ctx.Checker, member) {
       continue
     }
@@ -728,8 +540,7 @@ func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
       continue
     }
     for _, typeNode := range heritage {
-      baseType := ctx.Checker.GetTypeAtLocation(typeNode)
-      property := ctx.Checker.GetPropertyOfType(baseType, name)
+      property := ctx.Checker.GetPropertyOfType(ctx.Checker.GetTypeAtLocation(typeNode), name)
       if property == nil {
         continue
       }
@@ -742,63 +553,45 @@ func noMisusedPromisesCheckInheritedMethods(ctx *Context, node *shimast.Node) {
   }
 }
 
-func noMisusedPromisesClassParts(node *shimast.Node) ([]*shimast.Node, []*shimast.Node) {
-  var members *shimast.NodeList
+// noMisusedPromisesHeritage returns the types that a class or an interface
+// extends and implements.
+func noMisusedPromisesHeritage(node *shimast.Node) []*shimast.Node {
   var clauses *shimast.NodeList
   switch node.Kind {
   case shimast.KindClassDeclaration:
-    if declaration := node.AsClassDeclaration(); declaration != nil {
-      members = declaration.Members
-      clauses = declaration.HeritageClauses
-    }
+    clauses = node.AsClassDeclaration().HeritageClauses
   case shimast.KindClassExpression:
-    if declaration := node.AsClassExpression(); declaration != nil {
-      members = declaration.Members
-      clauses = declaration.HeritageClauses
-    }
+    clauses = node.AsClassExpression().HeritageClauses
   case shimast.KindInterfaceDeclaration:
-    if declaration := node.AsInterfaceDeclaration(); declaration != nil {
-      members = declaration.Members
-      clauses = declaration.HeritageClauses
-    }
+    clauses = node.AsInterfaceDeclaration().HeritageClauses
   }
-  var memberNodes []*shimast.Node
-  if members != nil {
-    memberNodes = members.Nodes
+  if clauses == nil {
+    return nil
   }
-  heritage := make([]*shimast.Node, 0)
-  if clauses != nil {
-    for _, clauseNode := range clauses.Nodes {
-      clause := clauseNode.AsHeritageClause()
-      if clause != nil && clause.Types != nil {
-        heritage = append(heritage, clause.Types.Nodes...)
-      }
-    }
+  var heritage []*shimast.Node
+  for _, clause := range clauses.Nodes {
+    heritage = append(heritage, clause.AsHeritageClause().Types.Nodes...)
   }
-  return memberNodes, heritage
+  return heritage
 }
 
 func noMisusedPromisesReturnsThenable(checker *shimchecker.Checker, node *shimast.Node) bool {
-  if checker == nil || node == nil {
-    return false
-  }
-  valueType := checker.GetApparentType(checker.GetTypeAtLocation(stripParens(node)))
-  return noMisusedPromisesIsThenableReturningFunctionType(checker, node, valueType)
+  return noMisusedPromisesIsThenableReturningFunctionType(
+    checker, node, checker.GetApparentType(checker.GetTypeAtLocation(stripParens(node))),
+  )
 }
 
+// noMisusedPromisesIsThenableReturningFunctionType reports whether a call of
+// valueType can return a thenable. A place without a contextual type gives nil,
+// which nothing can call.
 func noMisusedPromisesIsThenableReturningFunctionType(
   checker *shimchecker.Checker,
   location *shimast.Node,
   valueType *shimchecker.Type,
 ) bool {
-  if checker == nil || valueType == nil {
-    return false
-  }
-  valueType = constrainedPromiseType(checker, valueType)
-  for _, part := range promiseUnionParts(valueType) {
+  for _, part := range promiseUnionParts(constrainedPromiseType(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
-      returnType := constrainedPromiseType(checker, checker.GetReturnTypeOfSignature(signature))
-      if isThenableAtLocation(checker, location, returnType) {
+      if isThenableAtLocation(checker, location, constrainedPromiseType(checker, checker.GetReturnTypeOfSignature(signature))) {
         return true
       }
     }
@@ -806,23 +599,21 @@ func noMisusedPromisesIsThenableReturningFunctionType(
   return false
 }
 
+// noMisusedPromisesIsVoidReturningFunctionType reports whether a call of
+// valueType can return void and never a thenable. Nothing can call nil.
 func noMisusedPromisesIsVoidReturningFunctionType(
   checker *shimchecker.Checker,
   location *shimast.Node,
   valueType *shimchecker.Type,
 ) bool {
-  if checker == nil || valueType == nil {
-    return false
-  }
-  valueType = constrainedPromiseType(checker, valueType)
   hadVoid := false
-  for _, part := range promiseUnionParts(valueType) {
+  for _, part := range promiseUnionParts(constrainedPromiseType(checker, valueType)) {
     for _, signature := range checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall) {
       returnType := constrainedPromiseType(checker, checker.GetReturnTypeOfSignature(signature))
       if isThenableAtLocation(checker, location, returnType) {
         return false
       }
-      if returnType != nil && returnType.Flags()&shimchecker.TypeFlagsVoid != 0 {
+      if returnType.Flags()&shimchecker.TypeFlagsVoid != 0 {
         hadVoid = true
       }
     }
