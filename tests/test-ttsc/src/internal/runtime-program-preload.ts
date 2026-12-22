@@ -56,8 +56,12 @@ function become(root: string): void {
   });
   for (const extension of [".ts", ".tsx", ".cts", ".mts"])
     delete runtime.extensions[extension];
-  if (process.env.TTSX_RUNTIME_MANIFEST === undefined) {
-    // The program was started by `ttsc/register`.
+  if (
+    process.env.TTSX_RUNTIME_MANIFEST === undefined &&
+    process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD !== "1"
+  ) {
+    // The program was started by `ttsc/register`. The evaluator of a plugin
+    // descriptor has the hooks alone, and no run behind them.
     const registered = new RegisteredRuntime();
     process.once("exit", (code) => registered.finish(code));
     installRuntimeHooks({

@@ -15,9 +15,10 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * stand. A lost line, or a report that claims to be whole without its file,
  * keeps an answer whose module has changed (samchon/ttsc#2350).
  *
- * 1. Load several modules under the real hooks, and compare the report file with
- *    the snapshot the evaluator returns.
- * 2. Give a directory as the report file: the modules still run.
+ * 1. Load several modules and a TypeScript one under the real hooks, and compare
+ *    the report file with the snapshot the evaluator returns.
+ * 2. Edit the TypeScript module, and give a directory as the report file: the
+ *    modules still run, and the edited one is new.
  * 3. Name no report file, and let another hook select a file that is not there.
  *
  * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
@@ -29,7 +30,7 @@ export async function test_descriptor_evaluations_report_every_input_in_order():
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-descriptor-report-"),
   );
-  new AuthoredCompiler(root);
+  const compiler = new AuthoredCompiler(root);
   const at = (name: string): string => path.join(root, name);
   const members = Array.from({ length: 5 }, (_, index) =>
     at(`member-${index}.cjs`),
@@ -43,11 +44,26 @@ export async function test_descriptor_evaluations_report_every_input_in_order():
 process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";
 for (const file of JSON.parse(process.argv[2])) values.push(require(file));
 try { require("./nowhere.cjs"); } catch (error) { values.push(error.code); }
+values.push(require("./settings").settings);
 import("selected")
   .catch(() => {})
   .then(() => report({ values, observed: descriptorInputs() }));
 `,
   );
+  fs.writeFileSync(
+    at("tsconfig.json"),
+    '{"compilerOptions":{"module":"commonjs"},"files":["settings.ts"]}',
+  );
+  let settings = "one";
+  const configure = (value: string): void => {
+    settings = value;
+    fs.writeFileSync(
+      at("settings.ts"),
+      `export const settings = "${value}";\n`,
+    );
+    compiler.settle();
+  };
+  configure("one");
   // Preloaded before the runtime, so the runtime sees what it selected.
   fs.writeFileSync(
     at("selects.cjs"),
@@ -73,6 +89,7 @@ import("selected")
             ...process.env,
             TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE: "0",
             TTSC_PLUGIN_DESCRIPTOR_INPUTS_OUT: out,
+            TTSC_PLUGIN_DESCRIPTOR_LOAD: "1",
           },
         },
       },
@@ -86,7 +103,7 @@ import("selected")
       },
     ];
     // Whatever becomes of the report, the descriptor gets its modules.
-    assert.deepEqual(values, [0, 1, 2, 3, 4, "MODULE_NOT_FOUND"]);
+    assert.deepEqual(values, [0, 1, 2, 3, 4, "MODULE_NOT_FOUND", settings]);
     return observed;
   };
 
@@ -106,9 +123,12 @@ import("selected")
     [...new Set(resolved.filter((file) => members.includes(file!)))],
     members,
   );
+  assert.ok(resolved.includes(at("settings.ts")));
   assert.ok(!records(whole).some((record) => record.unstable));
 
-  // 2 and 3. A report that is not whole says so.
+  // 2 and 3. A report that is not whole says so. The next evaluation compiles
+  // an edited source again, although no run tells it of the edit.
+  configure("two");
   assert.equal((await evaluate(root)).complete, false, "a refused file");
   assert.equal((await evaluate(undefined)).complete, false, "no file");
   const selects = `--require "${at("selects.cjs").replace(/\\/g, "/")}"`;

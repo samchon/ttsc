@@ -264,6 +264,18 @@ export const under = COMPILED_UNDER;
   assert.deepEqual(third.reports, [expected[0], ["loose", { loose: "two" }]]);
   assert.equal(lowered(third), 1);
 
+  // A project owns what its `files` name, also outside its own folder.
+  write("config/tsconfig.json", {
+    compilerOptions: { module: "nodenext", target: "es2019" },
+    files: ["../place/main.ts"],
+  });
+  write("place/main.ts", 'import { near } from "./near.js";\nreport([near, COMPILED_UNDER]);\n');
+  write("place/near.ts", 'export const near = "source";\n');
+  write("place/near.js", 'export const near = "stale";\n');
+  const outside = await launch(["-P", "config/tsconfig.json", "place/main.ts"]);
+  assert.deepEqual(outside.reports, [["source", ["es2019", null]]]);
+  assert.equal(outside.compiled, 1);
+
   // 4. A CommonJS entry is the main module of its program. Its format comes
   // from the package the link leads to.
   const main = `const path = require("node:path");
