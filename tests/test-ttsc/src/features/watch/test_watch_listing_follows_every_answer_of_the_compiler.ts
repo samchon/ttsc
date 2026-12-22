@@ -143,6 +143,7 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
     assert.throws(() => read(answer), message, name);
 
   // 3. The trace.
+  const script = path.join(path.dirname(a), "script.js");
   const located = locateUnresolvedImports(
     project,
     { binary: "chosen" },
@@ -150,10 +151,23 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
       assert.equal(selected, project);
       assert.equal(options.binary, "chosen");
       assert.deepEqual(extra, ["--traceResolution", "true", "--locale", "en"]);
-      return { files: [a], lines: [a] };
+      return {
+        files: [a, script],
+        lines: [
+          `======== Resolving module './script' from '${a}'. ========`,
+          `File '${path.join(path.dirname(a), "script.d.ts")}' does not exist.`,
+          `======== Module name './script' was successfully resolved to '${script}'. ========`,
+          a,
+          script,
+        ],
+      };
     },
   );
-  assert.deepEqual(located, { files: [a], places: [] });
+  assert.deepEqual(
+    located,
+    { files: [a, script], places: [] },
+    "a script of the Program waits for no declarations",
+  );
   assert.throws(
     () =>
       locateUnresolvedImports(project, {}, () => {
