@@ -58,7 +58,7 @@ func (unicornPreferSimpleConditionFirst) Check(ctx *Context, root *shimast.Node)
   getComments := func() []unicornPreferSimpleConditionFirstCommentSpan {
     if !commentsLoaded {
       commentsLoaded = true
-      forEachCommentToken(ctx.File, func(_ shimast.Kind, start, end int) {
+      forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
         comments = append(comments, unicornPreferSimpleConditionFirstCommentSpan{start: start, end: end})
       })
     }

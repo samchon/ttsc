@@ -240,7 +240,7 @@ func (unicornPreventAbbreviations) Check(ctx *Context, node *shimast.Node) {
 
   generated := make(map[string][]*unicornPreventAbbreviationsBinding)
   if options.checkVariables {
-    comments := collectUnicornPreventAbbreviationsComments(ctx.File)
+    comments := collectUnicornPreventAbbreviationsComments(ctx)
     for _, binding := range bindings {
       reportUnicornPreventAbbreviationsBinding(ctx, binding, options, occupied, generated, comments)
     }
@@ -1255,9 +1255,9 @@ func unicornPreventAbbreviationsDeclarationIsExportedOrAmbient(declaration *shim
   return namedExport || flags&shimast.ModifierFlagsAmbient != 0
 }
 
-func collectUnicornPreventAbbreviationsComments(file *shimast.SourceFile) map[int]commentToken {
+func collectUnicornPreventAbbreviationsComments(ctx *Context) map[int]commentToken {
   comments := make(map[int]commentToken)
-  forEachCommentToken(file, func(kind shimast.Kind, pos, end int) {
+  forEachFileComment(ctx, func(kind shimast.Kind, pos, end int) {
     comments[end] = commentToken{kind: kind, pos: pos, end: end}
   })
   return comments

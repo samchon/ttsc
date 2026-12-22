@@ -178,6 +178,7 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     projectResults:   lint.results,
     fileMemo:         &b.memo,
     sharedNodes:      &b.file.nodes,
+    sharedComments:   &b.file.comments,
     cycleMemo:        lint.cycle,
     astCache:         b.file.entry.astCache,
     external:         &b.pass.external,

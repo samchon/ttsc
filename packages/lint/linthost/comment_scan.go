@@ -8,6 +8,7 @@ import (
   "slices"
   "sort"
   "strings"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -24,8 +25,38 @@ type sourceSpan struct {
   end int
 }
 
+// sharedFileComments is the comments of one file for its inline directives and
+// both of its walks. They can overlap, so the first that asks scans the file and
+// the others wait.
+type sharedFileComments struct {
+  once   sync.Once
+  tokens []commentToken
+}
+
+func (s *sharedFileComments) get(file *shimast.SourceFile) []commentToken {
+  s.once.Do(func() {
+    forEachCommentToken(file, func(kind shimast.Kind, pos, end int) {
+      s.tokens = append(s.tokens, commentToken{kind: kind, pos: pos, end: end})
+    })
+  })
+  return s.tokens
+}
+
+// forEachFileComment visits the comments of the file of ctx as
+// forEachCommentToken does, and scans a file once for all its rules.
+func forEachFileComment(ctx *Context, visit func(kind shimast.Kind, pos, end int)) {
+  if ctx.sharedComments == nil {
+    forEachCommentToken(ctx.File, visit)
+    return
+  }
+  for _, comment := range ctx.sharedComments.get(ctx.File) {
+    visit(comment.kind, comment.pos, comment.end)
+  }
+}
+
 // forEachCommentToken visits every real comment in `file` once, in source
-// order.
+// order. It walks the tree and scans the text each time, so a rule reads the
+// comments through forEachFileComment.
 //
 // TypeScript's parser, rather than a context-free scanner, owns the lexical
 // goal for regular expressions, templates, and JSX. The parsed AST retains

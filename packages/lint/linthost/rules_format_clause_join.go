@@ -343,7 +343,7 @@ func clauseJoinContentOf(ctx *Context) []byteRange {
   src := ctx.File.Text()
   layout := sourceLayoutOf(ctx)
   ranges := slices.Concat(layout.templates, layout.attributes, layout.strings)
-  forEachCommentToken(ctx.File, func(kind shimast.Kind, start, end int) {
+  forEachFileComment(ctx, func(kind shimast.Kind, start, end int) {
     // Only a comment Prettier reprints verbatim is content. An indentable one,
     // every continuation line starting with `*`, is realigned by Prettier to the
     // current indentation, so protecting it would leave a well-formed JSDoc

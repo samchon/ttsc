@@ -112,7 +112,7 @@ func jsdocBlocksOf(ctx *Context) []jsdocBlock {
   if cached, ok := ctx.fileValue(jsdocBlocksKey{}); ok {
     return cached.([]jsdocBlock)
   }
-  blocks := findJSDocBlocks(ctx.File)
+  blocks := findJSDocBlocks(ctx)
   ctx.setFileValue(jsdocBlocksKey{}, blocks)
   return blocks
 }
@@ -121,13 +121,13 @@ func jsdocBlocksOf(ctx *Context) []jsdocBlock {
 // real. The bytes `/**` also occur in strings, templates, JSX text and regular
 // expressions, where rewriting a "tag" would change what the program says, and
 // a scanner without the parser's context cannot tell where those tokens end.
-func findJSDocBlocks(file *shimast.SourceFile) []jsdocBlock {
-  src := file.Text()
+func findJSDocBlocks(ctx *Context) []jsdocBlock {
+  src := ctx.File.Text()
   if !strings.Contains(src, "/**") {
     return nil
   }
   var out []jsdocBlock
-  forEachCommentToken(file, func(kind shimast.Kind, start, end int) {
+  forEachFileComment(ctx, func(kind shimast.Kind, start, end int) {
     // Five bytes are the shortest block, `/***/`; `/**/` is an empty comment.
     if kind != shimast.KindMultiLineCommentTrivia || end-start < 5 || src[start+2] != '*' {
       return

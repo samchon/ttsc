@@ -249,6 +249,7 @@ type Context struct {
   projectResults publicrule.ProjectResultReader
   fileMemo       *fileMemo
   sharedNodes    *sharedFileNodes
+  sharedComments *sharedFileComments
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
   external       *externalReads

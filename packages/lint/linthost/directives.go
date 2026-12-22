@@ -106,11 +106,10 @@ func filterInlineDisabledFindingsWithDirectives(file *shimast.SourceFile, findin
   return filtered
 }
 
-// parseLintInlineDirectives scans all parser-classified comment tokens in
-// `file` (via the shared `forEachCommentToken` loop) for recognized directive
-// markers and returns a structured summary of the per-line and range-style
-// suppressions found.
-func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
+// parseLintInlineDirectives reads the comments of `file` for recognized
+// directive markers and returns a structured summary of the per-line and
+// range-style suppressions found. The rules of the file share `comments`.
+func parseLintInlineDirectives(file *shimast.SourceFile, comments *sharedFileComments) *lintInlineDirectives {
   // Cheap byte-scan short-circuit: a file with no `-disable` or
   // `-enable` substring cannot contain any recognized directive
   // (`eslint-disable`, `lint-disable`, `eslint-enable`, `lint-enable`
@@ -124,10 +123,11 @@ func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
     return nil
   }
   var directives *lintInlineDirectives
-  forEachCommentToken(file, func(_ shimast.Kind, start, end int) {
+  for _, comment := range comments.get(file) {
+    start, end := comment.pos, comment.end
     directive, ok := parseLintDirectiveComment(text[start:end])
     if !ok {
-      return
+      continue
     }
     if directives == nil {
       directives = &lintInlineDirectives{}
@@ -168,7 +168,7 @@ func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
     directives.records = append(directives.records, lintDirectiveRecord{
       ruleList: append([]string(nil), directive.ruleList...),
     })
-  })
+  }
   return directives
 }
 
