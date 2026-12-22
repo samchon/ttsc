@@ -21,7 +21,8 @@ import (
 //  2. Combine rule witnesses that agree, differ in one field or name another
 //     physical file.
 //  3. Project each combination to its hash and physical path or its failure.
-//  4. Join repeated resolution inputs and list a path reference's candidates.
+//  4. Attach the answers and refusals of linked checks to a graph's own proof.
+//  5. Join repeated resolution inputs and list a path reference's candidates.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the merge, projection and resolution-input helpers with literal answers and asserts their results in both orders.
 // @evidence contracts/testing.md#independent-expectations Each answer lists the states that can give it: a file, a directory or nothing. A pair must combine exactly when the lists share a state.
@@ -158,6 +159,44 @@ func TestInputPredicatesCombineAsOneFilesystemState(t *testing.T) {
     } else if hash != nil && (*hash != projection.hash || *realpath != here) {
       t.Errorf("%s: hash=%q realpath=%q", projection.name, *hash, *realpath)
     }
+  }
+
+  root := t.TempDir()
+  exists, gone := answers[0].proof, answers[1].proof
+  checks := &Program{}
+  for _, reported := range []TransformInputObservation{exists, {ReadFile: read(true, "a")}} {
+    checks.addLinkedCheckInputProof(LinkedCheckInputProof{Observations: map[string]TransformInputObservation{
+      filepath.Join(root, "agreed.ts"): reported,
+    }})
+  }
+  for _, reported := range []TransformInputObservation{exists, gone, exists} {
+    checks.addLinkedCheckInputProof(LinkedCheckInputProof{Observations: map[string]TransformInputObservation{
+      filepath.Join(root, "moved.ts"): reported,
+    }})
+  }
+  for _, reason := range []string{"first", "second"} {
+    checks.addLinkedCheckInputProof(LinkedCheckInputProof{Failures: map[string]string{filepath.Join(root, "refused.ts"): reason}})
+  }
+  graph := &TransformGraph{
+    InputObservations:  map[string]TransformInputObservation{"agreed.ts": exists, "own.ts": exists},
+    InputProofFailures: map[string]string{"own-failure.ts": "own"},
+  }
+  graph.attachLinkedCheckProof(checks.linkedCheckInputProof, root)
+  slices.Sort(graph.ResolutionInputs)
+  if want := []string{"agreed.ts", "moved.ts", "refused.ts"}; !slices.Equal(slices.Compact(graph.ResolutionInputs), want) {
+    t.Errorf("inputs of the checks %v, want %v", graph.ResolutionInputs, want)
+  }
+  if want := map[string]string{
+    "moved.ts": string(inputProofFileExistsChanged), "own-failure.ts": "own", "refused.ts": "first",
+  }; !reflect.DeepEqual(graph.InputProofFailures, want) {
+    t.Errorf("failures of the checks %v, want %v", graph.InputProofFailures, want)
+  }
+  both := TransformInputObservation{FileExists: boolPointer(true), ReadFile: read(true, "a")}
+  if got := graph.InputObservations["agreed.ts"]; !got.Equal(both) {
+    t.Errorf("answers of the compiler and the checks were not joined: %+v", got)
+  }
+  if got := graph.InputObservations["own.ts"]; !got.Equal(exists) {
+    t.Errorf("an answer of the compiler alone changed: %+v", got)
   }
 
   inputs := compactResolutionInputs([]ProgramResolutionInput{
