@@ -15,11 +15,13 @@ import path from "node:path";
  * @param source The program, as `watchBrokerSource` returns it.
  * @param modules Replacements by module id, merged over `node:path` and a
  *   `node:os` whose temporary directory is `tmpdir`.
+ * @param platform The operating system the program sees.
  */
 export function runWatchBrokerProgram(
   source: string,
   modules: Record<string, unknown>,
   tmpdir = path.resolve("/tmp"),
+  platform: NodeJS.Platform = process.platform,
 ): {
   receive(message: object): void;
   sent: Record<string, unknown>[];
@@ -37,7 +39,7 @@ export function runWatchBrokerProgram(
       handlers.set(event, [...(handlers.get(event) ?? []), handler]);
     },
     pid: 1,
-    platform: process.platform,
+    platform,
     send: (message: Record<string, unknown>) => {
       sent.push(message);
       return true;

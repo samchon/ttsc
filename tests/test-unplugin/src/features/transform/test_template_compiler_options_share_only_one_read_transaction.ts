@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { TsconfigReadTransaction } from "../../../../../packages/unplugin/src/core/tsconfig/TsconfigReadTransaction";
 import { readEffectiveTsconfigTemplateCompilerOptions } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateCompilerOptions";
 import { readEffectiveTsconfigTemplateFileSpecs } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigTemplateFileSpecs";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -24,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Calls both actual template readers twice each; counts reads of both native config sources and checks every materialized scalar, list and alias target, including the leaf override and changed inherited rootDir. File-spec output contrasts own files with inherited include/exclude, keeps invalid 7/17/null/false raw elements and observes a changed base include while own files remain unchanged.
  * @evidence contracts/testing.md#independent-expectations Authored JSON and Node path anchors define all output literals. One source read per config per transaction is the equivalence requirement; the changed base must not reuse a previous transaction's decoded bytes.
  * @evidence contracts/testing.md#distinguishing-cases Own scalar precedence contrasts with inherited options; template targets use the consumer directory while ordinary targets keep the declaring directory. The second call changes source bytes, distinguishing local sharing from stale global caching. Correct output prevents a zero-read implementation from satisfying the count alone. File specs repeat this distinction for exclude/files/include independently, preserving their raw diagnostics inputs.
- * @evidence contracts/testing.md#execution-ownership The source runner calls this synchronous entry over two real temporary configs. A controlled readFileSync wrapper forwards every original operation and counts only those exact config paths; finally restores its original property descriptor. No compiler, Go process or consumer host runs.
+ * @evidence contracts/testing.md#execution-ownership The source runner calls this synchronous entry over two real temporary configs. The transaction takes a counting reader as a parameter. No compiler, Go process or consumer host runs.
  */
 export function test_template_compiler_options_share_only_one_read_transaction(): void {
   const baseOptions = {
@@ -62,77 +63,70 @@ export function test_template_compiler_options_share_only_one_read_transaction()
       ordinary: [slash(path.join(root, "shared", "*"))],
     },
   };
-  const original = fs.readFileSync;
-  const descriptor = Object.getOwnPropertyDescriptor(fs, "readFileSync")!;
-  const reads: string[] = [];
-  fs.readFileSync = ((...args: unknown[]) => {
-    if (args[0] === base || args[0] === leaf) reads.push(args[0] as string);
-    return Reflect.apply(original, fs, args);
-  }) as typeof fs.readFileSync;
-  try {
-    assert.deepEqual(
-      readEffectiveTsconfigTemplateCompilerOptions(leaf),
-      expected,
-    );
-    assert.deepEqual(reads.splice(0).sort(), [base, leaf].sort());
-    fs.writeFileSync(
-      base,
-      JSON.stringify({
-        compilerOptions: { ...baseOptions, rootDir: "${configDir}/next-src" },
-      }),
-    );
-    assert.deepEqual(readEffectiveTsconfigTemplateCompilerOptions(leaf), {
-      ...expected,
-      rootDir: path.join(consumer, "next-src"),
+  // A transaction reads each config once. Without one, each call opens its own.
+  const check = (
+    read: typeof readEffectiveTsconfigTemplateFileSpecs,
+    wanted: Record<string, unknown>,
+  ): void => {
+    const reads: string[] = [];
+    const counted = new TsconfigReadTransaction(undefined, (file) => {
+      reads.push(file);
+      return fs.readFileSync(file, "utf8");
     });
-    assert.deepEqual(reads.splice(0).sort(), [base, leaf].sort());
+    assert.deepEqual(read(leaf, undefined, counted), wanted);
+    assert.deepEqual(reads.sort(), [base, leaf].sort());
+    assert.deepEqual(read(leaf), wanted);
+  };
+  check(readEffectiveTsconfigTemplateCompilerOptions, expected);
+  fs.writeFileSync(
+    base,
+    JSON.stringify({
+      compilerOptions: { ...baseOptions, rootDir: "${configDir}/next-src" },
+    }),
+  );
+  check(readEffectiveTsconfigTemplateCompilerOptions, {
+    ...expected,
+    rootDir: path.join(consumer, "next-src"),
+  });
 
-    // Top-level file lists share decoded sources but retain their own owners.
-    fs.writeFileSync(
-      base,
-      JSON.stringify({ compilerOptions: baseOptions, ...baseFileSpecs }),
-    );
-    const expectedSpecs = {
-      exclude: [
-        slash(path.join(consumer, "generated")),
-        slash(path.join(root, "vendor")),
-        7,
-      ],
-      files: [
-        slash(path.join(consumer, "main.ts")),
-        slash(path.join(consumer, "local.ts")),
-        17,
-      ],
-      include: [
-        slash(path.join(consumer, "src", "**", "*")),
-        slash(path.join(root, "lib", "**", "*")),
-        null,
-      ],
-    };
-    assert.deepEqual(
-      readEffectiveTsconfigTemplateFileSpecs(leaf),
-      expectedSpecs,
-    );
-    assert.deepEqual(reads.splice(0).sort(), [base, leaf].sort());
-    fs.writeFileSync(
-      base,
-      JSON.stringify({
-        compilerOptions: baseOptions,
-        ...baseFileSpecs,
-        files: ["${configDir}/changed-base.ts"],
-        include: ["${configDir}/next/**/*", "./next-lib/**/*", false],
-      }),
-    );
-    assert.deepEqual(readEffectiveTsconfigTemplateFileSpecs(leaf), {
-      ...expectedSpecs,
-      include: [
-        slash(path.join(consumer, "next", "**", "*")),
-        slash(path.join(root, "next-lib", "**", "*")),
-        false,
-      ],
-    });
-    assert.deepEqual(reads.splice(0).sort(), [base, leaf].sort());
-  } finally {
-    Object.defineProperty(fs, "readFileSync", descriptor);
-  }
+  // Top-level file lists share decoded sources but retain their own owners.
+  fs.writeFileSync(
+    base,
+    JSON.stringify({ compilerOptions: baseOptions, ...baseFileSpecs }),
+  );
+  const expectedSpecs = {
+    exclude: [
+      slash(path.join(consumer, "generated")),
+      slash(path.join(root, "vendor")),
+      7,
+    ],
+    files: [
+      slash(path.join(consumer, "main.ts")),
+      slash(path.join(consumer, "local.ts")),
+      17,
+    ],
+    include: [
+      slash(path.join(consumer, "src", "**", "*")),
+      slash(path.join(root, "lib", "**", "*")),
+      null,
+    ],
+  };
+  check(readEffectiveTsconfigTemplateFileSpecs, expectedSpecs);
+  fs.writeFileSync(
+    base,
+    JSON.stringify({
+      compilerOptions: baseOptions,
+      ...baseFileSpecs,
+      files: ["${configDir}/changed-base.ts"],
+      include: ["${configDir}/next/**/*", "./next-lib/**/*", false],
+    }),
+  );
+  check(readEffectiveTsconfigTemplateFileSpecs, {
+    ...expectedSpecs,
+    include: [
+      slash(path.join(consumer, "next", "**", "*")),
+      slash(path.join(root, "next-lib", "**", "*")),
+      false,
+    ],
+  });
 }

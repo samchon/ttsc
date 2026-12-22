@@ -66,8 +66,15 @@ export class TsconfigReadTransaction {
     { contents: string | null; parsed: object | null }
   >();
 
-  /** Optional decoded sources belong to this same caller-owned transaction. */
-  public constructor(private readonly configs = new Map<string, unknown>()) {}
+  /**
+   * Optional decoded sources belong to this same caller-owned transaction.
+   * `readText` reads one config's UTF-8 text, or throws.
+   */
+  public constructor(
+    private readonly configs = new Map<string, unknown>(),
+    private readonly readText = (file: string): string =>
+      fs.readFileSync(file, "utf8"),
+  ) {}
 
   /**
    * Read raw UTF-8 text and decoded JSONC for a lexical config once.
@@ -108,7 +115,7 @@ export class TsconfigReadTransaction {
     let entry = this.rawSources.get(file);
     if (entry === undefined) {
       try {
-        const contents = fs.readFileSync(file, "utf8");
+        const contents = this.readText(file);
         const parsed = parseJsonc(contents);
         entry = {
           contents,

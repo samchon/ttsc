@@ -74,6 +74,8 @@ import { reloadImporters } from "./reloadImporters";
  */
 export function createViteServeInputWatch(
   operations: Partial<InputObserverOperations> = {},
+  /** Where the polling override of Vite's watcher is read from. */
+  environment: NodeJS.ProcessEnv = process.env,
 ): ViteServeInputWatch {
   let server: ViteDevServerLike | undefined;
   let watching = false;
@@ -146,7 +148,7 @@ export function createViteServeInputWatch(
       observer.open(
         next.config?.root ?? process.cwd(),
         hostDeclaresPolling(
-          process.env,
+          environment,
           next.config?.server?.watch?.usePolling === true,
         ),
       );
