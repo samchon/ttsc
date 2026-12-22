@@ -51,8 +51,7 @@ export namespace TtscGraphProtocol {
     // about a contract the other side never agreed to, which is the misparse
     // this field exists to prevent. Ask what protocol it is first, then hold it
     // to that protocol.
-    const version: number | undefined =
-      GraphWireGuard.protocolVersion(parsed);
+    const version: number | undefined = GraphWireGuard.protocolVersion(parsed);
     if (version !== PROTOCOL_VERSION) {
       // Session-wide: a version mismatch is not one bad frame, it is the wrong
       // binary, and every request against it is equally doomed.

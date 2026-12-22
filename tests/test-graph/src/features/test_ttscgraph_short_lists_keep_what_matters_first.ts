@@ -11,11 +11,12 @@ import {
 } from "../internal/resolverGraph";
 
 /**
- * Verifies which of two relations a list of one keeps, in every runner that cuts
- * its lists.
+ * Verifies which of two relations a list of one keeps, in every runner that
+ * cuts its lists.
  *
  * 1. Relate a hub to two declarations that differ in one criterion, in both
- *    directions, and ask details and entrypoints for one reference and for two.
+ *    directions, and ask details and entrypoints for one reference and for
+ *    two.
  * 2. Trace the hub to one node forward, backward and by impact.
  * 3. Join two unconnected ends by seven shared symbols and a file, draw a trace
  *    longer than its step list, and give limits that are no whole number.

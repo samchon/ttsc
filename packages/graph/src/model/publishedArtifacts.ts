@@ -71,7 +71,9 @@ export function publishArtifacts(
   // the set, and the edit that landed in the gap would read as already
   // accounted for — the exact staleness this exists to remove.
   const inputs = readInputs(
-    plugins.map((plugin) => runVerb(plugin, "project-inputs", invocation, host)),
+    plugins.map((plugin) =>
+      runVerb(plugin, "project-inputs", invocation, host),
+    ),
     options,
   );
   const fingerprint = fingerprintInputs(inputs);

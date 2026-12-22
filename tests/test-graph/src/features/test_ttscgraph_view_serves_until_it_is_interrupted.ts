@@ -177,7 +177,9 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
         const answered = new Promise((resolve) =>
           visitor.once("data", resolve),
         );
-        visitor.write("GET / HTTP/1.1\r\nHost: local\r\n\r\nGET / HTTP/1.1\r\n");
+        visitor.write(
+          "GET / HTTP/1.1\r\nHost: local\r\n\r\nGET / HTTP/1.1\r\n",
+        );
         await answered;
         held(signal)[0]!();
         assert.equal(

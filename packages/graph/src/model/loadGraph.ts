@@ -70,7 +70,8 @@ export function loadGraph(
   // becomes the native process's --cwd and, by its TypeScript line, picks
   // which of the installation's producers runs.
   const binary = options.binary ?? resolveGraphBinary(host.env, cwd, host);
-  if (binary === null) throw new Error(InstalledGraphBinary.missingMessage(host));
+  if (binary === null)
+    throw new Error(InstalledGraphBinary.missingMessage(host));
   ensureExecutable(binary, host.platform);
 
   // The dump goes to a file rather than a pipe, so no output ceiling applies:

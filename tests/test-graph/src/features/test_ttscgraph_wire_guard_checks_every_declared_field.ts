@@ -20,8 +20,8 @@ import { GraphWireGuard as Authored } from "../internal/authoredWireGuard";
  * 1. Accept a frame that fills every field, every declared literal, and a field
  *    this client does not know.
  * 2. Require the frame to hold exactly the fields each interface declares.
- * 3. Give each field null, another type and no value; only an optional field may be
- *    absent.
+ * 3. Give each field null, another type and no value; only an optional field may
+ *    be absent.
  *
  * @evidence contracts/testing.md#behavioral-verification The product's guard module, as the unit loader serves it, answers for a complete frame with one change at a time.
  * @evidence contracts/testing.md#independent-expectations Field names, optional marks and literals are read from the interface declarations, not from the guard's shapes; the replacement values are of another JSON type.
@@ -141,7 +141,10 @@ export function test_ttscgraph_wire_guard_checks_every_declared_field(): void {
   };
 
   /** The frame with one path replaced; `undefined` leaves the field out. */
-  const change = (at: readonly (string | number)[], value: unknown): unknown => {
+  const change = (
+    at: readonly (string | number)[],
+    value: unknown,
+  ): unknown => {
     const copy = JSON.parse(JSON.stringify(frame));
     let owner = copy;
     for (const key of at.slice(0, -1)) owner = owner[key];
@@ -292,9 +295,18 @@ export function test_ttscgraph_wire_guard_checks_every_declared_field(): void {
     refused(at, "future", "unknown literal");
   }
   for (const [at, literals] of [
-    [["dump", "diagnostics", 0, "category"], ["error", "warning"]],
-    [[...node, "objectMembers", 0, "kind"], ["property", "method"]],
-    [[...node, "decorators", 0, "arguments", 0, "literal"], ["/", 1, true]],
+    [
+      ["dump", "diagnostics", 0, "category"],
+      ["error", "warning"],
+    ],
+    [
+      [...node, "objectMembers", 0, "kind"],
+      ["property", "method"],
+    ],
+    [
+      [...node, "decorators", 0, "arguments", 0, "literal"],
+      ["/", 1, true],
+    ],
   ] as [(string | number)[], unknown[]][])
     for (const literal of literals) accepted(change(at, literal));
   refused(["dump", "diagnostics", 0, "category"], "future", "unknown literal");

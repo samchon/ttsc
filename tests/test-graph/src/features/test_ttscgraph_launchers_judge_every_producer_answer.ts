@@ -29,8 +29,8 @@ const PRODUCER = path.resolve("/producer/ttscgraph");
  *
  * 1. Let the producer fail to start, refuse, end by a signal, print half a dump,
  *    nothing, another schema or another shape, and compare what each path
- *    reports. A capture a killed launcher left there is gone, and one that opens
- *    halfway or is let go twice takes no file of another owner with it.
+ *    reports. A capture a killed launcher left there is gone, and one that
+ *    opens halfway or is let go twice takes no file of another owner with it.
  * 2. Let a publisher answer every way it can, over the one-shot and the resident
  *    path, and compare the requests and the artifacts the producer is given.
  * 3. Run without a producer installed, with a malformed command line and with a
@@ -73,7 +73,13 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
         /spawnSync ttscgraph ENOENT/u,
         1,
       ],
-      ["refused", { status: 3, stderr: "no such config\n" }, 3, /no such config/u, 3],
+      [
+        "refused",
+        { status: 3, stderr: "no such config\n" },
+        3,
+        /no such config/u,
+        3,
+      ],
       ["signalled", { status: null }, 1, /exited with null|dump failed/u, 1],
       ["cut", { stdout: dump.slice(0, -20) }, 1, /not valid JSON/u, 0],
       ["empty", {}, 1, /not valid JSON/u, 0],
@@ -174,10 +180,10 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
     // Its numbers belong to whoever opens a file next, once it let them go.
     const capture = captureProcessOutput(cwd, () => temporary);
     capture.dispose();
-    assert.deepEqual(
-      [capture.stdoutFd, capture.stderrFd].map(isOpen),
-      [false, false],
-    );
+    assert.deepEqual([capture.stdoutFd, capture.stderrFd].map(isOpen), [
+      false,
+      false,
+    ]);
     const later = ["dump", "log"].map((name) =>
       fs.openSync(path.join(cwd, name), "w"),
     );
@@ -284,11 +290,21 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
 
     // 3. No producer, a mistaken command line and an unexpected failure.
     for (const [argv, status, stdout, stderr] of [
-      [["dump", "--cwd", cwd], 1, /^$/u, /@ttsc\/graph-win32-unknown is present/u],
+      [
+        ["dump", "--cwd", cwd],
+        1,
+        /^$/u,
+        /@ttsc\/graph-win32-unknown is present/u,
+      ],
       [["dump", "--help"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
       [["dump", "-help"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
       [["dump", "-h"], 0, /^Usage: ttsc-graph dump/u, /^$/u],
-      [["view", "--cwd", cwd], 1, /^$/u, /@ttsc\/graph-win32-unknown is present/u],
+      [
+        ["view", "--cwd", cwd],
+        1,
+        /^$/u,
+        /@ttsc\/graph-win32-unknown is present/u,
+      ],
       [["dump", "--cwd"], 2, /^$/u, /^@ttsc\/graph: --cwd requires .*\n$/u],
       [["view", "--nope"], 2, /^$/u, /^@ttsc\/graph: .*--nope.*\n$/u],
       [["--nope"], 2, /^$/u, /^@ttsc\/graph: .*--nope.*\n$/u],
@@ -303,8 +319,7 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
     const bare = machine(() => ({}), [], {});
     for (const open of [
       () => loadGraph({ cwd }, bare.host),
-      () =>
-        new TtscGraphSession({ cwd, tsconfig: "tsconfig.json" }, bare.host),
+      () => new TtscGraphSession({ cwd, tsconfig: "tsconfig.json" }, bare.host),
     ])
       assert.throws(open, /@ttsc\/graph-win32-unknown is present/u);
     const broken = new Error("discovery failed");

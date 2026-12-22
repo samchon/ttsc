@@ -26,9 +26,9 @@ export interface IGraphScene {
   )[];
 
   /**
-   * Relations as `from kind to [line[:column]]` over symbol names. A source that
-   * is no symbol is a file. An omitted position is the next line from 101, and
-   * `-` leaves the relation without one.
+   * Relations as `from kind to [line[:column]]` over symbol names. A source
+   * that is no symbol is a file. An omitted position is the next line from 101,
+   * and `-` leaves the relation without one.
    */
   edges?: readonly string[];
 }

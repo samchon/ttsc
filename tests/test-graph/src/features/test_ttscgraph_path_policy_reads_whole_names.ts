@@ -61,7 +61,16 @@ export function test_ttscgraph_path_policy_reads_whole_names(): void {
         [`src/${folder}Kit/x.ts`, ""],
         [`src/${folder}.ts`, ""],
       );
-  for (const extension of ["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs"])
+  for (const extension of [
+    "ts",
+    "tsx",
+    "mts",
+    "cts",
+    "js",
+    "jsx",
+    "mjs",
+    "cjs",
+  ])
     for (const suffix of ["test", "spec"])
       rows.push(
         [`src/x.${suffix}.${extension}`, "support test noise"],

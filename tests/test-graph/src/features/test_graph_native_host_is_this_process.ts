@@ -17,15 +17,15 @@ import { SuppliedChild } from "./internal/suppliedGraphHost";
  * Verifies the graph's own host is the process it runs in, and changes nothing
  * of what that process is asked for or answers.
  *
- * Every other case supplies its host, so a fault of this thin adapter, such as a
- * timer that cannot be withdrawn, would reach only installed programs.
+ * Every other case supplies its host, so a fault of this thin adapter, such as
+ * a timer that cannot be withdrawn, would reach only installed programs.
  *
  * 1. Compare what the host states with Node's own values and the package's files.
  * 2. Schedule two tasks, withdraw one and wait for the other. Ask for a project's
  *    temporary directory.
- * 3. Put the host over a supplied process: start programs that run, end, fail
- *    late and cannot start, leave a task for the exit, write to each stream,
- *    record a status and exit.
+ * 3. Put the host over a supplied process: start programs that run, end, fail late
+ *    and cannot start, leave a task for the exit, write to each stream, record
+ *    a status and exit.
  * 4. Repeat every start without an observer, with one, and with one that cannot
  *    write.
  *

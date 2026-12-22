@@ -53,22 +53,8 @@ export async function test_ttscgraph_view_payload_drops_git_ignored_generated_co
   for (const { name, reduce } of await loadViewerReducers())
     for (const [options, nodes, links, external, ignored, capped] of [
       [{}, authored, 5, 2, 1, 0],
-      [
-        { keepExternal: true },
-        "head1 tail1 a4 b3 c2 package1",
-        6,
-        0,
-        2,
-        0,
-      ],
-      [
-        { keepIgnored: true },
-        "head1 tail1 a4 b3 c2 generated1",
-        6,
-        2,
-        0,
-        0,
-      ],
+      [{ keepExternal: true }, "head1 tail1 a4 b3 c2 package1", 6, 0, 2, 0],
+      [{ keepIgnored: true }, "head1 tail1 a4 b3 c2 generated1", 6, 2, 0, 0],
       [
         { keepExternal: true, keepIgnored: true },
         "head1 tail1 a6 b3 c2 generated1 package1 vendored1",

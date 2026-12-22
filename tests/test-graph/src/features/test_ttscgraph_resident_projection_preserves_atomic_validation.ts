@@ -13,8 +13,9 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * The store must commit only after the model callback succeeds, keeping
  * validation identical for immutable and mutable consumers.
  *
- * 1. Start from one valid committed population of a configuration, a metadata and a
- *    source shard, break each rule a delta must keep, and compare the reason.
+ * 1. Start from one valid committed population of a configuration, a metadata and
+ *    a source shard, break each rule a delta must keep, and compare the
+ *    reason.
  * 2. Contradict a shard the delta does not touch: own its node, or drop a node its
  *    edge still names (samchon/ttsc#2217).
  * 3. Throw an original cancellation or projection error after validation.

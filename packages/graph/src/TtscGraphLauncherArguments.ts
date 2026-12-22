@@ -169,7 +169,10 @@ export namespace TtscGraphLauncherArguments {
   } {
     if (argv.some((argument) => DUMP_HELP_FLAGS.has(argument)))
       return { code: 0, stdout: DUMP_HELP_SUMMARY };
-    return { code: 1, stderr: `${InstalledGraphBinary.missingMessage(target)}\n` };
+    return {
+      code: 1,
+      stderr: `${InstalledGraphBinary.missingMessage(target)}\n`,
+    };
   }
 }
 

@@ -247,8 +247,9 @@ export class TtscGraphSessionState {
                 this.changes.push({
                   project,
                   complete: false,
-                  sources: [...delta.removed, ...delta.added].flatMap((shard) =>
-                    shard.source === undefined ? [] : [shard.source.file],
+                  sources: [...delta.removed, ...delta.added].flatMap(
+                    (shard) =>
+                      shard.source === undefined ? [] : [shard.source.file],
                   ),
                 });
               }

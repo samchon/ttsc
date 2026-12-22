@@ -58,8 +58,8 @@ const admitted = async (
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
  *    written for each, and the lint argv builder's flags.
  * 2. Decline a verb, or end or fail the transport without a reply; require pending
- *    and later asks to wait for its end, joined or refused, then return null with
- *    no new port.
+ *    and later asks to wait for its end, joined or refused, then return null
+ *    with no new port.
  * 3. Ask two verbs at once and require the second request line to be written only
  *    after the first reply arrives.
  * 4. Reply with no object, fail the start and the write, and send a line nobody

@@ -20,8 +20,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 2. Publish through direct fallback and require both ordered phases and original
  *    proof freshness.
  * 3. Publish from publishers that state, omit or imply the sources that can add to
- *    their sets, and require the merged statement. Each publisher is told once to
- *    drop its Program, after all of them answered.
+ *    their sets, and require the merged statement. Each publisher is told once
+ *    to drop its Program, after all of them answered.
  * 4. Cancel two fallback commands and require every command to settle before proof
  *    release.
  * 5. Cancel a daemon request and join its close before releasing publication

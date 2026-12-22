@@ -126,10 +126,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       hello.serverInfo.version,
       JSON.parse(
         fs.readFileSync(
-          path.join(
-            TestProject.WORKSPACE_ROOT,
-            "packages/graph/package.json",
-          ),
+          path.join(TestProject.WORKSPACE_ROOT, "packages/graph/package.json"),
           "utf8",
         ),
       ).version,

@@ -64,7 +64,10 @@ export function test_ttscgraph_lookup_scores_every_signal(): void {
     nodes: kinds.map((kind) => `src/${kind[0]}.ts#item:${kind}`),
   };
   for (const [words, requested] of [
-    [["function", "functions"], ["function", "method", "variable"]],
+    [
+      ["function", "functions"],
+      ["function", "method", "variable"],
+    ],
     [["method", "methods"], ["method"]],
     [["class", "classes"], ["class"]],
     [["interface", "interfaces"], ["interface"]],
@@ -287,7 +290,11 @@ function lookup(
   query: string,
   props: { limit?: number; includeExternal?: boolean } = {},
 ): ReturnType<typeof runLookup> {
-  return runLookup(createSceneGraph(scene), { type: "lookup", query, ...props });
+  return runLookup(createSceneGraph(scene), {
+    type: "lookup",
+    query,
+    ...props,
+  });
 }
 
 function range(length: number, text: (index: number) => string): string[] {

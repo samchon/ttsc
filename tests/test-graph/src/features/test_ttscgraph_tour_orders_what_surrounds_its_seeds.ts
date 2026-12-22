@@ -97,7 +97,9 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
     nodes: [
       "src/core.ts#core:function",
       "src/leaf.ts#leaf:function",
-      ...range(count, "check").map((name) => `test/${name}.ts#${name}:function`),
+      ...range(count, "check").map(
+        (name) => `test/${name}.ts#${name}:function`,
+      ),
     ],
     edges: [
       "src/core.ts exports core",
