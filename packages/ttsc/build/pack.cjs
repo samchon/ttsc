@@ -147,21 +147,37 @@ function strip(file, source) {
  * WARNING (samchon/ttsc#2522): the pack is a copy, so an edit of a separate file
  * did nothing. A patched package therefore gets Node's own `require`. pnpm and
  * Yarn name the folder of a patched package after the patch, and the other tools
- * leave a file in the package, so one listing per start tells. The stores name a
- * patched package by the same marks (`packageBuildLabel`); change both together.
+ * leave a file in the package, so one listing per start tells. Yarn's
+ * `node-modules` linker names the patch only in the state file of the project,
+ * which holds for every copy of ttsc there. The stores name a patched package by
+ * the same marks (`packageBuildLabel`); change both together.
  */
 function load(native, owner, sources) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
+  const fs = native("node:fs");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
-  if (
-    /[\\/](?:[^\\/]*_patch_hash=|ttsc-patch-)[^\\/]*[\\/]/.test(root) ||
-    native("node:fs")
-      .readdirSync(root)
-      .some((name) => /^\.(?:patched$|patch-package\.json$|bun-tag-)/.test(name))
-  )
-    return Module.createRequire;
+  const patched = () => {
+    if (
+      /[\\/](?:[^\\/]*_patch_hash=|ttsc-patch-)[^\\/]*[\\/]/.test(root) ||
+      fs
+        .readdirSync(root)
+        .some((name) =>
+          /^\.(?:patched$|patch-package\.json$|bun-tag-)/.test(name),
+        )
+    )
+      return true;
+    let folder = path.dirname(root);
+    while (folder !== path.dirname(folder)) {
+      folder = path.dirname(folder);
+      const state = path.join(folder, "node_modules", ".yarn-state.yml");
+      if (fs.existsSync(state))
+        return fs.readFileSync(state, "utf8").includes('\n"ttsc@patch:');
+    }
+    return false;
+  };
+  if (patched()) return Module.createRequire;
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;

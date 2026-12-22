@@ -39,7 +39,12 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ): void;
   };
   const parent = TestProject.physicalPath(TestProject.tmpdir("ttsc-patched-"));
-  const rows: readonly (readonly [string, string | undefined, string])[] = [
+  const rows: readonly (readonly [
+    place: string,
+    mark: string | undefined,
+    expected: string,
+    text?: string,
+  ])[] = [
     ["node_modules/ttsc", undefined, "packed"],
     [".pnpm/ttsc@1.0.0/node_modules/ttsc", ".patch-note", "packed"],
     [".pnpm/ttsc@1.0.0_patch_hash=0a1b/node_modules/ttsc", undefined, "edited"],
@@ -53,8 +58,21 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["package/ttsc", ".patch-package.json", "edited"],
     ["bun/ttsc", ".bun-tag-0a1b", "edited"],
     ["hand/ttsc", ".patched", "edited"],
+    // Yarn's `node-modules` linker marks only the state file of the project.
+    [
+      "yarn/node_modules/ttsc",
+      "../.yarn-state.yml",
+      "packed",
+      '__metadata:\n  version: 1\n\n"a@patch:ttsc@patch:1":\n\n"ttsc@npm:1.0.0":\n',
+    ],
+    [
+      "yarn-patched/packages/a/node_modules/ttsc",
+      "../../../../node_modules/.yarn-state.yml",
+      "edited",
+      '__metadata:\n  version: 1\n\n"ttsc@patch:ttsc@npm%3A1.0.0#~/a.patch":\n',
+    ],
   ];
-  for (const [place, mark, expected] of rows) {
+  for (const [place, mark, expected, text = ""] of rows) {
     const root = path.join(parent, place);
     const write = (name: string, text: string): string => {
       const file = path.join(root, name);
@@ -69,7 +87,10 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     write("lib/outer.js", 'exports.value = require("./inner").value;');
     write("lib/inner.js", 'exports.value = "packed";');
     pack(root, ["lib/launcher/entry.js"], []);
-    if (mark !== undefined) fs.writeFileSync(path.join(root, mark), "");
+    if (mark !== undefined) {
+      fs.mkdirSync(path.dirname(path.join(root, mark)), { recursive: true });
+      fs.writeFileSync(path.join(root, mark), text);
+    }
     fs.writeFileSync(
       path.join(root, "package.json"),
       JSON.stringify({ name: "ttsc", version: "1.2.3" }),
