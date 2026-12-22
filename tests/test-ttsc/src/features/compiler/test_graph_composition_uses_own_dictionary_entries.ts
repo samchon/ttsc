@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { mergeCheckGraphs } from "../../../../../packages/ttsc/src/compiler/internal/build/appendBuildOutput";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies phase composition treats graph maps as own-entry dictionaries.
@@ -24,53 +25,58 @@ export function test_graph_composition_uses_own_dictionary_entries(): void {
     configs: [],
     ...extra,
   });
+  const ledger = new TestFailureLedger();
   for (const key of ["__proto__", "constructor", "toString", "source.ts"]) {
-    for (const field of ["edges", "candidates"] as const) {
-      for (const values of [[], ["dep.ts"]]) {
-        const owned = graph({ [field]: Object.fromEntries([[key, values]]) });
-        for (const pair of [
-          [owned, graph()],
-          [graph(), owned],
-        ]) {
-          const merged = mergeCheckGraphs(pair[0], pair[1])!;
-          assert.ok(Object.hasOwn(merged[field]!, key));
-          assert.deepEqual(merged[field]![key], values);
+    for (const field of ["edges", "candidates"] as const)
+      ledger.row(`${field} of ${key}`, () => {
+        for (const values of [[], ["dep.ts"]]) {
+          const owned = graph({ [field]: Object.fromEntries([[key, values]]) });
+          for (const pair of [
+            [owned, graph()],
+            [graph(), owned],
+          ]) {
+            const merged = mergeCheckGraphs(pair[0], pair[1])!;
+            assert.ok(Object.hasOwn(merged[field]!, key));
+            assert.deepEqual(merged[field]![key], values);
+          }
         }
+        assert.deepEqual(
+          mergeCheckGraphs(
+            graph({ [field]: Object.fromEntries([[key, ["a", "b"]]]) }),
+            graph({ [field]: Object.fromEntries([[key, ["b", "c"]]]) }),
+          )![field]![key],
+          ["a", "b", "c"],
+        );
+      });
+    ledger.row(`observations of ${key}`, () => {
+      const observation = (fileExists: boolean) =>
+        Object.fromEntries([[key, { fileExists }]]);
+      const owned = graph({ inputObservations: observation(true) });
+      const inherited = graph({
+        inputObservations: Object.create(observation(false)),
+      });
+      for (const pair of [
+        [owned, inherited],
+        [inherited, owned],
+      ]) {
+        const merged = mergeCheckGraphs(pair[0], pair[1])!;
+        assert.deepEqual(merged.inputObservations, observation(true));
+        assert.deepEqual(merged.inputProofFailures, {});
       }
+      const conflicted = mergeCheckGraphs(
+        owned,
+        graph({ inputObservations: observation(false) }),
+      )!;
+      const failures = conflicted.inputProofFailures!;
+      assert.equal(Object.getPrototypeOf(failures), Object.prototype);
+      assert.ok(Object.hasOwn(failures, key));
+      assert.equal(failures[key], "conflicting-check-generations");
       assert.deepEqual(
-        mergeCheckGraphs(
-          graph({ [field]: Object.fromEntries([[key, ["a", "b"]]]) }),
-          graph({ [field]: Object.fromEntries([[key, ["b", "c"]]]) }),
-        )![field]![key],
-        ["a", "b", "c"],
+        mergeCheckGraphs(conflicted, owned)!.inputProofFailures,
+        failures,
       );
-    }
-    const observation = (fileExists: boolean) =>
-      Object.fromEntries([[key, { fileExists }]]);
-    const owned = graph({ inputObservations: observation(true) });
-    const inherited = graph({
-      inputObservations: Object.create(observation(false)),
+      assert.deepEqual(mergeCheckGraphs(owned, owned)!.inputProofFailures, {});
     });
-    for (const pair of [
-      [owned, inherited],
-      [inherited, owned],
-    ]) {
-      const merged = mergeCheckGraphs(pair[0], pair[1])!;
-      assert.deepEqual(merged.inputObservations, observation(true));
-      assert.deepEqual(merged.inputProofFailures, {});
-    }
-    const conflicted = mergeCheckGraphs(
-      owned,
-      graph({ inputObservations: observation(false) }),
-    )!;
-    const failures = conflicted.inputProofFailures!;
-    assert.equal(Object.getPrototypeOf(failures), Object.prototype);
-    assert.ok(Object.hasOwn(failures, key));
-    assert.equal(failures[key], "conflicting-check-generations");
-    assert.deepEqual(
-      mergeCheckGraphs(conflicted, owned)!.inputProofFailures,
-      failures,
-    );
-    assert.deepEqual(mergeCheckGraphs(owned, owned)!.inputProofFailures, {});
   }
+  ledger.throwIfFailed("a merged graph lost or invented an entry");
 }

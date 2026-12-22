@@ -5,6 +5,7 @@ import { CompilerDiagnostics } from "../../../../../packages/ttsc/src/compiler/i
 import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/normalizeBuildOutput";
 import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/structures/ITtscCompilerDiagnostic";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies structured diagnostics keep a plugin-defined code whole.
@@ -40,22 +41,24 @@ export const test_normalizebuildoutput_keeps_plugin_diagnostic_codes_whole =
       ["TS-RULE", "TS-RULE"],
       ["TS12X", "TS12X"],
     ];
-    for (const [token, expected] of cases) {
-      const lines = [
-        `error ${token}: global failure`,
-        `/project/src/main.ts:2:4 - error ${token}: located failure`,
-        `/project/src/main.ts(2,4): error ${token}: classic failure`,
-      ];
-      const result = normalizeBuildOutput(
-        { status: 1, stdout: lines.join("\n"), stderr: "" },
-        "/project",
-      );
-      assert.deepEqual(
-        result.diagnostics.map((diagnostic) => diagnostic.code),
-        [expected, expected, expected],
-        token,
-      );
-    }
+    const ledger = new TestFailureLedger();
+    for (const [token, expected] of cases)
+      ledger.row(token, () => {
+        const lines = [
+          `error ${token}: global failure`,
+          `/project/src/main.ts:2:4 - error ${token}: located failure`,
+          `/project/src/main.ts(2,4): error ${token}: classic failure`,
+        ];
+        const result = normalizeBuildOutput(
+          { status: 1, stdout: lines.join("\n"), stderr: "" },
+          "/project",
+        );
+        assert.deepEqual(
+          result.diagnostics.map((diagnostic) => diagnostic.code),
+          [expected, expected, expected],
+        );
+      });
+    ledger.throwIfFailed("a diagnostic code was cut or converted");
     const cwd = path.resolve("diagnostic-policy-root");
     const headline = "Type 'string' is not assignable to type 'number'.";
     const colon = `src/index.ts:5:7 - error TS2322: ${headline}`;
@@ -120,18 +123,19 @@ export const test_normalizebuildoutput_keeps_plugin_diagnostic_codes_whole =
         { ...diagnostic, category: "warning" },
         false,
       ],
-    ] as const) {
-      const typechecked = build([fallback]);
-      assert.equal(
-        CompilerDiagnostics.filterReportedTypeScriptDiagnostics(
-          build([reported]),
-          typechecked,
-          cwd,
-        ),
-        duplicate ? null : typechecked,
-        name,
-      );
-    }
+    ] as const)
+      ledger.row(name, () => {
+        const typechecked = build([fallback]);
+        assert.equal(
+          CompilerDiagnostics.filterReportedTypeScriptDiagnostics(
+            build([reported]),
+            typechecked,
+            cwd,
+          ),
+          duplicate ? null : typechecked,
+        );
+      });
+    ledger.throwIfFailed("a fallback report was matched wrong");
     const otherLine: ITtscCompilerDiagnostic = { ...diagnostic, line: 6 };
     const retained = `src/index.ts(6,7): error TS2322: ${headline}`;
     const fallback = build(

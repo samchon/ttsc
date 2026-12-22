@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import path from "node:path";
+import { inspect } from "node:util";
 
 import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessHost";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
@@ -99,20 +101,25 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     ],
   );
   assert.deepEqual(lines, ["first", "second"]);
+  const ledger = new TestFailureLedger();
   for (const [name, optional] of Object.entries({
     "relative Program file": { programFiles: ["a.ts"] },
     "empty Program": { programFiles: [] },
     "unknown membership": { membership: "other" },
     "unproven diagnostics": { typeScriptDiagnosticsReported: 1 },
-  })) {
-    const { owner } = open(answering({ ...reply, ...optional }));
-    assert.deepEqual(
-      await owner.request("x\n"),
-      { ...reply, diagnostics: [] },
-      name,
-    );
-    await owner.close();
-  }
+  }))
+    await ledger.rowAsync(name, async () => {
+      const { owner } = open(answering({ ...reply, ...optional }));
+      try {
+        assert.deepEqual(await owner.request("x\n"), {
+          ...reply,
+          diagnostics: [],
+        });
+      } finally {
+        await owner.close();
+      }
+    });
+  ledger.throwIfFailed("a reply took a field without its proof");
 
   // 2. Replies no request can take.
   const { telemetry } = reply;
@@ -132,19 +139,22 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     { ...reply, hostInputs: ["a.json"] },
     { ...reply, hostInputHashes: { [program]: null } },
     { ...reply, hostInputs: [program], hostInputHashes: { [program]: 1 } },
-  ]) {
-    const { owner, host } = open(answering(malformed));
-    const waiting = [owner.request("x\n"), owner.request("y\n")];
-    for (const request of waiting)
-      await assert.rejects(
-        request,
-        /malformed reply/,
-        JSON.stringify(malformed),
-      );
-    await assert.rejects(owner.request("z\n"), /malformed reply/);
-    await owner.waitForExit();
-    assert.equal(host.running, false);
-  }
+  ])
+    await ledger.rowAsync(inspect(malformed), async () => {
+      const { owner, host } = open(answering(malformed));
+      const [first, second] = await Promise.allSettled([
+        owner.request("x\n"),
+        owner.request("y\n"),
+      ]);
+      const [later] = await Promise.allSettled([owner.request("z\n")]);
+      for (const settled of [first, second, later]) {
+        assert.ok(settled.status === "rejected");
+        assert.match(String(settled.reason), /malformed reply/);
+      }
+      await owner.waitForExit();
+      assert.equal(host.running, false);
+    });
+  ledger.throwIfFailed("a malformed reply was accepted");
   const chatty = open({});
   chatty.host.stdout.write(`${JSON.stringify(reply)}\n`);
   await chatty.owner.waitForExit();

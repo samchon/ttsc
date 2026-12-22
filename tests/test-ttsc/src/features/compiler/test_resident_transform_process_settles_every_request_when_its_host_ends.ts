@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { getEventListeners } from "node:events";
 
 import { ResidentTransformProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformProcess";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
@@ -138,8 +139,12 @@ export async function test_resident_transform_process_settles_every_request_when
     [/EPIPE/, (host) => host.stdin.destroy(new Error("write EPIPE"))],
     [/ECONNRESET/, (host) => host.stdout.destroy(new Error("ECONNRESET"))],
   ];
+  const ledger = new TestFailureLedger();
   for (const [cause, end] of ends)
-    await refuses(open({ line: (_, host) => end(host) }), cause);
+    await ledger.rowAsync(String(cause), () =>
+      refuses(open({ line: (_, host) => end(host) }), cause),
+    );
+  ledger.throwIfFailed("an end of the host lost its cause or a request");
   const verbose = open({
     line: (_, host) => {
       host.stderr.write("first");

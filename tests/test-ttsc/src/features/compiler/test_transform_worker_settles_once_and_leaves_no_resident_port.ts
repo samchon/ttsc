@@ -4,6 +4,7 @@ import type { Worker } from "node:worker_threads";
 
 import type { TransformProjectWorkerRequest } from "../../../../../packages/ttsc/src/compiler/internal/TransformProjectWorkerRequest";
 import { transformProjectInWorker } from "../../../../../packages/ttsc/src/compiler/internal/transformProjectInWorker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a transform settles once for every end of its worker, returns only a
@@ -35,9 +36,10 @@ export async function test_transform_worker_settles_once_and_leaves_no_resident_
   const before = await ports();
 
   // 1. A worker that cannot start.
-  const refused = Object.assign(new Error("Access to this API has been restricted"), {
-    code: "ERR_ACCESS_DENIED",
-  });
+  const refused = Object.assign(
+    new Error("Access to this API has been restricted"),
+    { code: "ERR_ACCESS_DENIED" },
+  );
   assert.throws(
     () =>
       transformProjectInWorker({}, undefined, {
@@ -54,6 +56,7 @@ export async function test_transform_worker_settles_once_and_leaves_no_resident_
   const output = { type: "success", typescript: {} };
   const thrown = { message: "plugin failed", name: "Error" };
   const crash = new Error("worker crashed");
+  const ledger = new TestFailureLedger();
   for (const [name, end, outcome, kept] of [
     [
       "an answer",
@@ -97,45 +100,51 @@ export async function test_transform_worker_settles_once_and_leaves_no_resident_
     (worker: EventEmitter) => void,
     PromiseSettledResult<unknown>,
     boolean,
-  ][]) {
-    const went: string[] = [];
-    let request: TransformProjectWorkerRequest | undefined;
-    const worker = Object.assign(new EventEmitter(), {
-      postMessage: (value: TransformProjectWorkerRequest) => {
-        request = value;
-        if (name === "an uncloneable request") end(worker);
-        else
-          setImmediate(() => {
-            end(worker);
-            worker.emit("message", { output: "late" });
-          });
-      },
-      ref: () => worker,
-      terminate: async () => {
-        went.push("terminated");
-        return 0;
-      },
-    });
-    const [settled] = await Promise.allSettled([
-      transformProjectInWorker(
-        { env: { CALLER: "kept", TTSC_TRANSFORM_POOL: "secret" } },
-        undefined,
-        {
-          park: (parked) => {
-            assert.equal(parked, worker);
-            went.push("parked");
-          },
-          take: () => worker as unknown as Worker,
+  ][])
+    await ledger.rowAsync(name, async () => {
+      // A port that an earlier row left open is that row's failure alone.
+      const opened = await ports();
+      const went: string[] = [];
+      const requests: TransformProjectWorkerRequest[] = [];
+      const worker = Object.assign(new EventEmitter(), {
+        postMessage: (value: TransformProjectWorkerRequest) => {
+          requests.push(value);
+          if (name === "an uncloneable request") end(worker);
+          else
+            setImmediate(() => {
+              end(worker);
+              worker.emit("message", { output: "late" });
+            });
         },
-      ),
-    ]);
-    assert.deepEqual(settled, outcome, name);
-    assert.deepEqual(went, [kept ? "parked" : "terminated"], name);
-    assert.deepEqual(worker.eventNames(), [], `${name} leaves no listener`);
-    assert.equal(await ports(), before, `${name} leaves no port`);
-    // 3. What the worker was asked.
-    assert.equal(request!.env.CALLER, "kept");
-    assert.equal(request!.env.TTSC_TRANSFORM_POOL, undefined);
-    assert.deepEqual(request!.context.env, request!.env);
-  }
+        ref: () => worker,
+        terminate: async () => {
+          went.push("terminated");
+          return 0;
+        },
+      });
+      const [settled] = await Promise.allSettled([
+        transformProjectInWorker(
+          { env: { CALLER: "kept", TTSC_TRANSFORM_POOL: "secret" } },
+          undefined,
+          {
+            park: (parked) => {
+              assert.equal(parked, worker);
+              went.push("parked");
+            },
+            take: () => worker as unknown as Worker,
+          },
+        ),
+      ]);
+      assert.deepEqual(settled, outcome);
+      assert.deepEqual(went, [kept ? "parked" : "terminated"]);
+      assert.deepEqual(worker.eventNames(), [], "it leaves no listener");
+      assert.equal(await ports(), opened, "it leaves no port");
+      // 3. What the worker was asked.
+      assert.equal(requests.length, 1);
+      const { context, env } = requests[0]!;
+      assert.equal(env.CALLER, "kept");
+      assert.equal(env.TTSC_TRANSFORM_POOL, undefined);
+      assert.deepEqual(context.env, env);
+    });
+  ledger.throwIfFailed("an end of the worker was settled wrong");
 }

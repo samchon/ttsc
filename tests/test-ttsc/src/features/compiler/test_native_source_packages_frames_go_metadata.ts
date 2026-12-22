@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies Go package metadata streams retain independent records and errors.
@@ -32,6 +33,7 @@ export function test_native_source_packages_frames_go_metadata(): void {
     [first, second],
   );
   assert.deepEqual(NativeSourcePackages.parse(" \r\n\t"), []);
+  const ledger = new TestFailureLedger();
   for (const text of [
     "[]",
     "null",
@@ -44,5 +46,8 @@ export function test_native_source_packages_frames_go_metadata(): void {
     '{"Error":null}',
     '{"Error":{}}',
   ])
-    assert.throws(() => NativeSourcePackages.parse(text), Error, text);
+    ledger.row(text, () =>
+      assert.throws(() => NativeSourcePackages.parse(text), Error),
+    );
+  ledger.throwIfFailed("a malformed record was read");
 }
