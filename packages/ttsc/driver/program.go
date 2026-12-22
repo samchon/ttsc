@@ -1931,7 +1931,11 @@ func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
     return false
   }
   symbol := owner.Symbol()
-  return symbol != nil && len(symbol.Declarations) != 0 && symbol.Declarations[len(symbol.Declarations)-1] != owner
+  if symbol == nil {
+    return false
+  }
+  declarations := ast.SymbolDeclarationsOf(symbol)
+  return len(declarations) != 0 && declarations[len(declarations)-1] != owner
 }
 
 // convertDiagnostics translates shim-specific diagnostics into the plain
