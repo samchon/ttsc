@@ -17,15 +17,15 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * 1. Start from one valid committed population of a configuration, a metadata and
  *    a source shard, break each rule a delta must keep, and compare the
  *    reason.
- * 2. Contradict a shard the delta does not touch: own its node, source or config, or
- *    drop a node its edge still names (samchon/ttsc#2217).
+ * 2. Contradict a shard the delta does not touch: own its node, source or config,
+ *    or drop a node its edge still names (samchon/ttsc#2217).
  * 3. Throw an original cancellation or projection error after validation.
  * 4. Apply a valid successor of the same base after each refusal and require the
  *    old model and base coordinates to remain intact.
- * 5. Leave out the manifest and the universe, and require the generation to refuse a
- *    missing shard and a universe the store does not hold (samchon/ttsc#2667).
- *    Follow compact and complete transactions with each other, and refuse the
- *    name of one form on the other (samchon/ttsc#2694).
+ * 5. Leave out the manifest and the universe, and require the generation to refuse
+ *    a missing shard and a universe the store does not hold
+ *    (samchon/ttsc#2667). Follow compact and complete transactions with each
+ *    other, and refuse the name of one form on the other (samchon/ttsc#2694).
  * 6. Refuse a first transaction that is not complete, and read the order of the
  *    rows and the bytes of a digest from written-out answers.
  *
@@ -159,6 +159,14 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
         Object.assign(tx, compactTransaction(tx, true));
       },
     ],
+    // A config moves under the universe that was left out.
+    [
+      "native config shard disagrees with universe input tsconfig.json",
+      ({ tx, config }) => {
+        config.config!.digest = "2".repeat(64);
+        Object.assign(tx, compactTransaction(sealed(tx, initial), true));
+      },
+    ],
     // Each form has its own name.
     [
       /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
@@ -281,13 +289,10 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
     assert.ok(project(store, initial).node(leftId));
   }
   const rootless = new TtscGraphShardStore();
-  assert.throws(
-    () => project(rootless, { ...initial, universe: undefined }),
-    {
-      message:
-        "@ttsc/graph: initial native transaction carries no build universe",
-    },
-  );
+  assert.throws(() => project(rootless, { ...initial, universe: undefined }), {
+    message:
+      "@ttsc/graph: initial native transaction carries no build universe",
+  });
   // A compact first transaction, one with a manifest that moves the universe,
   // and two compact ones that leave the moved universe out.
   const spared = compactTransaction(initial);
@@ -464,7 +469,13 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
         (actual) => actual === error,
       );
       assert.ok(first.node(callee.nodes[0]!.id));
-      const second = project(store, valid, first);
+      const second = store.applyProjection(valid, (dump, delta) => {
+        assert.deepEqual(
+          dump.nodes.map(({ id }) => id),
+          [caller.nodes[0]!.id],
+        );
+        return TtscGraphMemory.fromResident(dump, first, delta);
+      });
       assert.equal(second.node(callee.nodes[0]!.id), undefined);
       assert.equal(second.outgoing(caller.nodes[0]!.id).length, 0);
     } catch (error) {

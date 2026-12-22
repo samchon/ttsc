@@ -27,8 +27,8 @@ const digest = (value: string | Buffer): string =>
  * 3. Model preamble, virtual, capability, and I/O failures, asserting none can be
  *    presented as checker text or retried.
  * 4. Advance a reader by an edited, a deleted and a new source, and require each
- *    generation to answer from its own witnesses and its own reading. A producer
- *    whose capabilities changed gets no advanced reader.
+ *    generation to answer from its own witnesses and its own reading. A
+ *    producer whose capabilities changed gets no advanced reader.
  * 5. Build the minimal synthetic memory used by internal resolver tests and assert
  *    an absent provenance manifest fails closed without crashing.
  *

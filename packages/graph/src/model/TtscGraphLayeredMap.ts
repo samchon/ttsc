@@ -81,9 +81,7 @@ export class TtscGraphLayeredMap<K, V extends {}> {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Superseded entries stay at most until the layers above reach half of the one that holds them.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation merges maps in memory.
    */
-  advance(
-    changes: ReadonlyMap<K, V | undefined>,
-  ): TtscGraphLayeredMap<K, V> {
+  advance(changes: ReadonlyMap<K, V | undefined>): TtscGraphLayeredMap<K, V> {
     if (changes.size === 0) return this;
     const layers = [...this.layers];
     let top = changes;

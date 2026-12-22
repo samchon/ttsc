@@ -512,8 +512,7 @@ function rowsOf<T extends object>(
  */
 function toggle(set: Buffer, key: string, digest: string): void {
   const term = createHash("sha256").update(`${key}\0${digest}`).digest();
-  for (const [index, byte] of term.entries())
-    set[index] = set[index]! ^ byte;
+  for (const [index, byte] of term.entries()) set[index] = set[index]! ^ byte;
 }
 
 /** Require a sent manifest to name exactly the size shards of the generation. */

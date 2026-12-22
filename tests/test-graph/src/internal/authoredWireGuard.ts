@@ -330,9 +330,7 @@ function primitive<T extends string | number | boolean>(
 ): IShape<T> {
   const expected = types.join(" or ");
   return (value) =>
-    types.includes(typeof value)
-      ? null
-      : { path: "", expected, actual: value };
+    types.includes(typeof value) ? null : { path: "", expected, actual: value };
 }
 
 function literal<T extends string>(members: Record<T, true>): IShape<T> {

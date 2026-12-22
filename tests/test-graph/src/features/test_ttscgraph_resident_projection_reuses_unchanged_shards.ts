@@ -28,9 +28,11 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *    afterwards, the newest first.
  * 6. Count the comparisons and map writes of a one-shard delta while the relations
  *    of the other 200 shards grow (samchon/ttsc#2217), and with them the copied
- *    rows and the hashed text while the others become 2000 (samchon/ttsc#2694).
- * 7. Leave the manifest and a universe the store holds out of each delta, and count
- *    how often the projection serializes that universe (samchon/ttsc#2667).
+ *    rows and the hashed text while the others become 2000
+ *    (samchon/ttsc#2694).
+ * 7. Leave the manifest and a universe the store holds out of each delta, and
+ *    count how often the projection serializes that universe
+ *    (samchon/ttsc#2667).
  * 8. Project a large declaration population without expanding its relations into
  *    function arguments.
  *
@@ -199,13 +201,7 @@ function advancesLikeColdConstruction(): void {
     const held = sent === roots;
     sent = roots;
     const delta = compactTransaction(
-      build(
-        shards,
-        (previous?.sequence ?? 0) + 1,
-        previous,
-        changed,
-        deletes,
-      ),
+      build(shards, (previous?.sequence ?? 0) + 1, previous, changed, deletes),
       held,
     );
     model = store.applyProjection(delta, (dump, changes) => {

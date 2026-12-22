@@ -156,12 +156,10 @@ export async function test_test_failure_ledger_preserves_body_and_cleanup_errors
   // Every row of a table runs, and each failure keeps its name and its cause.
   const table = new TestFailureLedger();
   const rows: string[] = [];
-  const refuse =
-    (name: string) =>
-    (): void => {
-      rows.push(name);
-      throw objectReason;
-    };
+  const refuse = (name: string) => (): void => {
+    rows.push(name);
+    throw objectReason;
+  };
   table.row("first", refuse("first"));
   table.row("second", () => void rows.push("second"));
   table.row("third", refuse("third"));

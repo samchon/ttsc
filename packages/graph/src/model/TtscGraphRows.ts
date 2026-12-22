@@ -108,9 +108,8 @@ function merge<T extends object>(
   last: Step<T>,
   compare: (left: T, right: T) => number,
 ): readonly T[] {
-  // From the newest step back, the first mention of a row decides about it. One
-  // that left and came back leaves its old place too.
-  const settled = new Set<T>();
+  // From the newest step back, a row that left is not added by an earlier step.
+  // One that left and came back leaves its old place too.
   const dropped = new Set<T>();
   const batches: T[][] = [];
   for (
@@ -118,17 +117,8 @@ function merge<T extends object>(
     step !== undefined;
     step = step.earlier
   ) {
-    const batch: T[] = [];
-    for (const row of step.added)
-      if (!settled.has(row)) {
-        settled.add(row);
-        batch.push(row);
-      }
-    batches.push(batch);
-    for (const row of step.removed) {
-      settled.add(row);
-      dropped.add(row);
-    }
+    batches.push(step.added.filter((row) => !dropped.has(row)));
+    for (const row of step.removed) dropped.add(row);
   }
   const added = batches.reverse().flat().sort(compare);
   const output: T[] = [];

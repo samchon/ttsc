@@ -19,7 +19,8 @@ import {
  * 2. Add four hundred unrelated names to the same file and rank again.
  * 3. Require the same answers and the same number of splits.
  * 4. Ask for a name that starts with an acronym: its two words find a name that
- *    holds them the other way around, by lookup and before another flow by tour.
+ *    holds them the other way around, by lookup and before another flow by
+ *    tour.
  * 5. Ask for a very long run of capitals: it is read once, not once from each of
  *    its letters (samchon/ttsc#2620).
  *
