@@ -18,6 +18,8 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
@@ -635,31 +637,13 @@ func readTsconfigPlugins(
   }
 
   var base tsconfigPluginsResult
-  if extendsRaw, hasExtends := rootObj["extends"]; hasExtends && extendsRaw != nil {
-    var specifiers []string
-    switch typed := extendsRaw.(type) {
-    case string:
-      specifiers = []string{typed}
-    case []any:
-      for _, item := range typed {
-        if s, ok := item.(string); ok {
-          specifiers = append(specifiers, s)
-        }
-      }
+  for _, target := range siblingTsconfigBases(configPath, rootObj["extends"], consulted) {
+    inherited, err := readTsconfigPlugins(target, consulted, active, completed)
+    if err != nil {
+      return tsconfigPluginsResult{}, err
     }
-    for _, specifier := range specifiers {
-      target, found := resolveSiblingTsconfigExtends(configPath, specifier, consulted)
-      if !found {
-        continue
-      }
-      inherited, err := readTsconfigPlugins(target, consulted, active, completed)
-      if err != nil {
-        return tsconfigPluginsResult{}, err
-      }
-      if inherited.pluginsDeclared {
-        base.pluginsDeclared = true
-        base.plugins = inherited.plugins
-      }
+    if inherited.pluginsDeclared {
+      base = inherited
     }
   }
 
@@ -687,82 +671,73 @@ func readTsconfigPlugins(
   return result, nil
 }
 
-func resolveExistingJSONFile(base string, consulted *consultedWorkspaceInputs) (string, bool) {
-  cleaned := filepath.Clean(base)
-  candidates := []string{cleaned}
-  if !strings.HasSuffix(strings.ToLower(cleaned), ".json") {
-    candidates = append(candidates, cleaned+".json")
+// siblingTsconfigBases returns the existing files an extends value names, in
+// its order. TypeScript-Go's own config parser selects them, and hands each to
+// the extended config cache instead of reading it.
+//
+// The parser gets no config name. With one, it would answer a config that
+// extends itself without asking the cache, and hide the cycle.
+//
+// @evidence contracts/common.md#principled-implementation The compiler's own resolver answers, so exports, the tsconfig field and its folder form need no second rule here.
+// @evidence contracts/common.md#clear-and-simple-design One parse of an object with only extends and an empty files list resolves every entry and lists no directory.
+// @evidence contracts/common.md#meaningful-documentation The comment states why the config name is withheld.
+func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) []string {
+  if extends == nil {
+    return nil
   }
-  for _, candidate := range candidates {
-    if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-      return candidate, true
-    }
-  }
-  return "", false
+  bases := &siblingBaseCollector{}
+  tsoptions.ParseJsonConfigFileContent(
+    map[string]any{"extends": extends, "files": []any{}},
+    tsoptions.NewDefaultParseConfigHost(consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}),
+    shimtspath.RootedFilePath(shimtspath.NormalizePath(configPath)).Directory(),
+    nil, "", nil, bases,
+  )
+  return bases.files
 }
 
-func resolveSiblingTsconfigExtends(
-  declaringConfig string,
-  specifier string,
-  consulted *consultedWorkspaceInputs,
-) (string, bool) {
-  norm := strings.ReplaceAll(specifier, "\\", "/")
-  isFilePath := filepath.IsAbs(norm) ||
-    norm == "." ||
-    norm == ".." ||
-    strings.HasPrefix(norm, "./") ||
-    strings.HasPrefix(norm, "../")
-  if isFilePath {
-    location := filepath.FromSlash(norm)
-    if !filepath.IsAbs(location) {
-      location = filepath.Join(filepath.Dir(declaringConfig), location)
-    }
-    return resolveExistingJSONFile(location, consulted)
-  }
+// siblingBaseCollector keeps the bases the compiler resolved and gives it an
+// empty config for each.
+type siblingBaseCollector struct {
+  files []string
+}
 
-  // Bare package extends: walk ancestor node_modules.
-  pkgName, subpath := splitPackageExtendsSpecifier(norm)
-  if pkgName == "" {
+func (c *siblingBaseCollector) GetExtendedConfig(file shimtspath.RootedFilePath, _ shimtspath.PathKey, _ []shimtspath.PathKey, fs vfs.FS) *tsoptions.ExtendedConfigCacheEntry {
+  // A path that ends in .json is resolved without a look at the disk.
+  if fs.FileExists(file) {
+    c.files = append(c.files, filepath.FromSlash(string(file)))
+  }
+  return &tsoptions.ExtendedConfigCacheEntry{}
+}
+
+// consultedWorkspaceFS answers the compiler's config lookup and records every
+// path it asks for.
+type consultedWorkspaceFS struct {
+  vfs.FS
+  consulted *consultedWorkspaceInputs
+}
+
+func (f consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
+  info, err := f.consulted.Stat(filepath.FromSlash(string(file)))
+  return err == nil && info.Mode().IsRegular()
+}
+
+func (f consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
+  info, err := f.consulted.Stat(filepath.FromSlash(string(directory)))
+  return err == nil && info.IsDir()
+}
+
+func (f consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  data, err := f.consulted.ReadFile(filepath.FromSlash(string(file)))
+  if err != nil {
     return "", false
   }
-  for dir := filepath.Dir(declaringConfig); ; dir = filepath.Dir(dir) {
-    pkgDir := filepath.Join(dir, "node_modules", filepath.FromSlash(pkgName))
-    if subpath == "" {
-      pkgManifest := filepath.Join(pkgDir, "package.json")
-      if info, err := consulted.Stat(pkgManifest); err == nil && info.Mode().IsRegular() {
-        if data, readErr := consulted.ReadFile(pkgManifest); readErr == nil {
-          var manifest struct {
-            Tsconfig string `json:"tsconfig"`
-          }
-          if packagemanifest.Unmarshal(data, &manifest) == nil && manifest.Tsconfig != "" {
-            if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(manifest.Tsconfig)), consulted); ok {
-              return resolved, true
-            }
-          }
-        }
-      }
-      candidate := filepath.Join(pkgDir, "tsconfig.json")
-      if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-        return candidate, true
-      }
-    } else if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(subpath)), consulted); ok {
-      return resolved, true
-    }
-    if dir == filepath.Dir(dir) {
-      return "", false
-    }
-  }
+  return vfs.DecodeBytes(string(data))
 }
 
-func splitPackageExtendsSpecifier(specifier string) (pkgName, subpath string) {
-  parts := strings.Split(specifier, "/")
-  if strings.HasPrefix(specifier, "@") {
-    if len(parts) < 2 {
-      return "", ""
-    }
-    return parts[0] + "/" + parts[1], strings.Join(parts[2:], "/")
-  }
-  return parts[0], strings.Join(parts[1:], "/")
+// Realpath keeps the asked path. The base is then read through its link, and
+// the read records both the link and its target.
+func (f consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+  return path
 }
 
 // jsonObjectFromParsed converts either a *collections.OrderedMap[string, any]

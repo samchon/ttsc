@@ -88,7 +88,25 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
       "node_modules/@s/base/extra.json":    declares("extra"),
       "node_modules/@s/base/tsconfig.json": declares("default"),
     }},
-    {name: "a package further up", want: "outer", files: map[string]string{
+    {name: "a file a package exports", want: "exported", files: map[string]string{
+      "tsconfig.json":                          `{"extends":"@s/base/lint"}`,
+      "node_modules/@s/base/package.json":      `{"exports":{"./lint":"./configs/lint.json"}}`,
+      "node_modules/@s/base/configs/lint.json": declares("exported"),
+      "node_modules/@s/base/lint.json":         declares("hidden"),
+    }},
+    {name: "a file a package exports by a pattern", want: "exported", files: map[string]string{
+      "tsconfig.json":                          `{"extends":"@s/base/lint"}`,
+      "node_modules/@s/base/package.json":      `{"exports":{"./*":"./configs/*.json"}}`,
+      "node_modules/@s/base/configs/lint.json": declares("exported"),
+    }},
+    {name: "a folder of a package", want: "folder", files: map[string]string{
+      "tsconfig.json": `{"extends":"@s/base/strict"}`,
+      "node_modules/@s/base/strict/tsconfig.json": declares("folder"),
+    }},
+    {name: "itself", fail: "circular tsconfig extends detected", files: map[string]string{
+      "tsconfig.json": `{"extends":"./tsconfig.json"}`,
+    }},
+    {name: "a package further up", want: "outer",files: map[string]string{
       "tsconfig.json": `{"extends":"base"}`, "../node_modules/base/tsconfig.json": declares("outer"),
     }},
     {name: "a file of the lint package", want: "local", files: map[string]string{
