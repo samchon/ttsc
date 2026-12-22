@@ -225,7 +225,7 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         "/a": { get: body },
         "/b": { get: body, summary: "Own" },
         "/c": { get: body },
-        "/d": { get: body, post: own },
+        "/d": { get: body, post: own, summary: "Hop" },
         "/e": { get: body },
       }),
       "split.json": main(withOwn("number"), {
