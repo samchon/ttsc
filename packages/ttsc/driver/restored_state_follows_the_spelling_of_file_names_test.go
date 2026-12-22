@@ -24,8 +24,9 @@ import (
 //     stays as it was.
 //  3. Restore a new Program from it and require a cold load's report and how many
 //     files were checked.
-//  4. Write and restore again without a change, and require that nothing is
-//     checked: the state follows the new names from then on.
+//  4. Write and restore again without a change, and require that only a file
+//     whose import reaches nothing is checked: the state follows the new names
+//     from then on.
 //
 // @evidence contracts/testing.md#behavioral-verification Two generations pass their state only through WriteBuildInfo and LoadBuildInfo, and each report is compared with a cold load's.
 // @evidence contracts/testing.md#independent-expectations The cold load is the oracle. Each count is the new files plus those whose import resolves elsewhere, or every file where a name changed that build information cannot show.
@@ -56,6 +57,9 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
     // broken runs one more process after disk, while a file has a syntax error.
     broken  bool
     checked int
+    // again is how many files a second restoration without a change checks:
+    // those whose import reaches no file, which the information cannot prove.
+    again int
   }{
     {name: "folding, renamed", folds: true, disk: rename, checked: whole},
     {name: "folding, renamed beside a syntax error", folds: true, disk: rename, broken: true, checked: whole},
@@ -72,8 +76,8 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
     {name: "folding, record cut within a name", folds: true, stored: func(information []byte) []byte {
       return append(upstream(information), "\nAAAA"...)
     }, refused: true, checked: whole},
-    {name: "exact, renamed", disk: rename, checked: 2},
-    {name: "exact, renamed beside a syntax error", disk: rename, broken: true, checked: 2},
+    {name: "exact, renamed", disk: rename, checked: 2, again: 1},
+    {name: "exact, renamed beside a syntax error", disk: rename, broken: true, checked: 2, again: 1},
     {name: "exact, untouched", checked: 0},
     {name: "exact, added", disk: add, checked: 1},
   } {
@@ -141,7 +145,7 @@ func TestRestoredStateFollowsTheSpellingOfFileNames(t *testing.T) {
         information = c.stored(information)
       }
       information = answer("restored", information, c.refused, c.checked)
-      answer("restored again", information, false, 0)
+      answer("restored again", information, false, c.again)
     })
   }
 }

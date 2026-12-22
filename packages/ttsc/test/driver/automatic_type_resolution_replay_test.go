@@ -2,6 +2,7 @@ package driver_test
 
 import (
   "fmt"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
@@ -31,7 +32,8 @@ import (
 //  2. Require the containing file of each, a successful replay, and the source's
 //     own context for a reference written in one.
 //  3. Point one package at another file, then let the missing one appear.
-//     Require every source to be refused each time and accepted again after.
+//     Require every source to be refused each time. With the first text back,
+//     require only the manifest to stay refused, which answered in two ways.
 //  4. Require a new Program over the changed packages to be accepted.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs give the resolution tasks, which are replayed one by one, and NewTransformGraph reports the refused sources on the disk as it is then.
@@ -129,10 +131,10 @@ func TestAutomaticTypeResolutionReplay(t *testing.T) {
       t.Errorf("indirect %v: the written reference was not resolved", indirect)
     }
 
-    accepted := func(when string, program *driver.Program) {
+    accepted := func(when string, program *driver.Program, want map[string]string) {
       t.Helper()
-      if failures := driver.NewTransformGraph(program, root).InputProofFailures; len(failures) != 0 {
-        t.Errorf("indirect %v: %s: refused %v", indirect, when, failures)
+      if failures := driver.NewTransformGraph(program, root).InputProofFailures; !maps.Equal(failures, want) {
+        t.Errorf("indirect %v: %s: refused %v, want %v", indirect, when, failures, want)
       }
     }
     refused := func(when string) {
@@ -149,18 +151,19 @@ func TestAutomaticTypeResolutionReplay(t *testing.T) {
         }
       }
     }
-    accepted("unchanged", program)
+    accepted("unchanged", program, nil)
     if indirect {
       continue
     }
     writeProjectFile(t, root, directory+"/package.json", `{"name":"client-pkg","version":"1.0.0","exports":{".":"./index.d.ts","./client":"./moved.d.ts"}}`)
     refused("a moved target")
     writeProjectFile(t, root, directory+"/package.json", manifest)
-    accepted("a restored target", program)
+    // This Program saw two texts of the manifest, so no proof of it holds again.
+    accepted("a restored target", program, map[string]string{directory + "/package.json": "content-changed"})
     writeProjectFile(t, root, "node_modules/missing-types/package.json", `{"name":"missing-types","version":"1.0.0","types":"index.d.ts"}`)
     writeProjectFile(t, root, "node_modules/missing-types/index.d.ts", "declare const appeared: string;\n")
     refused("an appearing package")
-    accepted("a new Program", load())
+    accepted("a new Program", load(), nil)
   }
 }
 
