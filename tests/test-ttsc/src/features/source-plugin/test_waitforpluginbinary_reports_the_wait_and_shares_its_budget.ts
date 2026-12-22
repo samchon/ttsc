@@ -22,6 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    it still ends at 100. A wait with 20 milliseconds left sleeps no longer.
  * 3. Publish the binary and release the lock between the wait's look at the binary
  *    and its look at the lock: the wait returns the binary.
+ * 4. Wait without a lock: a published binary is returned, and without one the key
+ *    is released at once (samchon/ttsc#421).
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped wait runs against real leases; the case records each status line with the instant it was written and the instant of the timeout.
  * @evidence contracts/testing.md#independent-expectations The documented half minute and the supplied budget give every instant by hand.
@@ -128,6 +130,13 @@ export function test_waitforpluginbinary_reports_the_wait_and_shares_its_budget(
       }),
       { outcome: "published" },
     );
+
+    // 4. No lock is left.
+    asked.length = 0;
+    assert.deepEqual(wait({ quiet: true }), { outcome: "published" });
+    fs.unlinkSync(binary);
+    assert.deepEqual(wait({ quiet: true }), { outcome: "released" });
+    assert.deepEqual(asked, [], "a free key is not waited for");
   } finally {
     releasePluginBuildLock(lockDir, lease);
   }

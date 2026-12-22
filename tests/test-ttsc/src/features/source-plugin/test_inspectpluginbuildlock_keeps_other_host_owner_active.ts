@@ -11,30 +11,23 @@ import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies inspectPluginBuildLock keeps an owner from another host active.
+ * Verifies the owner of a lease from another process table ends only by silence
+ * this process watched itself (samchon/ttsc#2245).
  *
- * Negative twin of the dead-owner abandonment along the hostname axis: pid
- * liveness can only be probed on the local machine, so a lock owned by a
- * different host must stay `active` even when that pid identifies a process
- * locally (a shared cache on a network filesystem). Only silence this process
- * watched itself may end such an owner (samchon/ttsc#2245).
+ * A pid can be probed only where it was given, so a holder in another container
+ * stays active although no process here has its pid. Without another end, a
+ * killed one would hold a shared key for good.
  *
- * 1. Write a lock directory whose `owner.json` names this process's PID on a
- *    hostname that is not this machine's, and require `active`.
- * 2. Independently require a native signal-zero probe to report ESRCH for a
- *    selected PID, then use it under the foreign hostname and require
- *    `active`.
- * 3. Name that same absent PID under this machine's own hostname and require
- *    `abandoned`.
- * 4. Name it in another process table of this host name in real v3 leases, and
- *    drive the watching clock: two silent minutes end the owner and free the
- *    key, while a sign, a sleeping or hasty waiter and an unsigned holder's
- *    recent or vanished record keep it.
+ * 1. Require that the system knows no process of the recorded pid.
+ * 2. Name it in another process table in real leases and drive the watching clock:
+ *    two silent minutes end the owner and free the key, while a sign, a
+ *    sleeping or hasty waiter and an unsigned holder's recent or vanished
+ *    record keep it.
  *
- * @evidence contracts/testing.md#behavioral-verification Authored inspectPluginBuildLock returns active and preserves the deliberately foreign hostname in its owner label, regardless of whether that numeric PID happens to identify a local process.
- * @evidence contracts/testing.md#independent-expectations Literal active and abandoned states follow the host-scoped ownership rule. A native process.kill signal-zero probe independently requires ESRCH for the selected PID before inspection, so the product result does not establish its own input premise.
- * @evidence contracts/testing.md#distinguishing-cases Foreign-host records use both this live process and the independently observed absent PID; the same absent PID under the local hostname is the positive abandonment control. The v3 rows differ in one sign, in the gap between looks and in the record's age around an hour.
- * @evidence contracts/testing.md#execution-ownership A unit test calling the plugin lock's owners directly on three legacy-layout lock directories and four leases of its own in a private temp directory; the watching clock is a parameter, so no wait is real, and it starts no process, build or host.
+ * @evidence contracts/testing.md#behavioral-verification The shipped inspector, reclaim and release run over real leases; the states and the freed key are observed.
+ * @evidence contracts/testing.md#independent-expectations Signal zero proves the pid absent apart from the inspector, and the documented two minutes and one hour give each state by hand.
+ * @evidence contracts/testing.md#distinguishing-cases The rows differ in one sign, in the gap between looks and in the record's age around an hour. Owners of other hosts in the oldest protocol belong to test_inspectpluginbuildlock_ends_only_an_owner_proven_dead.
+ * @evidence contracts/testing.md#execution-ownership A unit over leases of its own in a private directory; the watching clock is a parameter, so no wait is real, and it starts no process.
  */
 export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
   const absentPid = 2_147_483_646;
@@ -46,53 +39,6 @@ export const test_inspectpluginbuildlock_keeps_other_host_owner_active = () => {
     "the selected PID must independently be absent on this host",
   );
   const root = TestProject.tmpdir("ttsc-lock-observe-");
-  const lockDir = path.join(root, "entry.lock");
-  fs.mkdirSync(lockDir);
-  fs.writeFileSync(
-    path.join(lockDir, "owner.json"),
-    `${JSON.stringify({
-      hostname: `${os.hostname()}-elsewhere`,
-      pid: process.pid,
-      startedAt: new Date().toISOString(),
-    })}\n`,
-    "utf8",
-  );
-
-  const observation = inspectPluginBuildLock(lockDir);
-
-  assert.equal(observation.state, "active");
-  const owner = observation.state === "active" ? observation.owner : "";
-  assert.match(owner, /-elsewhere/);
-
-  // The native probe established absence independently of the lock inspector.
-  const deadElsewhere = path.join(root, "dead-elsewhere.lock");
-  fs.mkdirSync(deadElsewhere);
-  fs.writeFileSync(
-    path.join(deadElsewhere, "owner.json"),
-    `${JSON.stringify({
-      hostname: `${os.hostname()}-elsewhere`,
-      pid: absentPid,
-      startedAt: new Date().toISOString(),
-    })}\n`,
-    "utf8",
-  );
-  assert.equal(inspectPluginBuildLock(deadElsewhere).state, "active");
-  const sameHostDead = path.join(root, "dead-local.lock");
-  fs.mkdirSync(sameHostDead);
-  fs.writeFileSync(
-    path.join(sameHostDead, "owner.json"),
-    `${JSON.stringify({
-      hostname: os.hostname(),
-      pid: absentPid,
-      startedAt: new Date().toISOString(),
-    })}\n`,
-    "utf8",
-  );
-  assert.equal(
-    inspectPluginBuildLock(sameHostDead).state,
-    "abandoned",
-    "local ownership may use the independently observed absence",
-  );
 
   /** A real v3 lease whose record names a process of another container. */
   const foreign = (name: string) => {
