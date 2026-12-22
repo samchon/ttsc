@@ -52,6 +52,18 @@ export namespace CachePrunePolicy {
   /**
    * Whether a use at `now` must be recorded over the one at `recorded`. A time
    * in the future, which a moved clock leaves, is always corrected.
+   *
+   * @param recorded Time of the recorded use, in milliseconds.
+   * @param now Time of the use in question, in milliseconds.
+   * @returns Whether the caller must record it.
+   * @evidence contracts/common.md#principled-implementation The answer follows from what the collectors can tell apart, and a time that cannot be true is never kept.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison serves every recorder of a use.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No recorder has an exception of its own, and a moved clock is corrected instead of trusted.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the answer for a time in the future, which the signature cannot.
+   * @evidence contracts/performance.md#reuse-equivalent-work A use inside the interval is served by the recorded one, so the caller writes nothing.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Two numbers are compared; no algorithm is chosen.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained or acquired.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Only two numbers are compared; no system interface is used.
    */
   export function isUseDue(recorded: number, now: number): boolean {
     return recorded > now || now - recorded >= USE_INTERVAL_MS;
