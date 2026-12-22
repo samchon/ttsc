@@ -219,7 +219,7 @@ export namespace GoToolResolution {
     return directories.map((dir) => path.win32.resolve(cwd, dir, binary));
   }
 
-  function pathsOf(platform: NodeJS.Platform): path.PlatformPath {
+  function pathsOf(platform: NodeJS.Platform): typeof path.posix {
     return platform === "win32" ? path.win32 : path.posix;
   }
 
