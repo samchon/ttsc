@@ -167,9 +167,14 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     c.start("b", "defer");
     await c.wait(c.waiting, "b to wait");
     c.open("a-finish");
-    // The build is done but not stored yet: b keeps waiting.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    assert.equal(fs.existsSync(path.join(c.root, "b-result")), false);
+    // The build is done but not stored yet: a release would have removed the
+    // generation that records b as its waiter.
+    await c.wait(
+      () => fs.existsSync(path.join(c.root, "a-returned")),
+      "a's build to return",
+    );
+    assert.equal(c.waiting(), true, "b keeps waiting for the publication");
+    assert.equal(fs.existsSync(path.join(c.root, "b-returned")), false);
     c.open("a-publish");
     c.open("b-publish");
     await c.wait(() => fs.existsSync(path.join(c.root, "b-result")), "b");

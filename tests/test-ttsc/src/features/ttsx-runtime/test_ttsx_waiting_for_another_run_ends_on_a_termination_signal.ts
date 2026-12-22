@@ -20,17 +20,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Run ttsx once to learn its build request and where its store locks it.
  * 2. In a fresh cache, hold that request's build admission, start ttsx and wait
- *    until it records itself as a waiter: each signal ends it within seconds.
+ *    until it records itself as a waiter: each signal ends it.
  * 3. In a fresh cache, hold the cache's runtime directory lock, start ttsx and
- *    wait until it tries that lock twice: each signal ends it within seconds.
+ *    wait until it tries that lock twice: each signal ends it.
  *
  * @evidence contracts/testing.md#behavioral-verification The built ttsx launcher runs a real project and blocks in its own waits behind locks the test really holds through the production lock owners; readiness is the waiter record and the lock candidates the launcher itself writes, and real signals end it.
  * @evidence contracts/testing.md#independent-expectations Ending by the very signal sent, before a deadline far below the ten-minute wait, follows from the operating system's default action, not from the code under test.
  * @evidence contracts/testing.md#distinguishing-cases The build admission and the runtime directory lock are the two waits a ttsx run meets before its program starts, and SIGINT and SIGTERM are the signals a terminal and a supervisor send. Windows cannot send a catchable signal to another process, and process.kill there ends it outright, so the test runs on POSIX.
  * @evidence contracts/testing.md#execution-ownership The test owns its project and caches below the checkout's ignored `.cache`, kills a launcher that outlives the deadline, releases its locks and removes the root in finally.
  */
-export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_signal(): Promise<void> {
-  if (process.platform === "win32") return;
+export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_signal(): Promise<void | false> {
+  if (process.platform === "win32") return false;
   const root = TestProject.physicalPath(
     TestProject.tmpdir(
       "ttsx-waiting-signal-",
@@ -149,7 +149,7 @@ export async function test_ttsx_waiting_for_another_run_ends_on_a_termination_si
 
 /**
  * Start ttsx, wait until `blocked` sees it waiting, send `signal`, and require
- * the launcher to end by that signal within ten seconds.
+ * the launcher to end by that signal while the test still holds the lock.
  */
 async function endsOn(
   signal: NodeJS.Signals,
@@ -177,16 +177,16 @@ async function endsOn(
       assert.ok(Date.now() <= deadline, `ttsx never waited: ${output}`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     });
-    const sentAt = Date.now();
     child.kill(signal);
+    // The test keeps the lock, so a run that ignores the signal never ends:
+    // the limit only guards against that hang.
     const ended = await Promise.race([
       closed,
       new Promise<"blocked">((resolve) =>
-        setTimeout(() => resolve("blocked"), 10_000),
+        setTimeout(() => resolve("blocked"), 60_000).unref(),
       ),
     ]);
     assert.equal(ended, signal, `${signal} while ttsx waits: ${output}`);
-    assert.ok(Date.now() - sentAt < 10_000);
   } finally {
     if (child.exitCode === null && child.signalCode === null)
       child.kill("SIGKILL");

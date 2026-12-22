@@ -62,6 +62,9 @@ export function test_single_root_build_recovers_type_search_from_refused_cache()
   );
   write(source, "export const seen: 1 = marker;");
   write(path.join(target, "sentinel"), "untouched");
+  // The installed-compiler step links ttsc's host, which took minutes of this
+  // case; the run shares one (#2214). Selected before the system temp moves.
+  const cacheDir = TestProject.sharedPluginCache();
   const tempVariables = ["TEMP", "TMP", "TMPDIR"];
   const saved = tempVariables.map((name) => process.env[name]);
   let usesLink = false;
@@ -233,6 +236,7 @@ export function test_single_root_build_recovers_type_search_from_refused_cache()
             role: "entry",
             checked: true,
             options: {
+              cacheDir,
               env: { TTSC_TEST_PRIVATE_OVERLAY: "1" },
               plugins: [],
             },

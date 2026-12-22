@@ -338,6 +338,8 @@ export async function test_runtime_incremental_build_limits_check_lint_and_emit_
       const result = runBuild({
         cwd: lintedDir,
         tsconfig: lintedTsconfig,
+        // Linking the lint host dominates this lane; the run shares one (#2214).
+        cacheDir: TestProject.sharedPluginCache(),
         emit: true,
         outDir: emitDir,
         isolateOutputsTo: emitDir,

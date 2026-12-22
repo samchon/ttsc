@@ -17,8 +17,9 @@ import { spawnSyncResilient } from "../../../../../packages/ttsc/src/internal/sp
  *    before the event loop turns runs with it installed, and it stays installed
  *    once, also after the loop turns.
  * 2. Across processes, on POSIX: a process holding SIGTERM, which waits once and
- *    then waits for a five-second child, ends through its listener's cleanup
- *    when SIGTERM arrives during that child.
+ *    then waits for a child, ends through its listener's cleanup when SIGTERM
+ *    arrives while that child runs. The child announces itself and ends only
+ *    after the signal was sent.
  *
  * @evidence contracts/testing.md#behavioral-verification The production wait and the production synchronous spawn run unchanged, in process and in a real child that receives a real signal.
  * @evidence contracts/testing.md#independent-expectations process.listeners is Node's own record, and a process that ends by the signal's default action leaves no cleanup marker and reports the signal, which the operating system decides.
@@ -80,6 +81,7 @@ export async function test_child_wait_after_a_wait_keeps_held_termination_signal
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-held-signals-"));
   const ready = path.join(root, "ready");
   const cleaned = path.join(root, "cleaned");
+  const end = path.join(root, "end");
   const waiting = childProcess.spawn(
     process.execPath,
     ["--import", loader, waiter],
@@ -87,6 +89,7 @@ export async function test_child_wait_after_a_wait_keeps_held_termination_signal
       env: {
         ...process.env,
         CLEANED_FILE: cleaned,
+        END_FILE: end,
         READY_FILE: ready,
         SIGNALS_MODULE: module("internal/HeldTerminationSignals.ts"),
         SPAWN_MODULE: module("internal/spawnSyncResilient.ts"),
@@ -107,10 +110,9 @@ export async function test_child_wait_after_a_wait_keeps_held_termination_signal
       assert.ok(Date.now() <= deadline, `the waiter never started: ${output}`);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
-    // The announcement precedes the child's start by milliseconds, and the
-    // child runs for five seconds.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    // The child itself announced that it runs, so the signal meets the wait.
     waiting.kill("SIGTERM");
+    fs.writeFileSync(end, "");
     const [code, signal] = await Promise.race([
       closed,
       new Promise<[null, "blocked"]>((resolve) =>
@@ -120,6 +122,7 @@ export async function test_child_wait_after_a_wait_keeps_held_termination_signal
     assert.deepEqual([code, signal], [0, null], output);
     assert.equal(fs.existsSync(cleaned), true, "the listener cleaned up");
   } finally {
+    fs.writeFileSync(end, "");
     if (waiting.exitCode === null && waiting.signalCode === null)
       waiting.kill("SIGKILL");
     await closed;

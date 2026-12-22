@@ -128,7 +128,11 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
     assert.notEqual(
       identity(
         [host(declared)],
-        runtimeCompileEnvironment({ ...program, NODE_OPTIONS: "--own" })!,
+        runtimeCompileEnvironment({
+          ...program,
+          // Naming the Node binary starts it, so the option must be valid.
+          NODE_OPTIONS: "--no-deprecation",
+        })!,
       ),
       identity([host(declared)], {}),
       "options the program set itself stay in the key",

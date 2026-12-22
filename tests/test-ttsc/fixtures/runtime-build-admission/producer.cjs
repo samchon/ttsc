@@ -67,6 +67,8 @@ const result = RuntimeBuildCache.run({
     };
   },
 });
+// The store returned; a deferred publication has not started.
+write(role + "-returned", true);
 const served = Object.keys(result.emittedSources ?? {})[0];
 const text = served === undefined ? "" : fs.readFileSync(served, "utf8");
 (async () => {

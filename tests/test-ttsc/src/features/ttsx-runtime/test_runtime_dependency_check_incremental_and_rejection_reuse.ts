@@ -97,6 +97,8 @@ export async function test_runtime_dependency_check_incremental_and_rejection_re
       const result = runBuild({
         cwd: depDir,
         tsconfig: depTsconfig,
+        // Linking the lint host dominates this case; the run shares one (#2214).
+        cacheDir: TestProject.sharedPluginCache(),
         emit: true,
         outDir: emitDir,
         isolateOutputsTo: emitDir,
@@ -124,6 +126,11 @@ export async function test_runtime_dependency_check_incremental_and_rejection_re
       cold.result.status,
       0,
       cold.result.stderr || cold.result.stdout,
+    );
+    assert.equal(
+      fs.existsSync(path.join(root, "node_modules", ".cache")),
+      false,
+      "the case links no private lint host",
     );
     assert.equal(cold.result.lintedFiles, 3);
     assert.equal(jsOutputs(cold.result.emittedFiles).length, 3);
