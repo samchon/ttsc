@@ -303,6 +303,7 @@ export function envelopeGraphIndexes(
             previous.realpath,
             proof.realpath,
             state.identityContext,
+            resultFilesystem(props.result),
           ))
       ) {
         built.inputProofs.delete(spelling);

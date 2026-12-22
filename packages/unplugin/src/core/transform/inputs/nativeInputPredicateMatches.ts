@@ -83,7 +83,12 @@ export function nativeInputPredicateMatches(
   const current = nativeInputPredicateState(file, predicate.kind, filesystem, {
     realpath(value) {
       currentPhysical = value;
-      return sameHostInputRealpath(predicate.realpath, value, identities);
+      return sameHostInputRealpath(
+        predicate.realpath,
+        value,
+        identities,
+        filesystem,
+      );
     },
     refuse(at, error) {
       stage = at;

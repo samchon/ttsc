@@ -183,6 +183,7 @@ export class TtscInputLocations {
           recorded,
           physical,
           envelopeDerivation(this.cached).identityContext,
+          resultFilesystem(this.cached.result),
         )
       )
         return false;

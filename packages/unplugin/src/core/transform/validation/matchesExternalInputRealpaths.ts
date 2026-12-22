@@ -76,6 +76,7 @@ export function matchesExternalInputRealpaths(
         expected[identity],
         resolve(input),
         state.identityContext,
+        filesystem,
       )
     ) {
       return false;

@@ -198,6 +198,7 @@ export function captureUniversalHostInputValidation(
           generationRealpaths[absoluteInput],
           hostInputRealpath(input, filesystem),
           state.identityContext,
+          filesystem,
         )
       ) {
         recordGenerationProofFailure(failures, {
