@@ -1,6 +1,9 @@
 package linthost
 
 import (
+  "slices"
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -222,6 +225,61 @@ func nextStatementHasASIHazard(src string, end int) bool {
     return true
   }
   return false
+}
+
+// leadingParenthesis returns how a rule has to write the `(` it puts at start,
+// where node begins, or "" when it must wait for a later pass. At the start of
+// a statement a `(` makes the one above a call unless a `;` stands between.
+//
+// Without semicolons this is the guard Prettier prints for every such statement
+// of a list, since `format/semi` drops the `;` above in the same pass. With them
+// that rule first terminates the statement above.
+func leadingParenthesis(src string, node *shimast.Node, start int, semi bool) string {
+  for node.Kind != shimast.KindExpressionStatement {
+    node = node.Parent
+    if node == nil || shimscanner.SkipTrivia(src, node.Pos()) != start {
+      return "("
+    }
+  }
+  if !node.Parent.CanHaveStatements() {
+    return "("
+  }
+  statements := node.Parent.Statements()
+  index := slices.Index(statements, node)
+  if !semi {
+    // A guard the author wrote is an empty statement, or the end of the one above.
+    if index > 0 && statements[index-1].Kind == shimast.KindEmptyStatement ||
+      strings.TrimSpace(src[lastLineOffset(src[:start]):start]) == ";" {
+      return "("
+    }
+    return ";("
+  }
+  if index > 0 && lacksSemicolon(src, statements[index-1]) {
+    return ""
+  }
+  return "("
+}
+
+// lacksSemicolon reports whether statement ends in one that `format/semi` has yet
+// to terminate, itself or the body it controls.
+func lacksSemicolon(src string, statement *shimast.Node) bool {
+  for body := statement; body != nil; {
+    statement = body
+    switch statement.Kind {
+    case shimast.KindIfStatement:
+      branch := statement.AsIfStatement()
+      if body = branch.ElseStatement; body == nil {
+        body = branch.ThenStatement
+      }
+    case shimast.KindLabeledStatement:
+      body = statement.AsLabeledStatement().Statement
+    case shimast.KindWithStatement:
+      body = statement.AsWithStatement().Statement
+    default:
+      body = singleControlFlowBody(statement)
+    }
+  }
+  return src[statement.End()-1] != ';' && slices.Contains(formatSemi{}.Visits(), statement.Kind)
 }
 
 // scanPastTrivia advances from `pos` past whitespace and comments,

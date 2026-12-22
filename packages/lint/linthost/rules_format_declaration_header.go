@@ -107,14 +107,14 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     // closing `>`. Advance past that `>` so the body-brace search does
     // not stop on it (the heritage case is already past it).
     scanFrom = maxInt(scanFrom, typeParams.End())
-    if gt := findCloseTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
+    if gt := findTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
       scanFrom = maxInt(scanFrom, gt+1)
     }
   }
   if hasHeritage {
     scanFrom = maxInt(scanFrom, heritage[len(heritage)-1].End())
   }
-  bracePos := findCloseTokenAfter(src, scanFrom, '{')
+  bracePos := findTokenAfter(src, scanFrom, '{')
   if bracePos < 0 {
     return
   }

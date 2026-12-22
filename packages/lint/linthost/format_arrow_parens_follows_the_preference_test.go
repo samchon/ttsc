@@ -64,6 +64,23 @@ func TestFormatArrowParensFollowsThePreference(t *testing.T) {
     {name: "avoid comment behind the comma", options: avoid, src: "const a = (x, /* c */) => x;\n"},
   })
 
+  // A parenthesis that opens a statement must not call the one above.
+  assertFormatCases(t, map[string]any{"semi": false}, []formatCase{
+    {
+      name: "statements lose their semicolons",
+      src:  "a;\nx => x;\nfunction f() {\n  b;\n  c ?? d ? e : f;\n}\n",
+      want: "a\n;(x) => x\nfunction f() {\n  b\n  ;(c ?? d) ? e : f\n}\n",
+    },
+    {name: "statement behind an empty one", src: "function f() {}\n;\nx => x\n", want: "function f() {}\n;(x) => x\n"},
+  })
+  assertFormatCases(t, map[string]any{}, []formatCase{
+    {
+      name: "statements gain their semicolons",
+      src:  "a\nx => x\nfunction f() {\n  b\n  c ?? d ? e : f\n}\n",
+      want: "a;\n(x) => x;\nfunction f() {\n  b;\n  (c ?? d) ? e : f;\n}\n",
+    },
+  })
+
   // What a comment declares in a JavaScript file is no part of the arrow's text.
   assertFormatCases(t, map[string]any{"arrowParens": "avoid"}, []formatCase{
     {

@@ -76,25 +76,10 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   indent := src[lineStart:ctorStart]
 
-  // Locate the `(` immediately preceding the first parameter (scanning
-  // back over whitespace only, so a parameter decorator's own `(` is
-  // never mistaken for it) and the matching `)`.
-  firstStart := shimscanner.SkipTrivia(src, params[0].Pos())
-  openPos := -1
-  for i := firstStart - 1; i >= 0; i-- {
-    c := src[i]
-    if c == '(' {
-      openPos = i
-      break
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return
-    }
-  }
-  if openPos < 0 {
-    return
-  }
-  closePos := findCloseTokenAfter(src, ctor.Parameters.End(), ')')
+  // A node starts where the token before it ends, so the `(` stands right
+  // before the first parameter.
+  openPos := params[0].Pos() - 1
+  closePos := findTokenAfter(src, ctor.Parameters.End(), ')')
   if closePos < 0 {
     return
   }

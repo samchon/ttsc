@@ -107,7 +107,7 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
       return nil, fmt.Errorf("@ttsc/lint: format.arrowParens must be \"always\" or \"avoid\"; got %q", s)
     }
   }
-  out["format/arrow-parens"] = ruleEntry(map[string]any{"prefer": arrowPrefer})
+  out["format/arrow-parens"] = ruleEntry(map[string]any{"prefer": arrowPrefer, "semi": semiPrefer == "always"})
 
   // formatBracketSpacing, always on. Mirrors Prettier's bracketSpacing;
   // the default true pads single-line object/destructure/import/export/type
@@ -197,9 +197,11 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // needs the same printWidth/tabWidth/useTabs budget.
   out["format/declaration-header"] = ruleEntry(cloneStringAnyMap(pwOpts))
 
-  // formatTernaryNullishParens, always on, no options: wraps a `??`
-  // operand of a conditional expression in parentheses (Prettier 3).
-  out["format/ternary-nullish-parens"] = ruleEntry(map[string]any{})
+  // formatTernaryNullishParens, always on: wraps a `??` operand of a
+  // conditional expression in parentheses (Prettier 3). Like
+  // formatArrowParens, it takes the semi setting because a parenthesis it
+  // writes can open a statement.
+  out["format/ternary-nullish-parens"] = ruleEntry(map[string]any{"semi": semiPrefer == "always"})
 
   // formatStatementSplit + formatIndent, always on, Prettier-style.
   // Both reuse the indentation/EOL settings to synthesize line breaks

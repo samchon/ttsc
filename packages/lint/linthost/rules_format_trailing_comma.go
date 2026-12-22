@@ -51,7 +51,7 @@ import (
 //
 // Unparenthesized arrow parameters (`a => …`) are also skipped: there is
 // no parameter-list paren to anchor the comma against, and ECMAScript has
-// no place to insert one. `findCloseTokenAfter` bails on the first
+// no place to insert one. `findTokenAfter` bails on the first
 // non-trivia byte after the parameter's `End()` (the `=>` token), so the
 // rule abstains without emitting an edit.
 type formatTrailingComma struct{ optionsRule }
@@ -247,7 +247,7 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     src := ctx.File.Text()
-    closePos := findCloseTokenAfter(src, list.End(), '>')
+    closePos := findTokenAfter(src, list.End(), '>')
     if closePos < 0 {
       return
     }
@@ -306,7 +306,7 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
   if closeBracketPos < 0 || closeBracketPos >= len(src) {
     return
   }
-  comma := trailingCommaPos(src, last.End(), closeBracketPos)
+  comma := findTokenAfter(src, last.End(), ',')
   if comma >= 0 {
     if want {
       return
@@ -351,7 +351,7 @@ func normalizeFunctionParameterComma(ctx *Context, list *shimast.NodeList, want 
     return
   }
   src := ctx.File.Text()
-  closePos := findCloseTokenAfter(src, list.End(), ')')
+  closePos := findTokenAfter(src, list.End(), ')')
   if closePos < 0 {
     return
   }
@@ -420,11 +420,9 @@ func lastParameterIsRest(list *shimast.NodeList) bool {
   return param.DotDotDotToken != nil
 }
 
-// findCloseTokenAfter returns the byte offset of the first `target`
-// punctuation byte immediately after `start`, allowing only whitespace
-// and comments in between. Any other byte means the caller's expected
-// close token is not the next non-trivia token, and the function returns
-// -1.
+// findTokenAfter returns the byte offset of the `target` punctuation byte
+// that is the next token after `start`, behind whitespace and comments alone,
+// or -1 when another token stands there.
 //
 // The strict "trivia-only" contract is load-bearing for
 // `normalizeFunctionParameterComma`. An unparenthesized arrow parameter
@@ -433,18 +431,8 @@ func lastParameterIsRest(list *shimast.NodeList) bool {
 // an outer call), causing the rule to insert a spurious `,` after the
 // parameter and produce a syntax error like `a, =>`. Bailing on any
 // non-trivia byte cleanly suppresses the rule in those cases.
-func findCloseTokenAfter(src string, start int, target byte) int {
+func findTokenAfter(src string, start int, target byte) int {
   if pos := shimscanner.SkipTrivia(src, start); pos < len(src) && src[pos] == target {
-    return pos
-  }
-  return -1
-}
-
-// trailingCommaPos returns the offset of the comma immediately following a
-// list's final item, skipping whitespace and comments. It deliberately does
-// not scan through another token, so it cannot remove an item separator.
-func trailingCommaPos(src string, start, end int) int {
-  if pos := shimscanner.SkipTrivia(src, start); pos < end && src[pos] == ',' {
     return pos
   }
   return -1

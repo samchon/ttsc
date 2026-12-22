@@ -91,6 +91,19 @@ func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
     {name: "nullish", src: "const r = a ?? b ? c ?? d : e ?? f;\n", want: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
     {name: "logical branch", src: "const r = cond ? a || b : (c ?? d);\n"},
     {name: "logical condition", src: "const r = a && b ? c || d : (e ?? f);\n"},
+    // Where the parenthesis opens a statement, a semicolon stands before it.
+    {name: "terminated above", src: "a;\nb ?? c ? d : e;\n", want: "a;\n(b ?? c) ? d : e;\n"},
+    {name: "open above", src: "a\nb ?? c ? d ?? e : f;\n", want: "a\nb ?? c ? (d ?? e) : f;\n"},
+    {name: "open body above", src: "if (a) b; else for (;;) l: c\nb ?? c ? d : e;\n"},
+    {name: "open branch above", src: "if (a) b = {}\nb ?? c ? d : e;\n"},
+    {name: "block above", src: "if (a) {\n}\nb ?? c ? d : e;\n", want: "if (a) {\n}\n(b ?? c) ? d : e;\n"},
+    {name: "first statement", src: "b ?? c ? d : e;\n", want: "(b ?? c) ? d : e;\n"},
+    {
+      name:    "statements without semicolons",
+      options: `{"semi":false}`,
+      src:     "a\nb ?? c ? d : e, f\n;b ?? c ? d : e\nif (a) b ?? c ? d : e\nx = b ?? c ? d : e\n",
+      want:    "a\n;(b ?? c) ? d : e, f\n;(b ?? c) ? d : e\nif (a) (b ?? c) ? d : e\nx = (b ?? c) ? d : e\n",
+    },
     {name: "parenthesized", src: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
   })
 }

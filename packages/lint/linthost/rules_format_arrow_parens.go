@@ -28,8 +28,11 @@ import (
 // preferred shape compares equal and emits nothing.
 type formatArrowParens struct{ optionsRule }
 
+// formatArrowParensOptions holds the preference and the effective `semi`
+// setting, which decides how a statement may begin with a parenthesis.
 type formatArrowParensOptions struct {
   Prefer string `json:"prefer"`
+  Semi   *bool  `json:"semi"`
 }
 
 var formatArrowParensOptionsCache = newJSONOptionsCache[formatArrowParensOptions](nil)
@@ -89,13 +92,14 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  // A node starts where the token before it ends, so the parenthesis stands
-  // right before the parameter. Behind it, the search starts at the end of the
-  // list and not of the name, because the list covers a trailing comma. The
-  // `(` of `f(x => x)` belongs to the call, which the missing `)` tells.
+  // The `)` tells whether the parameter is wrapped, since the `(` before the
+  // one of `f(x => x)` belongs to the call. The search starts at the end of the
+  // list and not of the name, because the list covers a trailing comma. A node
+  // starts where the token before it ends, so the `(` stands right before the
+  // parameter.
+  closeParen := findTokenAfter(src, arrow.Parameters.End(), ')')
+  wrapped := closeParen >= 0
   openParen := param.Pos() - 1
-  closeParen := findCloseTokenAfter(src, arrow.Parameters.End(), ')')
-  wrapped := openParen >= 0 && src[openParen] == '(' && closeParen >= 0
 
   switch prefer {
   case "avoid":
@@ -118,11 +122,15 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     if wrapped {
       return // already parenthesized
     }
+    open := leadingParenthesis(src, node, nameStart, opts.Semi == nil || *opts.Semi)
+    if open == "" {
+      return
+    }
     ctx.ReportRangeFix(
       nameStart,
       nameEnd,
       "Single-parameter arrow should keep parentheses.",
-      TextEdit{Pos: nameStart, End: nameEnd, Text: "(" + src[nameStart:nameEnd] + ")"},
+      TextEdit{Pos: nameStart, End: nameEnd, Text: open + src[nameStart:nameEnd] + ")"},
     )
   }
 }
