@@ -11,6 +11,8 @@ import (
   "slices"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestGitIgnoreAsksEachRepositoryAboutItsOwnSources verifies which repository
@@ -29,12 +31,13 @@ import (
 //  5. Write a question and read answers.
 //  6. Prepare the process of a question asked from inside a Git hook.
 //  7. Reach a source through a linked directory as well, beside a source that is a
-//     link itself (samchon/ttsc#2500).
+//     link itself (samchon/ttsc#2500). The directory's link is a junction on
+//     Windows (samchon/ttsc#2719).
 //
 // @evidence contracts/testing.md#behavioral-verification The production source list, grouping, input list, query and answer functions run over real directories and authored Git files.
 // @evidence contracts/testing.md#independent-expectations The fixture's .git entries decide each owner, and Git's documented layout (gitdir and commondir files, info/exclude, index, a .gitignore per directory) and -z protocol are written out by hand.
 // @evidence contracts/testing.md#distinguishing-cases A plain repository, a submodule, a linked worktree and an unowned directory contrast; one file declares two nodes, one node has no file and one is a bundled library. Each way a Git command ends is told apart, beside repositories that answered. Variables that select a repository contrast with a longer name, another letter case and the user's configuration; a link before the file contrasts with the file as a link.
-// @evidence contracts/testing.md#execution-ownership In-process calls over the test's owned temporary directory; the prepared process is never started. Only the link scene is skipped, on a Windows account that may not create symbolic links.
+// @evidence contracts/testing.md#execution-ownership In-process calls over the test's owned temporary directory; the prepared process is never started. The linked directory is a junction on Windows; an account there without the right to a file symlink loses only the source that is a link itself.
 func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   // macOS links its temporary directory and Windows can shorten its name.
   base, err := filepath.EvalSymlinks(t.TempDir())
@@ -190,18 +193,19 @@ func TestGitIgnoreAsksEachRepositoryAboutItsOwnSources(t *testing.T) {
   }
 
   t.Run("links", func(t *testing.T) {
-    link := func(target, name string) {
-      t.Helper()
-      if err := os.Symlink(target, name); err != nil {
-        if runtime.GOOS == "windows" {
-          t.Skipf("this account may not create symbolic links: %v", err)
-        }
-        t.Fatal(err)
-      }
+    linkDirectory := os.Symlink
+    if runtime.GOOS == "windows" {
+      linkDirectory = func(target, link string) error { return windowsjunction.Create(link, target) }
     }
-    link(at("app", "src"), at("alias"))
+    if err := linkDirectory(at("app", "src"), at("alias")); err != nil {
+      t.Fatal(err)
+    }
+    // An account of Windows may be refused a file link. The name is then a
+    // missing file, which is asked about the same way.
     itself := at("app", "src", "link.ts")
-    link(loose, itself)
+    if err := os.Symlink(loose, itself); err != nil && runtime.GOOS != "windows" {
+      t.Fatal(err)
+    }
     aliased := at("alias", "a.ts")
 
     // Git stops at a path beyond a link, so it must never be given one.

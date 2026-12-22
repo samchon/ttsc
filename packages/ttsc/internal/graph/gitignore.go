@@ -8,6 +8,7 @@ import (
   "slices"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
@@ -232,14 +233,15 @@ func (r *gitRepositories) group(files []string) (groups, spellings map[string][]
 // locate is the file below the physical place of its directory. A file that is
 // a link itself keeps its name, since Git tracks the link. Without a link
 // before it the file keeps the spelling it has, and so does one whose
-// directory cannot be resolved.
+// directory cannot be resolved. A Windows junction is a link here
+// (samchon/ttsc#2719).
 func (r *gitRepositories) locate(file string) string {
   directory := filepath.Dir(file)
   physical, known := r.physical[directory]
   if !known {
     physical = directory
-    if resolved, err := filepath.EvalSymlinks(directory); err == nil {
-      physical = resolved
+    if resolved := configevaluations.PhysicalPath(directory); resolved != nil {
+      physical = *resolved
     }
     r.physical[directory] = physical
   }

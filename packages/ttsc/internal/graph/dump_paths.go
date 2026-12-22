@@ -7,6 +7,8 @@ import (
   "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // dumpPathMapper owns the dump path vocabulary for one dump. Every
@@ -93,7 +95,7 @@ func NewWirePaths(project string, caseSensitive ...bool) *WirePaths {
 // @evidence contracts/common.md#clear-and-simple-design A narrow adapter reads the base the constructor resolved.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid roots remain errors rather than receiving a fixture-specific fallback base.
 // @evidence contracts/common.md#meaningful-documentation Native prose identifies the canonical base shared by relative wire paths, with documentation-skill tag spacing.
-// @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths use best-effort EvalSymlinks and ancestor fallback. Supplied compiler case policy controls comparison, not authentication of physical spelling or per-directory filesystem behavior.
+// @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths are resolved through symlinks and Windows junctions, with ancestor fallback. Supplied compiler case policy controls comparison, not authentication of physical spelling or per-directory filesystem behavior.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The base is a field; the constructor resolved it.
 // @evidence contracts/performance.md#reuse-equivalent-work Every reader receives the one resolution of the constructor.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It acquires nothing and returns a string.
@@ -253,8 +255,8 @@ func (m *dumpPathMapper) err() error { return m.mappingErr }
 
 // canonicalDumpPath collapses filesystem aliases for an existing path before
 // it enters the wire-coordinate mapper. TypeScript reports physical source
-// names, while a caller may select the same project through a symlink or a
-// Windows 8.3 spelling; comparing those raw strings would leak a producer-local
+// names, while a caller may select the same project through a symlink, a Windows
+// junction (samchon/ttsc#2719) or a Windows 8.3 spelling; comparing those raw strings would leak a producer-local
 // absolute path into an otherwise portable snapshot.
 //
 // Synthetic paths in mapper unit tests and missing paths retain their lexical
@@ -272,8 +274,8 @@ func canonicalDumpPath(location string) string {
   candidate := filepath.Clean(filepath.FromSlash(normalized))
   suffix := []string{}
   for {
-    physical, err := filepath.EvalSymlinks(candidate)
-    if err == nil {
+    if existing := configevaluations.PhysicalPath(candidate); existing != nil {
+      physical := *existing
       for index := len(suffix) - 1; index >= 0; index-- {
         physical = filepath.Join(physical, suffix[index])
       }
