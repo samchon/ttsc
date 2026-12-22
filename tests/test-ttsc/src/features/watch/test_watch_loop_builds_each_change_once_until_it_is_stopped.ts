@@ -22,7 +22,9 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
-type Build = (change: ResidentCheckWatchChange) => Partial<TtscBuildResult>;
+type Build = (
+  change: ResidentCheckWatchChange,
+) => Partial<TtscBuildResult> | Promise<Partial<TtscBuildResult>>;
 
 /**
  * Verifies the whole watch from its first build to its end: which changes start
@@ -269,33 +271,36 @@ async function verifyEnds(): Promise<void> {
     );
     assert.deepEqual(idle.errors, []);
 
-    // During a build, whose host the stop ends with a failure.
-    const busy = open(`busy-${name}`);
-    let release!: () => void;
-    const running = new Promise<void>((resolve) => (release = resolve));
-    const started = new Promise<void>((resolve) =>
-      busy.next(async () => {
-        resolve();
-        await running;
-        throw new Error("the host was stopped");
-      }),
-    );
-    await started;
-    busy.output.length = 0;
-    end(busy);
-    let over = false;
-    void busy.ended.then(() => (over = true));
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    assert.equal(over, false, `${name} waits for the running build`);
-    release();
-    await busy.ended;
-    assert.deepEqual(
-      [busy.host.exitCode, busy.output, busy.errors, busy.builds.length],
-      [0, [], [], 1],
-      `${name} during a build is no failure`,
-    );
-    if (name === "stop")
-      assert.equal(busy.sent.at(-1)!.status, null, "no build completed");
+    // During a build, whose host the stop ends, or which still completes.
+    for (const outcome of ["refused", "completed"]) {
+      const busy = open(`busy-${name}-${outcome}`);
+      let release!: () => void;
+      const running = new Promise<void>((resolve) => (release = resolve));
+      const started = new Promise<void>((resolve) =>
+        busy.next(async () => {
+          resolve();
+          await running;
+          if (outcome === "refused") throw new Error("the host was stopped");
+          return { status: 4, stdout: "late\n" };
+        }),
+      );
+      await started;
+      busy.output.length = 0;
+      end(busy);
+      let over = false;
+      void busy.ended.then(() => (over = true));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(over, false, `${name} waits for the running build`);
+      release();
+      await busy.ended;
+      assert.deepEqual(
+        [busy.host.exitCode, busy.output, busy.errors, busy.builds.length],
+        [0, [], [], 1],
+        `${name} during a build is no failure`,
+      );
+      if (name === "stop")
+        assert.equal(busy.sent.at(-1)!.status, null, "no build completed");
+    }
   }
 }
 
@@ -343,6 +348,7 @@ async function verifyRequests(): Promise<void> {
   try {
     assert.equal(await file.settle(), 1);
     assert.deepEqual(file.files, [["src/main.ts"]]);
+    assert.equal(file.listings(), 0, "its Program answers the membership");
     assert.ok(!file.output.includes("\x1bc"), "the screen is kept");
     file.edit("main.ts");
     assert.equal(await file.settle(), 2);
@@ -471,7 +477,7 @@ function open(name: string, argv: string[] = [], checkOnly = false) {
   const emits: unknown[] = [];
   const files: (readonly string[])[] = [];
   const closed: string[] = [];
-  let planned: Build | (() => Promise<never>) | undefined;
+  let planned: Build | undefined;
   let refusal: Error | undefined;
   const build = async (
     change: ResidentCheckWatchChange,
@@ -560,7 +566,7 @@ function open(name: string, argv: string[] = [], checkOnly = false) {
     listings: () => listings,
     members,
     /** Author the next build. */
-    next: (plan: Build | (() => Promise<never>)) => (planned = plan),
+    next: (plan: Build) => (planned = plan),
     output,
     refuseClose: (error: Error) => (refusal = error),
     sent,
