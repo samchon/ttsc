@@ -17,6 +17,7 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
 import { isCacheCollectionDue } from "./isCacheCollectionDue";
 import { reclaimPluginBuildLock } from "./reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "./releasePluginBuildLock";
+import { removeStagingLeftovers } from "./removeStagingLeftovers";
 
 /**
  * Attempt age/size-based eviction in the plugin binary cache.
@@ -47,25 +48,26 @@ import { releasePluginBuildLock } from "./releasePluginBuildLock";
  *
  * Binary eviction preserves coordination roots. A v3 retired generation is
  * reclaimed only after its holder and every registered observer ended; their
- * tokens may otherwise still act on that generation. Older v2 generations have
- * no observer registry and remain untouched. Persistent roots therefore still
- * grow with historical keys even after binaries are evicted.
+ * tokens may otherwise still act on that generation. A later pass removes the
+ * root itself, once its binary entry is gone and its history is empty, so a
+ * superseded key leaves nothing behind. Older v2 generations have no observer
+ * registry and remain untouched; current versions add none.
  *
  * Owners of another process table, such as a removed container, cannot be
  * probed. Their records stop protecting payloads and history after a month
  * (`PluginBuildLockOwner.expired`). Work that a killed process never published
- * goes at the same age (`removeLockLeftovers`).
+ * goes at the same age (`removeLockLeftovers`, `removeStagingLeftovers`).
  *
  * @evidence contracts/common.md#principled-implementation Binary deletion acquires a v3 per-key lease and rechecks old v2 plus unfinished retired-task ownership; completed payload work and reusable fence history have distinct proofs, under the cooperating protocol's lifetime premises.
  * @evidence contracts/common.md#clear-and-simple-design Binary accounting and generation-history reclamation remain separate phases because their ownership lifetimes differ.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Old v2 capabilities are not assumed expired; unknown ownership defers reclamation instead of hiding protocol uncertainty under a timeout.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish target-sized recent protection, retry behavior and persistent coordination-root growth.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish target-sized recent protection, retry behavior and the later end of a coordination root.
  * @evidence contracts/portability.md#os-neutral-implementation Root and history-child lstat/realpath checks and payload Dirent selection use observed native kinds and spelling; these sequential observations do not pin pathnames against replacement. Native deletion failures defer eviction without assuming volume case policy.
  * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. Otherwise the age and size phases share one recursive payload metadata snapshot; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Producers and build locks establish valid binary reuse; this operation selects reclamation candidates.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each deletion attempt owns one v3 lease with finally release/reporting; cleanup failure may retain ownership, and eligible native retries can block indefinitely. Inspection can publish process-lifetime observer records. Removal of payload/history is attempted, not guaranteed: live/unknown readers, protected entries, failures, old v2 history and persistent roots can retain bytes or historical keys without a finite bound. Backdated markers only enable a later invocation.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each deletion attempt owns one v3 lease with finally release/reporting; cleanup failure may retain ownership, and eligible native retries can block indefinitely. Inspection can publish process-lifetime observer records. Removal of payload/history is attempted, not guaranteed: live/unknown readers, protected entries, failures and old v2 history can retain bytes without a finite bound, while an unused coordination root ends with a later pass. Backdated markers only enable a later invocation.
  */
 export function prunePluginCacheRoot(
   root: string,
@@ -99,7 +101,8 @@ export function prunePluginCacheRoot(
         options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS,
       targetBytes: options.targetBytes ?? CachePrunePolicy.TARGET_BYTES,
     });
-    pruneRetiredLockGenerations(cacheRoot);
+    pruneLockRoots(cacheRoot);
+    removeStagingLeftovers(cacheRoot);
     const maxBytes = options.maxBytes ?? CachePrunePolicy.MAX_BYTES;
     const protectedAgeMs =
       options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS;
@@ -292,7 +295,10 @@ function collectPluginCacheEntries(
       continue;
     }
     const dir = path.join(root, dirent.name);
+    // An entry in use would otherwise keep a killed build's unfinished binary.
+    // Read the use first: a removal renews the directory's own time.
     const lastUsedAt = readCacheEntryLastUsedAt(dir, now);
+    removeStagingLeftovers(dir);
     entries.push({
       dir,
       lastUsedAt,
@@ -349,19 +355,7 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
   const lockDir = `${entry.dir}.lock`;
   let lease: PluginBuildLockLease | null = null;
   try {
-    lease = acquirePluginBuildLock(lockDir);
-    if (lease === null) {
-      const observed = inspectPluginBuildLock(lockDir);
-      // One generation whose qualified holder ended may be retired before one
-      // acquisition retry. A deadline or missing owner never authorizes GC
-      // stealing, and neither does a legacy lock.
-      if (
-        observed.state === "abandoned" &&
-        observed.fence.protocol === "v3" &&
-        reclaimPluginBuildLock(lockDir, observed.fence)
-      )
-        lease = acquirePluginBuildLock(lockDir);
-    }
+    lease = acquireForRemoval(lockDir);
     if (
       lease === null ||
       pluginCacheEntryHasLiveV2Build(entry) ||
@@ -395,9 +389,9 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
  * ended, with the holder file a killed release may have left. Missing,
  * malformed or unreadable ownership is retained. v2 has no observer registry
  * and cannot supply this proof. Unpublished work of killed processes goes with
- * them.
+ * them, and so does a root nobody needs any more ({@link removeUnusedLockRoot}).
  */
-function pruneRetiredLockGenerations(root: string): void {
+function pruneLockRoots(root: string): void {
   removeLockLeftovers(root);
   let names: string[];
   try {
@@ -409,64 +403,147 @@ function pruneRetiredLockGenerations(root: string): void {
     if (!name.endsWith(".lock.v3")) continue;
     const protocolRoot = path.join(root, name);
     if (!isOrdinaryCacheChild(root, protocolRoot)) continue;
-    removeLockLeftovers(protocolRoot);
-    const retired = path.join(
-      protocolRoot,
-      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
+    pruneRetiredLockGenerations(protocolRoot);
+    removeUnusedLockRoot(protocolRoot);
+  }
+}
+
+/** Collect the history of one coordination root ({@link pruneLockRoots}). */
+function pruneRetiredLockGenerations(protocolRoot: string): void {
+  removeLockLeftovers(protocolRoot);
+  const retired = path.join(
+    protocolRoot,
+    PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
+  );
+  if (!isOrdinaryCacheChild(protocolRoot, retired)) return;
+  removeLockLeftovers(retired);
+  let tombstones: string[];
+  try {
+    tombstones = fs.readdirSync(retired);
+  } catch {
+    return;
+  }
+  for (const tombstone of tombstones) {
+    const location = path.join(retired, tombstone);
+    if (!isOrdinaryCacheChild(retired, location)) continue;
+    if (!isPluginCacheTaskEnded(location, tombstone)) continue;
+    const observers = path.join(
+      location,
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OBSERVERS_DIR,
     );
-    if (!isOrdinaryCacheChild(protocolRoot, retired)) continue;
-    removeLockLeftovers(retired);
-    let tombstones: string[];
+    let allObserversGone = true;
     try {
-      tombstones = fs.readdirSync(retired);
-    } catch {
-      continue;
+      if (!isOrdinaryCacheChild(location, observers)) {
+        // Absence is the valid no-observer state. A present alias or a
+        // nonordinary entry cannot prove that registered observers are gone.
+        fs.lstatSync(observers);
+        continue;
+      }
+      for (const observer of fs.readdirSync(observers)) {
+        const observerDirectory = path.join(observers, observer);
+        if (!isOrdinaryCacheChild(observers, observerDirectory)) {
+          allObserversGone = false;
+          break;
+        }
+        const holder = PluginBuildLockOwner.read(observerDirectory);
+        if (
+          holder === null
+            ? !LockRecord.lost(observerDirectory)
+            : !PluginBuildLockOwner.expired(holder, observerDirectory)
+        ) {
+          allObserversGone = false;
+          break;
+        }
+      }
+    } catch (error) {
+      allObserversGone = (error as NodeJS.ErrnoException).code === "ENOENT";
     }
-    for (const tombstone of tombstones) {
-      const location = path.join(retired, tombstone);
-      if (!isOrdinaryCacheChild(retired, location)) continue;
-      if (!isPluginCacheTaskEnded(location, tombstone)) continue;
-      const observers = path.join(
-        location,
-        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OBSERVERS_DIR,
-      );
-      let allObserversGone = true;
-      try {
-        if (!isOrdinaryCacheChild(location, observers)) {
-          // Absence is the valid no-observer state. A present alias or a
-          // nonordinary entry cannot prove that registered observers are gone.
-          fs.lstatSync(observers);
-          continue;
-        }
-        for (const observer of fs.readdirSync(observers)) {
-          const observerDirectory = path.join(observers, observer);
-          if (!isOrdinaryCacheChild(observers, observerDirectory)) {
-            allObserversGone = false;
-            break;
-          }
-          const holder = PluginBuildLockOwner.read(observerDirectory);
-          if (
-            holder === null
-              ? !LockRecord.lost(observerDirectory)
-              : !PluginBuildLockOwner.expired(holder, observerDirectory)
-          ) {
-            allObserversGone = false;
-            break;
-          }
-        }
-      } catch (error) {
-        allObserversGone = (error as NodeJS.ErrnoException).code === "ENOENT";
-      }
-      if (!allObserversGone) continue;
-      if (SourceNativeRetirement.isProtected(protocolRoot)) continue;
-      try {
-        fs.rmSync(location, { recursive: true, force: true });
-        LockHolder.drop(protocolRoot, tombstone);
-      } catch {
-        // Left for the next pass.
-      }
+    if (!allObserversGone) continue;
+    if (SourceNativeRetirement.isProtected(protocolRoot)) continue;
+    try {
+      fs.rmSync(location, { recursive: true, force: true });
+      LockHolder.drop(protocolRoot, tombstone);
+    } catch {
+      // Left for the next pass.
     }
   }
+}
+
+/**
+ * Remove a coordination root whose binary entry is gone and whose history is
+ * empty, so that nobody can still act on one of its generations.
+ *
+ * The root is taken like a build takes it, moved aside whole by one rename and
+ * deleted there. A build that wants the key meanwhile finds it held or finds no
+ * root, and creates a new one in either case. A refused rename, such as of a
+ * directory another process looks into on Windows, releases the root normally;
+ * its tombstone then delays the removal to a pass of a later process. What a
+ * process killed after the rename leaves has the name of an unpublished
+ * candidate and ends as one (`removeLockLeftovers`).
+ */
+function removeUnusedLockRoot(protocolRoot: string): void {
+  const lockDir = protocolRoot.slice(0, -".v3".length);
+  const entry = lockDir.slice(0, -".lock".length);
+  const unused = (): boolean =>
+    fs.lstatSync(entry, { throwIfNoEntry: false }) === undefined &&
+    fs.readdirSync(
+      path.join(
+        protocolRoot,
+        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
+      ),
+    ).length === 0 &&
+    SourceNativeRetirement.canRelease() &&
+    !SourceNativeRetirement.isProtected(protocolRoot);
+  let lease: PluginBuildLockLease | null = null;
+  try {
+    if (!unused()) return;
+    lease = acquireForRemoval(lockDir);
+    if (
+      lease === null ||
+      !unused() ||
+      // A process that was stopped here may have lost the key to a build.
+      LockRecord.generation(
+        path.join(
+          protocolRoot,
+          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
+        ),
+      ) !== lease.generation
+    )
+      return;
+    // Windows moves no directory with an open file in it, and a scoped task
+    // cannot forget a root that is gone.
+    LockHolder.drop(protocolRoot, lease.generation);
+    SourceNativeRetirement.forget(protocolRoot, lease.generation);
+    const aside = `${protocolRoot}.candidate-${lease.generation}`;
+    fs.renameSync(protocolRoot, aside);
+    lease = null;
+    fs.rmSync(aside, { force: true, recursive: true });
+  } catch {
+    // Left for a later pass.
+  } finally {
+    if (lease !== null)
+      try {
+        releasePluginBuildLock(lockDir, lease);
+      } catch {
+        // The generation ends with this process.
+      }
+  }
+}
+
+/**
+ * Acquire a key to delete what it protects. One generation whose qualified
+ * holder ended may be retired before one acquisition retry. A deadline or
+ * missing owner never authorizes GC stealing, and neither does a legacy lock.
+ */
+function acquireForRemoval(lockDir: string): PluginBuildLockLease | null {
+  const lease = acquirePluginBuildLock(lockDir);
+  if (lease !== null) return lease;
+  const observed = inspectPluginBuildLock(lockDir);
+  return observed.state === "abandoned" &&
+    observed.fence.protocol === "v3" &&
+    reclaimPluginBuildLock(lockDir, observed.fence)
+    ? acquirePluginBuildLock(lockDir)
+    : null;
 }
 
 /** Require an ordinary immediate physical child before tombstone traversal. */

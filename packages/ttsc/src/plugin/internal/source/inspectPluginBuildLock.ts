@@ -232,16 +232,22 @@ function registerPluginBuildLockObserver(
       protocolDir,
       `observer-candidate-${PLUGIN_BUILD_LOCK_OBSERVER}-${generation}`,
     );
-    fs.mkdirSync(candidate);
     try {
-      fs.writeFileSync(
-        path.join(
-          candidate,
-          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
-        ),
-        `${JSON.stringify(ProcessIdentity.of())}\n`,
-        { encoding: "utf8", flag: "wx" },
-      );
+      try {
+        fs.mkdirSync(candidate);
+        fs.writeFileSync(
+          path.join(
+            candidate,
+            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+          ),
+          `${JSON.stringify(ProcessIdentity.of())}\n`,
+          { encoding: "utf8", flag: "wx" },
+        );
+      } catch (error) {
+        // The collector removed the unused root together with its own hold.
+        if (PluginBuildLockProtocol.isMissingPathError(error)) return false;
+        throw error;
+      }
       try {
         fs.renameSync(candidate, observer);
       } catch (error) {

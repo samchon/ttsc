@@ -25,7 +25,8 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * and retired by renaming it to `retired/<generation>`. Its holder shows signs
  * of life beside it (`LockHolder`). Holder and observer records keep that
  * destination reserved while a process can still use its lease or fence.
- * Persistent roots are not deleted with binary cache entries. Release alone
+ * Roots are not deleted with binary cache entries but by a later collection,
+ * once their history is empty (`prunePluginCacheRoot`). Release alone
  * records task completion in the exact retired generation after the payload
  * callback ends; timeout retirement cannot supply that witness.
  *

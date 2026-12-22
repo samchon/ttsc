@@ -6,6 +6,7 @@ import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import type { IGoBuildCachePruneOptions } from "./IGoBuildCachePruneOptions";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { isCacheCollectionDue } from "./isCacheCollectionDue";
+import { removeStagingLeftovers } from "./removeStagingLeftovers";
 
 /**
  * Attempt byte-policy eviction of selected ordinary Go cache files.
@@ -79,6 +80,7 @@ export function pruneGoBuildCacheRoot(
     }
 
     if (SourceNativeRetirement.isProtected(cacheRoot)) return;
+    removeStagingLeftovers(cacheRoot);
     const remainingBytes = pruneGoBuildCacheEntries(cacheRoot, {
       maxBytes: options.maxBytes ?? GO_BUILD_CACHE_MAX_BYTES,
       now,
