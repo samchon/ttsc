@@ -17,6 +17,7 @@ import type { BuildExecution } from "./BuildExecution";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import type { WatchInputPublication } from "./WatchInputPublication";
 import { createPhysicalPathReader } from "./createPhysicalPathReader";
+import { joinWorkspaceInput } from "./joinWorkspaceInput";
 import { observeWorkspaceInput } from "./observeWorkspaceInput";
 import { recordHostInputs } from "./recordHostInputs";
 import { workspaceInputsChanged } from "./workspaceInputsChanged";
@@ -30,7 +31,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * one Program. Unsupported owners (such as whole-Program or preamble hooks)
  * keep the entry chain. In a watch, one resident host serves the combined
  * chain, and its last Program names the files of the next plan. Where the
- * upstream compiler emits instead, its own report does.
+ * upstream compiler emits instead, its own report does. If a package of those
+ * files cannot be prepared, a listing decides whether it is still used.
  *
  * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner's plugin chain while the invoking project owns compiler options and Program membership. The driver validates hook kinds and source coverage before any write.
  * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project's plugins in its own context and links the union once.
@@ -210,11 +212,10 @@ export namespace WorkspaceTransformPlan {
       inputs === undefined
         ? undefined
         : (paths: readonly string[], observed?: string) => {
-            for (const file of paths) {
-              if (inputs[file]?.startsWith("entries:")) continue;
-              if (observed !== undefined) inputs[file] = observed;
+            for (const file of paths)
+              if (observed !== undefined)
+                joinWorkspaceInput(inputs, file, observed);
               else inputs[file] ??= observeWorkspaceInput(file, "");
-            }
           };
     const scope = RuntimeProjectOwnership.workspaceBuild(
       execution.tsconfig,
@@ -272,23 +273,37 @@ export namespace WorkspaceTransformPlan {
         if (!alone) return yield* ordinary();
       }
 
-      const admission =
-        owners.size === 0
-          ? {
-              configs: [],
-              roots: [],
-              entries: compilers.map(() => 0),
-              registrations: compilers.map((_, index) => index),
-              transforms: [...compilers],
-            }
-          : yield* prepare(
-              options,
-              execution,
-              compilers,
-              [...owners.keys()],
-              operations,
-              inputs,
-            );
+      let admission: Pick<
+        Admission,
+        "configs" | "entries" | "registrations" | "roots" | "transforms"
+      >;
+      const handoff = { refused: false };
+      try {
+        admission =
+          owners.size === 0
+            ? {
+                configs: [],
+                roots: [],
+                entries: compilers.map(() => 0),
+                registrations: compilers.map((_, index) => index),
+                transforms: [...compilers],
+              }
+            : yield* prepare(
+                witnessRefusal(options, handoff),
+                execution,
+                compilers,
+                [...owners.keys()],
+                operations,
+                inputs,
+              );
+      } catch (error) {
+        // The package may have broken in the save that ended its use, and only
+        // a listing tells whether the Program still holds its sources
+        // (samchon/ttsc#2510). A watch that refused has ended or fails alike.
+        if (current || handoff.refused) throw error;
+        files = undefined;
+        continue;
+      }
       const { entries, registrations, transforms } = admission;
       const projects = [
         {
@@ -381,6 +396,27 @@ export namespace WorkspaceTransformPlan {
     }
   }
 
+  /** Tell a watch that refuses a registration from a package that fails. */
+  function witnessRefusal(
+    options: RunBuildOptions,
+    handoff: { refused: boolean },
+  ): RunBuildOptions {
+    const publish = options.onWorkspaceSources;
+    if (publish === undefined) return options;
+    return {
+      ...options,
+      onWorkspaceSources: (...args: Parameters<Publish>) => {
+        const done: void | Promise<void> = publish(...args);
+        return done instanceof Promise
+          ? done.catch((error: unknown) => {
+              handoff.refused = true;
+              throw error;
+            })
+          : done;
+      },
+    };
+  }
+
   function isDeclaration(file: string): boolean {
     return /\.d\.[cm]?ts$/i.test(file);
   }
@@ -421,7 +457,8 @@ export namespace WorkspaceTransformPlan {
       (cached.transforms.length === 0 ||
         fs.existsSync(cached.transforms[0]!.binary))
     ) {
-      Object.assign(inputs, cached.inputs);
+      for (const [file, seen] of Object.entries(cached.inputs))
+        joinWorkspaceInput(inputs, file, seen);
       yield options.onWorkspaceSources(cached.directories);
       if (
         cached.transforms.length !== 0 &&
@@ -477,7 +514,11 @@ export namespace WorkspaceTransformPlan {
         );
       } catch (error) {
         if (inputs)
-          inputs[tsconfig] = observeWorkspaceInput(tsconfig, "sha256:");
+          joinWorkspaceInput(
+            inputs,
+            tsconfig,
+            observeWorkspaceInput(tsconfig, "sha256:"),
+          );
         throw error;
       }
       if (inputs) {

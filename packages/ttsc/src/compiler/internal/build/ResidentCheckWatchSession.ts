@@ -27,6 +27,7 @@ import { WatchInputPublication } from "./WatchInputPublication";
 import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
+import { joinWorkspaceInput } from "./joinWorkspaceInput";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
@@ -194,7 +195,7 @@ export class ResidentCheckWatchSession {
   ): Promise<TtscBuildResult> {
     // The checks and the emit's transform plan each publish what they
     // consulted; the cycle watches all of it.
-    let consulted: Readonly<Record<string, string>> | undefined;
+    let consulted: Record<string, string> | undefined;
     const reported = options.onWorkspaceInputs;
     const publish = options.onWatchInputs;
     options = {
@@ -241,8 +242,9 @@ export class ResidentCheckWatchSession {
             },
           }),
       onWorkspaceInputs: (inputs) => {
-        consulted =
-          consulted === undefined ? inputs : { ...consulted, ...inputs };
+        consulted ??= {};
+        for (const [file, observed] of Object.entries(inputs))
+          joinWorkspaceInput(consulted, file, observed);
         reported?.(inputs);
       },
     };

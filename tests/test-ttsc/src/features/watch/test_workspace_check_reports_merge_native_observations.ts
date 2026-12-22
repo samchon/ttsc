@@ -54,7 +54,9 @@ export function test_workspace_check_reports_merge_native_observations(): void {
     workspaceOwner: owner,
     workspaceConfigs: [first, second],
   });
-  assert.deepEqual(published, [{ [manifest]: "missing", [second]: "file" }]);
+  // The two hosts saw the manifest before and after an edit.
+  assert.deepEqual(published, [{ [manifest]: "moved", [second]: "file" }]);
+  assert.deepEqual(observations, { [manifest]: "file" });
 
   const empty = new WorkspaceCheckReports();
   empty.add({ ...ok, workspaceConfigs: [], workspaceInputs: {} });

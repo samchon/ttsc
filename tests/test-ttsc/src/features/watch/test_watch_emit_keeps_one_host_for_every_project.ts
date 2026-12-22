@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -26,10 +27,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Emit the entry alone and let a sibling's source join it.
  * 4. Break the host, and have no private place: one one-shot build over a fresh
  *    listing, and no plan file left.
+ * 5. Break a package: its error stands while the Program holds it, and the emit
+ *    succeeds once its source left (samchon/ttsc#2510). A watch that refuses a
+ *    registration is not listed for.
  *
  * @evidence contracts/testing.md#behavioral-verification The production planner runs over a real workspace; the host, the build and the listing are recorded edges, and the host applies the driver's own coverage rule to the plan file it reads.
  * @evidence contracts/testing.md#independent-expectations Every owner, count and plan name follows from the authored packages and Program files.
- * @evidence contracts/testing.md#distinguishing-cases An own and an absent chain, a known and a new project, an entry alone, a broken host and a missing private directory.
+ * @evidence contracts/testing.md#distinguishing-cases An own and an absent chain, a known and a new project, an entry alone, a broken host, a missing private directory, a refusing watch, and a broken package in and out of the Program.
  * @evidence contracts/testing.md#execution-ownership One in-process unit owns its temporary workspace and plan directory; no compiler or host starts.
  */
 export async function test_watch_emit_keeps_one_host_for_every_project(): Promise<void> {
@@ -104,8 +108,10 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     const execution = { ...selected };
     const state = {
       broken: false,
+      closed: false,
       homeless: false,
       program: [entry, engine, library],
+      unloadable: false,
     };
     const calls = { asks: 0, builds: 0, listings: 0, loads: 0 };
     const names: string[] = [];
@@ -131,7 +137,9 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
             onWorkspaceInputs: (observed) => {
               inputs = observed;
             },
-            onWorkspaceSources: () => {},
+            onWorkspaceSources: async () => {
+              if (state.closed) throw new Error("watch closed");
+            },
             residentBuild: async (options, context) => {
               ++calls.asks;
               const file = options.env!.TTSC_LINKED_TRANSFORM_PROJECTS!;
@@ -169,13 +177,18 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
             *load(tsconfig, publish) {
               ++calls.loads;
               yield publish?.([linked.source]);
+              if (state.unloadable) throw new Error("config refused");
               const project = readProjectConfig({ tsconfig });
               return {
                 descriptorReadsDeclared: true,
                 discoveryInputsComplete: true,
-                hostInputHashes: {},
+                hostInputHashes: {
+                  [tsconfig]: createHash("sha256")
+                    .update(fs.readFileSync(tsconfig))
+                    .digest("hex"),
+                },
                 hostInputRealpaths: {},
-                hostInputs: [],
+                hostInputs: [tsconfig],
                 project,
                 workspace: {
                   environment: () => undefined,
@@ -198,6 +211,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
       return { ...calls };
     };
     return {
+      calls,
       inputs: () => inputs,
       labels: () => labels,
       names,
@@ -304,4 +318,25 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
   const own = await alone.save();
   assert.deepEqual([own.asks, own.builds, own.listings], [1, 1, 1]);
   assert.deepEqual(alone.names.at(-1), "", "an entry alone needs no plan");
+
+  // 5. A refusing watch ends the emit at once. A package that fails is listed
+  // again: it fails while the Program holds it and counts no more after that.
+  const broken = open([linked]);
+  await broken.save();
+  broken.state.closed = true;
+  await assert.rejects(broken.save(), /watch closed/);
+  assert.equal(broken.calls.listings, 0);
+  broken.state.closed = false;
+  fs.appendFileSync(at("packages", "engine", "tsconfig.json"), "\n");
+  broken.state.unloadable = true;
+  await assert.rejects(broken.save(), /config refused/);
+  assert.equal(broken.calls.listings, 1);
+  broken.state.program = [entry, library];
+  assert.deepEqual(await broken.save(), {
+    asks: 1,
+    builds: 0,
+    listings: 1,
+    loads: 1,
+  });
+  assert.deepEqual(broken.written(), named([entry, "entry"]));
 }

@@ -24,6 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Fail the compile that a source joins: the next save asks the host at once.
  * 5. Let a source of a package without transforms join: its project is loaded
  *    once, and every save is one compile.
+ * 6. Edit the workspace manifest between the two plans of one cycle: the watch asks
+ *    for another cycle, and for none without the edit (samchon/ttsc#2506).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and compiler lane run whole cycles over a real workspace; the compiler, the host and the plugin load are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Every start follows from the authored packages and the files each compile reports.
@@ -65,6 +67,10 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
   const log: string[] = [];
   let program: readonly string[] = [entry];
   let compile = { reports: true, status: 0 };
+  const manifest = at("pnpm-workspace.yaml");
+  let listed: readonly string[] | undefined;
+  let whileCompiling: (() => void) | undefined;
+  let stale = 0;
   const session = new ResidentCheckWatchSession(undefined, {
     node: () => process.execPath,
     plugins: function* ({ tsconfig, workspaceOwner }) {
@@ -119,7 +125,12 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       assert.equal(binary, compiler);
       const lists = args.includes("--listFilesOnly");
       log.push(lists ? "list" : "compile");
-      const files = lists || compile.reports ? program : [];
+      if (!lists) whileCompiling?.();
+      const files = lists
+        ? (listed ?? program)
+        : compile.reports
+          ? program
+          : [];
       return {
         output: [],
         pid: 1,
@@ -130,18 +141,24 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       };
     },
   });
-  const save = async (): Promise<{ log: string[]; stdout: string }> => {
+  const save = async (
+    reload = false,
+  ): Promise<{ log: string[]; stdout: string }> => {
     log.length = 0;
     const { stdout } = await session.run(
       {
         binary: compiler,
         cwd: root,
         emit: true,
+        onProjectInputs: () => {},
+        onStaleWatchInputs: () => {
+          ++stale;
+        },
         onWatchInputs: () => {},
         quiet: true,
         tsconfig: at("tsconfig.json"),
       },
-      { changed: [entry] },
+      { changed: [entry], reload },
     );
     return { log: [...log], stdout };
   };
@@ -181,6 +198,24 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
     program = [view, entry];
     assert.deepEqual(await steps(), ["compile", "load view"]);
     assert.deepEqual(await steps(), ["compile"]);
+
+    // 6. A new session's compile finds the source its listing missed, so the
+    // plan runs twice and reads the workspace before and after the compile.
+    for (const edit of [undefined, "# edited\n"]) {
+      program = [engine, entry];
+      listed = [entry];
+      whileCompiling = () => {
+        if (edit !== undefined) fs.appendFileSync(manifest, edit);
+      };
+      stale = 0;
+      assert.deepEqual((await save(true)).log, [
+        "list",
+        "compile",
+        "load engine",
+        "host engine",
+      ]);
+      assert.equal(stale, edit === undefined ? 0 : 1, `edit: ${edit}`);
+    }
   } finally {
     await session.close();
   }

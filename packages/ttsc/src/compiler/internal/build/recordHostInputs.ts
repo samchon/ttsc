@@ -1,5 +1,6 @@
 import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import { joinWorkspaceInput } from "./joinWorkspaceInput";
 import { observeWorkspaceInput } from "./observeWorkspaceInput";
 
 /**
@@ -7,7 +8,8 @@ import { observeWorkspaceInput } from "./observeWorkspaceInput";
  * record, in its spelling: a digest, `directory` or `missing`.
  *
  * A file reported without what it held is observed now. The answer then cannot
- * prove a later reuse, and neither can a file two reports disagree about.
+ * prove a later reuse, and neither can a file two reports disagree about, which
+ * the record keeps as moved (`joinWorkspaceInput`).
  *
  * @param inputs The record that grows.
  * @param result The reported files and what each held.
@@ -43,8 +45,8 @@ export function recordHostInputs(
       (inputs[file] !== undefined && inputs[file] !== observed)
     )
       complete = false;
-    inputs[file] = observed;
-    if (watch) watch[file] = observed;
+    joinWorkspaceInput(inputs, file, observed);
+    if (watch) joinWorkspaceInput(watch, file, observed);
   }
   return complete;
 }
