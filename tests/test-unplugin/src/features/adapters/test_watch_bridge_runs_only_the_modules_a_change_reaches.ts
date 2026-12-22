@@ -742,4 +742,25 @@ function assertDifferingInputs(): void {
     differingWatchInputs([membership("1")], [membership("1")]),
     same,
   );
+  // The compiler looks for packages in the root too, so its path comes twice.
+  const root = input("root", "1");
+  for (const [previous, next] of [
+    [
+      [root, membership("1")],
+      [root, membership("1")],
+    ],
+    [
+      [membership("1"), root],
+      [root, membership("1")],
+    ],
+  ] as const)
+    assert.deepEqual(differingWatchInputs(previous, next), same);
+  assert.deepEqual(
+    differingWatchInputs(
+      [root, membership("1")],
+      [input("root", "2"), membership("1")],
+    ),
+    { files: new Set([path.resolve("root")]), membership: false },
+  );
+  assert.deepEqual(differingWatchInputs([root], [root, membership("1")]), same);
 }

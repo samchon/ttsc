@@ -18,32 +18,47 @@ import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Inputs present on one side only count as differing instead of being skipped.
  * @evidence contracts/common.md#meaningful-documentation The prose states what a difference means for a delivered module and who needs the membership flag.
  * @evidence contracts/portability.md#os-neutral-implementation Paths resolve through the native path module and compare in their registered spelling.
- * @evidence contracts/performance.md#efficient-algorithms One map over the older inputs and one pass over the newer. States shared by reference compare at once, others by their few members.
+ * @evidence contracts/performance.md#efficient-algorithms One map for each generation and one pass over the newer. States shared by reference compare at once, others by their few members.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Two generations are compared once, when the newer is registered.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The map is local to the call.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The maps are local to the call.
  */
 export function differingWatchInputs(
   previous: readonly TtscWatchInput[],
   next: readonly TtscWatchInput[],
 ): { files: Set<string>; membership: boolean } {
-  const before = new Map(previous.map((input) => [input.file, input.evidence]));
+  const { digest, states: before } = recorded(previous);
+  const current = recorded(next);
   const files = new Set<string>();
-  let membership = false;
-  for (const { evidence, file } of next) {
-    const known = before.has(file);
-    const prior = before.get(file);
+  for (const [file, evidence] of current.states) {
+    if (!before.has(file) || !equal(before.get(file), evidence))
+      files.add(path.resolve(file));
     before.delete(file);
-    if (evidence?.state?.codec === "membership") {
-      membership ||=
-        prior?.state?.codec === "membership" &&
-        prior.state.digest !== evidence.state.digest;
-      continue;
-    }
-    if (!known || !equal(prior, evidence)) files.add(path.resolve(file));
   }
-  for (const [file, evidence] of before)
-    if (evidence?.state?.codec !== "membership") files.add(path.resolve(file));
-  return { files, membership };
+  for (const file of before.keys()) files.add(path.resolve(file));
+  return {
+    files,
+    membership:
+      digest !== undefined &&
+      current.digest !== undefined &&
+      digest !== current.digest,
+  };
+}
+
+/**
+ * The membership digest of a generation, and the state of its other inputs by
+ * path. The project root carries the membership and can be a folder the
+ * compiler looked in as well, so the two never share a map.
+ */
+function recorded(inputs: readonly TtscWatchInput[]): {
+  digest: string | undefined;
+  states: Map<string, TtscWatchInput["evidence"]>;
+} {
+  let digest: string | undefined;
+  const states = new Map<string, TtscWatchInput["evidence"]>();
+  for (const { evidence, file } of inputs)
+    if (evidence?.state?.codec === "membership") digest = evidence.state.digest;
+    else states.set(file, evidence);
+  return { digest, states };
 }
 
 /** Whether two JSON-like values agree, an undefined member being an absent one. */
