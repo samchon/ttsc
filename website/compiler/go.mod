@@ -3,9 +3,8 @@ module github.com/samchon/ttsc/website/compiler
 go 1.26
 
 // The website's playground wasm is a downstream consumer of @ttsc/wasm. It
-// imports the host helper plus packages/ttsc/utility (the library backing
-// banner/paths/strip) and wires them into a single wasm so the in-browser
-// playground can drive the full first-party transform pipeline.
+// imports the host helper, the @ttsc/lint engine and typia's transform and wires
+// them into a single wasm for the in-browser playground.
 //
 // Every shim/* replace mirrors packages/ttsc/go.mod because go.mod requires
 // these directives to be self-contained — the workspace's go.work overlay
@@ -54,10 +53,8 @@ replace (
 
 require (
 	github.com/microsoft/typescript-go/shim/ast v0.0.0
-	github.com/microsoft/typescript-go/shim/compiler v0.0.0
 	github.com/microsoft/typescript-go/shim/printer v0.0.0
 	github.com/microsoft/typescript-go/shim/scanner v0.0.0
-	github.com/microsoft/typescript-go/shim/tspath v0.0.0
 	github.com/samchon/ttsc/packages/lint v0.0.0
 	github.com/samchon/ttsc/packages/ttsc v0.0.0
 	github.com/samchon/ttsc/packages/wasm v0.0.0
@@ -71,11 +68,13 @@ require (
 	github.com/microsoft/typescript-go/shim/astnav v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/bundled v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/checker v0.0.0 // indirect
+	github.com/microsoft/typescript-go/shim/compiler v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/core v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/diagnosticwriter v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/parser v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/stringutil v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/tsoptions v0.0.0 // indirect
+	github.com/microsoft/typescript-go/shim/tspath v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/vfs v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/vfs/cachedvfs v0.0.0 // indirect
 	github.com/microsoft/typescript-go/shim/vfs/osvfs v0.0.0 // indirect

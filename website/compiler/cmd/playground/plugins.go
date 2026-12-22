@@ -1,48 +1,24 @@
-// First-party plugin wrappers for the website's playground wasm.
+// The plugins of the website's playground wasm.
 //
-// Each wrapper implements host.Plugin by delegating to the same function the
-// native sidecar's `main.go` calls. The native CLI binaries (`@ttsc/banner`,
-// `@ttsc/paths`, `@ttsc/strip`) are thin shells over `packages/ttsc/utility`;
-// inside the wasm we skip the subprocess boundary and call utility.* directly.
+// Each one implements host.Plugin over the engine its native command uses,
+// because a browser starts no process.
 package main
 
 import (
   "encoding/json"
   "fmt"
+  "os"
+  "path/filepath"
+  "slices"
+  "strings"
 
   "github.com/samchon/ttsc/packages/lint/linthost"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
   "github.com/samchon/ttsc/packages/wasm/host"
 )
 
-type bannerPlugin struct{}
-
-func newBannerPlugin() bannerPlugin { return bannerPlugin{} }
-
-func (bannerPlugin) Name() string { return "@ttsc/banner" }
-
-func (bannerPlugin) Run(invocation *host.PluginInvocation) int {
-  return runUtilityPlugin("@ttsc/banner", invocation)
-}
-
-type pathsPlugin struct{}
-
-func newPathsPlugin() pathsPlugin { return pathsPlugin{} }
-
-func (pathsPlugin) Name() string { return "@ttsc/paths" }
-
-func (pathsPlugin) Run(invocation *host.PluginInvocation) int {
-  return runUtilityPlugin("@ttsc/paths", invocation)
-}
-
-type stripPlugin struct{}
-
-func newStripPlugin() stripPlugin { return stripPlugin{} }
-
-func (stripPlugin) Name() string { return "@ttsc/strip" }
-
-func (stripPlugin) Run(invocation *host.PluginInvocation) int {
-  return runUtilityPlugin("@ttsc/strip", invocation)
+// playgroundPlugins lists what both entries register.
+func playgroundPlugins() []host.Plugin {
+  return []host.Plugin{lintPlugin{}, typiaPlugin{}}
 }
 
 // lintPlugin runs the real `@ttsc/lint` engine inside the playground wasm by
@@ -50,16 +26,7 @@ func (stripPlugin) Run(invocation *host.PluginInvocation) int {
 // JS options object (e.g. `--cwd=/work --tsconfig=tsconfig.json`); we
 // reassemble them into the same shape `@ttsc/lint <command> ...` consumes
 // when run as a CLI binary.
-//
-// The native CLI gets its rule config through `--plugins-json` (ttsc builds
-// the payload from the project's tsconfig plugin list). The browser
-// playground has no tsconfig plugin list to consult, so we synthesize a
-// payload whose inline `extends` points at the published recommended
-// preset — same defaults a fresh project would inherit from
-// `@ttsc/lint/lib/recommended`.
 type lintPlugin struct{}
-
-func newLintPlugin() lintPlugin { return lintPlugin{} }
 
 func (lintPlugin) Name() string { return "@ttsc/lint" }
 
@@ -68,36 +35,51 @@ func (lintPlugin) Run(invocation *host.PluginInvocation) int {
   if command == "" {
     command = "check"
   }
-  args := ensureLintPluginsJSON(invocation.Args, invocation.Stderr)
+  args, release, err := ensureLintConfig(invocation.Args, os.TempDir())
+  if err != nil {
+    fmt.Fprintf(invocation.Stderr, "@ttsc/lint: write the playground rules: %v\n", err)
+    return 2
+  }
+  defer release()
   dispatch := append([]string{command}, args...)
   return linthost.MainWithIO(dispatch, invocation.Stdout, invocation.Stderr)
 }
 
-// ensureLintPluginsJSON injects a synthetic `--plugins-json` payload when the
-// caller didn't supply one. The default enables the full recommended preset
-// so users who paste a snippet into the playground see the same diagnostics
-// they would in a project that extends `@ttsc/lint/lib/recommended`.
-func ensureLintPluginsJSON(args []string, stderr interface{ Write([]byte) (int, error) }) []string {
-  for _, a := range args {
-    if hasFlagPrefix(a, "--plugins-json=") || a == "--plugins-json" {
-      return args
+// ensureLintConfig selects the playground's rules unless the caller supplied a
+// `--plugins-json`. The engine reads rules from a config file only, and a
+// playground project has none, so they are written to a directory of their own
+// under parent. release removes it.
+func ensureLintConfig(args []string, parent string) (selected []string, release func(), err error) {
+  for _, arg := range args {
+    if arg == "--plugins-json" || strings.HasPrefix(arg, "--plugins-json=") {
+      return args, func() {}, nil
     }
   }
-  payload, err := json.Marshal([]map[string]any{
-    {
-      "name":  "@ttsc/lint",
-      "stage": "check",
-      "config": map[string]any{
-        "rules":  playgroundLintRules,
-        "format": map[string]any{"severity": "off"},
-      },
-    },
-  })
-  if err != nil {
-    fmt.Fprintf(stderr, "@ttsc/lint: synthesize plugins-json: %v\n", err)
-    return args
+  // A browser starts without a temp directory.
+  if err := os.MkdirAll(parent, 0o755); err != nil {
+    return nil, nil, err
   }
-  return append(args, "--plugins-json="+string(payload))
+  directory, err := os.MkdirTemp(parent, "ttsc-playground-lint-")
+  if err != nil {
+    return nil, nil, err
+  }
+  release = func() { _ = os.RemoveAll(directory) }
+  location := filepath.Join(directory, "lint.config.json")
+  // Strings in maps always encode.
+  config, _ := json.Marshal(map[string]any{
+    "rules":  playgroundLintRules,
+    "format": map[string]any{"severity": "off"},
+  })
+  if err := os.WriteFile(location, config, 0o644); err != nil {
+    release()
+    return nil, nil, err
+  }
+  payload, _ := json.Marshal([]map[string]any{{
+    "name":   "@ttsc/lint",
+    "stage":  "check",
+    "config": map[string]any{"configFile": location},
+  }})
+  return append(slices.Clone(args), "--plugins-json="+string(payload)), release, nil
 }
 
 // playgroundLintRules is the default rule severity map the playground turns
@@ -118,62 +100,4 @@ var playgroundLintRules = map[string]any{
   "no-throw-literal":            "warn",
   "prefer-as-const":             "error",
   "no-useless-escape":           "error",
-}
-
-// runUtilityPlugin invokes `packages/ttsc/utility` with a synthetic
-// --plugins-json payload carrying just the requested plugin id. The utility
-// host reads that JSON to decide which transforms to run (banner = source
-// preamble; paths = module specifier rewrite; strip = call/statement
-// stripping); other plugin names in the payload are ignored.
-func runUtilityPlugin(name string, invocation *host.PluginInvocation) int {
-  payload, err := json.Marshal([]map[string]any{
-    {"name": name, "config": map[string]any{}, "stage": "transform"},
-  })
-  if err != nil {
-    fmt.Fprintf(invocation.Stderr, "%s: synthesize plugins-json: %v\n", name, err)
-    return 2
-  }
-  args := appendArg(invocation.Args, "--plugins-json="+string(payload))
-  switch invocation.Command {
-  case "build", "":
-    return utility.RunBuildWithIO(args, invocation.Stdout, invocation.Stderr)
-  case "check":
-    return utility.RunCheckWithIO(args, invocation.Stdout, invocation.Stderr)
-  case "transform":
-    return utility.RunTransformWithIO(args, invocation.Stdout, invocation.Stderr)
-  default:
-    fmt.Fprintf(invocation.Stderr, "%s: unknown command %q\n", name, invocation.Command)
-    return 2
-  }
-}
-
-// appendArg returns args with `flag` appended, dropping any prior occurrence
-// so re-invoking a plugin with new options replaces the synthesized payload.
-func appendArg(args []string, flag string) []string {
-  out := make([]string, 0, len(args)+1)
-  prefix := splitFlagPrefix(flag)
-  for _, a := range args {
-    if hasFlagPrefix(a, prefix) {
-      continue
-    }
-    out = append(out, a)
-  }
-  out = append(out, flag)
-  return out
-}
-
-func splitFlagPrefix(flag string) string {
-  for i := 0; i < len(flag); i++ {
-    if flag[i] == '=' {
-      return flag[:i+1]
-    }
-  }
-  return flag
-}
-
-func hasFlagPrefix(arg, prefix string) bool {
-  if len(arg) < len(prefix) {
-    return false
-  }
-  return arg[:len(prefix)] == prefix
 }

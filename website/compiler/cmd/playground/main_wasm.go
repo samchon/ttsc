@@ -1,13 +1,10 @@
 //go:build js && wasm
 
 // Browser entry for the ttsc.dev playground wasm. Binds globalThis.ttscPlayground
-// with the base ttsc build/check/transform endpoints plus the first-party
-// utility plugins (banner / paths / strip) and a lint placeholder.
+// with the base ttsc endpoints plus the lint and typia plugins.
 //
-// The playground UI (`website/src/components/playground/PlaygroundShell.tsx`)
-// boots this wasm in a Web Worker and routes the user's source through
-// `api.build`. Plugin dispatch is reserved for future "Format with @ttsc/lint"
-// buttons; today the playground does not surface it.
+// The Worker of `@ttsc/playground` boots this wasm, transforms the user's source
+// with typia, builds the result, and lints the source.
 package main
 
 import (
@@ -15,13 +12,5 @@ import (
 )
 
 func main() {
-  host.Expose("ttscPlayground", host.Config{
-    Plugins: []host.Plugin{
-      newBannerPlugin(),
-      newPathsPlugin(),
-      newStripPlugin(),
-      newLintPlugin(),
-      newTypiaPlugin(),
-    },
-  })
+  host.Expose("ttscPlayground", host.Config{Plugins: playgroundPlugins()})
 }

@@ -227,14 +227,14 @@ type Plugin interface {
 }
 ```
 
-The method should forward to the same command dispatcher your native sidecar uses. The first-party playground does this for `@ttsc/banner`, `@ttsc/paths`, `@ttsc/strip`, `@ttsc/lint`, and typia:
+The method should forward to the same command dispatcher your native sidecar uses. The first-party playground does this for `@ttsc/lint` and typia:
 
 - `Name()` returns the id the Worker passes to `api.plugin`.
 - `invocation.Command` and `invocation.Args` carry the requested verb and CLI-shaped flags.
 - Write to `invocation.Stdout` and `invocation.Stderr`; those request-owned streams become JavaScript `stdout` and `stderr` without replacing process globals.
 - Return codes should mirror the native CLI: `0` success, `2` usage or diagnostics, `3` runtime failure.
 
-For utility-backed plugins, call `utility.RunBuildWithIO(invocation.Args, invocation.Stdout, invocation.Stderr)` (or the matching check/transform function). Use `invocation.Go` when a child goroutine contributes to the result. The host accepts registrations only while `Run` is active, waits for every registered child, then closes the streams. An unregistered goroutine that writes after completion receives `io.ErrClosedPipe` and cannot contaminate another request.
+For utility-backed plugins, import the package that registers the transform, such as `packages/strip/driver`, and call `utility.RunBuildWithIO(invocation.Args, invocation.Stdout, invocation.Stderr)` (or the matching check/transform function) with a `--plugins-json` that lists every registered transform in its registration order. Use `invocation.Go` when a child goroutine contributes to the result. The host accepts registrations only while `Run` is active, waits for every registered child, then closes the streams. An unregistered goroutine that writes after completion receives `io.ErrClosedPipe` and cannot contaminate another request.
 
 You can test the plugin without a wasm build. `host.NewAPI(config)` builds on every target, and its `Call("plugin", options)` runs the same dispatch as `api.plugin` in an ordinary Go test.
 

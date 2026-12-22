@@ -63,7 +63,7 @@ The playground keeps typia's worker-boundary architecture (tgrid `WorkerConnecto
 
 `build/compiler.cjs` produces the three artifacts the playground loads at runtime:
 
-1. **`public/compiler/playground.wasm`**: the website's consumer wasm, built from the Go module in `website/compiler/` (`cmd/playground`). It links the real Go engines for `@ttsc/banner`, `@ttsc/paths`, `@ttsc/strip`, `@ttsc/lint`, and typia.
+1. **`public/compiler/playground.wasm`**: the website's consumer wasm, built from the Go module in `website/compiler/` (`cmd/playground`). It links the real Go engines for `@ttsc/lint` and typia.
 2. **`public/compiler/wasm_exec.js`**: Go's bootstrap shim, copied from `@ttsc/wasm`.
 3. **`public/compiler/index.js`**: the rspack-bundled Web Worker from `src/compiler/index.ts`, which wires the site's URL conventions and the typia source pack into `createWorkerCompiler` from `@ttsc/playground`.
 
