@@ -82,6 +82,11 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     evaluator.printed = "";
     seen.length = 0;
     evaluator.reply = (evaluation) => {
+      const config = evaluation.command.args.find((arg) =>
+        arg.startsWith("--config="),
+      );
+      if (config !== undefined)
+        assert.equal(fs.readFileSync(config.slice(9), "utf8"), "", "no preloads");
       seen.push({
         program: fs.readFileSync(evaluation.command.args.at(-1)!, "utf8"),
         siblings: fs.readdirSync(path.dirname(evaluation.out)).sort(),
