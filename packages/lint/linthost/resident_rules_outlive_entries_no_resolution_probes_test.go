@@ -45,7 +45,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
   writeFile(t, filepath.Join(workspace, "level.json"), "error")
   writeFile(t, filepath.Join(shared, "index.js"), "")
   writeFile(t, filepath.Join(app, "tsconfig.json"), "{}\n")
-  record := configCacheKey("config-graph\x00"+app, config, []byte(text))
+  record := configCacheKey("config-graph", config, []byte(text))
   t.Cleanup(func() {
     configEvalCacheMu.Lock()
     delete(configEvalCache, record)
@@ -114,7 +114,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
   // evaluation there and starts no process for one.
   load := func(what string) (int, uint64) {
     t.Helper()
-    if _, err := loadCachedConfigEvaluationForRoot(config, app, evaluate); err != nil {
+    if _, err := loadCachedConfigEvaluation(config, evaluate); err != nil {
       t.Fatalf("%s: %v", what, err)
     }
     before := cache.loads

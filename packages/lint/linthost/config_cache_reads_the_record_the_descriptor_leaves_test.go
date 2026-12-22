@@ -22,7 +22,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production cache loader answers from the authored file, or asks the supplied evaluation, which counts its calls.
 // @evidence contracts/testing.md#independent-expectations The path and the JSON text are spelled out here. test_lint_descriptor_decides_from_supplied_evaluations requires the same key and shape of the factory, so neither side can move alone.
-// @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version, one of another resolution root and one whose helper was edited.
+// @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version and one whose helper was edited.
 // @evidence contracts/testing.md#execution-ownership The evaluation is a supplied function, so no process starts. The records belong to unique temporary projects and are removed.
 func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -34,7 +34,6 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
   cases := []struct {
     name    string
     version string
-    root    string
     edit    func(record string) string
     helper  string
     want    int
@@ -45,7 +44,6 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
       return `{"value":{"rules":{"no-var":"error"}},"dependencies":[],"dependenciesTracked":true}`
     }, want: 1},
     {name: "another version", version: "v0", want: 1},
-    {name: "another root", root: "elsewhere", want: 1},
     {name: "an edited helper", helper: "// edited\n", want: 1},
   }
   directory := filepath.Join(os.TempDir(), "ttsc-lint-config-cache")
@@ -73,15 +71,12 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     if scenario.edit != nil {
       record = scenario.edit(record)
     }
-    version, root := scenario.version, project
+    version := scenario.version
     if version == "" {
       version = "v14"
     }
-    if scenario.root != "" {
-      root = filepath.Join(project, scenario.root)
-    }
-    stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", root, config, text}, "\x00"))+".json")
-    own := configCacheKey("config-graph\x00"+project, config, []byte(text))
+    stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", config, text}, "\x00"))+".json")
+    own := configCacheKey("config-graph", config, []byte(text))
     t.Cleanup(func() {
       configEvalCacheMu.Lock()
       delete(configEvalCache, own)
@@ -95,7 +90,7 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     }
 
     evaluations := 0
-    evaluated, err := loadCachedConfigEvaluationForRoot(config, project, func(string) (evaluatedConfigFile, error) {
+    evaluated, err := loadCachedConfigEvaluation(config, func(string) (evaluatedConfigFile, error) {
       evaluations++
       return evaluatedConfigFile{
         value:               map[string]any{"rules": map[string]any{"no-var": "off"}},

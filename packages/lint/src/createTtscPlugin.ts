@@ -678,7 +678,9 @@ function configMayDeclareContributor(value: unknown): boolean {
  * still evaluate it independently. The cache key covers the entry's path and
  * exact contents; the payload also fingerprints every local module reached from
  * that entry. An entry or helper edit therefore re-evaluates cleanly without
- * treating installed packages as project watch inputs.
+ * treating installed packages as project watch inputs. The package that asks is
+ * no part of the key: the evaluator starts in its own scratch directory, and
+ * its resolution root only bounds which directories it records.
  */
 function readEvaluatedConfigPlugins(
   configPath: string,
@@ -687,7 +689,7 @@ function readEvaluatedConfigPlugins(
 ): ConfigPluginEvaluation {
   const resolutionRoot = path.resolve(pluginConfigBaseDir(context));
   const cacheKey = evaluator.cached
-    ? configCacheKey(`plugins\0${resolutionRoot}`, configPath)
+    ? configCacheKey("plugins", configPath)
     : "";
   if (cacheKey) {
     const cached = readConfigPluginCache(cacheKey, configPath, resolutionRoot);
@@ -1236,10 +1238,7 @@ function writeNativeConfigCache(
   dependencies: readonly ConfigDependencyFingerprint[],
 ): void {
   // The key names the bytes read here, and the check below proves them.
-  const cacheKey = configCacheKey(
-    `config-graph\0${resolutionRoot}`,
-    configPath,
-  );
+  const cacheKey = configCacheKey("config-graph", configPath);
   if (cacheKey === "" || !configDependenciesAreCurrent(dependencies)) return;
   writeConfigCache(
     cacheKey,

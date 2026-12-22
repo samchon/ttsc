@@ -17,8 +17,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *
  * 1. Load a config over an old-version cache entry. Require one evaluation, its
  *    contributors, and its watched files as host inputs with their digests.
- * 2. Load again unchanged, then after an edit, after a contributor's directory is
- *    gone, and with the cache off.
+ * 2. Load again unchanged, also from other packages, then after an edit, after a
+ *    contributor's directory is gone, and with the cache off.
  * 3. Save the config while it is evaluated, once and without an end. Record one
  *    path twice, with a proof and without one.
  * 4. Answer with a request for a typed base. Require its evaluation under its own
@@ -27,7 +27,7 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * 5. Give every malformed answer and require its exact refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
- * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, root, path and content key locates a cache record, and literal messages define each refusal.
+ * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, path and content key locates a cache record, and literal messages define each refusal.
  * @evidence contracts/testing.md#distinguishing-cases A current, an edited, an outdated and a disabled cache are separate. One save during an evaluation contrasts with endless ones, a typed base with a JSON root, and two spellings of one Go name with one.
  * @evidence contracts/testing.md#execution-ownership The evaluator is a supplied function, so the case starts no process. What a real evaluation answers belongs to test_lint_config_evaluation_follows_bases_and_contributors.
  */
@@ -50,7 +50,7 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
       os.tmpdir(),
       "ttsc-lint-config-cache",
       `${createHash("sha256")
-        .update([version, `${kind}\0${root}`, file, ""].join("\0"))
+        .update([version, kind, file, ""].join("\0"))
         .update(fs.readFileSync(file))
         .digest("hex")}.json`,
     );
@@ -58,9 +58,10 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   const load = (
     answer: (file: string) => unknown,
     cached: boolean = true,
+    project: string = root,
   ): ReturnType<typeof describeLintPlugin> => {
     asked.length = 0;
-    return describeLintPlugin(LintConfigCase.context(config), {
+    return describeLintPlugin(LintConfigCase.context(config, project), {
       cached,
       evaluate: (file, chain) => {
         assert.equal(chain.at(-1), file);
@@ -111,7 +112,12 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
 
   // Reuse, and what ends it.
   const unexpected = () => assert.fail("an unneeded evaluation");
-  assert.deepEqual(load(unexpected).contributors, initial.contributors);
+  for (const project of [root, first, second])
+    assert.deepEqual(
+      load(unexpected, true, project).contributors,
+      initial.contributors,
+      "packages that share a config share its evaluation",
+    );
   load(() => answer(second), false);
   assert.equal(asked.length, 1, "a disabled cache supplied an answer");
   assert.deepEqual(load(unexpected).contributors, initial.contributors);
