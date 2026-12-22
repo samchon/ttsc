@@ -164,6 +164,17 @@ export class AuthoredCompiler {
         stdout: `error TS18003: No inputs were found in config file '${config}'.\n`,
       };
 
+    // A source can state what changes between ttsc's reading and this one: an
+    // editor saves it, or an installation replaces the compiler.
+    if (typeof options.outDir === "string" && options.listFilesOnly !== true)
+      for (const file of roots) {
+        const text = fs.readFileSync(file, "utf8");
+        const saved = /^\/\/ saved meanwhile: (.*)$/m.exec(text);
+        if (saved !== null) fs.writeFileSync(file, `${saved[1]!}\n`);
+        if (/^\/\/ upgraded meanwhile$/m.test(text))
+          fs.appendFileSync(this.binary, "another compiler\n");
+      }
+
     const trace: string[] = [];
     const diagnostics: string[] = [];
     const sources = new Map<string, string>();

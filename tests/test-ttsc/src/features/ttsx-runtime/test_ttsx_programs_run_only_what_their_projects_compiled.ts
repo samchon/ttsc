@@ -285,6 +285,35 @@ export const under = COMPILED_UNDER;
   assert.deepEqual(third.reports, [expected[0], ["loose", { loose: "two" }]]);
   assert.equal(lowered(third), 1);
 
+  // A source saved while it is lowered runs once and is not kept under the
+  // text it had before.
+  const saved =
+    '// saved meanwhile: export const loose = "newer";\nexport const loose = "older";\n';
+  for (let turn = 0; turn < 2; turn++) {
+    write("node_modules/loose/index.ts", saved);
+    const moved = await launch(["src/main.ts", '[["loose"]]']);
+    assert.deepEqual(moved.reports, [
+      expected[0],
+      ["loose", { loose: "newer" }],
+    ]);
+    assert.equal(lowered(moved), 1);
+  }
+  // Nor does a compiler replaced during a build answer for the earlier one.
+  const installed = fs.readFileSync(compiler.binary);
+  write(
+    "node_modules/owned/index.ts",
+    '// upgraded meanwhile\nexport const owned = "text";\n',
+  );
+  const upgraded = await launch(["src/main.ts", '[["owned"]]']);
+  assert.deepEqual(upgraded.reports, [
+    expected[0],
+    [
+      "owned",
+      `ttsx: compiler changed while building ${at("node_modules/owned/tsconfig.json")}; the runtime generation was not published`,
+    ],
+  ]);
+  fs.writeFileSync(compiler.binary, installed);
+
   // A project owns what its `files` name, also outside its own folder.
   write("config/tsconfig.json", {
     compilerOptions: { module: "nodenext", target: "es2019" },
