@@ -257,6 +257,9 @@ func newGraphSessionWithArtifacts(
   artifacts []graph.Artifact,
   options driver.LoadProgramOptions,
 ) (*graphSession, error) {
+  // Every generation asks for the findings of the whole Program, so an edit
+  // must check only the files it affects.
+  options.IncrementalDiagnostics = true
   session := &graphSession{
     cwd:         cwd,
     tsconfig:    tsconfig,
@@ -556,6 +559,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     s.pending = &graphChange{mode: serveModeRebuild, full: true}
     return nil, err
   }
+  settleDiagnostics(s.compiler.Program())
   publicFiles := []string{}
   if trackPublicShape && !full {
     for _, path := range paths {
@@ -617,7 +621,18 @@ func (s *graphSession) reload() error {
   if previous != nil {
     _ = previous.Close()
   }
+  settleDiagnostics(next.Program())
   return nil
+}
+
+// settleDiagnostics has the Program answer its findings before anything else
+// uses the generation's checker. The checker reports a missing global type to
+// whoever needs it first, and the compiler skips the semantic stage once such
+// a report exists. A graph extracted first would therefore cost the project
+// its type errors (samchon/ttsc#2479). The Program repeats this answer for its
+// generation, so the projection that publishes it checks nothing again.
+func settleDiagnostics(program *driver.Program) {
+  program.Diagnostics()
 }
 
 // captureState records what the next request compares the disk with, after the

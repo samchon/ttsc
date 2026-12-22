@@ -5,6 +5,7 @@ import (
   "os"
   "path/filepath"
   "reflect"
+  "slices"
   "sort"
   "strings"
   "testing"
@@ -21,12 +22,15 @@ import (
 //     an initial shard generation.
 //  2. Change a private implementation body and publish incrementally. Compare both
 //     with a full projection of the same session.
-//  3. Add a file, remove and restore the linked package's folder, delete the file
-//     and change a compiler option. Compare each with a session opened afterwards.
+//  3. Write a syntax error and repair it, add a file, remove and restore the
+//     linked package's folder, delete the file and change a compiler option.
+//     Compare each with a session opened afterwards.
+//  4. After every step, and in a one-shot dump, look for the two findings of files
+//     no step edits: a missing global type and a wrong assignment.
 //
 // @evidence contracts/testing.md#behavioral-verification The committed shards' node, edge and diagnostic rows must equal a full projection of the same session, and after each structural change the full projection of a session that never saw the earlier states.
-// @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone.
-// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
+// @evidence contracts/testing.md#independent-expectations The oracle is differential. The projection of the same session shares its compiler; the later session shares only the disk, so it exposes a stale Program too. Neither can detect a defect of the shared checker or extraction. The linked declaration's node count is a literal: one, and none while its folder is gone. TS2318 follows from the selected lib, TS2322 from the authored assignment, and tsc reports neither beside a syntax error.
+// @evidence contracts/testing.md#distinguishing-cases An initial generation, a body edit, a syntax error and its repair, an added and a deleted root, a package folder that goes and returns behind an unmoved link, and a reloaded configuration are separate stages of one session.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMatchFullDumpOracle is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   root := t.TempDir()
@@ -46,6 +50,31 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "impl.ts"), "import { Base } from './base';\nexport class Impl implements Base { run(): void {} }\n")
   writeGraphFile(t, filepath.Join(root, "src", "consumer.ts"), "import { Impl } from './impl';\nexport function consume(): void { new Impl().run(); }\n")
 
+  // The selected lib has no IterableIterator. Whoever first needs the type of
+  // the call reports that without a file, and the graph needs it too.
+  writeGraphFile(t, filepath.Join(root, "src", "lazy.ts"), "function* numbers() { yield 1; }\nexport const first = numbers().next();\n")
+  writeGraphFile(t, filepath.Join(root, "src", "wrong.ts"), "export const wrong: number = 'text';\n")
+  // Neither file is ever edited. Their findings stand unless a syntax error
+  // withholds them.
+  requireStandingFindings := func(name string, diagnostics []graph.Diagnostic, withheld bool) {
+    t.Helper()
+    global := slices.ContainsFunc(diagnostics, func(diagnostic graph.Diagnostic) bool {
+      return diagnostic.File == "" && diagnostic.Code == 2318
+    })
+    assignment := slices.ContainsFunc(diagnostics, func(diagnostic graph.Diagnostic) bool {
+      return strings.HasSuffix(diagnostic.File, "src/wrong.ts") && diagnostic.Code == 2322
+    })
+    if global == withheld || assignment == withheld {
+      t.Fatalf("%s: missing global type %v and wrong assignment %v, want both %v: %+v", name, global, assignment, !withheld, diagnostics)
+    }
+  }
+  command, code := prepareDumpCommand([]string{"--cwd", root})
+  if command == nil {
+    t.Fatalf("dump command exited %d", code)
+  }
+  requireStandingFindings("one-shot dump", command.origin.Diagnostics, false)
+  _ = command.program.Close()
+
   session, err := newGraphSession(root, "tsconfig.json")
   if err != nil {
     t.Fatal(err)
@@ -54,6 +83,10 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   if snapshot, _, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil {
     t.Fatalf("initial shard snapshot = snapshot:%v error:%v", snapshot != nil, err)
   }
+  if !session.compiler.Program().IncrementalDiagnostics() {
+    t.Fatal("the session checks every file again after each edit")
+  }
+  requireStandingFindings("initial", committedServeDiagnostics(session), false)
   assertServeShardFactsMatchFullDump(t, session)
 
   impl := filepath.Join(root, "src", "impl.ts")
@@ -67,6 +100,7 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   if snapshot == nil || mode != serveModeIncremental || !changed {
     t.Fatalf("edited shard snapshot = snapshot:%v mode:%q changed:%v", snapshot != nil, mode, changed)
   }
+  requireStandingFindings("a body edit", committedServeDiagnostics(session), false)
   assertServeShardFactsMatchFullDump(t, session)
 
   // A session opened on the same disk owes nothing to the resident one.
@@ -76,23 +110,32 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
   for _, stage := range []struct {
     name string
     move func() error
+    mode string
   }{
+    {"a syntax error", func() error {
+      return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = ; } }\n"), 0o644)
+    }, serveModeIncremental},
+    {"a repaired syntax error", func() error {
+      return os.WriteFile(impl, []byte("import { Base } from './base';\nexport class Impl implements Base { run(): void { const touched = 1; void touched; } }\n"), 0o644)
+    }, serveModeIncremental},
     {"a new file", func() error {
       return os.WriteFile(added, []byte("import { consume } from './consumer';\nexport const added = consume;\n"), 0o644)
-    }},
-    {"a removed linked package", func() error { return os.Rename(dependency, parked) }},
-    {"a restored linked package", func() error { return os.Rename(parked, dependency) }},
-    {"a deleted file", func() error { return os.Remove(added) }},
+    }, ""},
+    {"a removed linked package", func() error { return os.Rename(dependency, parked) }, ""},
+    {"a restored linked package", func() error { return os.Rename(parked, dependency) }, ""},
+    {"a deleted file", func() error { return os.Remove(added) }, ""},
     {"another compiler option", func() error {
       return os.WriteFile(filepath.Join(root, "tsconfig.json"), []byte(strings.Replace(config, `"strict": true`, `"strict": false`, 1)), 0o644)
-    }},
+    }, ""},
   } {
     if err := stage.move(); err != nil {
       t.Fatal(err)
     }
-    if snapshot, _, changed, err := snapshotGraphShardState(session); err != nil || snapshot == nil || !changed {
-      t.Fatalf("%s: snapshot:%v changed:%v error:%v", stage.name, snapshot != nil, changed, err)
+    snapshot, mode, changed, err := snapshotGraphShardState(session)
+    if err != nil || snapshot == nil || !changed || stage.mode != "" && mode != stage.mode {
+      t.Fatalf("%s: snapshot:%v mode:%q changed:%v error:%v", stage.name, snapshot != nil, mode, changed, err)
     }
+    requireStandingFindings(stage.name, committedServeDiagnostics(session), stage.name == "a syntax error")
     fresh, err := newGraphSession(root, "tsconfig.json")
     if err != nil {
       t.Fatal(err)
@@ -133,11 +176,10 @@ func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complet
   t.Helper()
   var nodes []graph.DumpNode
   var edges []graph.DumpEdge
-  var diagnostics []graph.Diagnostic
+  diagnostics := committedServeDiagnostics(session)
   for _, committed := range session.graphStore.shards {
     nodes = append(nodes, committed.shard.Nodes...)
     edges = append(edges, committed.shard.Edges...)
-    diagnostics = append(diagnostics, committed.shard.Diagnostics...)
   }
   if !reflect.DeepEqual(canonicalJSONRows(nodes), canonicalJSONRows(complete.Nodes)) {
     t.Fatal("committed shard nodes differ from complete-build oracle")
@@ -148,6 +190,15 @@ func assertServeShardFactsMatchDump(t *testing.T, session *graphSession, complet
   if !reflect.DeepEqual(canonicalJSONRows(diagnostics), canonicalJSONRows(complete.Diagnostics)) {
     t.Fatal("committed shard diagnostics differ from complete-build oracle")
   }
+}
+
+// committedServeDiagnostics gathers the findings of every committed shard.
+func committedServeDiagnostics(session *graphSession) []graph.Diagnostic {
+  var diagnostics []graph.Diagnostic
+  for _, committed := range session.graphStore.shards {
+    diagnostics = append(diagnostics, committed.shard.Diagnostics...)
+  }
+  return diagnostics
 }
 
 func canonicalJSONRows[T any](values []T) []string {

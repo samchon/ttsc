@@ -8,6 +8,7 @@ import (
   "maps"
   "os"
   "path/filepath"
+  "slices"
   "sort"
   "strings"
   "time"
@@ -191,12 +192,14 @@ func (s *graphSession) prepareFullShardProjection() (*preparedShardProjection, e
       identity,
       provenance,
       facts,
-      graph.NewDiagnostics(program),
       nil,
       nil,
       resolutionDigests,
     )
     if err != nil {
+      return nil, nil, nil, err
+    }
+    if _, err := assignServeGraphDiagnostics(shards, identity, graph.NewDiagnostics(program), sourceKeys); err != nil {
       return nil, nil, nil, err
     }
     externalReferences := map[string]int{}
@@ -339,20 +342,16 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
       return nil, nil, nil, err
     }
     selectedFiles := sortedSelectedFiles(selected)
-    selectedSources := make([]*shimast.SourceFile, 0, len(selectedFiles))
     for _, file := range selectedFiles {
-      source := graphSourceFile(program, file)
-      if source == nil {
+      if graphSourceFile(program, file) == nil {
         fallback, err := s.prepareCompleteShardFallback(change)
         return nil, nil, fallback, err
       }
-      selectedSources = append(selectedSources, source)
     }
     replacements, replacementSourceKeys, replacementDumpNodeFiles, discoveredExternal, replacementExternal, err := partitionServeGraphFacts(
       identity,
       provenance,
       facts,
-      graph.NewDiagnosticsForFiles(program, selectedSources),
       selected,
       prior.externalNodes,
       prior.resolutionDigests,
@@ -414,7 +413,12 @@ func (s *graphSession) prepareIncrementalShardProjection(change *graphChange) (*
     if err := installExternalShard(nextRaw, identity, nextExternalNodes, nextExternalReferences); err != nil {
       return nil, nil, nil, err
     }
-    dirty := make(map[string]bool, len(replacements)+1)
+    // An edit can move the findings of a file it does not re-extract: a syntax
+    // error withholds the type errors of the whole Program while it stands.
+    dirty, err := assignServeGraphDiagnostics(nextRaw, identity, graph.NewDiagnostics(program), nextSourceKeys)
+    if err != nil {
+      return nil, nil, nil, err
+    }
     for key := range replacements {
       dirty[key] = true
     }
@@ -845,7 +849,6 @@ func partitionServeGraphFacts(
   identity serveGraphIdentity,
   provenance graph.Provenance,
   facts graph.DumpFacts,
-  diagnostics []graph.Diagnostic,
   selected map[string]bool,
   knownExternal map[string]graph.DumpNode,
   resolutionDigests map[string]string,
@@ -956,34 +959,48 @@ func partitionServeGraphFacts(
       targets[edge.To] = true
     }
   }
+  return shards, sourceKeys, dumpNodeFiles, externalNodes, sourceExternal, nil
+}
+
+// assignServeGraphDiagnostics gives every shard the findings of its own file,
+// and the metadata shard those without a file. diagnostics is the answer for
+// the whole Program, so a shard it does not mention has none. It returns the
+// shards whose findings differ from those they carried.
+func assignServeGraphDiagnostics(
+  shards map[string]serveGraphShard,
+  identity serveGraphIdentity,
+  diagnostics []graph.Diagnostic,
+  sourceKeys map[string]string,
+) (map[string]bool, error) {
+  owned := map[string][]graph.Diagnostic{}
+  metadataKey := metadataServeGraphShardKey(identity)
   for _, diagnostic := range diagnostics {
-    if diagnostic.File == "" {
-      shard := shards[metadataKey]
-      shard.Diagnostics = append(shard.Diagnostics, diagnostic)
-      shards[metadataKey] = shard
+    key := metadataKey
+    if diagnostic.File != "" {
+      owner, ok := sourceKeys[diagnostic.File]
+      if !ok {
+        return nil, fmt.Errorf("ttscgraph: diagnostic source is absent from shard manifest: %s", diagnostic.File)
+      }
+      relative, err := serveGraphFile(identity.project, diagnostic.File, identity.caseSensitive)
+      if err != nil {
+        return nil, err
+      }
+      key, diagnostic.File = owner, relative
+    }
+    owned[key] = append(owned[key], diagnostic)
+  }
+  moved := map[string]bool{}
+  for key, shard := range shards {
+    rows := owned[key]
+    slices.SortFunc(rows, graph.CompareDiagnostics)
+    if slices.Equal(shard.Diagnostics, rows) {
       continue
     }
-    key := sourceKeys[diagnostic.File]
-    shard, ok := shards[key]
-    if !ok {
-      if selected != nil {
-        // Config and stable program diagnostics are repeated by tsgo's
-        // per-file diagnostic API. Their owning shards are outside this
-        // replacement set and remain committed unchanged.
-        continue
-      }
-      return nil, nil, nil, nil, nil, fmt.Errorf("ttscgraph: diagnostic source is absent from shard manifest: %s", diagnostic.File)
-    }
-    normalized := diagnostic
-    relative, err := serveGraphFile(identity.project, diagnostic.File, identity.caseSensitive)
-    if err != nil {
-      return nil, nil, nil, nil, nil, err
-    }
-    normalized.File = relative
-    shard.Diagnostics = append(shard.Diagnostics, normalized)
+    shard.Diagnostics = rows
     shards[key] = shard
+    moved[key] = true
   }
-  return shards, sourceKeys, dumpNodeFiles, externalNodes, sourceExternal, nil
+  return moved, nil
 }
 
 func installExternalShard(
@@ -1027,18 +1044,7 @@ func normalizeServeGraphShard(shard *serveGraphShard) {
     }
     return shard.Edges[i].Kind < shard.Edges[j].Kind
   })
-  sort.Slice(shard.Diagnostics, func(i, j int) bool {
-    if shard.Diagnostics[i].File != shard.Diagnostics[j].File {
-      return shard.Diagnostics[i].File < shard.Diagnostics[j].File
-    }
-    if shard.Diagnostics[i].Line != shard.Diagnostics[j].Line {
-      return shard.Diagnostics[i].Line < shard.Diagnostics[j].Line
-    }
-    if shard.Diagnostics[i].Column != shard.Diagnostics[j].Column {
-      return shard.Diagnostics[i].Column < shard.Diagnostics[j].Column
-    }
-    return shard.Diagnostics[i].Code < shard.Diagnostics[j].Code
-  })
+  slices.SortFunc(shard.Diagnostics, graph.CompareDiagnostics)
 }
 
 func emptyServeGraphShard(key string, source *graph.SourceDigest) serveGraphShard {

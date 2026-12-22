@@ -1,11 +1,13 @@
 package graph
 
 import (
+  "cmp"
   "crypto/sha256"
   "encoding/hex"
+  "slices"
   "sort"
+  "strings"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -386,22 +388,36 @@ func NewDiagnostics(prog *driver.Program) []Diagnostic {
   return newDiagnostics(prog.Diagnostics())
 }
 
-// NewDiagnosticsForFiles projects the driver's selected-file query result.
-// A nil selection requests the whole Program; an empty non-nil selection makes
-// no compiler query but still preserves latched driver failure. Native stages
-// may include global findings or inspect dependent types outside the selection;
-// selection does not certify a checker-work boundary.
+// CompareDiagnostics orders findings by file, line, column and code, and then
+// by category and message. Several findings can share a position and a code, as
+// missing global types do, and a shard's digest covers their order. The order
+// is therefore total: equal records are the only ties.
 //
-// @evidence contracts/common.md#principled-implementation The actual DiagnosticsForFiles result preserves nil-versus-empty selection, staged global findings, driver failures and authored coordinates instead of certifying selected-only origin.
-// @evidence contracts/common.md#clear-and-simple-design The partial adapter shares newDiagnostics with the complete view and delegates scoped semantic acquisition to Program.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The invalidation owner supplies scope; no diagnostic quota or fixture-specific suppression removes selected findings.
-// @evidence contracts/common.md#meaningful-documentation Native prose states selection semantics, global/dependency work and the empty-selection failure lane, with documentation-skill tag separation.
-// @evidence contracts/portability.md#os-neutral-implementation Driver-reported native File strings are preserved for the shared dump mapper without new alias resolution or physical identity certification.
-// @evidence contracts/performance.md#efficient-algorithms Native per-file staged queries may repeat global/config work or inspect dependent types; driver conversion/sorting precedes this record copy and text-key sort. Costs include selected population, checker work, accumulated findings and message/path bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work Program owns any reusable native checker state and the caller owns invalidated selection; this adapter has no converted-result cache or independent proof that unselected dependencies perform no work.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Delegated findings and projected arrays scale without a cap; returned scalar/string records transfer to the caller and acquire no separate Program owner or checker lease. Temporary acquisition references and caller-supplied AST selection remain with their existing owners.
-func NewDiagnosticsForFiles(prog *driver.Program, files []*shimast.SourceFile) []Diagnostic {
-  return newDiagnostics(prog.DiagnosticsForFiles(files))
+// @evidence contracts/common.md#principled-implementation Every field of the record takes part, so two different findings never compare equal and any sort yields one sequence.
+// @evidence contracts/common.md#clear-and-simple-design One comparison serves the complete dump and every shard.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The order follows the record's own fields and favors no code or message.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the key order and why ties had to go.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The comparison reads values already projected and performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms A comparison stops at the first field that differs and allocates nothing.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A comparison shares no work with another.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+func CompareDiagnostics(left, right Diagnostic) int {
+  if order := strings.Compare(left.File, right.File); order != 0 {
+    return order
+  }
+  if order := cmp.Compare(left.Line, right.Line); order != 0 {
+    return order
+  }
+  if order := cmp.Compare(left.Column, right.Column); order != 0 {
+    return order
+  }
+  if order := cmp.Compare(left.Code, right.Code); order != 0 {
+    return order
+  }
+  if order := strings.Compare(left.Category, right.Category); order != 0 {
+    return order
+  }
+  return strings.Compare(left.Message, right.Message)
 }
 
 func newDiagnostics(raw []driver.Diagnostic) []Diagnostic {
@@ -416,18 +432,7 @@ func newDiagnostics(raw []driver.Diagnostic) []Diagnostic {
       Message:  diagnostic.Message,
     })
   }
-  sort.Slice(out, func(i, j int) bool {
-    if out[i].File != out[j].File {
-      return out[i].File < out[j].File
-    }
-    if out[i].Line != out[j].Line {
-      return out[i].Line < out[j].Line
-    }
-    if out[i].Column != out[j].Column {
-      return out[i].Column < out[j].Column
-    }
-    return out[i].Code < out[j].Code
-  })
+  slices.SortFunc(out, CompareDiagnostics)
   return out
 }
 
@@ -475,18 +480,7 @@ func (c *dumpContext) diagnostics(values []Diagnostic) []Diagnostic {
     diagnostic.File = c.rel(diagnostic.File)
     out = append(out, diagnostic)
   }
-  sort.Slice(out, func(i, j int) bool {
-    if out[i].File != out[j].File {
-      return out[i].File < out[j].File
-    }
-    if out[i].Line != out[j].Line {
-      return out[i].Line < out[j].Line
-    }
-    if out[i].Column != out[j].Column {
-      return out[i].Column < out[j].Column
-    }
-    return out[i].Code < out[j].Code
-  })
+  slices.SortFunc(out, CompareDiagnostics)
   return out
 }
 

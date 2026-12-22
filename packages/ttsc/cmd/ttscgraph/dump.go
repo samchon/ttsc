@@ -88,6 +88,7 @@ func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
     return nil, 1
   }
 
+  settleDiagnostics(prog)
   g := graph.Build(prog)
   // The artifacts arrive from a plugin that parsed documents this Program never
   // read, so they are a second producer's facts and the origin says so. Applying
