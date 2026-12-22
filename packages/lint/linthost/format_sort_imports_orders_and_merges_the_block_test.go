@@ -74,6 +74,23 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
       src:     "import { value } from \"m\";\nimport type { Value } from \"m\";\nvalue;\n",
     },
 
+    {name: "case ignored in a clause", src: "import { B, a } from \"m\";\n", want: "import { a, B } from \"m\";\n"},
+    {name: "case sensitive in a clause", options: `{"caseSensitive":true}`, src: "import { a, B } from \"m\";\n", want: "import { B, a } from \"m\";\n"},
+    {name: "types behind values in a clause", src: "import { type A, c, b } from \"m\";\n", want: "import { b, c, type A } from \"m\";\n"},
+    {
+      name: "indented block",
+      src:  "  import type { Z } from \"z\";\n  import type { A } from \"a\";\n",
+      want: "  import type { A } from \"a\";\n  import type { Z } from \"z\";\n",
+    },
+    // Code behind the block may follow any of its imports afterwards.
+    {
+      name: "code behind the block",
+      src:  "import type { Z } from \"z\";\nimport type { A } from \"a\"; value;\n",
+      want: "import type { A } from \"a\";\nimport type { Z } from \"z\"; value;\n",
+    },
+    {name: "code behind an import without a semicolon", src: "import type { Z } from \"z\"\nimport type { A } from \"a\"; value;\n"},
+    {name: "code behind an import with a comment", src: "import type { Z } from \"z\"; // note\nimport type { A } from \"a\"; value;\n"},
+
     // Groups and order.
     {
       name:    "packages before relative paths",
@@ -170,6 +187,16 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
     },
     {name: "type and value combined", options: combine, src: "import { foo } from \"m\";\nimport type { Bar } from \"m\";\nfoo;\n", want: "import { foo, type Bar } from \"m\";\nfoo;\n"},
     {name: "one name as type and value", options: combine, src: "import type { a } from \"m\";\nimport { a } from \"m\";\na;\n", want: "import { a } from \"m\";\na;\n"},
+    {name: "one name as value and type", options: combine, src: "import { a } from \"m\";\nimport type { a } from \"m\";\na;\n", want: "import { a } from \"m\";\na;\n"},
+    {name: "inline type and value", options: unsafe, src: "import { type A } from \"m\";\nimport { b } from \"m\";\nb;\n", want: "import { b, type A } from \"m\";\nb;\n"},
+    {name: "case ignored among merged names", options: unsafe, src: "import { B } from \"m\";\nimport { a } from \"m\";\n", want: "import { a, B } from \"m\";\n"},
+    {
+      name:    "case sensitive among merged names",
+      options: `{"caseSensitive":true,"unsafeSortRuntimeImports":true}`,
+      src:     "import { a } from \"m\";\nimport { B } from \"m\";\n",
+      want:    "import { B, a } from \"m\";\n",
+    },
+    {name: "quotes and no semicolon", options: unsafe, src: "import { b } from 'm'\nimport { a } from 'm'\n", want: "import { a, b } from 'm'\n"},
     {
       name:    "a type that is named type",
       options: combine,
@@ -206,7 +233,7 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
     "comment by from":    "import a /* keep */ from \"m\";\nimport { b } from \"m\";\n",
     "one alias twice":    "import { a as x } from \"m\";\nimport { b as x } from \"m\";\n",
     "name and alias":     "import { x } from \"m\";\nimport { b as x } from \"m\";\n",
-    "comment at the end":"import { a } from \"m\" /* keep */;\nimport { b } from \"m\";\n",
+    "comment at the end": "import { a } from \"m\" /* keep */;\nimport { b } from \"m\";\n",
   } {
     cases = append(cases,
       formatRuleCase{name: "apart " + name, options: unsafe, src: "import { z } from \"z\";\n" + pair + "z;\n", want: pair + "import { z } from \"z\";\nz;\n"},
