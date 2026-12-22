@@ -107,7 +107,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
       t.Fatal(err)
     }
     opts.noEmit = true
-    state := &residentCheckState{}
+    state := workspaceCheckState()
     defer state.close()
 
     first := state.run(opts, false)
@@ -202,7 +202,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
       }
     }`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), `export { apiValue } from "../../packages/api/src/index";`+"\n")
     // Consumer is AST-only (prog.checker starts nil!).
     seedLintRules(t, app, map[string]string{"no-var": "error"})
@@ -214,10 +214,10 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := runCheck([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr)
+    }, &stdout, &stderr, suppliedPackages())
     if status != 2 || !strings.Contains(stderr.String(), "sibling-project:api") {
       t.Fatalf("lazy standalone checker for sibling project rule failed: status=%d\n%s", status, stderr.String())
     }
@@ -255,7 +255,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
       t.Fatalf("loadProgram: diags=%v err=%v", diags, err)
     }
     defer prog.close()
-    var borrowedState LoadedProgramCheckState
+    borrowedState := LoadedProgramCheckState{discovery: suppliedPackages()}
     borrowed, err := borrowedState.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, osvfs.FS(), []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
     }, LoadedProgramHistory{})
@@ -285,7 +285,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
     writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), strings.Join([]string{
       `export { customVal } from "../../packages/custom/src/index";`,
       `export { typoVal } from "../../packages/typo/src/index";`,
@@ -307,10 +307,10 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := runCheck([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr)
+    }, &stdout, &stderr, suppliedPackages())
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
 
     wantDelegated := []string{filepath.Join(custom, "tsconfig.json")}

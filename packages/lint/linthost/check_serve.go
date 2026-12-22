@@ -262,6 +262,15 @@ func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
 }
 
 func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  return serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
+}
+
+// serveCheckRequests answers the cycles of in until it ends. The loop tells
+// memory when a request arrives and once its answer is written (#2017).
+//
+// A running release is not joined on return: exit returns the memory anyway, and
+// the launcher allows a host one second to exit after EOF.
+func serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   if in == nil {
     in = strings.NewReader("")
   }
@@ -290,11 +299,6 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
   }
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
-  // A running release is not joined on return: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF. The
-  // loop calls BeforeRequest when a request arrives and AfterAnswer once its
-  // answer is written (#2017).
-  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
 
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
@@ -350,7 +354,7 @@ func newCheckServeProjects(base *subcommandOpts, directory string) *checkServePr
 }
 
 func (s *checkServeProjects) close() {
-  s.discovery = pnpmDiscovery{}
+  s.discovery.clear()
   for key, project := range s.projects {
     project.state.close()
     delete(s.projects, key)
@@ -444,7 +448,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
       project.state.close()
       delete(s.projects, key)
       if len(s.projects) == 0 {
-        s.discovery = pnpmDiscovery{}
+        s.discovery.clear()
       }
     }
     response = serveCheckResponse{}

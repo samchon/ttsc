@@ -69,6 +69,10 @@ func RunCheck(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the actual Program, not a reconstructed observation Program. Loader/resident-rule reuse retains its existing consumed-dependency validation and per-kind fingerprints. Reader observations belong only to the loaded generation; an update invalidates its one-shot observer rather than merging unrelated generations. Publication supplies predicates to downstream current-state validation, not permission to reuse based merely on a key or marker.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Caller writers remain open. The runner closes its checker/Program after publication; per-generation records grow with actually consumed canonical/lexical addresses, byte witnesses and listing sizes, without an independent historical ledger. Contributor ReadFile closes its descriptor before return. The publisher owns one temporary file through write/close/rename and preserves non-missing cleanup errors. Existing config/resident caches retain state under their owners; this command introduces no global byte cap or cancellation deadline.
 func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
+  return runCheck(args, stdout, stderr, nil)
+}
+
+func runCheck(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery) int {
   opts, err := parseSubcommandFlagsWithIO("check", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -77,6 +81,7 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
   opts.noEmit = true
   opts.diagnosticReport = diagnosticcompletion.Capture("check", args)
   opts.batch = true
+  opts.packages = packages
   return runProject(opts)
 }
 
@@ -295,6 +300,8 @@ type subcommandOpts struct {
   workspaceProjects     bool
   diagnosticReport      diagnosticcompletion.Request
   batch                 bool
+  // packages lists the workspace packages; nil asks pnpm's helper once.
+  packages *pnpmDiscovery
   stdout                io.Writer
   stderr                io.Writer
 }
@@ -508,6 +515,7 @@ func runProject(opts *subcommandOpts) (code int) {
     return 2
   }
   observedProgram = prog
+  prog.discovery = opts.packages
   prog.recordRuleConfigInputs(rules)
   incrementalSession := prepareIncrementalCheck(opts, prog, rules, engine)
 

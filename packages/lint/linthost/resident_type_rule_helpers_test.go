@@ -103,7 +103,7 @@ func (r *residentLint) cycle(label string, request serveCheckRequest) []string {
   reply := r.state.run(r.base, r.state.apply(request))
   files := r.recorder.take()
   var out, errOut bytes.Buffer
-  code := RunCheckWithIO(r.args, &out, &errOut)
+  code := runCheck(r.args, &out, &errOut, suppliedPackages())
   r.recorder.take()
   if reply.Status != code || reply.Stdout != out.String() || reply.Stderr != errOut.String() {
     r.t.Fatalf("%s: resident/cold mismatch\nresident=(%d,%q,%q)\ncold=(%d,%q,%q)", label, reply.Status, reply.Stdout, reply.Stderr, code, out.String(), errOut.String())

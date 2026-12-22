@@ -27,7 +27,7 @@ func TestResidentBoundaryPackageKeepsItsResult(t *testing.T) {
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, 'packages/*']\n")
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","devDependencies":{"@ttsc/lint":"*"}}`)
   writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"*"}}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
   writeFile(t, filepath.Join(api, "tsconfig.json"), `{"include":["src"]}`)
   writeFile(t, main, "import { api } from \"../../packages/api/src/index\";\nexport const run = api;\n")
   writeFile(t, filepath.Join(app, "src", "local.ts"), "export const local = 1;\n")
@@ -41,11 +41,11 @@ func TestResidentBoundaryPackageKeepsItsResult(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
   cold := func(step string, reply serveCheckResponse) {
     t.Helper()
-    fresh := &residentCheckState{}
+    fresh := workspaceCheckState()
     defer fresh.close()
     want := fresh.run(base, false)
     if reply.Status != want.Status || reply.Stderr != want.Stderr {

@@ -97,7 +97,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   imported := filepath.Join(api, "src", "index.ts")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, 'packages/*']\n")
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","devDependencies":{"@ttsc/lint":"*"}}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
   writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"*"}}`)
   writeFile(t, filepath.Join(api, "tsconfig.json"), `{"include":["src"]}`)
   writeFile(t, main, "export { api } from \"../../packages/api/src/index\";\n")
@@ -117,7 +117,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
 
   // cycle requires want runs of the rule and the answer of a cold check, which
@@ -127,7 +127,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
     before := checks
     reply := state.run(base, state.apply(req))
     ran := checks - before
-    cold := &residentCheckState{}
+    cold := workspaceCheckState()
     defer cold.close()
     if answer := cold.run(base, false); reply.Stderr != answer.Stderr || reply.Status != answer.Status {
       t.Fatalf("%s: the resident answer differs from a cold check\nresident: %s\ncold: %s", step, reply.Stderr, answer.Stderr)
@@ -227,7 +227,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   cycle("the ignore entry removed", external(filepath.Join(app, "lint.config.json")), 1)
 
   // The linked route publishes the reads of a result it keeps.
-  var linked LoadedProgramCheckState
+  linked := LoadedProgramCheckState{discovery: suppliedPackages()}
   var changed []string
   complete := true
   borrowed := func(step string, want int) {

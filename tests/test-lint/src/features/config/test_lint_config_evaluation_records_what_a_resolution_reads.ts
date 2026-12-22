@@ -1,0 +1,286 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
+import { LintConfigCase } from "../internal/LintConfigCase";
+
+/**
+ * Verifies that a config evaluation records what its module resolutions read,
+ * and nothing beside it.
+ *
+ * A name that is missing from the record lets a stale config stand, and a
+ * directory that counts whole evaluates the config again for a log file
+ * (samchon/ttsc#1955, samchon/ttsc#2146). Node resolves a `#` import and a
+ * package's own name through the importer's package scope, a legacy `main`
+ * outside its package, conditional and wildcard `exports`, and a linked package
+ * by its target. Windows PowerShell 5 starts a manifest with a byte order mark.
+ *
+ * 1. Evaluate one authored tree per kind of resolution in this process.
+ * 2. Supply the result to the factory, which keeps it while its records hold.
+ * 3. Change one entry at a time and undo it. Require another evaluation for each
+ *    entry a resolver reads or probes, and none for any other.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The evaluation the loader processes run evaluates real modules, and the factory's own freshness check judges its records after each file system change.
+ * @evidence contracts/testing.md#independent-expectations Node's PACKAGE_IMPORTS_RESOLVE, PACKAGE_SELF_RESOLVE, PACKAGE_EXPORTS_RESOLVE and LOAD_AS_DIRECTORY define which entries decide each authored request.
+ * @evidence contracts/testing.md#distinguishing-cases Every directory holds an unread file and an entry that would win. A created, an edited and a retargeted entry are separate, as are a watched module and an installed one.
+ * @evidence contracts/testing.md#execution-ownership Runs in the test process over trees of its own and starts nothing.
+ */
+export async function test_lint_config_evaluation_records_what_a_resolution_reads(): Promise<void> {
+  const exported = (value: string) =>
+    `module.exports = { source: ${JSON.stringify(value)} };\n`;
+  const requested = (request: string) =>
+    `module.exports = { plugins: { demo: require(${JSON.stringify(request)}) } };\n`;
+
+  // A package scope settles `#` imports and the package's own name.
+  const manifest = (directory: string) =>
+    JSON.stringify({
+      name: "shared",
+      imports: { "#cfg/*": `./${directory}/*.cjs`, "#dep": "dep" },
+      exports: { ".": "./index.cjs", "./self": "./self.cjs" },
+    });
+  const scope = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "workspace/project/package.json": "{}\n",
+    "workspace/project/lint.config.cjs":
+      'module.exports = require("../shared/index.cjs");\n',
+    "workspace/shared/package.json": manifest("cfg"),
+    "workspace/shared/index.cjs": [
+      'const { source } = require("#cfg/rules");',
+      'require("#dep");',
+      'require("shared/self");',
+      "module.exports = { plugins: { demo: { source } } };",
+    ].join("\n"),
+    "workspace/shared/self.cjs": "module.exports = {};\n",
+    "workspace/shared/alt/rules.cjs": exported("unused"),
+    "workspace/shared/node_modules/dep/package.json": '{"name":"dep"}\n',
+    "workspace/shared/node_modules/dep/index.js": "module.exports = {};\n",
+  });
+  fs.mkdirSync(path.join(scope, "workspace/shared/cfg"));
+  fs.writeFileSync(
+    path.join(scope, "workspace/shared/cfg/rules.cjs"),
+    exported(path.join(scope, "first")),
+  );
+  const scoped = await judge(
+    path.join(scope, "workspace/project/lint.config.cjs"),
+    [{ namespace: "demo", source: path.join(scope, "first") }],
+    {
+      unread: [
+        create(scope, "workspace/unrelated.txt"),
+        create(scope, "workspace/project/unrelated.txt"),
+        create(scope, "workspace/shared/unrelated.txt"),
+        create(scope, "workspace/shared/cfg/unrelated.cjs"),
+        create(scope, "workspace/shared/node_modules/unrelated/index.js"),
+      ],
+      read: [
+        edit(scope, "workspace/shared/package.json", manifest("alt")),
+        edit(scope, "workspace/shared/cfg/rules.cjs", exported("elsewhere")),
+        edit(scope, "workspace/shared/node_modules/dep/index.js", "// v2\n"),
+        create(scope, "workspace/shared/index.js"),
+        create(scope, "workspace/shared/cfg/rules.ts"),
+      ],
+    },
+  );
+  const recorded = (relative: string) =>
+    scoped.dependencies!.filter(
+      (dependency) => dependency.path === path.join(scope, relative),
+    );
+  assert.equal(recorded("workspace/shared/index.cjs")[0]?.scope, "watch");
+  assert.equal(
+    recorded("workspace/shared/node_modules/dep/index.js")[0]?.scope,
+    "cache",
+    "an installed module is no watched input",
+  );
+  for (const dependency of scoped.dependencies!)
+    if (dependency.kind === "directory")
+      assert.ok(
+        ["project", "shared"].some((name) =>
+          `${dependency.path}${path.sep}`.startsWith(
+            path.join(scope, "workspace", name) + path.sep,
+          ),
+        ),
+        `a directory above the package scope was recorded: ${dependency.path}`,
+      );
+
+  // A marked manifest names a `main` outside its package that does not exist
+  // yet, so Node falls back to `index.js`.
+  const marked = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "project/package.json": "{}\n",
+    "project/lint.config.cjs":
+      'module.exports = { plugins: { root: require("contributor"), sub: require("contributor/sub") } };\n',
+    "project/node_modules/contributor/package.json":
+      '\uFEFF{"main":"../../vendor/root/entry.cjs"}\n',
+    "project/node_modules/contributor/sub/package.json":
+      '\uFEFF{"main":"../../../vendor/sub/entry.cjs"}\n',
+    "project/vendor/root/readme.txt": "",
+    "project/vendor/sub/readme.txt": "",
+  });
+  for (const directory of ["contributor", "contributor/sub"])
+    fs.writeFileSync(
+      path.join(marked, "project/node_modules", directory, "index.js"),
+      exported(path.join(marked, "first")),
+    );
+  await judge(
+    path.join(marked, "project/lint.config.cjs"),
+    ["root", "sub"].map((namespace) => ({
+      namespace,
+      source: path.join(marked, "first"),
+    })),
+    {
+      unread: [
+        create(marked, "project/vendor/unrelated.cjs"),
+        create(marked, "project/vendor/root/unrelated.cjs"),
+      ],
+      read: [
+        create(marked, "project/vendor/root/entry.cjs"),
+        create(marked, "project/vendor/sub/entry.cjs"),
+      ],
+    },
+  );
+
+  // Conditions and a wildcard select the target of a scoped package's exports.
+  const exports = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "project/package.json": "{}\n",
+    "project/nested/lint.config.cjs": requested("@scope/pack/feature/one"),
+    "project/node_modules/@scope/pack/package.json": JSON.stringify({
+      name: "@scope/pack",
+      exports: {
+        "./feature/*": { import: "./esm/*.mjs", require: "./cjs/*.cjs" },
+        "./feature/internal/*": null,
+      },
+    }),
+    "project/node_modules/@scope/pack/esm/one.mjs": "export default {};\n",
+  });
+  fs.mkdirSync(path.join(exports, "project/node_modules/@scope/pack/cjs"));
+  fs.writeFileSync(
+    path.join(exports, "project/node_modules/@scope/pack/cjs/one.cjs"),
+    exported(path.join(exports, "first")),
+  );
+  await judge(
+    path.join(exports, "project/nested/lint.config.cjs"),
+    [{ namespace: "demo", source: path.join(exports, "first") }],
+    {
+      unread: [
+        edit(exports, "project/node_modules/@scope/pack/esm/one.mjs", "//\n"),
+        create(exports, "project/node_modules/@scope/other/index.js"),
+        create(exports, "project/node_modules/pack/index.js"),
+      ],
+      read: [
+        edit(
+          exports,
+          "project/node_modules/@scope/pack/package.json",
+          '{"exports":{}}',
+        ),
+        edit(exports, "project/node_modules/@scope/pack/cjs/one.cjs", "//\n"),
+        // A nearer installation starts winning with its directory.
+        create(exports, "project/nested/node_modules/@scope/pack/index.js"),
+      ],
+    },
+  );
+
+  // A linked package is its target.
+  const linked = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "project/package.json": "{}\n",
+    "project/lint.config.cjs": requested("linked"),
+    "store/one/package.json": '{"name":"linked"}\n',
+    "store/two/package.json": '{"name":"linked"}\n',
+    "store/two/index.js": exported("unused"),
+  });
+  fs.writeFileSync(
+    path.join(linked, "store/one/index.js"),
+    exported(path.join(linked, "first")),
+  );
+  const link = path.join(linked, "project/node_modules/linked");
+  fs.mkdirSync(path.dirname(link));
+  const target = (name: string) => (): void => {
+    if (fs.lstatSync(link, { throwIfNoEntry: false }) !== undefined)
+      if (process.platform === "win32") fs.rmdirSync(link);
+      else fs.unlinkSync(link);
+    fs.symlinkSync(path.join(linked, "store", name), link, "junction");
+  };
+  target("one")();
+  await judge(
+    path.join(linked, "project/lint.config.cjs"),
+    [{ namespace: "demo", source: path.join(linked, "first") }],
+    {
+      unread: [create(linked, "store/unrelated/index.js")],
+      read: [
+        { name: "the link", apply: target("two"), undo: target("one") },
+        edit(linked, "store/one/index.js", "//\n"),
+      ],
+    },
+  );
+}
+
+interface IChange {
+  name: string;
+  apply: () => void;
+  undo: () => void;
+}
+
+/** Evaluates a config once, then asks after each change whether it stands. */
+async function judge(
+  config: string,
+  entries: LintConfigCase.Result["entries"],
+  changes: { read: IChange[]; unread: IChange[] },
+): Promise<LintConfigCase.Result> {
+  const result = await LintConfigCase.evaluate(config);
+  assert.deepEqual(result.entries, entries);
+  const evaluations = (): number => {
+    let count = 0;
+    const { contributors } = describeLintPlugin(
+      LintConfigCase.context(config),
+      { cached: true, evaluate: () => (++count, result) },
+    );
+    assert.deepEqual(
+      contributors,
+      entries!.map((entry) => ({
+        name: (entry as { namespace: string }).namespace,
+        source: (entry as { source: string }).source,
+      })),
+    );
+    return count;
+  };
+  assert.equal(evaluations(), 1, `${config} does not stand by its own records`);
+  assert.equal(evaluations(), 0, `${config} was evaluated again unchanged`);
+  for (const change of changes.unread) {
+    change.apply();
+    assert.equal(evaluations(), 0, `an input nobody reads: ${change.name}`);
+    change.undo();
+    assert.equal(evaluations(), 0, `an input nobody reads: ${change.name}`);
+  }
+  for (const change of changes.read) {
+    change.apply();
+    assert.notEqual(evaluations(), 0, `no input: ${change.name}`);
+    change.undo();
+    assert.equal(evaluations(), 0, `undoing ${change.name} left a change`);
+  }
+  return result;
+}
+
+/** Creates a file, with the directories it needs, and removes both again. */
+function create(root: string, relative: string): IChange {
+  const file = path.join(root, relative);
+  let first: string | undefined;
+  return {
+    name: relative,
+    apply: () => {
+      first = fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "module.exports = {};\n");
+    },
+    undo: () => fs.rmSync(first ?? file, { recursive: true }),
+  };
+}
+
+function edit(root: string, relative: string, text: string): IChange {
+  const file = path.join(root, relative);
+  const before = fs.readFileSync(file);
+  return {
+    name: relative,
+    apply: () => fs.writeFileSync(file, text),
+    undo: () => fs.writeFileSync(file, before),
+  };
+}

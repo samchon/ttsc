@@ -30,7 +30,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real check cycles of both routes lint a package's source under its own configuration or the consumer's, depending on the files on disk.
 // @evidence contracts/testing.md#independent-expectations pnpm's package rules and the fixture decide the owner of the imported source; probe counts follow from the directories a request adds.
 // @evidence contracts/testing.md#distinguishing-cases Body edits, known and new directories, every manifest name, a nested workspace, a config, workspace patterns, a package link and an uncertified request separate reuse from each invalidation.
-// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace; the packaged pnpm helper runs as it does in a check.
+// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with a supplied package list.
 func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
   root := realProjectPath(t.TempDir())
@@ -48,7 +48,7 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
     writeFile(t, main, text.String())
   }
   writeFile(t, manifest, "packages: [app, 'packages/*']\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
   writeFile(t, filepath.Join(web, "package.json"), `{"name":"web"}`)
   writeFile(t, filepath.Join(web, "tsconfig.json"), `{"files":["src/index.ts"]}`)
@@ -62,7 +62,7 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
 
   // request reports the probes it made and whether it kept the index.
@@ -166,7 +166,7 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
     t.Fatal("a request without certified changes kept the ownership index")
   }
 
-  var linked LoadedProgramCheckState
+  linked := LoadedProgramCheckState{discovery: suppliedPackages()}
   var changed []string
   complete := true
   borrowed := func(step string, findings int) {

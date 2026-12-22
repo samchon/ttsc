@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { TestProject } from "../../../../utils/src/TestProject";
+import { describeLintPlugin } from "../../../../../packages/lint/src/createTtscPlugin";
 import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
-import { TestLintPlugin } from "../internal/TestLintPlugin";
+import { LintConfigCase } from "../internal/LintConfigCase";
 
 /**
  * Verifies that the JS factory's evaluated-config cache keeps working when no
@@ -23,110 +23,63 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * 3. With a linked `node_modules/.cache`, evaluate on every load and write nothing
  *    through the link.
  *
- * @evidence contracts/testing.md#behavioral-verification Runs the actual factory with a counting Node launcher and asserts the written cache entry, the reuse and the refusal through the launch count.
- * @evidence contracts/testing.md#independent-expectations The documented `node_modules/.cache/ttsc/temp/ttsc-lint-config-cache` layout and the launcher's own count define every expectation.
- * @evidence contracts/testing.md#distinguishing-cases A first evaluation that writes, an unchanged load that reuses, and a linked `.cache` that refuses the cache. A qualified system temporary directory is owned by test_lint_config_descriptor_extractor_inherits_contributors.
- * @evidence contracts/testing.md#execution-ownership A source unit that runs the factory in-process with a Node launcher child per evaluation; it restores the environment before removing its tree.
+ * @evidence contracts/testing.md#behavioral-verification Runs the factory with a counted evaluator and asserts the written cache entry, the reuse and the refusal.
+ * @evidence contracts/testing.md#independent-expectations The documented `node_modules/.cache/ttsc/temp/ttsc-lint-config-cache` layout and the count of evaluations define every expectation.
+ * @evidence contracts/testing.md#distinguishing-cases A first evaluation that writes, an unchanged load that reuses, and a linked `.cache` that refuses the cache. A qualified system temporary directory belongs to test_lint_descriptor_decides_from_supplied_evaluations.
+ * @evidence contracts/testing.md#execution-ownership Runs in the test process with a supplied evaluation and starts nothing.
  */
 export function test_lint_config_cache_falls_back_to_the_installation_temp(): void {
-  const root = TestProject.physicalPath(
-    TestProject.tmpdir("ttsc-lint-installation-cache-"),
-  );
-  const previous = {
-    TTSC_TTSX_BINARY: process.env.TTSC_TTSX_BINARY,
-    TTSC_LINT_DISABLE_CONFIG_CACHE: process.env.TTSC_LINT_DISABLE_CONFIG_CACHE,
+  const root = LintConfigCase.tree({
+    "installed/lint.config.mjs": "export default {};\n",
+    "installed/node_modules/dep/package.json": "{}\n",
+    "installed/source/entry.txt": "",
+    "linked/lint.config.mjs": "export default {};\n",
+    "linked/node_modules/dep/package.json": "{}\n",
+    "linked/source/entry.txt": "",
+    "target/kept.txt": "",
+  });
+  let evaluations = 0;
+  const load = (name: string): number => {
+    const config = path.join(root, name, "lint.config.mjs");
+    const source = path.join(root, name, "source");
+    evaluations = 0;
+    const { contributors } = withoutSystemTemp(() =>
+      describeLintPlugin(LintConfigCase.context(config), {
+        cached: true,
+        evaluate: () => {
+          ++evaluations;
+          return {
+            dependencies: [LintConfigCase.fileRecord(config)],
+            entries: [{ namespace: "demo", source }],
+          };
+        },
+      }),
+    );
+    assert.deepEqual(contributors, [{ name: "demo", source }]);
+    return evaluations;
   };
-  const links: string[] = [];
-  try {
-    const counter = path.join(root, "launches.txt");
-    const launcher = path.join(root, "node-evaluator.mjs");
-    fs.writeFileSync(
-      launcher,
-      [
-        'import fs from "node:fs";',
-        'import { pathToFileURL } from "node:url";',
-        `fs.appendFileSync(${JSON.stringify(counter)}, "run\\n");`,
-        "await import(pathToFileURL(process.argv.at(-1)).href);",
-      ].join("\n"),
-    );
-    process.env.TTSC_TTSX_BINARY = launcher;
-    delete process.env.TTSC_LINT_DISABLE_CONFIG_CACHE;
-    const launches = (): number =>
-      fs.existsSync(counter)
-        ? fs.readFileSync(counter, "utf8").split("\n").length - 1
-        : 0;
-    const load = (project: string): void => {
-      const config = path.join(project, "lint.config.mjs");
-      const factory = TestLintPlugin.loadFactory();
-      const result = withoutSystemTemp(() =>
-        factory({
-          ...TestLintPlugin.factoryContext({
-            transform: "@ttsc/lint",
-            configFile: config,
-          }),
-          cwd: project,
-          pluginConfigDir: project,
-          projectRoot: project,
-          tsconfig: path.join(project, "tsconfig.json"),
-        }),
-      );
-      assert.deepEqual(result.contributors, [
-        { name: "demo", source: path.join(project, "source") },
-      ]);
-    };
-    const project = (name: string): string => {
-      const directory = path.join(root, name);
-      fs.mkdirSync(path.join(directory, "node_modules"), { recursive: true });
-      fs.mkdirSync(path.join(directory, "source"));
-      fs.writeFileSync(path.join(directory, "tsconfig.json"), "{}\n");
-      fs.writeFileSync(
-        path.join(directory, "plugin.cjs"),
-        `module.exports = { source: ${JSON.stringify(path.join(directory, "source"))} };\n`,
-      );
-      fs.writeFileSync(
-        path.join(directory, "lint.config.mjs"),
-        'export default { plugins: { demo: "./plugin.cjs" } };\n',
-      );
-      return directory;
-    };
 
-    const installed = project("installed");
-    const cache = path.join(
-      installed,
-      "node_modules",
-      ".cache",
-      "ttsc",
-      "temp",
-      "ttsc-lint-config-cache",
-    );
-    load(installed);
-    assert.equal(launches(), 1);
-    assert.ok(
-      fs.readdirSync(cache).some((name) => name.endsWith(".json")),
-      "the evaluation was not cached below the installation",
-    );
-    load(installed);
-    assert.equal(launches(), 1, "an unchanged config was evaluated again");
+  assert.equal(load("installed"), 1);
+  assert.equal(
+    fs
+      .readdirSync(
+        path.join(
+          root,
+          "installed/node_modules/.cache/ttsc/temp/ttsc-lint-config-cache",
+        ),
+      )
+      .filter((name) => name.endsWith(".json")).length,
+    1,
+    "the evaluation was not cached below the installation",
+  );
+  assert.equal(load("installed"), 0, "an unchanged config was evaluated again");
 
-    const linked = project("linked");
-    const target = path.join(root, "target");
-    fs.mkdirSync(target);
-    const link = path.join(linked, "node_modules", ".cache");
-    fs.symlinkSync(target, link, "junction");
-    links.push(link);
-    load(linked);
-    load(linked);
-    assert.equal(launches(), 3, "a linked .cache supplied a cache");
-    assert.deepEqual(fs.readdirSync(target), []);
-  } finally {
-    for (const [name, value] of Object.entries(previous)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-    for (const link of links) {
-      if (process.platform === "win32") fs.rmdirSync(link);
-      else fs.unlinkSync(link);
-    }
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+  fs.symlinkSync(
+    path.join(root, "target"),
+    path.join(root, "linked/node_modules/.cache"),
+    "junction",
+  );
+  assert.equal(load("linked"), 1);
+  assert.equal(load("linked"), 1, "a linked .cache supplied a cache");
+  assert.deepEqual(fs.readdirSync(path.join(root, "target")), ["kept.txt"]);
 }

@@ -838,7 +838,7 @@ func runRuleFindingsSnapshotFile(
   root := seedLintProjectFile(t, fileName, source)
   engine.SetCurrentDirectory(root)
   filePath := filepath.Join(root, "src", fileName)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{
     forceNoEmit:      true,
     needsRuleChecker: needsRuleChecker,
   })

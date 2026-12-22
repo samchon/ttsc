@@ -33,7 +33,7 @@ func TestCheckServeEditLintsProvidersAcrossPackages(t *testing.T) {
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
   for name, directory := range map[string]string{"app": app, "api": api} {
     writeFile(t, filepath.Join(directory, "package.json"), `{"name":"`+name+`","type":"module","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(directory, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+    writeFile(t, filepath.Join(directory, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
   }
   writeFile(t, edited, "export type Shape = Promise<number>;\nexport function body(): number { return 1; }\n")
   writeFile(t, filepath.Join(api, "src", "p.ts"), "import type { Shape } from \"./a\";\ndeclare global { const shared: Shape; }\n")
@@ -54,7 +54,7 @@ func TestCheckServeEditLintsProvidersAcrossPackages(t *testing.T) {
     t:        t,
     args:     append(slices.Clone(args), "--check-observations-json", filepath.Join(t.TempDir(), "observations.json")),
     base:     base,
-    state:    &residentCheckState{},
+    state:    workspaceCheckState(),
     recorder: recorder,
   }
   defer resident.state.close()

@@ -39,7 +39,7 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
   writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "src", "main.ts"), `export { value } from "../../packages/api/src/index";`)
   siblingManifest := filepath.Join(sibling, "package.json")
   writeFile(t, siblingManifest, `{"name":"api"}`)
@@ -61,7 +61,7 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
     return base
   }
 
-  plain := &residentCheckState{}
+  plain := workspaceCheckState()
   defer plain.close()
   undelegated := plain.run(flags(), false)
   if undelegated.Status != 2 || !strings.Contains(undelegated.Stderr, "[no-var]") ||
@@ -70,7 +70,7 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   }
 
   base := flags("--workspace-projects")
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
   delegated := state.run(base, false)
   if delegated.Status != 0 || strings.Contains(delegated.Stderr, "[no-var]") ||

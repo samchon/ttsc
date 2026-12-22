@@ -70,11 +70,11 @@ func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
   betaOpts := makeOpts(beta, "--workspace-projects")
   gammaOpts := makeOpts(gamma, "--workspace-projects")
 
-  alphaState := &residentCheckState{}
+  alphaState := workspaceCheckState()
   defer alphaState.close()
-  betaState := &residentCheckState{}
+  betaState := workspaceCheckState()
   defer betaState.close()
-  gammaState := &residentCheckState{}
+  gammaState := workspaceCheckState()
   defer gammaState.close()
 
   // Alpha applies ONLY alpha's no-var (not root no-console or beta no-debugger,

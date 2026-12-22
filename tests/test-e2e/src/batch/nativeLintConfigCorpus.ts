@@ -65,7 +65,7 @@ type Workspace = Pick<
  * @evidence contracts/testing.md#distinguishing-cases Typed package contributor/options, structured builtin rule options reaching the actual renderer, builtin-plus-TypeScript stream, globally ignored included dot/declaration files, explicit CJS warning normalization and its pure format-only extended export, namespace-default composition across an awaited factory return with inherited rules versus local ignores, config-less wrapper fallback and wrapper config precedence remain distinct.
  * @evidence contracts/testing.md#execution-ownership utilityBoundaries invokes this helper under utility/lint-config-transport on Linux x64 (7.1) via runCandidateBoundaries on one upfront lint island with workspace-linked owning lint/demo producers. Two real launcher commands and two actual synchronous compiler API preparations own all distinctions; source units are not treated as native registration/renderer evidence.
  * @evidence contracts/e2e.md#necessary-boundary Executable typed/CJS config evaluation, demo source discovery, serialized options, native rule diagnostic transport and CLI status must agree. Wrapper context must select its own config or actual cwd fallback; Go config/decoder units alone cannot establish that assembly.
- * @evidence contracts/e2e.md#shared-execution One source/config graph and the same owning source producer/cache serve both CLI modes and two wrapper contexts. Both wrappers reuse the independently prepared uninstalled namespace, outside the main graph's eligible ancestor config; its own include:[src] and root package remain unchanged. Different warning exit and wrapper origins require separate actual calls, not per-source fixtures or installations. Real native preparation/descriptor/Program totals remain unmeasured. Existing CLI count stays two. Relative to the old typed evaluation plus the donor's two evaluations, the candidate uses two typed evaluations; the warning command now pays a real typed evaluator and its required native preparation. Format defaults remain off in checks through expandFormatBlock, as independently owned by TestFormatBlockDefaultSeverityOffKeepsFormatRulesOutOfCheck. Internal Program/process totals and independent execution reduction remain unverified.
+ * @evidence contracts/e2e.md#shared-execution One source/config graph and the same owning source producer/cache serve both CLI modes and two wrapper contexts. Both wrappers reuse the independently prepared uninstalled namespace, outside the main graph's eligible ancestor config; its own include:[src] and root package remain unchanged. Different warning exit and wrapper origins require separate actual calls, not per-source fixtures or installations. Real native preparation/descriptor/Program totals remain unmeasured. Existing CLI count stays two. Relative to the old typed evaluation plus the donor's two evaluations, the candidate uses two typed evaluations; the warning command now pays a real typed evaluator and its required native preparation. Format defaults remain off in checks through expandFormatBlock, as independently owned by TestFormatBlockPropagatesPrettierOptionsToRule. Internal Program/process totals and independent execution reduction remain unverified.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity CLI ordinary status and actual PID departure precede config mutation. The synchronous compile pipeline owns captures; an exception envelope retains the graph and blocks the next origin. Controlled original config bytes restore only while ownership remains resolved. Normal returns are not arbitrary descendant-release certificates. The helper mutation changes exactly one literal after the first CLI has closed. The typed entry bytes stay fixed, while the final owned restoration restores the helper before the pre-existing immutable-input comparison; unresolved child ownership still prevents restoration.
  * @evidence contracts/e2e.md#preserved-coverage Connects original three typed demo consumers, mixed rendered/parsed stream ordering, warning-only CJS severity/zero exit, config-less external-wrapper ignores and configured-wrapper precedence. TestCommandCheckLoadsNoRestrictedTypesOptionsFromTypeScriptConfig's actual typed evaluation, structured options, exact rule/custom message, empty stdout and status2 now execute on this existing typed-error result. The former basic CJS/TS loader donors now consume these same two real CLI/evaluator results; the untagged JSON normalization unit additionally owns no-console Warn/no-debugger Error vocabulary independently of module evaluation. Direct owning Go units retain pure severity/ignore/option normalization; no fixWith/suggest edit assertion or new CLI flag behavior is inferred. TestLoadRuleConfigTypeScriptConfigMergesSpreadDefaultWrapper now uses this same typed evaluator and Program; exact main debugger diagnostics and functional-path absence accompany raw inherited rule/local-ignore assertions. The owning ConfigStore unit preserves error/off resolution. TestLoadRuleConfigJavaScriptConfigFileRoundTripsFormatBlock now verifies its pure CJS export on the first typed evaluator that consumes the shared extends input, while TestFormatBlockPropagatesPrettierOptionsToRule retains the independently decoded width120 option. TestConfigDependencyGraphNeverPublishesTheFilesystemRoot now shares this warning evaluator: literal error/warning/warning module results and exact missing entry/watch versus owned directory/watch are checked on the same completed loader result, with no filesystem-root dependency and all watch directories physically within this config root. Authored transfer acceptance remains subject to execution. The async returned-default factory donor's real transport now accompanies these same two CLIs: logging dynamic import returns the namespace-spread helper with local ignores, then only that helper's debugger severity changes before the warning CLI evaluates the unchanged typed entry again. Both raw values retain semi:false and exact file/watch provenance. TestConfigStoreResolvesOptionsWithEntryScope and TestFormatBlockPropagatesPrettierOptionsToRule own pure error/off resolution and prefer-never decoding; the accepted loader provenance feeds appendConfigPaths, without certifying a public project-inputs reply. The tagged donor remains selected until this authored carrier receives actual validation. TestConfigCachePortableDependencyPolicies owns native memo/digest/normalization policies. The remaining tagged ConfigCache real transport now uses the unchanged pure-format output of the first typed loader and the warning command's same-key disk-hit with native counter1 and descriptor evaluations separately paired to their actual close receipts, exact raw/native directory digest equality and native filename witnesses. Its A-B-A hook executes only in the existing warning extends graph; all three mandatory cache attempts must return transient off while the restored dependency has unstable empty-digest proof and the cache refuses publication. The original direct A-B-A evaluation1 becomes actual native cached attempts3 plus separately owned descriptor root and typed-base evaluations; CLI2, shared preparation and selected entries remain unchanged. No donor is removed by authoring this carrier.
  */
@@ -248,15 +248,10 @@ export function nativeLintConfigCorpus(
       assert.equal(result.status, 2, result.stderr);
       assert.equal(result.stdout, "", result.stderr);
       observeScriptConfigGraph(workspace, result.traces, "first");
-      const evaluated = assertExecutableConfigRules(
-        result.traces,
-        traceRoot,
-        typed,
-        {
-          "typescript/no-explicit-any": "error",
-          "no-debugger": "error",
-        },
-      );
+      const evaluated = assertAdmittedConfigRules(result.traces, typed, {
+        "typescript/no-explicit-any": "error",
+        "no-debugger": "error",
+      });
       assert.deepEqual(evaluated.ignores, [
         ".next/**/*.ts",
         "next-env.d.ts",
@@ -491,12 +486,10 @@ export function nativeLintConfigCorpus(
         );
       });
       verify("async helper refresh", () => {
-        const refreshed = assertExecutableConfigRules(
-          result.traces,
-          traceRoot,
-          typed,
-          { "no-debugger": "warning", "typescript/no-explicit-any": "error" },
-        );
+        const refreshed = assertAdmittedConfigRules(result.traces, typed, {
+          "no-debugger": "warning",
+          "typescript/no-explicit-any": "error",
+        });
         assert.deepEqual(refreshed.format, { semi: false });
         assert.deepEqual(refreshed.ignores, [
           ".next/**/*.ts",
@@ -821,24 +814,69 @@ function assertExecutableConfigRules(
     assert.ok(
       value !== null && typeof value === "object" && !Array.isArray(value),
     );
-    if (rules !== null) {
-      const actualRules = (value as Record<string, unknown>).rules;
-      assert.ok(
-        actualRules !== null &&
-          typeof actualRules === "object" &&
-          !Array.isArray(actualRules),
-      );
-      for (const [rule, severity] of Object.entries(rules))
-        assert.equal(
-          (actualRules as Record<string, unknown>)[rule],
-          severity,
-          location + ": " + rule,
-        );
-    }
+    if (rules !== null) assertConfigRules(value, location, rules);
     evaluated = value as Record<string, unknown>;
   }
   assert.ok(evaluated !== undefined);
   return evaluated;
+}
+
+function assertConfigRules(
+  value: object,
+  location: string,
+  rules: Readonly<Record<string, string>>,
+): void {
+  const actualRules = (value as Record<string, unknown>).rules;
+  assert.ok(
+    actualRules !== null &&
+      typeof actualRules === "object" &&
+      !Array.isArray(actualRules),
+  );
+  for (const [rule, severity] of Object.entries(rules))
+    assert.equal(
+      (actualRules as Record<string, unknown>)[rule],
+      severity,
+      location + ": " + rule,
+    );
+}
+
+/**
+ * Read the value the native host accepted for a typed config. The descriptor
+ * evaluates such a config for its contributors in the same command and stores
+ * the value, so the host must admit that record and start no loader.
+ */
+function assertAdmittedConfigRules(
+  traces: TraceMeasurements,
+  location: string,
+  rules: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  assert.deepEqual(traces.integrityProblems, []);
+  const value = admittedConfigOutcome(traces, location).value;
+  assert.ok(
+    value !== null && typeof value === "object" && !Array.isArray(value),
+  );
+  assertConfigRules(value, location, rules);
+  return value as Record<string, unknown>;
+}
+
+function admittedConfigOutcome(
+  traces: TraceMeasurements,
+  location: string,
+): Record<string, unknown> {
+  const rows = traces.writerObservations
+    .map((row) => row.observation)
+    .filter((row) => row.data?.location === location);
+  assert.deepEqual(
+    rows.filter((row) => row.event === "config-loader-result"),
+    [],
+    "the native host evaluated " + location + " again",
+  );
+  const outcomes = rows.filter((row) => row.event === "config-cache-outcome");
+  assert.equal(outcomes.length, 1, "admissions of " + location);
+  const data = outcomes[0]?.data;
+  assert.ok(data !== undefined && data !== null);
+  assert.equal(data.outcome, "disk-hit");
+  return data;
 }
 
 /**
@@ -911,10 +949,10 @@ function assertRootBoundaryDependencies(
  * inputs. These are the loader's normalized provenance consumed by
  * appendConfigPaths; no public project-inputs reply is inferred from it.
  *
- * @evidence contracts/testing.md#behavioral-verification Each completed typed loader result must track both the unchanged entry and imported helper as stable file/watch inputs with physical targets and SHA256 digests. This accompanies the same invocation's raw error or refreshed warning value, not an authored replacement payload.
+ * @evidence contracts/testing.md#behavioral-verification Each admitted typed config result must track both the unchanged entry and imported helper as stable file/watch inputs with physical targets and SHA256 digests. This accompanies the error or refreshed warning value of the same admission, not an authored replacement payload.
  * @evidence contracts/testing.md#independent-expectations The named entry and helper are authored config inputs; file/watch scope, stable physical identity and nonempty digest follow their actual executable import relationship.
  * @evidence contracts/testing.md#distinguishing-cases Both first and helper-only-refreshed evaluations retain their two inputs. Missing tracking, a dropped helper, cache-only scope or unstable file identity fails independently of a correct rule value.
- * @evidence contracts/testing.md#execution-ownership nativeLintConfigCorpus calls this assertion on the existing typed CLI and warning CLI trace windows. The prior raw-payload assertion already joins these events to the actual loader process and terminal; this helper adds no evaluation or child.
+ * @evidence contracts/testing.md#execution-ownership nativeLintConfigCorpus calls this assertion on the existing typed CLI and warning CLI trace windows. The descriptor evaluated each config in the same command and the native host only admitted its record; this helper adds no evaluation or child.
  * @evidence contracts/e2e.md#necessary-boundary Actual Node/typed evaluator imports must publish accepted provenance to the Go config loader; a manually parsed object or callback cannot prove that the helper remains a watch dependency after the async return.
  * @evidence contracts/e2e.md#shared-execution The two existing CLI result windows supply both evaluations; this assertion reads their captured metadata and checks the already authored paths rather than starting a loader or separate project.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each caller supplies only its completed invocation window. Physical targets are checked against the same owned fixture, and restoration remains with nativeLintConfigCorpus after both commands.
@@ -925,17 +963,9 @@ function assertAsyncConfigWatchPaths(
   entry: string,
   helper: string,
 ): void {
-  const results = traces.writerObservations
-    .map((row) => row.observation)
-    .filter(
-      (row) =>
-        row.event === "config-loader-result" && row.data?.location === entry,
-    );
-  assert.equal(results.length, 1);
-  const [result] = results;
-  assert.ok(result !== undefined);
-  assert.equal(result.data?.dependenciesTracked, true);
-  const dependencies: unknown = result.data?.dependencies;
+  const admitted = admittedConfigOutcome(traces, entry);
+  assert.equal(admitted.dependenciesTracked, true);
+  const dependencies: unknown = admitted.dependencies;
   assert.ok(Array.isArray(dependencies));
   for (const expected of [entry, helper]) {
     const matches: unknown[] = dependencies.filter(

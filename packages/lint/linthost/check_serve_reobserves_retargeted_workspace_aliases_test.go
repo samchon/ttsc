@@ -30,7 +30,7 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
   alias := filepath.Join(root, "packages", "dep")
   aliasConfig := filepath.Join(alias, "tsconfig.json")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
   for _, directory := range []string{first, other} {
     writeFile(t, filepath.Join(directory, "package.json"), `{"name":"dep"}`)
     writeFile(t, filepath.Join(directory, "tsconfig.json"), `{"files":["src/index.ts"]}`)
@@ -54,7 +54,7 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
   delegated := state.run(base, false)
   if delegated.Status != 0 || len(delegated.WorkspaceConfigs) != 0 ||

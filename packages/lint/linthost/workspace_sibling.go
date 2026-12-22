@@ -163,16 +163,32 @@ func loadSiblings(
     }
     lints = append(lints, lint)
   }
+  loaded, err := loadSiblingsTogether(lints, func(lint *siblingLint) error {
+    var err error
+    lint.rules, lint.generation, err = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
+    if err != nil {
+      lint.state.resetEngine()
+    }
+    return err
+  })
+  if err != nil {
+    return loaded, err
+  }
+  return loaded, entryErr
+}
+
+// loadSiblingsTogether calls load for every package, at most siblingConfigLoads
+// at once, because each may wait for a process that evaluates a config. A
+// failure starts no further load. The error of the first failed package in the
+// given order is returned with the packages before it.
+func loadSiblingsTogether(lints []*siblingLint, load func(*siblingLint) error) ([]*siblingLint, error) {
   errs := make([]error, len(lints))
   var failed atomic.Bool
   runWorkers(siblingConfigLoads, len(lints), func(i int) {
     if failed.Load() {
       return
     }
-    lint := lints[i]
-    lint.rules, lint.generation, errs[i] = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
-    if errs[i] != nil {
-      lint.state.resetEngine()
+    if errs[i] = load(lints[i]); errs[i] != nil {
       failed.Store(true)
     }
   })
@@ -181,7 +197,7 @@ func loadSiblings(
       return lints[:i], err
     }
   }
-  return lints, entryErr
+  return lints, nil
 }
 
 // runWorkspaceLint lints the consumer's files and each reached sibling

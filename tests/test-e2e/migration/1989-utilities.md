@@ -8,11 +8,11 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 - `TestCheckServeReusesProgramAndMatchesColdCycles` tests real Program counts.
   - An unchanged check keeps the same diagnostics, one load and zero updates.
   - An external-only change adds no load or update after two source edits.
-- `test_lint_config_descriptor_extractor_inherits_contributors` checks relative extends resolution, contributor ordering and invalid extends controls.
+- `test_lint_config_evaluation_follows_bases_and_contributors` checks relative extends resolution, contributor ordering and invalid extends controls.
 - `test_lint_descriptor_observes_config_discovery_candidates` checks resolved config inputs and negative candidates without a native plugin build.
 - `TestResolveConfigFilePathUsesTsconfigDirectory` checks the explicit configuration anchor. `TestLoadRuleConfigResolvesLinearExtendsChain` checks Go's rule-loading inheritance.
-- `TestFormatFixtureCorpus` checks the maintained input and expected bytes. `TestFormatPrettierConformance` supplies the separate Prettier comparison. `TestFormatBlockPropagatesPrettierOptionsToRule` checks format normalization.
-- `TestCommandFormatConvergesOnCommaSeparatedDeclarations` requires two clean runs with the same bytes for #1993. Separate declaration lines still reflow.
+- `TestFormatFixtureCorpus` checks the maintained input and expected bytes. `TestFormatPrettierConformance` compares each rule with the recorded output of Prettier 3.8.3. `TestFormatBlockPropagatesPrettierOptionsToRule` checks format normalization.
+- `TestCommandFormatLaysOutStatementsAndBodies` requires two clean runs with the same bytes for #1993, in its cases of calls that share a declaration line. Separate declaration lines still reflow.
 - `TestCommandFormatSkipsUnusedProjectChecks` requires zero project-rule callbacks and a stable settled mtime. `TestCommandFormatRechecksProjectStateForCustomRules` requires one callback for a rejected string import, three for two valid rewrites and convergence, and one once settled.
 - The wrapper discovery units verify cwd fallback and wrapper precedence in Go. `test_lint_descriptor_tracks_wrapper_config_appearance_and_recovery` checks the TypeScript descriptor's negative inputs before creation, rejection of a competing wrapper config, and both recoveries under one context.
 - `TestConfigCachePortableDependencyPolicies` checks evaluator counts for an unchanged disk hit, imported content changes and a bounded unstable input. `TestConfigCacheDoesNotMemoizeFailedEvaluation` checks error propagation and reuse after repair.

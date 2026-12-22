@@ -1,0 +1,82 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import type { evaluateConfigWithTtsx } from "../../../../../packages/lint/src/createTtscPlugin";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { TestLintPlugin } from "./TestLintPlugin";
+
+/** Authored lint-config trees, and the evaluation the loader processes run. */
+export namespace LintConfigCase {
+  export type Result = ReturnType<typeof evaluateConfigWithTtsx>;
+  export type Dependency = NonNullable<Result["dependencies"]>[number];
+
+  /** The directory of the evaluation and of the loader programs around it. */
+  export const LOADERS = path.join(TestLintPlugin.PACKAGE_ROOT, "linthost");
+
+  const { evaluateLintConfig } = createRequire(import.meta.url)(
+    path.join(LOADERS, "config_evaluation.cjs"),
+  ) as {
+    evaluateLintConfig: (
+      configUrl: string,
+      resolutionRoot: string,
+      chain: readonly string[] | null,
+    ) => Promise<Result>;
+  };
+
+  /** Writes a tree by relative path and returns its physical root. */
+  export function tree(files: Record<string, string>): string {
+    const root = TestProject.physicalPath(
+      TestProject.tmpdir("ttsc-lint-config-"),
+    );
+    TestProject.writeFiles(root, files);
+    return root;
+  }
+
+  /**
+   * Evaluates a config in this process as a loader process does. The module
+   * system keeps the first answer of a file, so a tree is evaluated once.
+   */
+  export function evaluate(
+    config: string,
+    chain: readonly string[] | null = [config],
+  ): Promise<Result> {
+    return evaluateLintConfig(
+      pathToFileURL(config).href,
+      path.dirname(config),
+      chain,
+    );
+  }
+
+  /** The factory's context for a project that names its config. */
+  export function context(config: string, project = path.dirname(config)) {
+    return {
+      ...TestLintPlugin.factoryContext({
+        transform: "@ttsc/lint",
+        configFile: config,
+      }),
+      cwd: project,
+      pluginConfigDir: project,
+      projectRoot: project,
+      tsconfig: path.join(project, "tsconfig.json"),
+    };
+  }
+
+  export function sha256(text: string | Buffer): string {
+    return createHash("sha256").update(text).digest("hex");
+  }
+
+  /** The record an evaluation makes of a watched file. */
+  export function fileRecord(file: string): Dependency {
+    return {
+      digest: sha256(fs.readFileSync(file)),
+      identityStable: true,
+      kind: "file",
+      path: file,
+      realpath: fs.realpathSync.native(file),
+      scope: "watch",
+    };
+  }
+}
