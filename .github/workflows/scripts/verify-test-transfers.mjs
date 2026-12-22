@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { unitPopulation } from "../../../tests/utils/src/internal/unitPopulation.ts";
+
 // The ordinary runners produce these records on actual entry and settlement.
 // The migration ledger supplies only the identities that must appear.
 const repository = fileURLToPath(new URL("../../../", import.meta.url));
@@ -122,11 +124,15 @@ for (const file of fs.readdirSync(traceRoot, { throwIfNoEntry: false }) ?? []) {
   }
 }
 for (const file of expected.typescript) {
+  // The runner has already failed a skip that its list does not name.
+  const skips = unitPopulation.skips[path.basename(file, ".ts")]?.includes(
+    process.platform,
+  );
   report.typescript[file] = verify(
     file,
     typescript.get(file) ?? [],
     "test-invocation",
-    "test-result:returned",
+    skips ? "test-result:skipped" : "test-result:returned",
     (row) =>
       row.event === "test-invocation"
         ? row.event

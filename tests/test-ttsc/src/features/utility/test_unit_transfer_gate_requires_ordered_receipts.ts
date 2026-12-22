@@ -6,19 +6,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { unitPopulation } from "../../../../utils/src/internal/unitPopulation";
+
 /**
  * Verifies the migration gate requires an ordered invocation and outcome.
  *
  * A successful result by itself cannot attest that the named invocation ran.
  *
- * 1. Feed the normal gate command one valid receipt pair for each ledger entry.
- * 2. Reverse a Go pair and a TypeScript pair, detach one result and repeat another
- *    result's starting sequence number.
+ * 1. Feed the normal gate command one valid receipt pair for each ledger entry,
+ *    skipped where the runner expects a skip and returned elsewhere.
+ * 2. Reverse a Go pair and a TypeScript pair, detach one result, repeat another
+ *    result's starting sequence number and skip a case that must run.
  * 3. Require the gate to preserve every failed verdict and certify the ledger.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual CI verifier process reads private Go and TypeScript receipt fixtures and writes its normal report. The test observes that process's verdict and the report failures.
  * @evidence contracts/testing.md#independent-expectations The ledger supplies identities required to reach the verifier. Authored event sequences and invocation IDs establish what was ordered or detached independently of the verifier.
- * @evidence contracts/testing.md#distinguishing-cases An ordinary run and pass pair, reverse order in both languages, an unrelated TypeScript invocation and sequence reuse produce distinct verdicts. The successful report identifies the exact supplied ledger bytes.
+ * @evidence contracts/testing.md#distinguishing-cases An ordinary run and pass pair, reverse order in both languages, an unrelated TypeScript invocation, sequence reuse and an unexpected skip produce distinct verdicts. The successful report identifies the exact supplied ledger bytes.
  * @evidence contracts/testing.md#execution-ownership The ordinary test-ttsc runner owns this case. A Node child isolates the verifier's command exit and reads only private observation fixtures and Git checkout metadata.
  */
 export function test_unit_transfer_gate_requires_ordered_receipts(): void {
@@ -32,8 +35,15 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
     typescript: string[];
   };
   const [firstGo] = Object.entries(ledger.go);
-  const [reversed, detached, repeatedSequence] = ledger.typescript;
-  assert.ok(firstGo?.[1][0] && reversed && detached && repeatedSequence);
+  const skips = (file: string): boolean =>
+    unitPopulation.skips[path.basename(file, ".ts")]?.includes(
+      process.platform,
+    ) ?? false;
+  const [reversed, detached, repeatedSequence, skipped] =
+    ledger.typescript.filter((file) => !skips(file));
+  assert.ok(
+    firstGo?.[1][0] && reversed && detached && repeatedSequence && skipped,
+  );
   const trace = "test-unit-traces/123-authored.jsonl";
   const report = path.join(root, "test-unit-transfers.json");
   const jsonl = (rows: object[]) =>
@@ -70,7 +80,13 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
           event: "test-result",
           invocation:
             invalid && file === detached ? "authored:9999" : invocation,
-          data: { ...data, outcome: "returned" },
+          data: {
+            ...data,
+            outcome:
+              skips(file) || (invalid && file === skipped)
+                ? "skipped"
+                : "returned",
+          },
         },
       ];
       return invalid && file === reversed ? pair.reverse() : pair;
@@ -128,7 +144,8 @@ export function test_unit_transfer_gate_requires_ordered_receipts(): void {
     `${reversed}:`,
     `${detached}:`,
     `${repeatedSequence}:`,
+    `${skipped}:`,
   ].filter((prefix) => !failures.some((failure) => failure.startsWith(prefix)));
   assert.deepEqual(missing, [], JSON.stringify(failures));
-  assert.equal(failures.length, 4, JSON.stringify(failures));
+  assert.equal(failures.length, 5, JSON.stringify(failures));
 }
