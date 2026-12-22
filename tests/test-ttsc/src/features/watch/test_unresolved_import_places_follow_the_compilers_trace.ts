@@ -17,10 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Lay the recorded trace over a real tree of the same shape.
  * 2. Require the missing files, directories and manifest of the unresolved
  *    imports, and nothing of the resolved one or above the project's tree.
+ * 3. Require the declarations a JavaScript package lacks, unless its script is a
+ *    member of the Program.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads a whole trace beside the files it names.
  * @evidence contracts/testing.md#independent-expectations The places follow from the authored tree: what a developer would create to repair each import.
- * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package and a package without an entry.
+ * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package, a package without an entry and one without declarations.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned tree; no compiler starts.
  */
 export function test_unresolved_import_places_follow_the_compilers_trace(): void {
@@ -34,6 +36,8 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     ["project/src/present.ts", ""],
     ["shared/other.ts", ""],
     ["node_modules/broken-package/package.json", "{}\n"],
+    ["node_modules/untyped-package/index.js", "module.exports = {};\n"],
+    ["node_modules/untyped-package/package.json", "{}\n"],
   ] as const) {
     fs.mkdirSync(path.dirname(at(name)), { recursive: true });
     fs.writeFileSync(at(name), text);
@@ -62,6 +66,7 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
 
   assert.deepEqual(named("manifest"), [
     "node_modules/broken-package/package.json",
+    "node_modules/untyped-package/package.json",
   ]);
   const files = named("file");
   for (const file of [
@@ -69,6 +74,7 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     "shared/value.d.ts",
     "node_modules/absent-package.ts",
     "node_modules/broken-package/index.d.ts",
+    "node_modules/untyped-package/index.d.ts",
   ])
     assert.ok(files.includes(file), `${file} is awaited: ${files.join(", ")}`);
   assert.ok(named("directory").includes("generated/deep"));
@@ -76,4 +82,13 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     assert.doesNotMatch(place, /present/, "a resolved import waits nowhere");
     assert.doesNotMatch(place, /^\.\./, "nothing above the tree is awaited");
   }
+
+  // With `allowJs` the same file is a member and needs no declarations.
+  for (const place of unresolvedImportPlaces(
+    lines,
+    at("project"),
+    Date.now() + 5_000,
+    [at("node_modules", "untyped-package", "index.js")],
+  ))
+    assert.doesNotMatch(place.path, /untyped/, "a member waits for nothing");
 }

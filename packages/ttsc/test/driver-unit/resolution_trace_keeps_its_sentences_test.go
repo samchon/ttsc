@@ -28,7 +28,8 @@ import (
 // TypeScript units read is compared with the pinned compiler's own.
 //
 //  1. Resolve a present module, a missing file, one in a missing directory, a
-//     missing package and a package without an entry, in a tree held in memory.
+//     missing package, a package without an entry and one without declarations,
+//     in a tree held in memory.
 //  2. Compare every traced sentence with the recorded file.
 //
 // @evidence contracts/testing.md#behavioral-verification The pinned compiler resolves the imports of one Program and hands every trace message to the host.
@@ -46,11 +47,14 @@ func TestResolutionTraceKeepsItsSentences(t *testing.T) {
       `import "../../generated/deep/value";`,
       `import "absent-package";`,
       `import "broken-package";`,
+      `import "untyped-package";`,
       ``,
     }, "\n"),
-    "ttsc-trace/project/src/present.ts":                   "export {};\n",
-    "ttsc-trace/shared/other.ts":                          "export {};\n",
-    "ttsc-trace/node_modules/broken-package/package.json": "{}\n",
+    "ttsc-trace/project/src/present.ts":                    "export {};\n",
+    "ttsc-trace/shared/other.ts":                           "export {};\n",
+    "ttsc-trace/node_modules/broken-package/package.json":  "{}\n",
+    "ttsc-trace/node_modules/untyped-package/index.js":     "module.exports = {};\n",
+    "ttsc-trace/node_modules/untyped-package/package.json": "{\"name\":\"untyped-package\",\"version\":\"1.0.0\"}\n",
   } {
     tree.files[name] = &fstest.MapFile{Data: []byte(text)}
   }

@@ -94,6 +94,13 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         ),
       );
     assert.equal(unresolved(0), unresolved(40), "an edit above moves nothing");
+    assert.notEqual(
+      unresolvedImportsOf([
+        { category: "error", code: 7016, file: main, messageText: "no types" },
+      ]),
+      "",
+      "a module without declarations waits for them",
+    );
     assert.equal(
       unresolvedImportsOf([
         { category: "error", code: 2322, file: main, messageText: "type" },

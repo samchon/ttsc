@@ -35,5 +35,8 @@ export function locateUnresolvedImports(
     "--locale",
     "en",
   ]);
-  return { files, places: unresolvedImportPlaces(lines, project.root, since) };
+  return {
+    files,
+    places: unresolvedImportPlaces(lines, project.root, since, files),
+  };
 }

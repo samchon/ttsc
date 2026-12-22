@@ -11,7 +11,9 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * resolve would appear (samchon/ttsc#2231).
  *
  * Only the sections of unresolved imports count, and of those the files and
- * directories found missing and the manifests read.
+ * directories found missing and the manifests read. An import that ended at a
+ * JavaScript file outside the Program is one of them: its declarations are what
+ * is missing (samchon/ttsc#2383).
  *
  * The trace leaves one place unnamed: where a package or a module has no
  * directory yet, it names the missing `name.ts` beside it, never `name` itself.
@@ -25,6 +27,7 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param lines The English `--traceResolution` output, trimmed.
  * @param root The project's directory.
  * @param since When the traced run began.
+ * @param files The resolved paths of the Program the traced run loaded.
  * @evidence contracts/common.md#principled-implementation Every place comes from the compiler's own resolution of an import it did not resolve; a manifest changed since the run began is stamped as moved, because the run may have read either state.
  * @evidence contracts/common.md#clear-and-simple-design One pass collects each unresolved import's section and turns its lines into places; running the compiler belongs to the caller.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No resolution rule is reproduced and no diagnostic's text is read.
@@ -38,7 +41,9 @@ export function unresolvedImportPlaces(
   lines: readonly string[],
   root: string,
   since: number,
+  files: readonly string[] = [],
 ): UnresolvedImportPlace[] {
+  const members = new Set(files);
   const missingFiles = new Set<string>();
   const missingDirectories = new Set<string>();
   const manifests = new Set<string>();
@@ -49,10 +54,16 @@ export function unresolvedImportPlaces(
       section = [];
       continue;
     }
-    if (
-      !/^=+ (?:Module name|Type reference directive) '.*' was not resolved\. =+$/.test(
+    const script =
+      /^=+ Module name '.*' was successfully resolved to '(.+\.[cm]?jsx?)'(?: with Package ID '.*')?\. =+$/.exec(
         line,
-      )
+      );
+    if (
+      script === null
+        ? !/^=+ (?:Module name|Type reference directive) '.*' was not resolved\. =+$/.test(
+            line,
+          )
+        : members.has(path.resolve(script[1]!))
     ) {
       section.push(line);
       continue;
