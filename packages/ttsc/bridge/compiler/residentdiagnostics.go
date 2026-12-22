@@ -39,8 +39,10 @@ import (
 // and clears it by assigning the zero value.
 //
 // Upstream decides which files an edit affects, from file versions, references
-// and declaration signatures. Ten of its decisions need help from outside,
-// because its source stays unmodified:
+// and declaration signatures, and it alone finds diagnostics and computes
+// signatures. In ten cases that is not enough for the answer of a cold load. The
+// state then withdraws something upstream stored, or asks upstream's own
+// function for it earlier. It never supplies a result of its own:
 //
 //   - A loaded file's recorded signature is its text hash, which never equals
 //     a declaration signature, so the first edit of a file would check every
@@ -81,7 +83,7 @@ import (
 // @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten upstream decisions that need completion and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
@@ -419,7 +421,7 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // pending changes the next generation compares.
 //
 // @evidence contracts/common.md#principled-implementation Missing signatures are completed on the generation that still holds the old text, the wrapper replaces its predecessor before checking, and results naming replaced files are removed inside the semantic stage, so upstream checks exactly the remaining files once.
-// @evidence contracts/common.md#clear-and-simple-design Construction, comparison and query are three steps over one wrapper, with upstream's own stage order around them.
+// @evidence contracts/common.md#clear-and-simple-design Construction, comparison and query are three steps over the state's present wrapper, with upstream's own stage order around them.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A freshly computed diagnostic is never checked again whatever file it names, and no code, message or path is special-cased.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
@@ -428,8 +430,9 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
-  return GetDiagnosticsOfAnyProgram(ctx, s.wrapper, nil, false, s.wrapper.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-    found := s.semantic(ctx, file)
+  view := &residentProgram{incrementalProgram: s.wrapper, state: s}
+  return GetDiagnosticsOfAnyProgram(ctx, view, nil, false, view.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    found := view.GetSemanticDiagnostics(ctx, file)
     if s.Report != nil {
       found = s.Report(found)
     }
@@ -452,14 +455,13 @@ func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program) {
 // every file when file is nil.
 func (s *ResidentDiagnostics) semantic(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
   s.compare(ctx)
-  wrapper := s.wrapper
-  program := wrapper.GetProgram()
+  program := s.wrapper.GetProgram()
   checking := checkingProgram(ctx, program)
-  checkMissing(ctx, wrapper, checking)
-  answer := wrapper.GetSemanticDiagnostics(ctx, file)
+  s.checkThrough(ctx, checking)
+  answer := s.wrapper.GetSemanticDiagnostics(ctx, file)
   if ctx.Err() == nil && s.settleUnlocated(program) {
-    checkMissing(ctx, wrapper, checking)
-    answer = wrapper.GetSemanticDiagnostics(ctx, file)
+    s.checkThrough(ctx, checking)
+    answer = s.wrapper.GetSemanticDiagnostics(ctx, file)
   }
   return answer
 }
@@ -501,27 +503,24 @@ func (h loadedFilesHost) GetSourceFile(options innerast.SourceFileParseOptions) 
   return h.CompilerHost.GetSourceFile(options)
 }
 
-// checkMissing checks the files without a stored result through checking and
-// stores what it finds. Upstream does so itself for the wrapper's own Program.
-func checkMissing(ctx context.Context, wrapper *incremental.Program, checking *Program) {
-  if checking == wrapper.GetProgram() || ctx.Err() != nil {
+// checkThrough has upstream check the files without a stored result with the
+// checkers of checking, a Program over the same files. Upstream carries every
+// stored result to a generation over checking, checks the others there and
+// carries all of them back, so the state holds a new wrapper of its own Program
+// afterwards. Nothing happens when checking is that Program or every file has a
+// stored result.
+func (s *ResidentDiagnostics) checkThrough(ctx context.Context, checking *Program) {
+  program := s.wrapper.GetProgram()
+  if checking == program || ctx.Err() != nil || snapshotOf(s.wrapper).semanticDiagnostics.Size() == len(program.GetSourceFiles()) {
     return
   }
-  snapshot := snapshotOf(wrapper)
-  var missing []*innerast.SourceFile
-  for _, file := range checking.GetSourceFiles() {
-    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
-      missing = append(missing, file)
-    }
-  }
-  found := checking.GetSemanticDiagnosticsForIncremental(ctx, missing)
+  host := incremental.CreateHost(program.Host())
+  through := incremental.NewProgram(checking, s.wrapper, host, time.Now, false)
+  through.GetSemanticDiagnostics(ctx, nil)
   if ctx.Err() != nil {
     return
   }
-  for file, diagnostics := range found {
-    snapshot.semanticDiagnostics.Store(file.PathKey(), holdDiagnostics(diagnostics))
-  }
-  snapshot.buildInfoEmitPending.Store(true)
+  s.wrapper = incremental.NewProgram(program, through, host, time.Now, false)
 }
 
 // recordUnlocated keeps the reports without a location that previous stored,
@@ -1013,13 +1012,6 @@ func (s incrementalSnapshot) restart(program *Program) {
 // and none for one still in its build-information form.
 func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) []*innerast.Diagnostic {
   return *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics))
-}
-
-// holdDiagnostics makes the stored form of a result computed in this process.
-func holdDiagnostics(diagnostics []*innerast.Diagnostic) *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName {
-  stored := &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{}
-  *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics)) = diagnostics
-  return stored
 }
 
 // dropStale removes the stored results that name a SourceFile program replaced.

@@ -479,7 +479,11 @@ type residentProgram struct {
 }
 
 func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-  return p.state.semantic(ctx, file)
+  found := p.state.semantic(ctx, file)
+  // The state may have replaced its wrapper, and the stages that follow need
+  // what the present one holds.
+  p.incrementalProgram = p.state.wrapper
+  return found
 }
 
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
