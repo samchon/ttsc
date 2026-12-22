@@ -42,6 +42,11 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
     {name: "before a parenthesis behind other spaces", src: "a;\n\u00a0\ufeff(b);\n", want: "a;\n\u00a0\ufeff(b)\n"},
     {name: "behind a line separator", src: "a; // c\u2028(b); // d\u2028c;\n", want: "a; // c\u2028(b) // d\u2028c\n"},
     {
+      name: "before from",
+      src:  "export { a };\n// c\nfrom(b);\nexport { b };\nfromage(b);\nexport { c } from \"c\";\nfrom(b);\n",
+      want: "export { a };\n// c\nfrom(b)\nexport { b }\nfromage(b)\nexport { c } from \"c\"\nfrom(b)\n",
+    },
+    {
       name: "object literal accessor",
       src:  "const holder = {\n  get first(): string {\n    return \"first\";\n  },\n};\n",
       want: "const holder = {\n  get first(): string {\n    return \"first\"\n  },\n}\n",

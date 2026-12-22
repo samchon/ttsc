@@ -145,7 +145,7 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
     if !hasSemi {
       return
     }
-    if nextStatementHasASIHazard(src, end) {
+    if nextStatementHasASIHazard(src, end) || exportListTakesFrom(src, node, end) {
       // Stripping `;` here would let ASI fail. Prettier defends with a
       // leading-`;` on the next statement; this rule conservatively
       // refuses to strip rather than synthesizing an edit on a node
@@ -225,6 +225,15 @@ func nextStatementHasASIHazard(src string, end int) bool {
     return true
   }
   return false
+}
+
+// exportListTakesFrom reports whether statement is an export list without a
+// module that would read a `from` behind end as its own. Even one that begins a
+// later line is taken, since the grammar allows it there.
+func exportListTakesFrom(src string, statement *shimast.Node, end int) bool {
+  return statement.Kind == shimast.KindExportDeclaration &&
+    statement.AsExportDeclaration().ModuleSpecifier == nil &&
+    braceContinuationKeywordAt(src, shimscanner.SkipTrivia(src, end), "from")
 }
 
 // leadingParenthesis returns how a rule has to write the `(` it puts at start,
