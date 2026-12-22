@@ -986,9 +986,7 @@ export class ResidentCheckWatchSession {
             label,
             tsgoArgs,
           );
-        return (options.checkWorkspaceProjects !== undefined ||
-          options.checkWorkspaceProjectsAsync !== undefined) &&
-          args.includes("--workspace-projects")
+        return args.includes("--workspace-projects")
           ? runNativeCheckWithObservations(
               plugin,
               run,

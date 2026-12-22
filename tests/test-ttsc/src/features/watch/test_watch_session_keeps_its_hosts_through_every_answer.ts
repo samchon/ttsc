@@ -185,16 +185,16 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
         // The compiler's private state, which it writes and later reads again.
         const state = args.find((arg) => arg.endsWith(".tsbuildinfo"));
         const kept = state !== undefined && fs.existsSync(state);
-        log.push(
-          `${path.basename(binary)} runs ${verb}${kept ? " again" : ""}`,
-        );
-        if (state !== undefined) fs.writeFileSync(state, "{}");
         // A host that can report what it read does so in the file it is given.
         const report = args.find((arg) =>
           arg.startsWith(
             `--${args[0] === "check" ? "check" : "emit"}-observations-json=`,
           ),
         );
+        log.push(
+          `${path.basename(binary)} runs ${verb}${kept ? " again" : ""}${report === undefined ? "" : " observed"}`,
+        );
+        if (state !== undefined) fs.writeFileSync(state, "{}");
         if (report !== undefined)
           fs.writeFileSync(
             report.slice(report.indexOf("=") + 1),
@@ -400,7 +400,8 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       "lint {}",
     ]);
     assert.deepEqual(published.at(-1)!.sort(), ["more.json", "rules.json"]);
-    // Each part of the population counts, though its size stays.
+    // Each part of the population counts, though its size stays, and so does one
+    // that only gains a last entry.
     let current = population(at("rules.json"), at("more.json"));
     const moves: Partial<ITtscProjectInputSnapshot>[] = [
       {
@@ -415,6 +416,10 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
       { reloadDirectoryEntries: { [at("one")]: ["second"] } },
       { reloadDirectoryEntries: undefined },
       { reloadDirectories: [at("two")] },
+      { files: [at("rules.json"), at("other.json"), at("z.json")] },
+      { globs: [`${at("two")}/*.md`, `${at("z")}/*.md`] },
+      { reloadFiles: [at("two.mjs"), at("z.mjs")] },
+      { reloadDirectories: [at("two"), at("z")] },
     ];
     for (const moved of moves) {
       const name = Object.keys(moved).join();
@@ -749,15 +754,24 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     await leasing.session.close();
   }
 
-  // 13. A one-shot check delegates as a resident one does, also in its place.
-  const delegating = {
-    ...lint.capabilities,
-    checkObservations: true,
-    workspaceProjectChecks: true,
-  } as const;
-  for (const residentCheck of [false, true]) {
+  // 13. A one-shot check delegates as a resident one does, also in its place. A
+  // host that never delegates is not asked for what it read.
+  for (const [residentCheck, workspaceProjectChecks] of [
+    [false, true],
+    [true, true],
+    [false, false],
+  ] as const) {
+    const name = `resident: ${residentCheck}, delegates: ${workspaceProjectChecks}`;
     const lane = open([
-      { ...lint, capabilities: { ...delegating, residentCheck } },
+      {
+        ...lint,
+        capabilities: {
+          ...lint.capabilities,
+          checkObservations: true,
+          residentCheck,
+          workspaceProjectChecks,
+        },
+      },
     ]);
     const checked: (readonly string[])[] = [];
     try {
@@ -771,9 +785,12 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
           },
         },
       );
-      assert.equal(log.at(-1), "lint runs check");
-      assert.deepEqual(checked, [[sibling]], `resident: ${residentCheck}`);
-      assert.equal(status, 1, `resident: ${residentCheck}`);
+      assert.equal(
+        log.at(-1),
+        `lint runs check${workspaceProjectChecks ? " observed" : ""}`,
+      );
+      assert.deepEqual(checked, workspaceProjectChecks ? [[sibling]] : [], name);
+      assert.equal(status, workspaceProjectChecks ? 1 : 0, name);
     } finally {
       await lane.session.close();
     }
