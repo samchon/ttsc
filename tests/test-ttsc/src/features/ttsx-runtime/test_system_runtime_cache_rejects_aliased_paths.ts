@@ -333,6 +333,9 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       fs.mkdirSync(path.join(caches, `${key(digit)}.lock`));
     fs.mkdirSync(path.join(caches, "unrelated"));
     age("unrelated");
+    // A pass that was killed while it wrote its marker.
+    fs.writeFileSync(path.join(caches, "..gc-last-run.1-0.tmp"), "1");
+    age("..gc-last-run.1-0.tmp");
     for (const digit of ["a", "c", "d", "e"]) age(`${key(digit)}.lock`);
     const left = (): string[] =>
       fs

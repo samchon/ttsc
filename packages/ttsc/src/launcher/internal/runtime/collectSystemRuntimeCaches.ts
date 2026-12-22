@@ -6,6 +6,7 @@ import { systemTempOutsideProject } from "../../../internal/systemTempOutsidePro
 import { CachePrunePolicy } from "../../../plugin/internal/source/CachePrunePolicy";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { isCacheCollectionDue } from "../../../plugin/internal/source/isCacheCollectionDue";
+import { removeStagingLeftovers } from "../../../plugin/internal/source/removeStagingLeftovers";
 import { DependencyBuildLockProtocol } from "./DependencyBuildLockProtocol";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
 import { collectIdleDependencyBuildLock } from "./collectIdleDependencyBuildLock";
@@ -79,6 +80,8 @@ export function collectSystemRuntimeCaches(
         // Held, refused or removed already.
       }
     }
+    // A pass killed while it wrote the marker below left its staging file.
+    removeStagingLeftovers(parent);
     SourceBuildCacheLayout.replaceCacheMetadataFile(
       path.join(parent, CachePrunePolicy.GC_MARKER_FILE),
       `${now}\n`,
