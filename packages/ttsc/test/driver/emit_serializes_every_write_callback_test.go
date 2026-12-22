@@ -3,11 +3,11 @@ package driver_test
 import (
   "fmt"
   "path/filepath"
+  "runtime"
   "strings"
   "sync"
   "sync/atomic"
   "testing"
-  "time"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -21,8 +21,8 @@ import (
 // The compiler writes files from parallel workers, and a caller may keep plain
 // state in its callback, as a rewriter's per-file cursors are. Repeating an
 // emit until two workers happen to collide proves nothing when they do not.
-// The first callback of each emit therefore waits, so any worker that a lock
-// does not stop enters meanwhile and is seen.
+// The first callback of each emit therefore yields many times, so any worker
+// that a lock does not stop enters meanwhile and is seen.
 //
 //  1. Load eight sources that emit JavaScript and declarations.
 //  2. Emit through every whole-program operation, holding the first callback.
@@ -106,8 +106,9 @@ func TestDriverEmitSerializesEveryWriteCallback(t *testing.T) {
         held[kind] = true
         outputs[name] = append(outputs[name], text)
         mutex.Unlock()
-        if first {
-          time.Sleep(20 * time.Millisecond)
+        // Each yield runs the workers that could enter now.
+        for yields := 0; first && yields < 10_000 && active.Load() == 1; yields++ {
+          runtime.Gosched()
         }
         return nil
       })
