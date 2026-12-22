@@ -1,6 +1,7 @@
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "./ITtscProjectInputSnapshot";
+import type { TtscBuildResult } from "./TtscBuildResult";
 import type { TtscCommonOptions } from "./TtscCommonOptions";
 
 /**
@@ -39,6 +40,10 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
    * them, before the build's status decides the emission; a watch owner reads
    * them as the project's membership. Supplying it asks the build to report.
    *
+   * The build's diagnostics come along, since a failing build throws and its
+   * watch still has to learn which imports stayed unresolved
+   * (samchon/ttsc#2397).
+   *
    * @evidence contracts/common.md#principled-implementation The files are the Program the emitting build itself loaded, so the watch follows what the output depends on.
    * @evidence contracts/common.md#clear-and-simple-design One optional hook both requests the report and receives it.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a build's own report reaches it; nothing is inferred from imports or filenames.
@@ -48,7 +53,10 @@ export interface TtscSingleFileEmitOptions extends TtscCommonOptions {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A callback type computes nothing.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The array transfers to the caller's handler.
    */
-  onProgramFiles?: (files: readonly string[]) => void;
+  onProgramFiles?: (
+    files: readonly string[],
+    diagnostics: TtscBuildResult["diagnostics"],
+  ) => void;
 }
 
 /**

@@ -53,7 +53,8 @@ type Build = (
  *    completed build.
  * 9. A dead topology, a failing delegated watch and a failing close end the watch
  *    as a failure, with the cause.
- * 10. A single-file watch and a check-only watch pass on what they were asked.
+ * 10. A single-file watch and a check-only watch pass on what they were asked, and
+ *     an import either kind of build left unresolved is followed.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop runs with the real topology over a real project; the builds it starts, their change records, the ordered output, the replies and the exit status are observed.
  * @evidence contracts/testing.md#independent-expectations Each expected change record and build count is written beside the edit that causes it, and the settle reply counts builds independently of the supplied session.
@@ -64,7 +65,7 @@ export async function test_watch_loop_builds_each_change_once_until_it_is_stoppe
   // A source written within the file-time slack of a build's start may have
   // moved after the build read it, and rightly requests another build. The
   // projects therefore age together before the first of them is watched.
-  projects.push(...Array.from({ length: 23 }, prepare));
+  projects.push(...Array.from({ length: 24 }, prepare));
   for (const root of projects) await waitPastFileTimeSlack(root);
   await verifyBuilds();
   await verifyFirstBuild();
@@ -402,10 +403,24 @@ async function verifyRequests(): Promise<void> {
     file.edit("main.ts");
     assert.equal(await file.settle(), 2);
     assert.deepEqual([file.files.length, file.builds.length], [2, 0]);
+    assert.equal(file.located(), 0);
+    file.next(unresolved);
+    file.edit("main.ts");
+    assert.equal(await file.settle(), 3);
+    assert.equal(file.located(), 1, "a failed build's import is waited for");
   } finally {
     await file.stop();
   }
   assert.deepEqual(file.closed, [], "it has no session");
+
+  const project = open();
+  try {
+    project.next(unresolved);
+    await project.settle();
+    assert.equal(project.located(), 1, "a project's import is waited for");
+  } finally {
+    await project.stop();
+  }
 
   for (const checkOnly of [true, false]) {
     const watch = open([], checkOnly);
@@ -417,6 +432,14 @@ async function verifyRequests(): Promise<void> {
     }
   }
 }
+
+/** A build that found no file for one import. */
+const unresolved: Build = () => ({
+  diagnostics: [
+    { category: "error", code: 2307, file: null, messageText: "missing" },
+  ],
+  status: 2,
+});
 
 /** Start one watch whose events, builds and process are the test's. */
 function open(argv: string[] = [], checkOnly = false) {
@@ -467,6 +490,7 @@ function open(argv: string[] = [], checkOnly = false) {
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const failing = new Set<(error: Error) => void>();
   let listings = 0;
+  let located = 0;
   const create = (
     options: WatchTopologyWorkerProtocol.Options,
     callbacks: ConstructorParameters<typeof WatchTopology>[1],
@@ -497,7 +521,10 @@ function open(argv: string[] = [], checkOnly = false) {
         ++listings;
         return members();
       },
-      async () => ({ files: members(), places: [] }),
+      async () => {
+        ++located;
+        return { files: members(), places: [] };
+      },
     );
   const thread = Object.assign(new EventEmitter(), {
     postMessage: (opening: WatchTopologyWorkerProtocol.Opening): void => {
@@ -568,8 +595,10 @@ function open(argv: string[] = [], checkOnly = false) {
       checkOnly,
       async (request) => {
         files.push(request.files);
-        const { programFiles, status } = await build({});
-        request.onProgramFiles?.(programFiles!);
+        const { diagnostics, programFiles, status } = await build({});
+        request.onProgramFiles?.(programFiles!, diagnostics);
+        // The single-file emit throws for a failed build.
+        if (status !== 0) throw new Error(`exited ${status}`);
         return status;
       },
       edges,
@@ -605,6 +634,8 @@ function open(argv: string[] = [], checkOnly = false) {
     held: () => [...signals.keys()],
     host,
     listings: () => listings,
+    /** How often the compiler was asked where an import is looked for. */
+    located: () => located,
     members,
     /** Author the next build. */
     next: (plan: Build) => (planned = plan),

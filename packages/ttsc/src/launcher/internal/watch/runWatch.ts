@@ -154,7 +154,7 @@ export function runWatch(
     // The root project's membership as this cycle's own producer reported it;
     // the post-build refresh uses it instead of listing again (#1865).
     let programFiles: readonly string[] | undefined;
-    // What a completed project build reported, for the imports it left
+    // What a build that loaded its Program reported, for the imports it left
     // unresolved.
     let diagnostics: TtscBuildResult["diagnostics"] | undefined;
     try {
@@ -175,8 +175,9 @@ export function runWatch(
             ...invocation,
             // The project build's Program answers the watch's membership,
             // as it does in project mode.
-            onProgramFiles: (files) => {
+            onProgramFiles: (files, reported) => {
               programFiles = files;
+              diagnostics = reported;
             },
           })
         : (async () => {

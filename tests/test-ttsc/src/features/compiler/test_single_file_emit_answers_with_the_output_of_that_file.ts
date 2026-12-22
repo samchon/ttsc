@@ -39,6 +39,8 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   fs.symlinkSync(at("src"), at("linked"), "junction");
   const compiler = new AuthoredCompiler(root);
   const programs: string[][] = [];
+  /** The codes the last build handed to its watch. */
+  let reported: number[] = [];
   const emit = (
     options: Partial<Parameters<typeof runSingleFileEmit>[0]> & {
       file: string;
@@ -48,7 +50,10 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
       runSingleFileEmit({
         binary: compiler.binary,
         cwd: root,
-        onProgramFiles: (files) => programs.push([...files]),
+        onProgramFiles: (files, diagnostics) => {
+          programs.push([...files]);
+          reported = diagnostics.map(({ code }) => Number(code));
+        },
         plugins: false,
         ...options,
       }),
@@ -113,6 +118,7 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   );
   released("a type error elsewhere");
   assert.equal(programs.length, known + 1, "a failed build names its files too");
+  assert.deepEqual(reported, [2322], "and what it failed for");
   fs.writeFileSync(at("src/b/index.ts"), "export const second = 2;\n");
   fs.writeFileSync(at("tsconfig.json"), "{");
   assert.throws(() => emit({ file: "src/a/index.ts", out: "refused.js" }));

@@ -150,7 +150,7 @@ export namespace runSingleFileEmit {
       });
       // A failed build still loaded its Program, which a watch owner tracks.
       if (result.programFiles !== undefined)
-        options.onProgramFiles?.(result.programFiles);
+        options.onProgramFiles?.(result.programFiles, result.diagnostics);
       if (result.status !== 0) {
         throw new Error(
           "ttsc single-file emit exited " +
