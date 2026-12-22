@@ -18,10 +18,12 @@ import { createSyntheticGraph } from "../internal/resolverGraph";
  *    flushBuffer, then require both literal steps of that named chain.
  * 3. Check every returned step's source name belongs to its flow's start/reached
  *    handles, retaining the original source-endpoint coherence control.
+ * 4. Fan one call out to eight and nine callees, as ordinary steps and as hubs,
+ *    and require only the flow that lost its ninth step to say it is truncated.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual runTour over TtscGraphMemory retains auditWrite in the terminal-only twelve-caller universe and the inbound Service.report-to-commitTx step before flushBuffer in the separate intermediate-hub universe. The named flows assert literal steps and reached handles; every returned flow additionally checks its step source against retained start/reached names.
  * @evidence contracts/testing.md#independent-expectations Authored nodes, module exports and call edges specify eleven callers plus the named Service method, exactly twelve incoming calls, and the optional downstream flushBuffer. Literal expected action IDs and call-step strings follow those topologies, not another tour's output. The source-name coherence check intentionally covers source endpoints; it does not claim a general target-endpoint check.
- * @evidence contracts/testing.md#distinguishing-cases The terminal-only graph has no non-hub-moving chain and must tell its demoted sole hop; the intermediate hub has one downstream call and must keep the entering hop. Each universe is constructed independently and both scenarios collect failures. Other native call extraction and the logger hub beside unrelated moving flows are not established here.
+ * @evidence contracts/testing.md#distinguishing-cases The terminal-only graph has no non-hub-moving chain and must tell its demoted sole hop; the intermediate hub has one downstream call and must keep the entering hop. Each universe is constructed independently and both scenarios collect failures. Eight steps are the limit and nine exceed it, for a flow told directly and for one held back. Other native call extraction and the logger hub beside unrelated moving flows are not established here.
  * @evidence contracts/testing.md#execution-ownership This exported unit entry calls createSyntheticGraph, the actual memory/index operations, runTour and runTrace directly from authored source in-process. It starts no compiler Program, native producer, process, MCP host or build. Synthetic edges establish portable tour decisions, not native parser/extraction, transport or producer provenance, which remain separate E2E connections.
  */
 export function test_ttscgraph_tour_keeps_terminal_hubs_in_closed_universes(): void {
@@ -182,6 +184,51 @@ export function test_ttscgraph_tour_keeps_terminal_hubs_in_closed_universes(): v
       failures.push(new Error(scenario.label, { cause: error }));
     }
   }
+  // A flow tells at most eight steps, and one that lost a step says so. Twelve
+  // callers make every callee a hub, so the flow is held back and told last.
+  for (const callers of [1, 12])
+    for (const callees of [8, 9])
+      try {
+        const names = (prefix: string, length: number): string[] =>
+          Array.from({ length }, (_, index) => `${prefix}${index}`);
+        const sources = ["dispatch", ...names("peer", callers - 1)];
+        const targets = names("step", callees);
+        const tour = runTour(
+          createSyntheticGraph(
+            [...sources, ...targets].map((name, index) => ({
+              id: id(name),
+              name,
+              kind: "function" as const,
+              file,
+              external: false,
+              evidence: { startLine: index + 1 },
+            })),
+            sources.flatMap((from) =>
+              targets.map((to) => ({
+                from: id(from),
+                to: id(to),
+                kind: "calls" as const,
+              })),
+            ),
+          ),
+          { type: "tour", reinterpretations: ["dispatch"] },
+          "Show what dispatch does.",
+        ).result;
+        const flow = tour.primaryFlow.find(
+          (candidate) => candidate.start.id === id("dispatch"),
+        );
+        assert.deepEqual(
+          flow?.steps,
+          targets.slice(0, 8).map((name) => `dispatch -[calls]-> ${name}`),
+        );
+        assert.equal(flow?.reached.length, callees);
+        assert.equal(flow?.truncated, callees > 8 ? true : undefined);
+        if (callees > 8) assert.equal(tour.truncated, true);
+      } catch (error) {
+        failures.push(
+          new Error(`${callees} steps, ${callers} callers`, { cause: error }),
+        );
+      }
   if (failures.length !== 0)
     throw new AggregateError(
       failures,

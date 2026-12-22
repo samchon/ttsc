@@ -11,7 +11,7 @@ import { runLookup } from "./runLookup";
 type ITtscGraphNode = TtscGraphReadonly<NodeShape>;
 
 const DEFAULT_LIMIT = 4;
-const MAX_LIMIT = 8;
+const MAX_LIMIT = 6;
 const DEFAULT_NEIGHBORS = 0;
 const MAX_NEIGHBORS = 2;
 const MAX_SEEDS = 3;

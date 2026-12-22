@@ -56,7 +56,7 @@ export namespace ITtscGraphEntrypoints {
     query: string;
 
     /**
-     * Maximum ranked hits to return.
+     * Maximum ranked hits to return, at most 6.
      *
      * @default 4
      */

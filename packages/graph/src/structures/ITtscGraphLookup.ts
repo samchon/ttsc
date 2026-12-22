@@ -29,7 +29,8 @@ export interface ITtscGraphLookup {
    * where the ranking is a shortlist by design, and it is not for a
    * documentation target: those hits are an exact match on an address, so a
    * caller asking which code implements a specification is owed the fact that
-   * it did not get all of it.
+   * it did not get all of it. When such hits lead the answer, this speaks of
+   * them and not of the names ranked behind them.
    */
   truncated?: boolean;
 }
@@ -67,8 +68,10 @@ export namespace ITtscGraphLookup {
     query: string;
 
     /**
-     * Maximum hits to return. A large hit list usually means the query is too
-     * broad; refine the name instead of raising this.
+     * Maximum hits to return. Names are ranked, and at most 6 of them return: a
+     * large hit list usually means the query is too broad, so refine the name
+     * instead of raising this. Declarations citing a documentation target are
+     * exact matches, and up to 50 of them return when this asks for them.
      *
      * @default 5
      */

@@ -145,10 +145,10 @@ export function runTour(
   // the seeds arrive ranked.
   let demoted:
     | {
+        trace: ITtscGraphTrace;
         start: ITtscGraphTrace.INode;
         hops: ITtscGraphTrace.IHop[];
         reached: ITtscGraphTrace.INode[];
-        truncated: boolean;
       }
     | undefined;
 
@@ -181,12 +181,7 @@ export function runTour(
       const demotedReach =
         demotable.length === 0 ? [] : reachedOf(graph, trace, demotable);
       if (demoted === undefined && demotedReach.length > 0)
-        demoted = {
-          start,
-          hops: demotable,
-          reached: demotedReach,
-          truncated: trace.truncated === true,
-        };
+        demoted = { trace, start, hops: demotable, reached: demotedReach };
       continue;
     }
     const reached = reachedOf(graph, trace, hops);
@@ -199,35 +194,11 @@ export function runTour(
     const landed = new Set(reached.map((node) => node.id));
     if (told.some((earlier) => overlaps(landed, earlier))) continue;
     told.push(landed);
-    const steps = hops
-      .slice(0, MAX_FLOW_ANCHORS)
-      .map((hop) => flowStepOf(graph, hop));
-    // Every node the flow reached is listed, including the ones its steps name.
-    // A step is prose — `App.render -[calls at App.tsx:2093]-> renderScene` — and
-    // it carries the name and the citation but not the *handle*, and the handle
-    // is what a second call needs. Holding back the nodes the steps had named
-    // took their ids away with them: Sonnet traced `mutateElement` by name, got
-    // the several nodes that name, and re-traced it by id — two calls for one
-    // symbol, four times over in a single Excalidraw tour, which went from five
-    // graph calls to fifteen. What `reached` is for is not the story, which the
-    // steps tell; it is the handles to go on with.
-    primaryFlow.push({
-      start: flowStartOf(start),
-      steps,
-      reached: reached.map(traceNodeOf),
-      ...(trace.truncated ? { truncated: true } : {}),
-    });
+    primaryFlow.push(flowOf(graph, { trace, start, hops, reached }));
   }
 
   if (primaryFlow.length === 0 && demoted !== undefined)
-    primaryFlow.push({
-      start: flowStartOf(demoted.start),
-      steps: demoted.hops
-        .slice(0, MAX_FLOW_ANCHORS)
-        .map((hop) => flowStepOf(graph, hop)),
-      reached: demoted.reached.map(traceNodeOf),
-      ...(demoted.truncated ? { truncated: true } : {}),
-    });
+    primaryFlow.push(flowOf(graph, demoted));
 
   const details =
     seedIds.length === 0
@@ -474,6 +445,40 @@ function traceNodeOf(node: ITtscGraphTrace.INode): ITtscGraphTour.IReached {
     id: node.id,
     name: node.name,
     ...(node.line !== undefined ? { line: node.line } : {}),
+  };
+}
+
+/**
+ * One flow of the tour, marked when either the walk or its steps were cut.
+ *
+ * Every node the flow reached is listed, including the ones its steps name. A
+ * step is prose — `App.render -[calls at App.tsx:2093]-> renderScene` — and it
+ * carries the name and the citation but not the _handle_, and the handle is
+ * what a second call needs. Holding back the nodes the steps had named took
+ * their ids away with them: Sonnet traced `mutateElement` by name, got the
+ * several nodes that name, and re-traced it by id — two calls for one symbol,
+ * four times over in a single Excalidraw tour, which went from five graph calls
+ * to fifteen. What `reached` is for is not the story, which the steps tell; it
+ * is the handles to go on with.
+ */
+function flowOf(
+  graph: TtscGraphMemory,
+  flow: {
+    trace: ITtscGraphTrace;
+    start: ITtscGraphTrace.INode;
+    hops: readonly ITtscGraphTrace.IHop[];
+    reached: readonly ITtscGraphTrace.INode[];
+  },
+): ITtscGraphTour.IFlow {
+  return {
+    start: flowStartOf(flow.start),
+    steps: flow.hops
+      .slice(0, MAX_FLOW_ANCHORS)
+      .map((hop) => flowStepOf(graph, hop)),
+    reached: flow.reached.map(traceNodeOf),
+    ...(flow.trace.truncated || flow.hops.length > MAX_FLOW_ANCHORS
+      ? { truncated: true }
+      : {}),
   };
 }
 
@@ -958,12 +963,25 @@ function matchedQueryTerms(
   node: ITtscGraphNode,
   terms: string[],
   termStems: readonly string[],
-): Set<string> {
-  const words =
-    node.qualifiedName !== undefined && node.qualifiedName !== node.name
-      ? [...subwords(node.name), ...subwords(node.qualifiedName)]
-      : subwords(node.name);
-  return matchedTerms(words, terms, termStems);
+): ReadonlySet<string> {
+  // A word matches a term by equality, by an equal stem or by six leading
+  // characters of the stems, and a stem opens its word. Either way the word
+  // holds the first six characters of the term's stem, so a name without them
+  // is not worth splitting. That is nearly every name of a project.
+  const holds = (name: string): boolean => {
+    const lower = name.toLowerCase();
+    return termStems.some((stem) => lower.includes(stem.slice(0, 6)));
+  };
+  const words = holds(node.name) ? subwords(node.name) : [];
+  if (
+    node.qualifiedName !== undefined &&
+    node.qualifiedName !== node.name &&
+    holds(node.qualifiedName)
+  )
+    words.push(...subwords(node.qualifiedName));
+  return words.length === 0
+    ? EMPTY_MATCHED_TERMS
+    : matchedTerms(words, terms, termStems);
 }
 
 function matchedTerms(

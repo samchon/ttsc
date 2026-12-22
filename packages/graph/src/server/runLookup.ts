@@ -19,7 +19,10 @@ const PER_FILE = 3;
 // identically, not a better guess at a name.
 const CITATION_SCORE = 1000;
 const DEFAULT_LIMIT = 5;
-const MAX_LIMIT = 6;
+// A longer name ranking means a query too broad to rank, whatever was asked for.
+const MAX_RANKED = 6;
+// Citation hits are not ranked, so only the size of the payload bounds them.
+const MAX_CITED = 50;
 
 /**
  * Rank the graph's symbols against a natural query. Scoring blends exact and
@@ -29,11 +32,15 @@ const MAX_LIMIT = 6;
  * diverse, relevant shortlist rather than one file's roster.
  * Dependency-boundary nodes are left out unless the request includes them.
  *
+ * Declarations citing the address a query opens with are exact matches. They
+ * come first, as many as the request asks for, and the truncation then speaks
+ * of them alone.
+ *
  * @evidence contracts/common.md#principled-implementation Exact citation matches precede heuristic name scoring; token, kind, path and graph-centrality signals rank real nodes without certifying question coverage.
  * @evidence contracts/common.md#clear-and-simple-design Citation selection, tokenization and scoring have helper owners; final diversity and signature projection assemble one shortlist.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Scores use general identifiers and graph structure rather than known repository answers; truncation reports selection losses and citations bypass per-file name diversity.
  * @evidence contracts/common.md#meaningful-documentation Native prose names ranking signals and helpers explain exact-address precedence and the distinction between a citation and a fuzzy match.
- * @evidence contracts/performance.md#efficient-algorithms Scoring scans candidate nodes and their indexed incident edges, then sorts positive matches in O(M log M); signatures are attached only to the bounded shortlist.
+ * @evidence contracts/performance.md#efficient-algorithms Scoring scans candidate nodes, splits only the names that contain a term and reads the incident edges of matches, then sorts those in O(M log M); hits and their signatures are built only for the bounded shortlist.
  * @evidence contracts/performance.md#reuse-equivalent-work Name, citation and adjacency indexes are shared across lookups through the graph generation. Identical query result memoization is not implemented; each call produces a caller-owned mutable DTO.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Scored candidates and diversity maps are request-local; the returned shortlist is bounded by the request cap and no historical queries are retained.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation scores in-memory nodes; no file, path or process.
@@ -53,7 +60,9 @@ export function runLookup(
   // veto. `subwords` splits on ASCII alphanumerics, so a target written in
   // another script, or one made only of punctuation, produces no term and used
   // to return "no searchable terms" while the index held that exact address.
-  const cited = citationHits(graph, props.query, includeExternal);
+  const target = documentationTarget(props.query);
+  const cited =
+    target === undefined ? [] : citationsOf(graph, target, includeExternal);
   if (terms.length === 0 && cited.length === 0)
     return {
       result: {
@@ -66,7 +75,7 @@ export function runLookup(
       ),
     };
 
-  const scored: ITtscGraphLookup.IHit[] = [];
+  const scored: Array<{ node: ITtscGraphNode; score: number }> = [];
   const fileSubwords = new Map<string, string[]>();
   // With no term to match, nothing is a name match. The whole-query bonus below
   // is awarded when every term landed, and no terms trivially satisfies that —
@@ -87,19 +96,9 @@ export function runLookup(
       wantsSupport,
       fileSubwords,
     );
-    if (score <= 0) continue;
-    const hit: ITtscGraphLookup.IHit = {
-      id: node.id,
-      name: node.qualifiedName ?? node.name,
-      kind: node.kind,
-      file: node.file,
-      line: node.evidence?.startLine,
-      score: Math.round(score),
-    };
-    const decorators = decoratorsOf(node);
-    if (decorators !== undefined) hit.decorators = decorators;
-    scored.push(hit);
+    if (score > 0) scored.push({ node, score: Math.round(score) });
   }
+  scored.sort((a, b) => b.score - a.score);
 
   // A query naming a documentation target is the reverse citation question, and
   // it is the one an index has to answer: the declarations implementing one
@@ -110,13 +109,10 @@ export function runLookup(
   // the caller typed — `docs/pricing.md#sale`, `POST:/orders` — so a carrier is
   // not a better fuzzy match than the name hits, it is a different and certain
   // kind of answer, and name scoring cannot rank the two against each other.
-  const citedIds = new Set(cited.map((hit) => hit.id));
-  const ranked = [
-    ...cited,
-    ...scored
-      .filter((hit) => !citedIds.has(hit.id))
-      .sort((a, b) => b.score - a.score),
-  ];
+  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_CITED);
+  const hits = cited
+    .slice(0, limit)
+    .map((node) => hitOf(graph, node, CITATION_SCORE, target));
 
   // Diversity: keep at most PER_FILE hits per file while filling up to the limit.
   //
@@ -126,34 +122,27 @@ export function runLookup(
   // across four functions is the ordinary shape of the answer rather than a file
   // dominating a shortlist. Capping those returned three of five carriers and
   // called the result complete.
-  const limit = bound(props.limit, DEFAULT_LIMIT, 1, MAX_LIMIT);
+  const citedIds = new Set(cited.map((node) => node.id));
   const perFile = new Map<string, number>();
-  const hits: ITtscGraphLookup.IHit[] = [];
-  let truncated = false;
-  for (const hit of ranked) {
-    if (hits.length >= limit) {
-      truncated = true;
+  let omitted = false;
+  for (const { node, score } of scored) {
+    if (citedIds.has(node.id)) continue;
+    if (hits.length >= Math.min(limit, MAX_RANKED)) {
+      omitted = true;
       break;
     }
-    if (!citedIds.has(hit.id)) {
-      const used = perFile.get(hit.file) ?? 0;
-      if (used >= PER_FILE) {
-        truncated = true;
-        continue;
-      }
-      perFile.set(hit.file, used + 1);
+    const used = perFile.get(node.file) ?? 0;
+    if (used >= PER_FILE) {
+      omitted = true;
+      continue;
     }
-    hits.push(hit);
+    perFile.set(node.file, used + 1);
+    hits.push(hitOf(graph, node, score));
   }
 
-  // Attach each kept hit's signature only for the shortlist, so the model can
-  // often answer from lookup alone without a details call.
-  for (const hit of hits) {
-    const node = graph.node(hit.id);
-    if (node === undefined) continue;
-    const sig = signatureOf(graph, node);
-    if (sig !== undefined) hit.signature = sig;
-  }
+  // The words of an address match names as well, and leaving one of those out
+  // says nothing about the carriers the caller asked for.
+  const truncated = cited.length === 0 ? omitted : cited.length > limit;
   return {
     result: {
       type: "lookup",
@@ -166,18 +155,69 @@ export function runLookup(
             "outside",
             "No symbol matched, so the graph did not resolve this name.",
           )
-        : truncated
-          ? resultNext(
-              "answer",
-              "The hits resolve the name, and `truncated` says more matched " +
-                "than the limit returned: raise `limit` for the rest.",
-            )
-          : resultNext(
-              "answer",
-              "The ranked hits and their signatures resolve the name.",
-            ),
+        : cited.length !== 0
+          ? resultNext("answer", citationReason(cited.length, limit))
+          : truncated
+            ? resultNext(
+                "answer",
+                "The best hits resolve the name, and `truncated` says weaker " +
+                  "ones were left out: if yours is among those, ask for it by " +
+                  "a more exact name such as `Class.member`.",
+              )
+            : resultNext(
+                "answer",
+                "The ranked hits and their signatures resolve the name.",
+              ),
   };
 }
+
+/** Say how much of a citation answer this is, and how to get the rest. */
+function citationReason(matched: number, limit: number): string {
+  if (matched <= limit)
+    return "Everything the graph holds under this address leads the hits.";
+  const cut = `The hits are ${String(limit)} of the ${String(matched)} matches of this address`;
+  return limit < MAX_CITED
+    ? `${cut}: raise \`limit\`, up to ${String(MAX_CITED)}, for more.`
+    : `${cut}, the most one lookup returns.`;
+}
+
+/**
+ * One node as a hit. Its signature is attached so the model can often answer
+ * from lookup alone, and the tags that named a target say why it is here.
+ */
+function hitOf(
+  graph: TtscGraphMemory,
+  node: ITtscGraphNode,
+  score: number,
+  target?: string,
+): ITtscGraphLookup.IHit {
+  const hit: ITtscGraphLookup.IHit = {
+    id: node.id,
+    name: node.qualifiedName ?? node.name,
+    kind: node.kind,
+    file: node.file,
+    line: node.evidence?.startLine,
+    score,
+  };
+  const decorators = decoratorsOf(node);
+  if (decorators !== undefined) hit.decorators = decorators;
+  if (target !== undefined) {
+    // Matched on the node's own tags and elided afterwards. Filtering the
+    // elided text instead dropped the explanation from a hit whose address was
+    // longer than the cap: the node was found by the address and then returned
+    // without the tag that said why.
+    const matched = docTagsOf(
+      node,
+      (tag) => documentationTarget(tag.text) === target,
+    );
+    if (matched !== undefined) hit.docTags = matched;
+  }
+  const signature = signatureOf(graph, node);
+  if (signature !== undefined) hit.signature = signature;
+  return hit;
+}
+
+const NO_WORDS: readonly string[] = [];
 
 /** Score one node against the query; 0 means no match. */
 function scoreNode(
@@ -197,10 +237,15 @@ function scoreNode(
   const qualified = hasDistinctQualified
     ? node.qualifiedName!.toLowerCase()
     : name;
-  const nameSubs = subwords(node.name);
-  const qualifiedSubs = hasDistinctQualified
-    ? subwords(node.qualifiedName!)
-    : nameSubs;
+  // A word is a piece of the lowercased name, so a name that contains no term
+  // has no matching word to split out. That is nearly every name of a project.
+  const nameSubs = terms.some((term) => name.includes(term))
+    ? subwords(node.name)
+    : NO_WORDS;
+  const qualifiedSubs =
+    hasDistinctQualified && terms.some((term) => qualified.includes(term))
+      ? subwords(node.qualifiedName!)
+      : nameSubs;
   let pathSubs = fileSubwords.get(node.file);
   if (pathSubs === undefined) {
     pathSubs = subwords(node.file);
@@ -286,7 +331,8 @@ function isInternalish(node: ITtscGraphNode): boolean {
   return (
     name.startsWith("_") ||
     name.includes("._") ||
-    subwords(name).some((word) => word === "internal" || word === "internals")
+    (name.toLowerCase().includes("internal") &&
+      subwords(name).some((word) => word === "internal" || word === "internals"))
   );
 }
 
@@ -376,8 +422,9 @@ function subwords(text: string): string[] {
 }
 
 /**
- * The declarations whose documentation opens a tag with the address this query
- * opens with, in file order.
+ * What the graph holds under the address this query opens with: the published
+ * artifact, then the declarations whose documentation opens a tag with it, in
+ * file order.
  *
  * A caller writing `docs/pricing.md#sale` or `POST:/orders` is asking the
  * reverse citation question: not what a symbol is, but which code answers to
@@ -395,55 +442,26 @@ function subwords(text: string): string[] {
  * Each returned hit carries the tags that matched, so the result says why the
  * declaration is in it.
  */
-function citationHits(
+function citationsOf(
   graph: TtscGraphMemory,
-  query: string,
+  target: string,
   includeExternal: boolean,
-): ITtscGraphLookup.IHit[] {
-  const target = documentationTarget(query);
-  if (target === undefined) return [];
-  const hits: ITtscGraphLookup.IHit[] = [];
+): ITtscGraphNode[] {
   // The artifact itself leads, when one was published under this address. A
   // caller asking about `docs/sale.md#pricing` wants what that anchor names —
   // the heading's own text and where it starts — before it wants the list of
   // declarations that cite it, and answering only the second half is the gap an
   // index of tokens had. It is not name-ranked: the address matched exactly.
   const artifact = graph.node(target);
-  if (artifact !== undefined && isArtifactNodeKind(artifact.kind))
-    hits.push({
-      id: artifact.id,
-      name: artifact.name,
-      kind: artifact.kind,
-      file: artifact.file,
-      line: artifact.evidence?.startLine,
-      score: CITATION_SCORE,
-    });
-  for (const node of graph.citing(target)) {
-    if (node.kind === "file") continue;
-    if (!includeExternal && isExternalNode(node)) continue;
-    // Matched on the node's own tags and elided afterwards. Filtering the
-    // elided text instead dropped the explanation from a hit whose address was
-    // longer than the cap: the node was found by the address and then returned
-    // without the tag that said why.
-    const matched = docTagsOf(
-      node,
-      (tag) => documentationTarget(tag.text) === target,
-    );
-    const hit: ITtscGraphLookup.IHit = {
-      id: node.id,
-      name: node.qualifiedName ?? node.name,
-      kind: node.kind,
-      file: node.file,
-      line: node.evidence?.startLine,
-      // An exact target match is a certain answer rather than a ranked guess.
-      // The score exists so the field is never absent; it does not compete with
-      // the name scores, because these hits are not ordered against them.
-      score: CITATION_SCORE,
-    };
-    const decorators = decoratorsOf(node);
-    if (decorators !== undefined) hit.decorators = decorators;
-    if (matched !== undefined && matched.length > 0) hit.docTags = matched;
-    hits.push(hit);
-  }
-  return hits;
+  return [
+    ...(artifact !== undefined && isArtifactNodeKind(artifact.kind)
+      ? [artifact]
+      : []),
+    ...graph
+      .citing(target)
+      .filter(
+        (node) =>
+          node.kind !== "file" && (includeExternal || !isExternalNode(node)),
+      ),
+  ];
 }
