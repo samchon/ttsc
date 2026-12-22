@@ -29,9 +29,10 @@ import type {
  *
  * Every edit of a module leaves a fact that no later result names. The process
  * therefore releases a pack that none of the last 4,096 results used
- * (samchon/ttsc#2675). The pack stays in the store: an entry that names it loads
- * it again, and a result that needs one of its facts writes that fact into
- * another pack.
+ * (samchon/ttsc#2675). The pack stays in the store: an entry that names it
+ * loads it again, and a result that needs one of its facts writes that fact
+ * into another pack. Only a transform writes, so the store grows by at most the
+ * facts of the entries it takes in at the same time.
  *
  * @evidence contracts/common.md#principled-implementation A pack is addressed by the digest of its facts and verified on load, and every entry is written after the packs it names.
  * @evidence contracts/common.md#clear-and-simple-design One object maps between a result's facts and their stored positions; validation and store wrapping stay with their owners.
@@ -217,6 +218,8 @@ export class TransformFactStore {
       }
       pack.used = this.results;
       pack.proof = { at: this.now(), held: Promise.resolve() };
+      // An equal pack read before keeps its older place in the order of use.
+      this.packs.delete(digest);
       this.packs.set(digest, pack);
       return digest;
     });
