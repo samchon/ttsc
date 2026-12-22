@@ -22,17 +22,52 @@ on:
         description: Measure compiler and rule costs, workspace emit, runtime and bundler reuse
         type: boolean
         default: false
+      # Campaign only: these inputs select experiment.yml instead of the watch.
+      experiment:
+        description: Run a command or the formatter instead of the watch
+        type: choice
+        options: [none, run, format]
+        default: none
+      label:
+        description: Name of the run, for finding it again
+        type: string
+        required: false
+      os:
+        description: Runner of the command
+        type: choice
+        options: [linux, windows, macos, arm, all]
+        default: linux
+      build:
+        description: Preparation of the command
+        type: choice
+        options: [js, go, native, none]
+        default: js
+      command:
+        description: Bash commands to run, or the paths whose formatting to show
+        type: string
+        required: false
+      patch:
+        description: Unified diff to apply first
+        type: string
+        required: false
+
+run-name: ${{ inputs.experiment != 'none' && inputs.experiment && format('{0} {1} {2}', inputs.experiment, inputs.os, inputs.label) || '' }}
 
 defaults:
   run:
     shell: pwsh
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.experiment != 'none' && inputs.experiment && github.run_id || github.ref }}
   cancel-in-progress: true
 
 jobs:
+  experiment:
+    if: ${{ inputs.experiment && inputs.experiment != 'none' }}
+    uses: ./.github/workflows/experiment.yml
+
   watch:
+    if: ${{ !inputs.experiment || inputs.experiment == 'none' }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:

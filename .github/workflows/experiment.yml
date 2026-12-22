@@ -1,0 +1,114 @@
+name: experiment
+
+# Focused runs and formatting for the cache and test campaign. GitHub dispatches
+# only workflows of the default branch, so automovie.yml calls this file with
+# the campaign branch as its ref. Remove both parts before the merge.
+#
+# Texts are read from the event file and never expanded into a script.
+on: workflow_call
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  run:
+    name: run (${{ matrix.runner }})
+    if: ${{ github.event.inputs.experiment == 'run' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON('{"linux":["ubuntu-latest"],"windows":["windows-2025"],"macos":["macos-15"],"arm":["ubuntu-24.04-arm"],"all":["ubuntu-latest","windows-2025","macos-15"]}')[github.event.inputs.os] }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        id: go-objects
+        if: ${{ github.event.inputs.build == 'go' || github.event.inputs.build == 'native' }}
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: Apply the given patch
+        if: ${{ github.event.inputs.patch != '' }}
+        run: node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.patch + "\n")' | git apply --verbose -
+      - run: pnpm install --frozen-lockfile
+      # The shared test helpers import the built JavaScript of ttsc.
+      - run: pnpm --filter ttsc run build
+        if: ${{ github.event.inputs.build != 'none' }}
+      - name: Build the native artifacts of the unit suites
+        id: native-build
+        if: ${{ github.event.inputs.build == 'native' }}
+        run: |
+          pnpm --filter @ttsc/lint run build
+          pnpm --filter @ttsc/evidence run build
+          pnpm --filter "@ttsc/$(node -p 'process.platform + "-" + process.arch')" run build
+          pnpm --filter @ttsc/graph run build
+      - name: Run the command
+        run: |
+          node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.command + "\n")' > "$RUNNER_TEMP/command.sh"
+          cat "$RUNNER_TEMP/command.sh"
+          bash -eo pipefail "$RUNNER_TEMP/command.sh"
+      - name: Save Completed Native Go Caches
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ steps.go-objects.outputs.modules }}
+            ${{ steps.go-objects.outputs.objects }}
+          key: ${{ steps.go-objects.outputs.primary-key }}
+
+  format:
+    if: ${{ github.event.inputs.experiment == 'format' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      # Staged, the given patch stays out of the formatter's own difference.
+      - name: Apply the given patch
+        if: ${{ github.event.inputs.patch != '' }}
+        run: node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.patch + "\n")' | git apply --verbose --index -
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run format
+      - name: Show the formatter's patch
+        run: |
+          set -f
+          paths=$(node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.command)')
+          git diff --stat
+          git diff -- $paths > "$RUNNER_TEMP/format.patch"
+          cat "$RUNNER_TEMP/format.patch"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: format-patch
+          path: ${{ runner.temp }}/format.patch
+          retention-days: 7
