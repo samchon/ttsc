@@ -279,11 +279,12 @@ func (s *Session) renew() {
   }
   replaced := p.inputObserver.renew(p.configInputs)
   if p.sourceInputs != nil {
-    replaced.mergeFrom(p.sourceInputs.renew(0))
+    // Checking the generation joined these answers to the observer's.
+    p.sourceInputs.renew(0)
   }
-  // A second construction of one batch replaces only its predecessor's
-  // answers. The ones the graph was built with are the first.
-  if s.advancing && p.replacedInputs == nil {
+  // A batch constructs at most one Program, so these are the answers the last
+  // graph was built with.
+  if s.advancing {
     p.replacedInputs = replaced
   }
 }

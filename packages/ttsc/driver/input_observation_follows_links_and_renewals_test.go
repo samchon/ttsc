@@ -22,7 +22,8 @@ import (
 //     of a second link that was only looked up.
 //  2. Edit the file and reread it by its own name, then by a link: require the
 //     new text everywhere. Retarget the link and require a contradiction.
-//  3. Join a replay that saw two texts, and require its failure to stay.
+//  3. Join a replay that saw two texts, and require its failure to stay, also
+//     after the first text came back.
 //  4. Forget all but the first answer, take one back, and require exactly those.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the observing filesystem's reads, reread, merge, renewal and adoption, and reads its proofs.
@@ -84,6 +85,12 @@ func TestInputObservationFollowsLinksAndRenewals(t *testing.T) {
   observed.mergeFrom(moved)
   if _, failure := observed.predicateProof(native("b.ts")); failure != inputProofContentChanged {
     t.Errorf("the contradiction of a joined replay became %q", failure)
+  }
+  // The first text returns, and an answer that agrees with it proves nothing.
+  disk.files[root+"/b.ts"] = "b"
+  observed.ReadFile(file("b.ts"))
+  if _, failure := observed.predicateProof(native("b.ts")); failure != inputProofContentChanged {
+    t.Errorf("a contradiction followed by the first text became %q", failure)
   }
 
   _, observed = open()

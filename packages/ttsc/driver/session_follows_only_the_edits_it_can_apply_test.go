@@ -121,6 +121,13 @@ import "../data.json";
       advancing.plugins.entries = []PluginEntry{{Name: "changing", Stage: "transform", Plugin: planProgramHook{}}}
       return func() { advancing.plugins.entries = entries }
     }},
+    {"a projection that declared one file", one, "", func() func() {
+      declarations := advancing.plugins.declarations
+      advancing.plugins.declarations = newPluginFileDeclarations()
+      advancing.plugins.declarations.forPlugin(0).addComplete("src/one.ts")
+      advancing.sourceTransforms = []sourceTransformSlot{{index: 0}}
+      return func() { advancing.plugins.declarations, advancing.sourceTransforms = declarations, nil }
+    }},
   } {
     restore := refusal.arrange()
     moved, _, _, reads, ok := resident.AdvanceContent([]string{refusal.path}, refusal.document)
