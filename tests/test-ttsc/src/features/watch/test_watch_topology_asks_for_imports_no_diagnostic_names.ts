@@ -24,8 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    silently, and under the nearest ones that do not: only the former ask. A
  *    member at another entry of the package answers nothing (samchon/ttsc#2517),
  *    and a comment can suppress the report (samchon/ttsc#2541). A source written
- *    right after a report is read as it is then, since the report waits for no
- *    reading.
+ *    right after a report starts a build as any edit does, and is read as it is
+ *    then, since the report waits for no reading.
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
  *    silent import asks once, and so does each that moves the set of them.
  * 3. Install the declarations: their event starts one build.
@@ -303,7 +303,11 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     later.topology.refresh(true, later.members, undefined, Date.now() + 5_000);
     later.topology.followUnresolvedImports("");
     write(later.main, binding);
-    assert.deepEqual(await later.settled(), []);
+    // The watchers just opened announce nothing older than themselves, so their
+    // registration reads each member once more, after this turn, and reports it.
+    assert.deepEqual(await later.settled(), [
+      { kind: "compiler", path: later.main },
+    ]);
     assert.equal(later.asked(), 1, "the sources are read after the report");
   } finally {
     later.topology.close();
