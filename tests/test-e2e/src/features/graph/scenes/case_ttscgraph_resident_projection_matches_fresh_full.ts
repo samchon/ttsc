@@ -39,7 +39,7 @@ const { TtscGraphProtocol } = require_(
  *    query with a fresh full load while retaining old immutable answers.
  * 3. Join the original resident owner before restoring any shared source bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and full manifest/upsert/delete evidence; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
+ * @evidence contracts/testing.md#behavioral-verification Actual resident-state graph and public loadGraph calls compare complete nodes/edges, every exact id/name/symbol/relation/citation query, exported facts and source authority. Native validated frames establish initial/unchanged/incremental/reload and the shard set their upserts and deletes build, without a repeated manifest; unchanged file facts/buckets retain identity during small edits. The native query of a real Git worktree marks exactly the ignored source.
  * @evidence contracts/testing.md#independent-expectations Literal authored class/member, cross-file barrel/import, deletion/rename and independent-root controls define expected presence and signatures. A separately executed native dump and cold model provide the complete semantic oracle; explicit reference assertions distinguish allocation without timing thresholds.
  * @evidence contracts/testing.md#distinguishing-cases Initial/no-op, body versus API edit, deleted source, renamed source with barrel update, config reload, root membership change, retained old models and independently adjudicated current source bytes. The ignored source and an unignored one are told apart in the initial and every incremental frame.
  * @evidence contracts/testing.md#execution-ownership The Graph batch explicitly calls this scene. Workspace-built resident state, LinePeer, argv builder and generated decoder use the installed target's actual unmodified binary through the existing Host injection boundary. Its decoder callback retains each actual validated frame without replacing foreign exports or internals or fabricating producer responses. The no-publisher Host owns no SDK sidecars; the existing batch covers facade discovery separately.
@@ -103,6 +103,8 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     facts: string;
     lines: readonly string[] | undefined;
   }> = [];
+  // Every shard key the native transactions hold so far.
+  const shards = new Set<string>();
   const failures: unknown[] = [];
   let blocked = false;
   let previous: Model | undefined;
@@ -134,10 +136,19 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       assert.equal(graph, previous);
       assert.equal(frame.snapshot, undefined);
     } else {
-      assert.ok(frame.snapshot, phase + " requires an actual shard frame");
-      assert.ok(frame.snapshot.manifest.length > 1);
+      const transaction = frame.snapshot;
+      assert.ok(transaction, phase + " requires an actual shard frame");
+      assert.equal(
+        transaction.manifest,
+        undefined,
+        phase + " must not repeat the manifest the client derives",
+      );
       if (previous !== undefined)
-        assert.ok(frame.snapshot.baseSequence !== undefined);
+        assert.ok(transaction.baseSequence !== undefined);
+      // The first frame is complete, so its transactions name every shard.
+      for (const key of transaction.deletes) shards.delete(key);
+      for (const { shard } of transaction.upserts) shards.add(shard.key);
+      assert.ok(shards.size > 1);
     }
     const full = loadGraph({
       cwd: target.root,
@@ -186,8 +197,13 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
         previous.citing("docs/stable.md#control"),
       );
       assert.ok(
-        frame.snapshot!.upserts.length < frame.snapshot!.manifest.length,
+        frame.snapshot!.upserts.length < shards.size,
         "small edit must retain native shards",
+      );
+      assert.deepEqual(
+        frame.snapshot!.deletes,
+        [],
+        "an edited source keeps its shard key",
       );
     }
     retained.push({
