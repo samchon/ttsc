@@ -25,10 +25,10 @@ export interface IPublishedArtifactsResident extends Omit<
   /**
    * What a source change can still add to the set; absent when it is complete.
    *
-   * A sidecar succeeds with less than the documents hold while a source does
-   * not parse, a rule rejects the Program, or no source activates a claim. None
-   * of these is an input of the publication, so a source change alone can bring
-   * the rest.
+   * A sidecar succeeds with less than the documents hold while the project's
+   * configuration is invalid, a rule rejects the Program, or no source activates
+   * a claim. The sources behind the last two are no inputs of the publication,
+   * so a source change alone can bring the rest.
    */
   pending?: {
     /** Absolute globs of the sources that can add to it; empty for any. */
