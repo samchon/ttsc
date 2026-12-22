@@ -8,9 +8,8 @@ import (
 )
 
 // printArrayLiteral renders an ArrayLiteralExpression with width-aware
-// fit-or-break. Like the object printer, elements are emitted verbatim
-// — only the outer brackets and the inter-element commas participate
-// in reflow.
+// fit-or-break. Each element goes through PrintNode, so a nested list or
+// callback is laid out too.
 //
 // Flat:    `[1, 2, 3]`
 // Broken:  `[

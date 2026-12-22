@@ -119,7 +119,7 @@ type Doc struct {
   Width int
 
   // Break, meaningful only on a docGroup, forces the group to render
-  // broken regardless of whether its flat form would fit. A
+  // broken regardless of whether its flat form would fit.
   // A ConditionalGroup option can contain a forced-broken group, for example
   // a hugged final object or array argument, to preserve its multiline shape.
   Break bool

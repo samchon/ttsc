@@ -6,12 +6,9 @@ import (
 )
 
 // printObjectLiteral renders an ObjectLiteralExpression with width-aware
-// fit-or-break. Members are emitted verbatim from the source — only
-// the outer braces and the comma layout participate in reflow. That
-// keeps the per-member behavior compatible with shapes the dispatcher
-// has not yet learned (computed property keys, accessor declarations,
-// spread elements, etc.), while still solving the headline use case:
-// long member lists that need to break across lines.
+// fit-or-break. Each member goes through PrintNode: a value or a body is
+// laid out behind its head, which stays as written, and a shorthand or a
+// spread is copied whole.
 //
 // Flat:    `{ a: 1, b: 2 }`
 //
