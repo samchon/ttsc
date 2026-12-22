@@ -50,9 +50,9 @@ func (noUnnecessaryTemplateExpression) Visits() []shimast.Kind {
 func (noUnnecessaryTemplateExpression) Check(ctx *Context, node *shimast.Node) {
   // Tag-function readers (`String.raw`, `dedent`, `gql`, `css`, …) see
   // the raw template payload, so rewriting to a string literal would
-  // change observable behavior. Skip the entire literal in that case,
-  // matching `no-useless-escape`.
-  if isInsideTaggedTemplate(node) {
+  // change observable behavior. A template in a substitution reaches them as
+  // a value, and is judged as anywhere else.
+  if isTaggedTemplateQuasi(node) {
     return
   }
   switch node.Kind {

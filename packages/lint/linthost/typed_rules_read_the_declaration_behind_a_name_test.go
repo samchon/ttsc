@@ -97,6 +97,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-template-expression", source: "declare const id: string & { brand: 1 };\nconst s = `${id}`;", lines: []int{2}},
     {rule: "no-unnecessary-template-expression", source: "const a = `x\\`y`;\nconst b = `x\ny`;"},
     {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = label;"},
+    // A tag reads the text of its own template and the value of what is in it.
+    {rule: "no-unnecessary-template-expression", source: "declare const label: string; declare function tag(...a: unknown[]): any;\ntag`a`; tag`${label}`;\ntag`${`${label}`}`;\ntag`${`a`}`;\ntag(`b`)`c`;", lines: []int{3, 4, 5}, texts: []string{"`${label}`", "`a`", "`b`"}},
 
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<string>('hello');", lines: []int{2}, texts: []string{"string"}},
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<number>(1);"},
