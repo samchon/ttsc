@@ -33,6 +33,7 @@ import { transformTtsc } from "../../../../../packages/unplugin/src/core/transfo
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { captureUniversalHostInputValidation } from "../../../../../packages/unplugin/src/core/transform/validation/captureUniversalHostInputValidation";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -507,6 +508,7 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
     TRANSFORM_RESULT_FILESYSTEM.delete(directoryResult);
     fs.rmSync(directoryCandidate, { recursive: true, force: true });
   }
+  const ledger = new TestFailureLedger();
   for (const mode of [
     "shared",
     "partitioned",
@@ -812,6 +814,8 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
         );
         assert.equal(cache.has(key), false);
       }
+    } catch (cause) {
+      ledger.add(new Error(mode, { cause }));
     } finally {
       disposeCachedTransform(cached);
       resetTtscTransformCache(cache);
@@ -828,4 +832,5 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
       await removeCaptureScratch(scratch);
     }
   }
+  ledger.throwIfFailed("a cached delivery reused or renewed wrongly");
 }

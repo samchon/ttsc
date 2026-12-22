@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { buildHostDeclaresPolling } from "../../../../../packages/unplugin/src/core/bridge/buildHostDeclaresPolling";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 type NativeBuildContext = Parameters<typeof buildHostDeclaresPolling>[0];
 
@@ -22,7 +23,7 @@ type NativeBuildContext = Parameters<typeof buildHostDeclaresPolling>[0];
  * @evidence contracts/testing.md#execution-ownership Only the policy selector executes; authored structural capability carriers acquire no compiler, watcher, process or filesystem fixture.
  */
 export async function test_build_host_polling_follows_the_active_watch_session(): Promise<void> {
-  for (const framework of ["webpack", "rspack"] as const) {
+  const assertCompiler = (framework: "rspack" | "webpack"): void => {
     const compiler: {
       options: { watchOptions: { poll: boolean } };
       watching?: { watchOptions: { poll?: boolean | number } };
@@ -95,7 +96,16 @@ export async function test_build_host_polling_follows_the_active_watch_session()
       buildHostDeclaresPolling(native, { WATCHPACK_POLLING: "100" }),
       true,
     );
-  }
+  };
+  const ledger = new TestFailureLedger();
+  for (const framework of ["webpack", "rspack"] as const)
+    ledger.row(framework, () => assertCompiler(framework));
+  ledger.row("other hosts", assertOtherHosts);
+  ledger.throwIfFailed("a host's polling was misjudged");
+}
+
+/** Hosts without a session of their own follow the environment. */
+function assertOtherHosts(): void {
   assert.equal(buildHostDeclaresPolling(undefined, {}), false);
   assert.equal(
     buildHostDeclaresPolling(undefined, { WATCHPACK_POLLING: "true" }),

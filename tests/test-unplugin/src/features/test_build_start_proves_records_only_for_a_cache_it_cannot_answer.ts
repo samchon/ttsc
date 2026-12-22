@@ -24,6 +24,7 @@ import { captureCompilerArguments } from "../../../../packages/unplugin/src/core
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { readProjectMembershipPolicy } from "../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { unplugin } from "../../../../packages/unplugin/src/core/unplugin";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -123,96 +124,116 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
   const signal = (record: string) => readProjectRecordFile(record)?.signal;
   const rollup = { meta: { rollupVersion: "4", watchMode: false } };
 
+  const ledger = new TestFailureLedger();
   const cwd = process.cwd();
   process.chdir(root);
   try {
     // 1. Hosts whose caches the adapter answers, or that keep none.
-    await unplugin
-      .raw(undefined, { framework: "rollup" })
-      .buildStart!.call(rollup as never);
-    const vite = unplugin.raw(undefined, { framework: "vite" });
-    (vite.vite!.configResolved as (config: unknown) => void)({
-      command: "serve",
-      resolve: { alias: [] },
-      root,
-      server: { watch: null },
-    });
-    await vite.buildStart!.call(rollup as never);
-    assert.equal(signal(first.record), 0, "Rollup and a dev server prove none");
-    assert.equal(signal(second.record), 0);
+    const provesNone = async (start: () => unknown): Promise<void> => {
+      first.write();
+      second.write();
+      await start();
+      assert.equal(signal(first.record), 0);
+      assert.equal(signal(second.record), 0);
+    };
+    await ledger.rowAsync("Rollup proves none at its start", () =>
+      provesNone(() =>
+        unplugin
+          .raw(undefined, { framework: "rollup" })
+          .buildStart!.call(rollup as never),
+      ),
+    );
+    await ledger.rowAsync("a dev server proves none", () =>
+      provesNone(() => {
+        const vite = unplugin.raw(undefined, { framework: "vite" });
+        (vite.vite!.configResolved as (config: unknown) => void)({
+          command: "serve",
+          resolve: { alias: [] },
+          root,
+          server: { watch: null },
+        });
+        return vite.buildStart!.call(rollup as never);
+      }),
+    );
 
     // 2. A host with a cache of its own.
-    const firstFarm = first.write(farmTool);
-    const secondFarm = second.write(farmTool, true);
-    const farm = unplugin.raw(undefined, { framework: "farm" });
-    (farm.farm!.configResolved as (config: unknown) => void)({ root });
-    await farm.buildStart!.call({
-      getNativeBuildContext: () => ({ context: {}, framework: "farm" }),
-    } as never);
-    assert.equal(signal(firstFarm), 1, "Farm proves every fallback record");
-    assert.equal(signal(secondFarm), 1, "Farm must replay the Go workspace");
-    // Farm keeps its records below its root like every host, and a record is
-    // the project's, not one host's: whichever host starts proves it.
-    assert.equal(signal(first.record), 1, "and every record below its root");
-    assert.equal(
-      signal(second.record),
-      0,
-      "a record that still holds stays, the second's declaration being restored",
-    );
-
-    // 3. Rollup proves a record as it is about to serve its project's module.
     first.write();
     second.write();
-    const plugin = unplugin.raw(undefined, { framework: "rollup" });
-    await plugin.buildStart!.call(rollup as never);
-    const current = rollupDeliveryOptions(
-      resolveOptions(),
-      createAliasPaths(undefined),
-    );
-    const environment = resolveCompilerEnvironment();
-    const legacy = createHash("sha256")
-      .update(
-        JSON.stringify({
-          aliasPaths: "{}",
-          compilerEnvironment: JSON.stringify([
-            environment.TTSC_TSGO_ARGS ?? null,
-            environment.TTSC_TSGO_ARGS_CWD ?? null,
-          ]),
-          compilerOptions: "{}",
-          project: null,
-          projectRoot: null,
-        }),
-      )
-      .digest("hex");
-    const ask = (file: string, options = current) =>
-      (
-        plugin.rollup!.shouldTransformCachedModule as (module: {
-          id: string;
-          meta: Record<string, unknown>;
-        }) => boolean | null
-      )({
-        id: path.join(first.directory, "src", file),
-        meta: {
-          [plugin.name]: {
-            options,
-            record: {
-              digest: projectRecordDigest(fs.readFileSync(first.record)),
-              file: first.record,
+    const firstFarm = first.write(farmTool);
+    const secondFarm = second.write(farmTool, true);
+    await ledger.rowAsync("Farm", async () => {
+      const farm = unplugin.raw(undefined, { framework: "farm" });
+      (farm.farm!.configResolved as (config: unknown) => void)({ root });
+      await farm.buildStart!.call({
+        getNativeBuildContext: () => ({ context: {}, framework: "farm" }),
+      } as never);
+      assert.equal(signal(firstFarm), 1, "Farm proves every fallback record");
+      assert.equal(signal(secondFarm), 1, "Farm must replay the Go workspace");
+      // Farm keeps its records below its root like every host, and a record is
+      // the project's, not one host's: whichever host starts proves it.
+      assert.equal(signal(first.record), 1, "and every record below its root");
+      assert.equal(
+        signal(second.record),
+        0,
+        "a record that still holds stays, its declaration being restored",
+      );
+    });
+
+    // 3. Rollup proves a record as it is about to serve its project's module.
+    await ledger.rowAsync("Rollup serves a cached module", async () => {
+      first.write();
+      second.write();
+      const plugin = unplugin.raw(undefined, { framework: "rollup" });
+      await plugin.buildStart!.call(rollup as never);
+      const current = rollupDeliveryOptions(
+        resolveOptions(),
+        createAliasPaths(undefined),
+      );
+      const environment = resolveCompilerEnvironment();
+      const legacy = createHash("sha256")
+        .update(
+          JSON.stringify({
+            aliasPaths: "{}",
+            compilerEnvironment: JSON.stringify([
+              environment.TTSC_TSGO_ARGS ?? null,
+              environment.TTSC_TSGO_ARGS_CWD ?? null,
+            ]),
+            compilerOptions: "{}",
+            project: null,
+            projectRoot: null,
+          }),
+        )
+        .digest("hex");
+      const ask = (file: string, options = current) =>
+        (
+          plugin.rollup!.shouldTransformCachedModule as (module: {
+            id: string;
+            meta: Record<string, unknown>;
+          }) => boolean | null
+        )({
+          id: path.join(first.directory, "src", file),
+          meta: {
+            [plugin.name]: {
+              options,
+              record: {
+                digest: projectRecordDigest(fs.readFileSync(first.record)),
+                file: first.record,
+              },
             },
           },
-        },
-      });
-    assert.equal(ask("legacy.ts", legacy), true, "old metadata runs again");
-    assert.equal(signal(first.record), 0, "old metadata did not reach replay");
-    assert.equal(ask("main.ts"), true, "a module of a moved project runs");
-    assert.equal(signal(first.record), 1, "its record was proven");
-    assert.equal(signal(second.record), 0, "the other project's was not");
-    assert.equal(
-      ask("other.ts"),
-      null,
-      "a delivery that holds the record's bytes now is served",
-    );
-    assert.equal(signal(first.record), 1, "and is proven once per build");
+        });
+      assert.equal(ask("legacy.ts", legacy), true, "old metadata runs again");
+      assert.equal(signal(first.record), 0, "old metadata reaches no replay");
+      assert.equal(ask("main.ts"), true, "a module of a moved project runs");
+      assert.equal(signal(first.record), 1, "its record was proven");
+      assert.equal(signal(second.record), 0, "the other project's was not");
+      assert.equal(
+        ask("other.ts"),
+        null,
+        "a delivery that holds the record's bytes now is served",
+      );
+      assert.equal(signal(first.record), 1, "and is proven once per build");
+    });
 
     // 4. Opaque caches cannot restore while an existing managed inventory
     // cannot be qualified, but an absent record already invalidates snapshots.
@@ -263,6 +284,8 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
         }
         assert.deepEqual(fs.readFileSync(firstFarm), before);
       }
+    } catch (cause) {
+      ledger.add(new Error("a stale record it cannot move", { cause }));
     } finally {
       fs.chmodSync(firstFarm, 0o600);
     }
@@ -277,11 +300,16 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
       ]) {
         fs.symlinkSync(target, directory, "junction");
         try {
-          assert.equal(fallbackToolDirectory(root), undefined);
+          const alias = `an alias of ${path.basename(target)}`;
+          ledger.row(alias, () =>
+            assert.equal(fallbackToolDirectory(root), undefined),
+          );
           for (const framework of ["webpack", "rspack"] as const)
-            await assert.rejects(
-              async () => opaque(framework),
-              /unsafe private project records prevent cache restoration/,
+            await ledger.rowAsync(`${framework}: ${alias}`, () =>
+              assert.rejects(
+                async () => opaque(framework),
+                /unsafe private project records prevent cache restoration/,
+              ),
             );
         } finally {
           fs.unlinkSync(directory);
@@ -292,19 +320,26 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
         before,
       );
       for (const framework of ["webpack", "rspack"] as const)
-        await opaque(framework);
+        await ledger.rowAsync(`${framework}: no record directory`, async () =>
+          opaque(framework),
+        );
       fs.mkdirSync(directory, { mode: 0o700 });
       try {
         for (const framework of ["webpack", "rspack"] as const)
-          await opaque(framework);
+          await ledger.rowAsync(`${framework}: no record in it`, async () =>
+            opaque(framework),
+          );
       } finally {
         fs.rmdirSync(directory);
       }
     } finally {
       fs.renameSync(moved, directory);
     }
+  } catch (cause) {
+    ledger.add(new Error("the records of an opaque cache", { cause }));
   } finally {
     process.chdir(cwd);
     fs.rmSync(farmTool, { recursive: true, force: true });
   }
+  ledger.throwIfFailed("a build start proved the wrong records");
 }

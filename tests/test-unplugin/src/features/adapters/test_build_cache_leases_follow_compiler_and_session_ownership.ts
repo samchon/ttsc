@@ -15,6 +15,7 @@ import { sharedBuildTransformCache } from "../../../../../packages/unplugin/src/
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { createViteBuildLifecycle } from "../../../../../packages/unplugin/src/core/vite/createViteBuildLifecycle";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -44,9 +45,71 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership This exported source unit calls real owners in process. The leases take scripted timers as a parameter, and the two ready coordinator deliveries are joined; no global is replaced and no Go peer, host, artifact or wall-clock wait is used.
  */
 export async function test_build_cache_leases_follow_compiler_and_session_ownership(): Promise<void> {
+  const ledger = new TestFailureLedger();
+  for (const framework of ["rollup", "rolldown"] as const)
+    await ledger.rowAsync(framework, () => assertPhases(framework));
+  await ledger.rowAsync("compilers, servers and builds", assertOwners);
+  ledger.throwIfFailed("a cache lease did not follow its owner");
+}
+
+/**
+ * A one-shot Rollup build ends with its phase, a watching one only where its
+ * watcher closes.
+ */
+async function assertPhases(framework: "rollup" | "rolldown"): Promise<void> {
+  const { runIdle, scheduled, timers } = scriptTimers();
+  const options = { project: `ownership-only-${framework}.tsconfig.json` };
+  const pending = new Promise<TtscCachedProjectTransform>(() => {});
+  // The first request creates the pair, so the plugin gets this one.
+  const held = sharedBuildTransformCache(
+    JSON.stringify(resolveOptions(options)),
+    undefined,
+    timers,
+  );
+  held.cache.set("consumer", pending);
+  try {
+    const raw = createTtscPluginOptions(options, { framework } as never, {
+      createCache: () => assert.fail("the pair is open already"),
+      createServeInputs: () => ({}) as ViteServeInputWatch,
+      cwd: () => process.cwd(),
+      environment: {},
+      farmFallback: () => undefined,
+      openBridge: () => ({
+        begin: () => 1,
+        changed: () => undefined,
+        close: async () => undefined,
+        compiled: () => undefined,
+        owes: () => false,
+        register: () => undefined,
+      }),
+    });
+    const block = raw[framework] as Record<string, unknown>;
+    for (const watchMode of [false, true]) {
+      const call = (hook: unknown): unknown =>
+        (hook as (this: unknown) => unknown).call({
+          meta: { rollupVersion: "4.0.0", watchMode },
+        });
+      const phase = `watchMode ${watchMode}`;
+      await call(raw.buildStart);
+      assert.equal(scheduled.size, 0, `${phase}: a build holds the pair`);
+      await call(block.buildEnd);
+      assert.equal(scheduled.size, watchMode ? 0 : 1, phase);
+      if (watchMode) await call(block.closeWatcher);
+      assert.equal(scheduled.size, 1, `${phase}: the session ended`);
+      assert.equal(held.cache.get("consumer"), pending);
+    }
+    runIdle();
+    assert.equal(held.cache.size, 0);
+  } finally {
+    runIdle();
+  }
+}
+
+/** Timers whose callbacks run when the case says so. */
+function scriptTimers() {
   const scheduled = new Map<object, () => void>();
   const delays: number[] = [];
-  let unrefs = 0;
+  const count = { unrefs: 0 };
   const runIdle = (): void => {
     for (const [handle, callback] of [...scheduled]) {
       scheduled.delete(handle);
@@ -57,7 +120,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     setTimeout: (callback: () => void, delay: number) => {
       const handle = {
         unref: () => {
-          unrefs += 1;
+          count.unrefs += 1;
         },
       } as unknown as NodeJS.Timeout;
       delays.push(delay);
@@ -66,6 +129,11 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     },
     clearTimeout: (handle: NodeJS.Timeout) => void scheduled.delete(handle),
   };
+  return { count, delays, runIdle, scheduled, timers };
+}
+
+async function assertOwners(): Promise<void> {
+  const { count, delays, runIdle, scheduled, timers } = scriptTimers();
   const leaseOf = (cache: ReturnType<typeof createTtscTransformCache>) =>
     createTransformCacheLease(cache, undefined, timers);
   const shutdowns: (() => void)[] = [];
@@ -174,44 +242,6 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     assert.equal(shared.cache.size, 0);
     assert.notEqual(share(key), shared);
     runIdle();
-
-    // A one-shot Rollup build ends with its phase, a watching one only where its
-    // watcher closes.
-    for (const framework of ["rollup", "rolldown"] as const) {
-      const held = share(key);
-      held.cache.set("consumer", pending);
-      const raw = createTtscPluginOptions(options, { framework } as never, {
-        createCache: () => assert.fail("the pair is open already"),
-        createServeInputs: () => ({}) as ViteServeInputWatch,
-        cwd: () => process.cwd(),
-        environment: {},
-        farmFallback: () => undefined,
-        openBridge: () => ({
-          begin: () => 1,
-          changed: () => undefined,
-          close: async () => undefined,
-          compiled: () => undefined,
-          owes: () => false,
-          register: () => undefined,
-        }),
-      });
-      const block = raw[framework] as Record<string, unknown>;
-      for (const watchMode of [false, true]) {
-        const call = (hook: unknown): unknown =>
-          (hook as (this: unknown) => unknown).call({
-            meta: { rollupVersion: "4.0.0", watchMode },
-          });
-        await call(raw.buildStart);
-        assert.equal(scheduled.size, 0, `${framework}: a build holds the pair`);
-        await call(block.buildEnd);
-        assert.equal(scheduled.size, watchMode ? 0 : 1, framework);
-        if (watchMode) await call(block.closeWatcher);
-        assert.equal(scheduled.size, 1, `${framework}: the session ended`);
-        assert.equal(held.cache.get("consumer"), pending);
-      }
-      runIdle();
-      assert.equal(held.cache.size, 0);
-    }
 
     const fixture = createCachedDeliveryUnitFixture();
     const ready = Promise.resolve(fixture.good);
@@ -529,7 +559,7 @@ export async function test_build_cache_leases_follow_compiler_and_session_owners
     }
     assert.ok(delays.length > 0);
     assert.ok(delays.every((delay) => delay === 2000));
-    assert.equal(unrefs, delays.length);
+    assert.equal(count.unrefs, delays.length);
   } finally {
     for (const shutdown of shutdowns) shutdown();
     runIdle();

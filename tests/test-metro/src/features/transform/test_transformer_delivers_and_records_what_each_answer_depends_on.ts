@@ -15,6 +15,7 @@ import {
 } from "../../../../../packages/metro/src/core/transformEvidence";
 import type { transform } from "../../../../../packages/metro/src/transformer";
 import { createSuppliedCompilerProject } from "../../../../test-unplugin/src/internal/transform-project-cache/createSuppliedCompilerProject";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
@@ -36,9 +37,11 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * @evidence contracts/testing.md#execution-ownership One in-process unit. No compiler, Metro process or native watch starts.
  */
 export async function test_transformer_delivers_and_records_what_each_answer_depends_on(): Promise<void> {
-  await assertRecords();
-  await assertAnswers();
-  await assertFailure();
+  const ledger = new TestFailureLedger();
+  await ledger.rowAsync("two workers", assertRecords);
+  await assertAnswers(ledger);
+  await ledger.rowAsync("a failure and its repair", assertFailure);
+  ledger.throwIfFailed("a worker delivered or recorded wrongly");
 }
 
 const ABSENT = "TTSC_METRO_UNIT_ABSENT";
@@ -191,7 +194,7 @@ async function assertRecords(): Promise<void> {
   }
 }
 
-async function assertAnswers(): Promise<void> {
+async function assertAnswers(ledger: TestFailureLedger): Promise<void> {
   const rows: {
     name: string;
     answer: (
@@ -257,6 +260,8 @@ async function assertAnswers(): Promise<void> {
           name,
         );
       });
+    } catch (cause) {
+      ledger.add(new Error(name, { cause }));
     } finally {
       project.release();
     }

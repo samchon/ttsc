@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import {
   COUNTING_HOSTS,
   type CountingHostKind,
@@ -31,9 +32,13 @@ type GraphProject = ReturnType<typeof createGraphProject>;
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The compiler, the observer's events and the delays are supplied, and no process, bundler or native watch opens.
  */
 export async function test_each_host_kind_runs_the_changed_modules_once(): Promise<void> {
+  const ledger = new TestFailureLedger();
   for (const kind of COUNTING_HOSTS)
     for (const observer of ["first", "last"] as const)
-      await assertEdits(kind, observer);
+      await ledger.rowAsync(`${kind}, the bridge hears ${observer}`, () =>
+        assertEdits(kind, observer),
+      );
+  ledger.throwIfFailed("a host ran other modules than its edits reach");
 }
 
 /** Edits, each with the files it changed and the modules it reaches. */

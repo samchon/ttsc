@@ -11,6 +11,7 @@ import { createTtscPluginOptions } from "../../../../../packages/unplugin/src/co
 import { resolveOptions } from "../../../../../packages/unplugin/src/core/options/resolveOptions";
 import { SHARED_BUILD_TRANSFORM_CACHES } from "../../../../../packages/unplugin/src/core/transform/cache/SHARED_BUILD_TRANSFORM_CACHES";
 import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/session/shareTtscTransformCache";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createGraphProject } from "../../internal/transform-project-cache/createGraphProject";
 
@@ -35,6 +36,7 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The compiler is supplied, each start stands for one process, and none is started.
  */
 export async function test_an_edit_between_builds_runs_only_the_modules_it_reaches(): Promise<void> {
+  const ledger = new TestFailureLedger();
   for (const framework of ["webpack", "rspack"] as const) {
     const project = createGraphProject();
     const tool = hostToolDirectory(project.root);
@@ -138,12 +140,15 @@ export async function test_an_edit_between_builds_runs_only_the_modules_it_reach
       project.asked();
       project.answerWith();
       await expectRuns("a repaired compile", project.modules());
+    } catch (cause) {
+      ledger.add(new Error(framework, { cause }));
     } finally {
       host.close();
       project.release();
     }
   }
-  await assertPassingCache();
+  await ledger.rowAsync("a cache in memory", assertPassingCache);
+  ledger.throwIfFailed("a host ran other modules than the edit reaches");
 }
 
 /** A cache that ends with its process leaves no module for the next start. */

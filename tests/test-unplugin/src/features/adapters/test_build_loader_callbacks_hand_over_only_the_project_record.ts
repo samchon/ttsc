@@ -25,6 +25,7 @@ import { compilerGraphInputProofFailures } from "../../../../../packages/unplugi
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
@@ -50,7 +51,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership This source unit calls unplugin.raw transform, captured watchClose and shutdown callbacks in process over public consumer cache input. It restores cwd and resets both cache owners in finally; no Go peer, binary, build, watcher or native framework process is used. The factory rows use authored native-context callback shapes with unrelated compiler fields opaque; they exercise the actual production-used channel operation, not installed webpack/Rspack/Farm/Rollup hosts. They do not certify TP/Bun loaders, registration assembly, project-record bridge lifetime or native watch receipt. The linked-root row creates and removes one native alias in finally and uses actual record creation/handoff operations with no bridge, native backend or compiler. It does not certify that a Farm transform wrapper automatically chose that configured root.
  */
 export async function test_build_loader_callbacks_hand_over_only_the_project_record(): Promise<void> {
-  for (const framework of ["webpack", "rspack"] as const) {
+  const assertDelivery = async (
+    framework: "rspack" | "webpack",
+  ): Promise<void> => {
     const fixture = createCachedDeliveryUnitFixture();
     const root = path.dirname(path.dirname(fixture.file));
     const config = path.join(root, "tsconfig.json");
@@ -271,10 +274,8 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       shutdown?.();
       fixture.dispose();
     }
-  }
-  const delivered = path.resolve("/authored/build/source.ts");
-  const input = path.resolve("/authored/build/record.json");
-  for (const framework of ["webpack", "rspack"] as const) {
+  };
+  const assertLoader = (framework: "rspack" | "webpack"): void => {
     const calls: [string, string][] = [];
     const loader = {
       addDependency: function (this: unknown, file: string): void {
@@ -337,39 +338,10 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       1,
       "registration does not reselect the loader context",
     );
-  }
-  const farmCalls: [string, string][] = [];
-  const farmContext = {
-    addWatchFile: function (
-      this: unknown,
-      file: string,
-      watched: string,
-    ): void {
-      assert.equal(this, farmContext);
-      farmCalls.push([file, watched]);
-    },
   };
-  const farmNative = { framework: "farm" as const, context: farmContext };
-  const farm = createBuildWatchFile(
-    { addWatchFile: () => assert.fail("Farm must associate its module") },
-    farmNative as unknown as Parameters<typeof createBuildWatchFile>[1],
-    delivered,
-  );
-  assert.equal(farm.loaderContext, undefined);
-  farm.addWatchFile(input);
-  assert.deepEqual(farmCalls, [[delivered, input]]);
-  const farmFailure = new Error("Farm registration failure");
-  farmNative.context = {
-    addWatchFile: function (this: unknown): void {
-      assert.equal(this, farmNative.context);
-      throw farmFailure;
-    },
-  };
-  assert.throws(
-    () => farm.addWatchFile(input),
-    (error) => error === farmFailure,
-  );
-  for (const framework of ["rollup-fallback", "webpack", "rspack"] as const) {
+  const assertFallback = (
+    framework: "rollup-fallback" | "rspack" | "webpack",
+  ): void => {
     const calls: string[] = [];
     const context = {
       addWatchFile: function (this: unknown, file: string): void {
@@ -404,7 +376,61 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       () => fallback.addWatchFile(input),
       (error) => error === failure,
     );
+  };
+  const ledger = new TestFailureLedger();
+  for (const framework of ["webpack", "rspack"] as const) {
+    await ledger.rowAsync(`${framework}, a delivery`, () =>
+      assertDelivery(framework),
+    );
+    ledger.row(`${framework}, its loader`, () => assertLoader(framework));
   }
+  for (const framework of ["rollup-fallback", "webpack", "rspack"] as const)
+    ledger.row(`${framework}, no loader`, () => assertFallback(framework));
+  ledger.row("Farm", assertFarmChannel);
+  ledger.row("a linked root", assertLinkedRoot);
+  ledger.throwIfFailed("a host was handed other files");
+}
+
+const delivered = path.resolve("/authored/build/source.ts");
+const input = path.resolve("/authored/build/record.json");
+
+/** Farm relates each file to the module that was delivered. */
+function assertFarmChannel(): void {
+  const farmCalls: [string, string][] = [];
+  const farmContext = {
+    addWatchFile: function (
+      this: unknown,
+      file: string,
+      watched: string,
+    ): void {
+      assert.equal(this, farmContext);
+      farmCalls.push([file, watched]);
+    },
+  };
+  const farmNative = { framework: "farm" as const, context: farmContext };
+  const farm = createBuildWatchFile(
+    { addWatchFile: () => assert.fail("Farm must associate its module") },
+    farmNative as unknown as Parameters<typeof createBuildWatchFile>[1],
+    delivered,
+  );
+  assert.equal(farm.loaderContext, undefined);
+  farm.addWatchFile(input);
+  assert.deepEqual(farmCalls, [[delivered, input]]);
+  const farmFailure = new Error("Farm registration failure");
+  farmNative.context = {
+    addWatchFile: function (this: unknown): void {
+      assert.equal(this, farmNative.context);
+      throw farmFailure;
+    },
+  };
+  assert.throws(
+    () => farm.addWatchFile(input),
+    (error) => error === farmFailure,
+  );
+}
+
+/** A record keeps the spelling of the root its host was configured with. */
+function assertLinkedRoot(): void {
   const linkedFixture = createCachedDeliveryUnitFixture();
   const physicalRoot = fs.realpathSync.native(
     path.dirname(path.dirname(linkedFixture.file)),

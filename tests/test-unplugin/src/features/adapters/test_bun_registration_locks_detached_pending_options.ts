@@ -8,6 +8,7 @@ import type { TtscBunLoaderOptions } from "../../../../../packages/unplugin/src/
 import { ensureRegistered } from "../../../../../packages/unplugin/src/core/bun/ensureRegistered";
 import { registerOptions } from "../../../../../packages/unplugin/src/core/bun/registerOptions";
 import { registrationState } from "../../../../../packages/unplugin/src/core/bun/registrationState";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -31,11 +32,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One discoverable unit passes a controlled Bun runtime as a parameter. The supported plugin/setup/onLoad API is captured and a real absent temporary path is read; no built dual-condition import, Bun process, native producer, compiler or private state mutation runs. E2E originals and secondary-module native generation behavior remain untouched.
  */
 export async function test_bun_registration_locks_detached_pending_options(): Promise<void> {
-  for (const { preloadFirst, replacePending } of [
-    { preloadFirst: true, replacePending: true },
-    { preloadFirst: false, replacePending: true },
-    { preloadFirst: false, replacePending: false },
-  ]) {
+  const assertLock = async (
+    preloadFirst: boolean,
+    replacePending: boolean,
+  ): Promise<void> => {
     const captured: BunLikePlugin[] = [];
     const runtime: BunRuntimeGlobal = {
       plugin: (plugin) => {
@@ -139,5 +139,13 @@ export async function test_bun_registration_locks_detached_pending_options(): Pr
     } finally {
       await settled;
     }
-  }
+  };
+  const ledger = new TestFailureLedger();
+  for (const [name, preloadFirst, replacePending] of [
+    ["installed first, replaced", true, true],
+    ["installed later, replaced", false, true],
+    ["installed later, kept", false, false],
+  ] as const)
+    await ledger.rowAsync(name, () => assertLock(preloadFirst, replacePending));
+  ledger.throwIfFailed("pending registration options were not locked");
 }

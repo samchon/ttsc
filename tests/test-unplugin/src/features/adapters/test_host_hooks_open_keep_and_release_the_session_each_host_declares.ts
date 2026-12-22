@@ -14,6 +14,7 @@ import { SHARED_BUILD_TRANSFORM_CACHES } from "../../../../../packages/unplugin/
 import { shareTtscTransformCache } from "../../../../../packages/unplugin/src/core/transform/session/shareTtscTransformCache";
 import type { ViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/ViteServeInputWatch";
 import { TTSC_SOURCE_MAP_STASH } from "../../../../../packages/unplugin/src/core/webpack/TTSC_SOURCE_MAP_STASH";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
@@ -44,15 +45,18 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The working directory and the environment are parameters, and no process or native watch opens.
  */
 export async function test_host_hooks_open_keep_and_release_the_session_each_host_declares(): Promise<void> {
-  await assertBuilds();
-  await assertRecordPatterns();
-  await assertServers();
-  await assertCompilers();
-  await assertRefusedRecords();
-  await assertFarm();
-  await assertVolatile();
-  await assertBuildWorkers();
-  await assertRestarts();
+  // Every session is a row with a project of its own.
+  const ledger = new TestFailureLedger();
+  await assertBuilds(ledger);
+  await assertRecordPatterns(ledger);
+  await assertServers(ledger);
+  await assertCompilers(ledger);
+  await ledger.rowAsync("refused records", assertRefusedRecords);
+  await assertFarm(ledger);
+  await assertVolatile(ledger);
+  await assertBuildWorkers(ledger);
+  await assertRestarts(ledger);
+  ledger.throwIfFailed("a host's session went wrong");
 }
 
 const ROLLUP = { rollupVersion: "4.0.0" };
@@ -178,7 +182,7 @@ function run(hook: unknown, self: unknown, ...values: unknown[]): unknown {
   return (hook as (...values: unknown[]) => unknown).call(self, ...values);
 }
 
-async function assertBuilds(): Promise<void> {
+async function assertBuilds(ledger: TestFailureLedger): Promise<void> {
   for (const { framework, meta, polls, vite } of [
     { framework: "rollup", meta: ROLLUP, polls: false, vite: false },
     { framework: "rolldown", meta: ROLLDOWN, polls: true, vite: false },
@@ -241,6 +245,8 @@ async function assertBuilds(): Promise<void> {
       await run(once.raw.buildStart, context);
       await once.transform(context, "a.ts");
       assert.equal(once.asked(), 1, `${framework}: an edit between builds`);
+    } catch (cause) {
+      ledger.add(new Error(`${framework}, one-shot builds`, { cause }));
     } finally {
       once.project.release();
     }
@@ -329,6 +335,8 @@ async function assertBuilds(): Promise<void> {
       assert.deepEqual(watching.calls(), [...ended, "bridge close"], framework);
       // Rollup's lease outlives the watcher; Vite's watching build owns its own.
       assert.equal(watching.project.cache.size, vite ? 0 : 1, framework);
+    } catch (cause) {
+      ledger.add(new Error(`${framework}, a watching build`, { cause }));
     } finally {
       watching.project.release();
     }
@@ -336,7 +344,7 @@ async function assertBuilds(): Promise<void> {
 }
 
 /** Only Rollup's watcher, behind Vite, passes over the records unless told. */
-async function assertRecordPatterns(): Promise<void> {
+async function assertRecordPatterns(ledger: TestFailureLedger): Promise<void> {
   for (const [meta, prepared] of [
     [ROLLUP, true],
     [ROLLDOWN, false],
@@ -357,13 +365,15 @@ async function assertRecordPatterns(): Promise<void> {
         config,
       );
       assert.equal(config.build.watch !== watch, prepared);
+    } catch (cause) {
+      ledger.add(new Error(`record patterns, told: ${prepared}`, { cause }));
     } finally {
       session.project.release();
     }
   }
 }
 
-async function assertServers(): Promise<void> {
+async function assertServers(ledger: TestFailureLedger): Promise<void> {
   for (const watch of [{}, null]) {
     const session = createSession("vite");
     try {
@@ -433,13 +443,16 @@ async function assertServers(): Promise<void> {
       await run(vite.buildEnd, next);
       assert.deepEqual(session.calls(), ["serve dispose"]);
       assert.equal(session.project.cache.size, 0);
+    } catch (cause) {
+      const kind = watch === null ? "a watcherless" : "a watching";
+      ledger.add(new Error(`${kind} server`, { cause }));
     } finally {
       session.project.release();
     }
   }
 }
 
-async function assertCompilers(): Promise<void> {
+async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
   for (const framework of ["webpack", "rspack"] as const)
     for (const watchMode of [true, false]) {
       const session = createSession(framework);
@@ -574,6 +587,8 @@ async function assertCompilers(): Promise<void> {
         hooks.shutdown!();
         assert.deepEqual(session.calls(), [], "one bridge closes once");
         assert.equal(session.project.cache.size, 1, "the lease outlives it");
+      } catch (cause) {
+        ledger.add(new Error(`${framework}, watching: ${watchMode}`, { cause }));
       } finally {
         session.project.release();
       }
@@ -619,7 +634,7 @@ async function assertRefusedRecords(): Promise<void> {
   }
 }
 
-async function assertFarm(): Promise<void> {
+async function assertFarm(ledger: TestFailureLedger): Promise<void> {
   for (const [compilation, watches] of [
     [{ mode: "development" }, true],
     [{ mode: "production", watch: {} }, true],
@@ -687,6 +702,8 @@ async function assertFarm(): Promise<void> {
       await session.transform(context, "b.ts");
       assert.deepEqual(session.qualified(), [session.project.root]);
       assert.equal(session.asked(), 0);
+    } catch (cause) {
+      ledger.add(new Error(`Farm ${JSON.stringify(compilation)}`, { cause }));
     } finally {
       session.project.release();
     }
@@ -697,7 +714,7 @@ async function assertFarm(): Promise<void> {
  * Next's webpack build worker runs the server, edge and client compilers each
  * in a process of its own (samchon/ttsc#2552).
  */
-async function assertBuildWorkers(): Promise<void> {
+async function assertBuildWorkers(ledger: TestFailureLedger): Promise<void> {
   for (const [framework, shares, compiles] of [
     ["webpack", true, 1],
     ["rspack", true, 1],
@@ -755,6 +772,10 @@ async function assertBuildWorkers(): Promise<void> {
         compiles,
         `${framework} ${shares ? "in" : "outside"} a session`,
       );
+    } catch (cause) {
+      ledger.add(
+        new Error(`${framework} workers, sharing: ${shares}`, { cause }),
+      );
     } finally {
       project.release();
     }
@@ -766,7 +787,7 @@ async function assertBuildWorkers(): Promise<void> {
  * one serves what the last one stored, its edits included; a session that hears
  * no edit stores nothing.
  */
-async function assertRestarts(): Promise<void> {
+async function assertRestarts(ledger: TestFailureLedger): Promise<void> {
   for (const [framework, watches] of [
     ["vite", true],
     ["vite", false],
@@ -890,13 +911,17 @@ async function assertRestarts(): Promise<void> {
         assert.equal(opened, 0);
         assert.deepEqual(fs.readdirSync(store), [], `${label} stores nothing`);
       }
+    } catch (cause) {
+      ledger.add(
+        new Error(`${framework} restarted, watching: ${watches}`, { cause }),
+      );
     } finally {
       project.release();
     }
   }
 }
 
-async function assertVolatile(): Promise<void> {
+async function assertVolatile(ledger: TestFailureLedger): Promise<void> {
   for (const framework of ["rollup", "webpack"] as const) {
     const session = createSession(framework);
     try {
@@ -928,6 +953,8 @@ async function assertVolatile(): Promise<void> {
         assert.equal(refused![session.raw.name], null, "no cache may hold it");
         assert.ok(kept![session.raw.name], "its neighbor keeps its record");
       } else assert.deepEqual(cacheable, [false]);
+    } catch (cause) {
+      ledger.add(new Error(`${framework}, a volatile module`, { cause }));
     } finally {
       session.project.release();
     }

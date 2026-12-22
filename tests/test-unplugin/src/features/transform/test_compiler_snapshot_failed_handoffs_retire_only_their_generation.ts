@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { resultFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/resultFilesystem";
 import { deliverCachedTransform } from "../../../../../packages/unplugin/src/core/transform/deliverCachedTransform";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 
 /**
@@ -20,6 +21,7 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership The discovered source unit uses the established handwritten cached-delivery fixture and supported host callbacks with the actual coordinator, without a compiler, native watcher or API replacement. Finally resets each private cache.
  */
 export function test_compiler_snapshot_failed_handoffs_retire_only_their_generation(): void {
+  const ledger = new TestFailureLedger();
   for (const phase of ["withdrawal", "watch"] as const)
     for (const replaced of [false, true]) {
       const fixture = createCachedDeliveryUnitFixture();
@@ -58,13 +60,12 @@ export function test_compiler_snapshot_failed_handoffs_retire_only_their_generat
             }),
           (error) => error === failure,
         );
-        assert.equal(
-          cache.get(key),
-          replaced ? successor : undefined,
-          `${phase}, replaced=${replaced}`,
-        );
+        assert.equal(cache.get(key), replaced ? successor : undefined);
+      } catch (cause) {
+        ledger.add(new Error(`${phase}, replaced=${replaced}`, { cause }));
       } finally {
         fixture.dispose();
       }
     }
+  ledger.throwIfFailed("a failed handoff retired the wrong owner");
 }

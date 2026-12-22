@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import type { BunLikeBuild } from "../../../../../packages/unplugin/src/core/bun/BunLikeBuild";
 import { createBunPlugin } from "../../../../../packages/unplugin/src/core/bun/createBunPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createSuppliedCompilerProject } from "../../internal/transform-project-cache/createSuppliedCompilerProject";
 
 /**
@@ -24,6 +25,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * @evidence contracts/testing.md#execution-ownership One in-process unit. No process runs and no native watch opens.
  */
 export async function test_bun_sessions_compile_once_and_end_with_their_build(): Promise<void> {
+  const ledger = new TestFailureLedger();
   for (const runtime of [false, true]) {
     const project = createSuppliedCompilerProject();
     try {
@@ -106,10 +108,13 @@ export async function test_bun_sessions_compile_once_and_end_with_their_build():
         await assert.rejects(load("a.ts"), /supplied diagnostic/, "a repair");
       else assert.equal(await load("a.ts"), text("a.ts"));
       assert.equal(project.asked().length, runtime ? 0 : 1, "after a repair");
+    } catch (cause) {
+      ledger.add(new Error(runtime ? "a runtime" : "a build", { cause }));
     } finally {
       project.release();
     }
   }
+  ledger.throwIfFailed("a Bun session compiled or answered wrongly");
 }
 
 /** Set the plugin up as Bun does, with the hooks only its bundler supplies. */

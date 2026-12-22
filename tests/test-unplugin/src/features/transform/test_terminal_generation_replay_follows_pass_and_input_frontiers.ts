@@ -29,6 +29,7 @@ import { matchesUniversalHostInputs } from "../../../../../packages/unplugin/src
 import { walkSnapshotComplete } from "../../../../../packages/unplugin/src/core/transform/validation/walkSnapshotComplete";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyRejectedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyRejectedGenerationInputs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { observerWaves } from "../../internal/observerWaves";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
@@ -764,6 +765,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       TRANSFORM_RESULT_FILESYSTEM.delete(hostResult);
       fs.rmSync(unreadableHost, { recursive: true, force: true });
     }
+    const ledger = new TestFailureLedger();
     for (const mode of [
       "missing-content",
       "producer-candidate",
@@ -1011,10 +1013,14 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
           false,
           "explicit owner removal withdraws this retained verdict",
         );
+      } catch (cause) {
+        ledger.add(new Error(mode, { cause }));
       } finally {
+        cache.delete(fixture.key);
         TRANSFORM_RESULT_FILESYSTEM.delete(result);
       }
     }
+    ledger.throwIfFailed("a terminal verdict was replayed wrongly");
     const transient = path.join(root, "src", "transient-recovery");
     fs.mkdirSync(transient);
     fs.writeFileSync(

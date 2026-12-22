@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { createFarmRecordUpdates } from "../../../../../packages/unplugin/src/core/farm/createFarmRecordUpdates";
 import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
@@ -94,10 +95,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
   };
 
   // 1. A dev server updates through its HMR engine, in each major's shape.
-  for (const [major, item] of [
-    [2, { path: record, type: "updated" }],
-    [1, record],
-  ] as const) {
+  const assertServer = async (major: 1 | 2, item: unknown): Promise<void> => {
     const host = farm(major);
     const updates = createFarmRecordUpdates();
     const plugin: Record<string, unknown> = { ...updates.hooks };
@@ -114,13 +112,13 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     updates.request(record, () => false);
     await settle();
     assert.equal(host.calls.length, 1, "a file already answered asks nothing");
-  }
+  };
 
   // 2. `farm watch` updates through the compiler, as its own loop does.
-  for (const [major, update] of [
-    [2, ["update", [{ path: record, type: "updated" }], true, false, false]],
-    [1, ["update", [record], true]],
-  ] as const) {
+  const assertWatch = async (
+    major: 1 | 2,
+    update: readonly unknown[],
+  ): Promise<void> => {
     const host = farm(major);
     const updates = createFarmRecordUpdates();
     updates.hooks.configureCompiler.call({}, host.compiler);
@@ -131,69 +129,58 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
       [["hasModule", record], update, ["writeResourcesToDisk"]],
       `Farm ${major} watch`,
     );
-  }
+  };
 
   // 3. Nothing to ask: no compiler yet, no HMR, or no module watches it.
-  const early = farm(2);
-  const before = createFarmRecordUpdates();
-  before.request(record);
-  before.hooks.configureServer(early.server);
-  before.request(record);
-  await settle();
-  assert.deepEqual(early.calls, [], "no compiler yet");
-  const noHmr = farm(2);
-  const withoutHmr = createFarmRecordUpdates();
-  withoutHmr.hooks.configureCompiler.call({}, noHmr.compiler);
-  withoutHmr.hooks.configureServer({});
-  withoutHmr.request(record);
-  await settle();
-  assert.deepEqual(noHmr.calls, [], "a dev server without HMR updates nothing");
-  const unheld = farm(1, { holds: false });
-  const notHeld = createFarmRecordUpdates();
-  notHeld.hooks.configureCompiler.call({}, unheld.compiler);
-  notHeld.request(record);
-  await settle();
-  assert.deepEqual(
-    unheld.calls,
-    [["hasModule", record]],
-    "no module watches it",
-  );
+  const assertEarly = async (): Promise<void> => {
+    const host = farm(2);
+    const updates = createFarmRecordUpdates();
+    updates.request(record);
+    updates.hooks.configureServer(host.server);
+    updates.request(record);
+    await settle();
+    assert.deepEqual(host.calls, []);
+  };
+  const assertWithoutHmr = async (): Promise<void> => {
+    const host = farm(2);
+    const updates = createFarmRecordUpdates();
+    updates.hooks.configureCompiler.call({}, host.compiler);
+    updates.hooks.configureServer({});
+    updates.request(record);
+    await settle();
+    assert.deepEqual(host.calls, []);
+  };
+  const assertUnheld = async (): Promise<void> => {
+    const host = farm(1, { holds: false });
+    const updates = createFarmRecordUpdates();
+    updates.hooks.configureCompiler.call({}, host.compiler);
+    updates.request(record);
+    await settle();
+    assert.deepEqual(host.calls, [["hasModule", record]]);
+  };
 
   // 4. A failed update is reported through Farm's logger.
-  const failing = farm(2, { fail: true });
-  const failed = createFarmRecordUpdates();
-  failed.hooks.configureCompiler.call({}, failing.compiler);
-  failed.request(record);
-  await settle();
-  await settle();
-  assert.equal(failing.logged.length, 1);
-  assert.match(
-    String(failing.logged[0]![0]),
-    /Farm update error: type error in main\.ts/,
-  );
-  assert.deepEqual(failing.logged[0]![1], { exit: false });
+  const assertReported = async (): Promise<void> => {
+    const host = farm(2, { fail: true });
+    const updates = createFarmRecordUpdates();
+    updates.hooks.configureCompiler.call({}, host.compiler);
+    updates.request(record);
+    await settle();
+    await settle();
+    assert.equal(host.logged.length, 1);
+    assert.match(
+      String(host.logged[0]![0]),
+      /Farm update error: type error in main\.ts/,
+    );
+    assert.deepEqual(host.logged[0]![1], { exit: false });
+  };
 
   // A failure may also be thrown, be no `Error`, or end the wait. None of them
   // holds the record, so its next move is requested again.
-  for (const [message, members] of [
-    [
-      "update refused",
-      {
-        update: () => {
-          throw new Error("update refused");
-        },
-      },
-    ],
-    ["a bare string", { update: () => Promise.reject("a bare string") }],
-    [
-      "compile aborted",
-      {
-        compiling: true,
-        waitForCompileFinish: () =>
-          Promise.reject(new Error("compile aborted")),
-      },
-    ],
-  ] as const) {
+  const assertReleased = async (
+    message: string,
+    members: object,
+  ): Promise<void> => {
     const host = farm(2);
     const updates = createFarmRecordUpdates();
     updates.hooks.configureCompiler.call({}, { ...host.compiler, ...members });
@@ -206,21 +193,23 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
       host.logged[0]![0],
       `@ttsc/unplugin: Farm update error: ${message}`,
     );
-  }
+  };
 
   // A compiler Farm replaced while a request waited is not asked.
-  const replaced = farm(2);
-  const current = farm(2);
-  const replacing = createFarmRecordUpdates();
-  replacing.hooks.configureCompiler.call({}, replaced.compiler);
-  replacing.request(record);
-  replacing.hooks.configureCompiler.call({}, current.compiler);
-  await settle();
-  assert.deepEqual(replaced.calls, []);
-  assert.equal(current.calls.length, 3, "the current compiler is asked");
+  const assertReplaced = async (): Promise<void> => {
+    const replaced = farm(2);
+    const current = farm(2);
+    const updates = createFarmRecordUpdates();
+    updates.hooks.configureCompiler.call({}, replaced.compiler);
+    updates.request(record);
+    updates.hooks.configureCompiler.call({}, current.compiler);
+    await settle();
+    assert.deepEqual(replaced.calls, []);
+    assert.equal(current.calls.length, 3, "the current compiler is asked");
+  };
 
   // 5. A request waits for an idle compiler, and moves made meanwhile are one.
-  for (const major of [1, 2] as const) {
+  const assertBusy = async (major: 1 | 2): Promise<void> => {
     const host = farm(major);
     let finish: () => void = () => undefined;
     const busy = { ...host.compiler, compiling: true };
@@ -266,10 +255,10 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
         ? [record, other].map((path) => ({ path, type: "updated" }))
         : [record, other],
     );
-  }
+  };
 
   // 6. Farm 1's server hook joins the plugin only from a Farm 1 compiler.
-  for (const major of [2, 1] as const) {
+  const assertServerHook = (major: 1 | 2): void => {
     const plugin = {
       ...(unplugin.raw(undefined, { framework: "farm" }).farm as Record<
         string,
@@ -292,5 +281,47 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
       major === 1 ? "function" : "undefined",
       `Farm ${major}`,
     );
+  };
+
+  const ledger = new TestFailureLedger();
+  const moved = { path: record, type: "updated" };
+  for (const [major, item, update] of [
+    [2, moved, ["update", [moved], true, false, false]],
+    [1, record, ["update", [record], true]],
+  ] as const) {
+    await ledger.rowAsync(`Farm ${major} server`, () =>
+      assertServer(major, item),
+    );
+    await ledger.rowAsync(`Farm ${major} watch`, () =>
+      assertWatch(major, update),
+    );
+    await ledger.rowAsync(`Farm ${major} compiles`, () => assertBusy(major));
+    ledger.row(`Farm ${major} server hook`, () => assertServerHook(major));
   }
+  await ledger.rowAsync("no compiler yet", assertEarly);
+  await ledger.rowAsync("a server without HMR", assertWithoutHmr);
+  await ledger.rowAsync("no module watches the record", assertUnheld);
+  await ledger.rowAsync("a failed update", assertReported);
+  await ledger.rowAsync("a replaced compiler", assertReplaced);
+  for (const [message, members] of [
+    [
+      "update refused",
+      {
+        update: () => {
+          throw new Error("update refused");
+        },
+      },
+    ],
+    ["a bare string", { update: () => Promise.reject("a bare string") }],
+    [
+      "compile aborted",
+      {
+        compiling: true,
+        waitForCompileFinish: () =>
+          Promise.reject(new Error("compile aborted")),
+      },
+    ],
+  ] as const)
+    await ledger.rowAsync(message, () => assertReleased(message, members));
+  ledger.throwIfFailed("Farm was asked for other updates");
 }

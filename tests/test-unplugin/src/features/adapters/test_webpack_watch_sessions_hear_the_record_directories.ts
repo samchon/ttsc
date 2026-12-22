@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { watchProjectRecords } from "../../../../../packages/unplugin/src/core/webpack/watchProjectRecords";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies a webpack or Rspack session hears the record directories under each
@@ -33,45 +34,12 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
   const git = "/app (1)/.git/HEAD";
   const source = "/app (1)/src/a.ts";
   const neighbor = `${directories[0]}-old/a.signal`;
-
-  const stateful = /node_modules/g;
-  stateful.lastIndex = 90;
-  for (const [ignored, kept, heard] of [
-    // The default of Rspack.
-    [/[\\/](?:\.git|node_modules)[\\/]/, [library, git, neighbor], [source]],
-    // The pattern of Next.js.
-    [
-      /^((?:[^/]*(?:\/|$))*)(\.(git|next)|node_modules)(\/((?:[^/]*(?:\/|$))*)(?:$|\/))?/,
-      [library, git, neighbor],
-      [source],
-    ],
-    [stateful, [library, neighbor], [git, source]],
-    [/NODE_modules/i, [library, neighbor], [git, source]],
-    ["**/node_modules", [library, neighbor], [git, source]],
-    ["**/node_modules/**", [library, neighbor], [git, source]],
-    [
-      ["**/.{git,cache}/**", "**/node_modules/r?cords/**", "/app*/src/*.ts"],
-      [git, source, neighbor],
-      [library, "/app (1)/src/deep/a.ts"],
-    ],
-    [["**/**/.cache", "D:/**"], [neighbor, "D:/b.ts"], [library, source]],
-    [
-      (file: string) => file.includes("node_modules"),
-      [library, neighbor],
-      [git, source],
-    ],
-    // Forms that look at the name alone (samchon/ttsc#2859).
-    ["**/*.signal", [neighbor], [library, git, source]],
-    [/\.signal$/, [neighbor], [library, git, source]],
-    [/[0-9a-z]\.signal$|HEAD/, [git, neighbor], [library, source]],
-    [
-      (file: string) => file.endsWith(".signal"),
-      [neighbor],
-      [library, git, source],
-    ],
-    ["**/dist/**", ["/app (1)/dist/a.js"], [library, git, source]],
-  ] as const) {
-    const options = { ignored: ignored as unknown, poll: 100 };
+  const assertForm = (
+    ignored: unknown,
+    kept: readonly string[],
+    heard: readonly string[],
+  ): void => {
+    const options = { ignored, poll: 100 };
     const session = { watchOptions: options };
     watchProjectRecords(session, directories);
     const label = String(ignored);
@@ -92,7 +60,52 @@ export function test_webpack_watch_sessions_hear_the_record_directories(): void 
     const admitted = session.watchOptions;
     watchProjectRecords(session, directories);
     assert.equal(session.watchOptions, admitted, `${label}, admitted once`);
-  }
+  };
+
+  const ledger = new TestFailureLedger();
+  const stateful = /node_modules/g;
+  stateful.lastIndex = 90;
+  for (const [ignored, kept, heard] of [
+    // The default of Rspack.
+    [/[\\/](?:\.git|node_modules)[\\/]/, [library, git, neighbor], [source]],
+    // The pattern of Next.js.
+    [
+      /^((?:[^/]*(?:\/|$))*)(\.(git|next)|node_modules)(\/((?:[^/]*(?:\/|$))*)(?:$|\/))?/,
+      [library, git, neighbor],
+      [source],
+    ],
+    [stateful, [library, neighbor], [git, source]],
+    [/NODE_modules/i, [library, neighbor], [git, source]],
+    ["**/node_modules", [library, neighbor], [git, source]],
+    ["**/node_modules/**", [library, neighbor], [git, source]],
+    [
+      ["**/.{git,cache}/**", "**/node_modules/r?cords/**", "/app*/src/*.ts"],
+      [git, source, neighbor],
+      [library, "/app (1)/src/deep/a.ts"],
+    ],
+    [
+      ["**/**/.cache", "D:/**"],
+      [neighbor, "D:/b.ts"],
+      [library, source],
+    ],
+    [
+      (file: string) => file.includes("node_modules"),
+      [library, neighbor],
+      [git, source],
+    ],
+    // Forms that look at the name alone (samchon/ttsc#2859).
+    ["**/*.signal", [neighbor], [library, git, source]],
+    [/\.signal$/, [neighbor], [library, git, source]],
+    [/[0-9a-z]\.signal$|HEAD/, [git, neighbor], [library, source]],
+    [
+      (file: string) => file.endsWith(".signal"),
+      [neighbor],
+      [library, git, source],
+    ],
+    ["**/dist/**", ["/app (1)/dist/a.js"], [library, git, source]],
+  ] as const)
+    ledger.row(String(ignored), () => assertForm(ignored, kept, heard));
+  ledger.throwIfFailed("a session hears other paths");
 
   for (const ignored of [undefined, "", []]) {
     const options = { ignored };

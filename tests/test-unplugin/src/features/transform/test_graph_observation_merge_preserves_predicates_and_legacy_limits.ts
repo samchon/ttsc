@@ -24,6 +24,7 @@ import { compilerGraphInputProofFailures } from "../../../../../packages/unplugi
 import { nativeInputPredicatesHold } from "../../../../../packages/unplugin/src/core/transform/validation/nativeInputPredicatesHold";
 import { evidencedWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/evidencedWatchInput";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -266,6 +267,7 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
   const mainHash = createHash("sha256")
     .update(fs.readFileSync(main))
     .digest("hex");
+  const ledger = new TestFailureLedger();
   for (const mode of [
     "rich-only",
     "contradictory-hash",
@@ -448,7 +450,10 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           "only an actual recorded read predicate reads candidate bytes",
         );
       }
+    } catch (cause) {
+      ledger.add(new Error(mode, { cause }));
     } finally {
+      fs.rmSync(absent, { force: true });
       TRANSFORM_RESULT_FILESYSTEM.delete(result);
     }
   }
@@ -583,12 +588,15 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
       );
       fs.writeFileSync(sibling, siblingBytes);
       assert.deepEqual(compilerGraphInputProofFailures(cached).entries, []);
+    } catch (cause) {
+      ledger.add(new Error(`${scratchMode} scratch`, { cause }));
     } finally {
       fs.writeFileSync(original, originalBytes);
       fs.writeFileSync(sibling, siblingBytes);
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }
+  ledger.throwIfFailed("a graph observation was replayed wrongly");
   const persistentConflict: TtscCachedProjectTransform = {
     projectRoot: scratchRoot,
     tsconfig: original,

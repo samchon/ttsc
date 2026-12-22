@@ -9,6 +9,7 @@ import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge
 import { refreshProjectRecordFiles } from "../../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import {
   COUNTING_HOSTS,
   type CountingHostKind,
@@ -40,7 +41,10 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The compiler, the observer's events and the delays are supplied, and no process, bundler or native watch opens.
  */
 export async function test_signal_files_follow_the_living_modules_of_a_project(): Promise<void> {
-  for (const kind of COUNTING_HOSTS) await assertSignals(kind);
+  const ledger = new TestFailureLedger();
+  for (const kind of COUNTING_HOSTS)
+    await ledger.rowAsync(kind, () => assertSignals(kind));
+  ledger.throwIfFailed("the signal files of a host are wrong");
 }
 
 const PER_MODULE: readonly CountingHostKind[] = [

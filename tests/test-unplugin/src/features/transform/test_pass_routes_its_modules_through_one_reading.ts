@@ -19,6 +19,7 @@ import { notifyProjectRecord } from "../../../../../packages/unplugin/src/core/t
 import { prepareProjectRecordDirectories } from "../../../../../packages/unplugin/src/core/transform/watch/prepareProjectRecordDirectories";
 import { isFile } from "../../../../../packages/unplugin/src/core/tsconfig/isFile";
 import { readProjectSelectionEntry } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectSelectionEntry";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -48,10 +49,15 @@ const digest = (text: string): string =>
  * @evidence contracts/testing.md#execution-ownership Everything runs in process on handwritten generations. No compiler, watcher or host starts, and every cache is reset.
  */
 export async function test_pass_routes_its_modules_through_one_reading(): Promise<void> {
-  sharesOneReadingPerPass();
-  await deliversWithoutAskingAgain();
-  preparesStorageOncePerPass();
-  recordsTheStateEachPassObserved();
+  const ledger = new TestFailureLedger();
+  ledger.row("one reading per pass", sharesOneReadingPerPass);
+  await ledger.rowAsync("a second delivery", deliversWithoutAskingAgain);
+  ledger.row("storage once per pass", preparesStorageOncePerPass);
+  for (const passes of [true, false])
+    ledger.row(`the state of each pass, passes ${passes}`, () =>
+      recordsTheStateEachPassObserved(passes),
+    );
+  ledger.throwIfFailed("a pass read or recorded wrongly");
 }
 
 function sharesOneReadingPerPass(): void {
@@ -288,97 +294,91 @@ function preparesStorageOncePerPass(): void {
   }
 }
 
-function recordsTheStateEachPassObserved(): void {
+function recordsTheStateEachPassObserved(passes: boolean): void {
   const config = '{"include":["src"]}\n';
-  for (const passes of [true, false]) {
-    const root = TestProject.createProject({
-      "tsconfig.json": config,
-      "solution.json": "first\n",
-      "searched.json": "first\n",
-      "src/mod0.ts": "",
-    });
-    const solution = path.join(root, "solution.json");
-    const searched = path.join(root, "searched.json");
-    const cached = observeValidationUnitGeneration(root, {
-      type: "success",
-      typescript: {},
-    });
-    const handed: { inputs: readonly TtscWatchInput[]; record: string }[] = [];
-    const deliver = (epoch: number, files: readonly string[]) => {
-      if (passes) cached.deliveryEpoch = epoch;
-      assert.equal(
-        notifyProjectRecord(
-          {
-            toolDirectory: path.join(root, "tool"),
-            register: ({ inputs, record }) =>
-              handed.push({ inputs: inputs(), record }),
-          },
-          cached,
-          false,
-          () => [{ file: cached.tsconfig }],
-          // Each request observes for itself, as a repeated delivery does.
-          files.map((file) => ({
-            file,
-            evidence: {
-              identity: file,
-              missing: false,
-              state: {
-                codec: "host" as const,
-                hash: digest(fs.readFileSync(file, "utf8")),
-              },
+  const root = TestProject.createProject({
+    "tsconfig.json": config,
+    "solution.json": "first\n",
+    "searched.json": "first\n",
+    "src/mod0.ts": "",
+  });
+  const solution = path.join(root, "solution.json");
+  const searched = path.join(root, "searched.json");
+  const cached = observeValidationUnitGeneration(root, {
+    type: "success",
+    typescript: {},
+  });
+  const handed: { inputs: readonly TtscWatchInput[]; record: string }[] = [];
+  const deliver = (epoch: number, files: readonly string[]) => {
+    if (passes) cached.deliveryEpoch = epoch;
+    assert.equal(
+      notifyProjectRecord(
+        {
+          toolDirectory: path.join(root, "tool"),
+          register: ({ inputs, record }) =>
+            handed.push({ inputs: inputs(), record }),
+        },
+        cached,
+        false,
+        () => [{ file: cached.tsconfig }],
+        // Each request observes for itself, as a repeated delivery does.
+        files.map((file) => ({
+          file,
+          evidence: {
+            identity: file,
+            missing: false,
+            state: {
+              codec: "host" as const,
+              hash: digest(fs.readFileSync(file, "utf8")),
             },
-          })),
-        ),
-        true,
-      );
-      const last = handed.at(-1)!;
-      const stored = readProjectRecordFile(last.record)!;
-      const hash = (file: string): string | undefined => {
-        const state = stored.inputs[file]?.state;
-        assert.equal(state?.codec, "host");
-        // The bridge observes exactly what the record holds.
-        assert.deepEqual(
-          last.inputs.find((input) => input.file === file)?.evidence?.state,
-          state,
-        );
-        return state?.codec === "host" ? state.hash : undefined;
-      };
-      return { inputs: last.inputs, hash };
-    };
-
-    const first = deliver(1, [solution, searched]);
-    assert.equal(first.hash(solution), digest("first\n"));
-    assert.equal(first.hash(cached.tsconfig), digest(config));
-
-    // Inside the pass the state its modules were routed by stays. Without
-    // passes the later observation wins.
-    fs.writeFileSync(solution, "second\n");
-    const same = deliver(1, [solution]);
-    assert.equal(
-      same.hash(solution),
-      digest(passes ? "first\n" : "second\n"),
-      `same pass, passes ${passes}`,
-    );
-    assert.equal(same.inputs === first.inputs, passes);
-
-    // The next pass takes the edit once and then holds one snapshot.
-    const second = deliver(2, [solution]);
-    assert.equal(second.hash(solution), digest("second\n"));
-    assert.equal(second.hash(searched), digest("first\n"));
-    assert.equal(deliver(2, [solution]).inputs, second.inputs);
-    assert.equal(deliver(3, [solution]).inputs, second.inputs);
-    if (!passes) continue;
-
-    // A config no module of the next pass consults is read by the pass.
-    fs.writeFileSync(searched, "second\n");
-    const third = deliver(4, [solution]);
-    assert.equal(third.hash(searched), digest("second\n"));
-    fs.unlinkSync(searched);
-    const gone = deliver(5, []);
-    assert.equal(
-      gone.inputs.find((input) => input.file === searched)?.evidence?.missing,
+          },
+        })),
+      ),
       true,
     );
-    assert.equal(gone.hash(solution), digest("second\n"));
-  }
+    const last = handed.at(-1)!;
+    const stored = readProjectRecordFile(last.record)!;
+    const hash = (file: string): string | undefined => {
+      const state = stored.inputs[file]?.state;
+      assert.equal(state?.codec, "host");
+      // The bridge observes exactly what the record holds.
+      assert.deepEqual(
+        last.inputs.find((input) => input.file === file)?.evidence?.state,
+        state,
+      );
+      return state?.codec === "host" ? state.hash : undefined;
+    };
+    return { inputs: last.inputs, hash };
+  };
+
+  const first = deliver(1, [solution, searched]);
+  assert.equal(first.hash(solution), digest("first\n"));
+  assert.equal(first.hash(cached.tsconfig), digest(config));
+
+  // Inside the pass the state its modules were routed by stays. Without
+  // passes the later observation wins.
+  fs.writeFileSync(solution, "second\n");
+  const same = deliver(1, [solution]);
+  assert.equal(same.hash(solution), digest(passes ? "first\n" : "second\n"));
+  assert.equal(same.inputs === first.inputs, passes);
+
+  // The next pass takes the edit once and then holds one snapshot.
+  const second = deliver(2, [solution]);
+  assert.equal(second.hash(solution), digest("second\n"));
+  assert.equal(second.hash(searched), digest("first\n"));
+  assert.equal(deliver(2, [solution]).inputs, second.inputs);
+  assert.equal(deliver(3, [solution]).inputs, second.inputs);
+  if (!passes) return;
+
+  // A config no module of the next pass consults is read by the pass.
+  fs.writeFileSync(searched, "second\n");
+  const third = deliver(4, [solution]);
+  assert.equal(third.hash(searched), digest("second\n"));
+  fs.unlinkSync(searched);
+  const gone = deliver(5, []);
+  assert.equal(
+    gone.inputs.find((input) => input.file === searched)?.evidence?.missing,
+    true,
+  );
+  assert.equal(gone.hash(solution), digest("second\n"));
 }

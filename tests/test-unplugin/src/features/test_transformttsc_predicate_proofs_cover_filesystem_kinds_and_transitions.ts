@@ -16,6 +16,7 @@ import { captureWatchInputBaseline } from "../../../../packages/unplugin/src/cor
 import { captureWatchInputFileBaseline } from "../../../../packages/unplugin/src/core/transform/watch/captureWatchInputFileBaseline";
 import { isWatchInputKeyBaseline } from "../../../../packages/unplugin/src/core/transform/watch/isWatchInputKeyBaseline";
 import { watchInputEvidenceMatchesBaseline } from "../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesBaseline";
+import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 
 interface IFilesystemState {
   contents?: Buffer;
@@ -350,6 +351,7 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
     [],
     "realpath fallback must follow the observed filesystem's path semantics",
   );
+  const ledger = new TestFailureLedger();
   for (const scenario of [
     {
       file: "C:\\predicate-proof-root\\nested\\..\\selected.ts",
@@ -363,24 +365,24 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
       platform: "linux" as const,
       target: "/predicate-proof-store/selected.ts",
     },
-  ]) {
-    assert.deepEqual(
-      validateGraphInputObservation(
-        scenario.file,
-        { realpath: { ok: true, path: scenario.target } },
-        state(
-          {
-            kind: "file",
-            lexical: scenario.lexical,
-            realpath: scenario.target,
-          },
-          scenario.platform,
+  ])
+    ledger.row(`${scenario.platform} lexical equality on any host`, () =>
+      assert.deepEqual(
+        validateGraphInputObservation(
+          scenario.file,
+          { realpath: { ok: true, path: scenario.target } },
+          state(
+            {
+              kind: "file",
+              lexical: scenario.lexical,
+              realpath: scenario.target,
+            },
+            scenario.platform,
+          ),
         ),
+        [],
       ),
-      [],
-      `${scenario.platform} lexical equality must not depend on the host platform`,
     );
-  }
   for (const scenario of [
     {
       file: "C:\\predicate-proof-root\\nested\\..\\fallback.ts",
@@ -392,17 +394,18 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
       normalized: "/predicate-proof-root/fallback.ts",
       platform: "linux" as const,
     },
-  ]) {
-    assert.deepEqual(
-      validateGraphInputObservation(
-        scenario.file,
-        { realpath: { ok: true, path: scenario.normalized } },
-        state({ kind: "file" }, scenario.platform),
+  ])
+    ledger.row(`${scenario.platform} realpath fallback on any host`, () =>
+      assert.deepEqual(
+        validateGraphInputObservation(
+          scenario.file,
+          { realpath: { ok: true, path: scenario.normalized } },
+          state({ kind: "file" }, scenario.platform),
+        ),
+        [],
       ),
-      [],
-      `${scenario.platform} realpath fallback must not depend on the host platform`,
     );
-  }
+  ledger.throwIfFailed("a path proof depends on the host platform");
   const posix = createFilesystemPathIdentityContext({
     caseSensitive: () => true,
     platform: "linux",
@@ -538,6 +541,7 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
 /** Assert implicit project discovery from one table-driven stat seam. */
 function assertProjectTsconfigDiscovery(): void {
   type Kind = "directory" | "error" | "file" | "unprovable";
+  const ledger = new TestFailureLedger();
   for (const scenario of [
     {
       entries: new Map([["/repo/app/tsconfig.json", "file"]]),
@@ -614,8 +618,9 @@ function assertProjectTsconfigDiscovery(): void {
         };
       },
     });
-    assert.equal(actual, scenario.expected, scenario.name);
+    ledger.row(scenario.name, () => assert.equal(actual, scenario.expected));
   }
+  ledger.throwIfFailed("discovery selected the wrong config");
 
   let observations = 0;
   assert.equal(
