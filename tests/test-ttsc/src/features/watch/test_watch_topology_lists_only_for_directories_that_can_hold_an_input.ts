@@ -23,6 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Create a source inside the first and assert its event lists.
  * 3. Create directories that arrive holding a nested source, a manifest, a link or
  *    a type directive name, and assert each lists.
+ * 4. Where each directory needs a watch of its own, remove one of two empty
+ *    directories and declare a file in the other a project input: the watch of
+ *    each is closed.
  *
  * The configuration changes while the first listing runs. What it admits comes
  * from the one reading before that, and from the next one afterwards.
@@ -171,4 +174,81 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+  await observe();
+}
+
+/** Create two empty directories, remove one and declare a file in the other. */
+async function observe(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-observed-directories-"),
+  );
+  const main = path.join(root, "src", "main.ts");
+  fs.mkdirSync(path.dirname(main));
+  fs.writeFileSync(main, "export {};\n");
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(
+    tsconfig,
+    JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
+  );
+  const { openDirectoryWatch, openFileWatch, watchers } = recordWatchers(
+    watchDirectoryThroughFsWatch,
+  );
+  const topology = new WatchTopology(
+    { cwd: root, emit: false, files: [], projectRoot: root, tsconfig },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: () => undefined,
+      onMembershipCandidates: async () => "same",
+      onTopologyChange: () => undefined,
+    },
+    openDirectoryWatch,
+    openFileWatch,
+    fs.readdirSync,
+    () => [main],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // Each directory needs a watch of its own.
+    { platform: "linux", streams: () => true },
+  );
+  const announce = async (directory: string): Promise<void> => {
+    deliverWatchEvent(watchers, directory, "rename");
+    await topology.whenIdle();
+  };
+  const create = async (name: string) => {
+    const directory = path.join(root, "src", name);
+    fs.mkdirSync(directory);
+    await announce(directory);
+    const watcher = watchers.find(
+      ({ active, location }) => active && location === directory,
+    );
+    assert.ok(watcher !== undefined, `${name} is heard while it is empty`);
+    return { directory, watcher };
+  };
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    const removed = await create("removed");
+    const declared = await create("declared");
+    fs.rmdirSync(removed.directory);
+    await announce(removed.directory);
+    assert.equal(removed.watcher.active, false, "a removed one is released");
+    assert.equal(declared.watcher.active, true);
+    topology.setProjectInputs({
+      files: [path.join(declared.directory, "data.txt")],
+      globs: [],
+      root,
+    });
+    await topology.whenIdle();
+    assert.equal(
+      declared.watcher.active,
+      false,
+      "the project inputs hear a declared one themselves",
+    );
+  } finally {
+    topology.close();
+  }
 }

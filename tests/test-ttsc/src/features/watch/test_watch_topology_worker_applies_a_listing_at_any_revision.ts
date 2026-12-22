@@ -19,11 +19,12 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  * 1. Serve a recording topology whose membership revision is 5, begun at a fixed
  *    time.
  * 2. Send a report at revision 4, then twice that it did not change, at revision 4
- *    and 5 (samchon/ttsc#2840). Send a thrown build's refresh at revision 4, a
- *    report at revision 5, and a refresh a reporting build follows.
- * 3. Require the topology to see the first list at revision 5 alone and the last
- *    three, each with its mode, and only the reports with the revision's time and
- *    their build's.
+ *    and 5 (samchon/ttsc#2840), with a thrown build's refresh at revision 4
+ *    between the two. Send a report at revision 5, and a refresh a reporting
+ *    build follows.
+ * 3. Require the topology to see the first list at revision 5 alone, and every
+ *    other refresh but the stale ones, each with its mode, and only the reports
+ *    with the revision's time and their build's.
  *
  * @evidence contracts/testing.md#behavioral-verification The production worker dispatcher serves real MessagePort requests; the recording topology observes which refreshes reach the core.
  * @evidence contracts/testing.md#independent-expectations The expected calls follow from the protocol: a report needs its revision, a listing carries none.
@@ -79,18 +80,18 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
       notify: true,
       programFiles: "unchanged",
     });
+    await send(2, {
+      expectedMembershipRevision: 4,
+      method: "refresh",
+      mode: "reportFailed",
+      notify: true,
+    });
     await send(6, {
       expectedMembershipRevision: 5,
       method: "refresh",
       notify: true,
       programFiles: "unchanged",
       startedAt: 1_500,
-    });
-    await send(2, {
-      expectedMembershipRevision: 4,
-      method: "refresh",
-      mode: "reportFailed",
-      notify: true,
     });
     await send(3, {
       expectedMembershipRevision: 5,
@@ -109,8 +110,8 @@ export async function test_watch_topology_worker_applies_a_listing_at_any_revisi
     channel.port2.close();
   }
   assert.deepEqual(calls, [
-    "true stale.ts default 1000 1500",
     "true  reportFailed - -",
+    "true stale.ts default 1000 1500",
     "true current.ts default 1000 2000",
     "false  reportFollows - -",
   ]);

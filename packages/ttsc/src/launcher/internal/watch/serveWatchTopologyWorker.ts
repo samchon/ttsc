@@ -41,8 +41,7 @@ export function serveWatchTopologyWorker(
     // does not send the same list again.
     if (
       request.method === "refresh" &&
-      request.programFiles !== undefined &&
-      request.programFiles !== "unchanged"
+      typeof request.programFiles === "object"
     )
       reported = request.programFiles;
     const answering = (

@@ -27,6 +27,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Where names fold case, report a second spelling of a member and drop it: the
  *    member is still heard. A JSON member is no output of itself where `outDir`
  *    names its folder in another case (samchon/ttsc#2751).
+ * 4. Report a file the command names gone from the members: it is still heard.
+ * 5. Emit declarations alone: no JSON member is copied, so a file where its copy
+ *    would lie is data.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.
  * @evidence contracts/testing.md#independent-expectations Which source the authored project emits to which file fixes what is an output after each report.
@@ -103,12 +106,55 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
   } finally {
     copying.topology.close();
   }
+
+  // 4.
+  const positional = open(
+    { compilerOptions: { noEmit: true }, include: ["src"] },
+    undefined,
+    ["src/named.ts"],
+  );
+  try {
+    const { edited, report, write } = positional;
+    const [named, other] = ["src/named.ts", "src/other.ts"].map(write) as [
+      string,
+      string,
+    ];
+    await report([named, other]);
+    await report([other]);
+    assert.deepEqual(await edited(named), ["compiler"]);
+  } finally {
+    positional.topology.close();
+  }
+
+  // 5.
+  const declaring = open({
+    compilerOptions: {
+      declaration: true,
+      emitDeclarationOnly: true,
+      outDir: "dist",
+      rootDir: "src",
+    },
+    include: ["src"],
+  });
+  try {
+    const { at, edited, report, topology, write } = declaring;
+    const input = write("src/data.json");
+    const beside = write("dist/data.json");
+    // Of an output directory that holds a member, only the outputs are products.
+    await report([write("src/main.ts"), input, write("dist/member.ts")]);
+    topology.setProjectInputs({ files: [beside], globs: [], root: at("") });
+    await topology.whenIdle();
+    assert.ok((await edited(beside)).includes("project"));
+  } finally {
+    declaring.topology.close();
+  }
 }
 
 /** Watch one authored project whose members the test reports. */
 function open(
   config: object,
   observeCaseSensitivity?: ConstructorParameters<typeof WatchTopology>[6],
+  files: string[] = [],
 ) {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-moved-members-"),
@@ -128,7 +174,7 @@ function open(
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
-    { cwd: at(""), files: [], projectRoot: at(""), tsconfig },
+    { cwd: at(""), files, projectRoot: at(""), tsconfig },
     {
       onError: (_location, error) => {
         throw error;

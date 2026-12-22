@@ -17,7 +17,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    listed. After a package was installed beside the others, only that
  *    directory is.
  * 3. Create a virtual store in the nearer `node_modules`, and a `node_modules`
- *    below a folder inside the package: events without a name move nothing.
+ *    below a folder inside the package: events without a name move nothing. Then
+ *    create a `node_modules` that holds another package beside a source, and one
+ *    that holds the same package in the package's own folder: only the second is
+ *    told. The topology hears what the first holds.
  * 4. Create the package's directory in the nearer one, then put another in its
  *    place: each is told once as an arrival, not as a move (samchon/ttsc#2515).
  *    Then move the link, and replace the whole directory that holds it
@@ -147,6 +150,13 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     create(path.join(store(1), "dist", "node_modules", "dep", "index.d.ts"));
     assert.deepEqual(await heard.moves(), []);
     assert.deepEqual(heard.arrivals(), []);
+    const beside = at("app", "src", "node_modules");
+    create(path.join(beside, "other", "index.d.ts"));
+    const nested = path.join(store(1), "node_modules", "dep");
+    create(path.join(nested, "index.d.ts"));
+    assert.deepEqual(await heard.moves(), []);
+    assert.deepEqual(heard.arrivals(), [nested]);
+    fs.rmSync(beside, { recursive: true });
 
     // 4.
     const closer = path.join(nearer, "dep");
