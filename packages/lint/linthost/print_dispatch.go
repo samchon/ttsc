@@ -60,6 +60,10 @@ type PrintContext struct {
   // coveredOnly promises that the caller drops the whole Doc when any part of it
   // is uncovered. uncovered then ends the printing at the first such part.
   coveredOnly, uncovered bool
+
+  // target is the node whose own range the caller replaces, or nil. Its first
+  // line keeps its place, so text it copies keeps its columns.
+  target *shimast.Node
 }
 
 // NewPrintContext returns a context wired to `file` and `opts`. The

@@ -264,6 +264,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
 
   printCtx := NewPrintContext(ctx.File, printOpts)
   printCtx.coveredOnly = true
+  printCtx.target = node
   doc, covered := PrintNode(printCtx, node)
   if doc.IsNil() {
     return

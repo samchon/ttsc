@@ -8,8 +8,8 @@ import (
 
 // formatWhitespace normalizes token gaps and file-level whitespace.
 //
-//  (a) trailing whitespace (spaces, tabs, `\r`) before a `\n` is
-//      trimmed;
+//  (a) trailing spaces and tabs are trimmed, and every line break becomes the
+//      configured `endOfLine`;
 //  (b) runs of two or more consecutive blank lines collapse to exactly
 //      one blank line (Prettier keeps at most one);
 //  (c) blank lines at the start of the file are removed;
@@ -25,12 +25,12 @@ import (
 //
 // Literal safety: trailing spaces and blank lines inside a template literal
 // or a JSX attribute value are part of the string. The rule reads the ranges
-// of those literals from the file's sourceLayout and leaves every line whose
-// newline falls strictly inside one.
+// of those literals from the file's sourceLayout and changes no more
+// than the kind of line break where one falls strictly inside.
 type formatWhitespace struct{ optionsRule }
 
-// formatWhitespaceOptions carries only the EOL setting; the rule needs
-// it to synthesize the file's final newline. Indentation is irrelevant
+// formatWhitespaceOptions carries only the EOL setting, which every line break
+// of the file takes. Indentation is irrelevant
 // here. JSON tag matches the `format` block key the config layer mirrors
 // in (see `expandFormatBlock`).
 type formatWhitespaceOptions struct {
@@ -97,11 +97,21 @@ func whitespaceEdits(src, eol string, layout *sourceLayout) []TextEdit {
       edits = append(edits, TextEdit{Pos: pos, End: end, Text: text})
     }
   }
+  // breakBehind leaves one line break of the configured kind behind the content
+  // ending at pos. It replaces a CRLF whole, so that an insertion where the
+  // content ends lands before the pair and not inside it.
+  breakBehind := func(pos, next int) {
+    if eol == "\n" {
+      replace(pos, next-1, "")
+    } else {
+      replace(pos, next, eol)
+    }
+  }
   // contentEnd is where the last content line ends, or -1 before the first.
   // blankStart and extraStart are where the first and the second blank line
   // behind it begin, or -1. A blank run keeps only its first line.
-  contentEnd, contentEOL := -1, -1
-  blankStart, blankEOL, extraStart := -1, -1, -1
+  contentEnd, contentNext := -1, -1
+  blankStart, blankNext, extraStart := -1, -1, -1
   for start, terminated := 0, true; terminated; {
     newline := strings.IndexByte(src[start:], '\n')
     terminated = newline >= 0
@@ -109,61 +119,53 @@ func whitespaceEdits(src, eol string, layout *sourceLayout) []TextEdit {
     if terminated {
       lineEnd = start + newline
     }
-    end, eolStart, blank := whitespaceLine(src, start, lineEnd, terminated, eol, layout)
+    next := lineEnd + 1
+    end, blank := whitespaceLine(src, start, lineEnd, terminated, eol, layout)
     switch {
     case !blank:
       if contentEnd < 0 {
         replace(0, start, "")
       } else {
-        replace(contentEnd, contentEOL, "")
+        breakBehind(contentEnd, contentNext)
         if blankStart >= 0 {
-          replace(blankStart, blankEOL, "")
+          breakBehind(blankStart, blankNext)
         }
         if extraStart >= 0 {
           replace(extraStart, start, "")
         }
       }
-      contentEnd, contentEOL = end, eolStart
+      contentEnd, contentNext = end, next
       blankStart, extraStart = -1, -1
     case blankStart < 0:
-      blankStart, blankEOL = start, eolStart
+      blankStart, blankNext = start, next
     case extraStart < 0:
       extraStart = start
     }
-    start = lineEnd + 1
+    start = next
   }
   // Everything behind the last content, or a file without any, becomes one EOL.
   replace(max(contentEnd, 0), len(src), eol)
   return edits
 }
 
-// whitespaceLine classifies the line [start, lineEnd). It returns where the
-// content ends, where the line terminator the rule keeps begins, and whether
-// the line is blank.
+// whitespaceLine returns where the content of the line [start, lineEnd) ends and
+// whether the line is blank. The carriage return of a CRLF belongs to the line
+// break, not to the content.
 //
-// Under CRLF a '\r' before the '\n' is half of the terminator and stays. Under
-// LF it is a leftover and goes with the trailing spaces.
-func whitespaceLine(src string, start, lineEnd int, terminated bool, eol string, layout *sourceLayout) (contentEnd, eolStart int, blank bool) {
-  trailing := " \t"
-  if eol == "\n" {
-    trailing = " \t\r"
-  } else if terminated && lineEnd > start && src[lineEnd-1] == '\r' {
-    lineEnd--
-  }
+// The spaces and blank lines inside a literal are its content, but the kind of
+// its line breaks is not: ECMAScript reads a CRLF in a template as a line feed.
+// A carriage return before that CRLF is a break of its own. Under LF such a line
+// stays as it is, because the next run would take the return for half a break.
+func whitespaceLine(src string, start, lineEnd int, terminated bool, eol string, layout *sourceLayout) (contentEnd int, blank bool) {
   line := src[start:lineEnd]
-  if terminated && insideRange(layout.templates, start+len(line)) {
-    // The spaces and the blank lines are part of the literal.
-    return lineEnd, lineEnd, false
-  }
-  if terminated && insideRange(layout.attributes, start+len(line)) {
-    // So they are here, but the '\r' is no more than the terminator.
-    if eol == "\n" {
-      line = strings.TrimSuffix(line, "\r")
+  if terminated && (insideRange(layout.templates, lineEnd) || insideRange(layout.attributes, lineEnd)) {
+    if strings.HasSuffix(line, "\r") && (eol == "\r\n" || !strings.HasSuffix(line, "\r\r")) {
+      lineEnd--
     }
-    return start + len(line), lineEnd, false
+    return lineEnd, false
   }
-  line = strings.TrimRight(line, trailing)
-  return start + len(line), lineEnd, line == ""
+  line = strings.TrimRight(line, " \t\r")
+  return start + len(line), line == ""
 }
 
 func init() {

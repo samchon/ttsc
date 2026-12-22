@@ -74,7 +74,7 @@ Clause joining covers every clause body Prettier keeps on its header line: the `
 
 Continuation-keyword placement decides where `else`, `catch`, `finally`, and a do-loop's `while` sit relative to the clause before them, which is one decision read in two directions. The clause is a block, so the keyword shares its closing brace's line (`} else {`, `} catch (e) {`, `} finally {`, `} while (ready);`); the clause is not a block, so the keyword starts its own line at the statement's column (`if (a) x();` then `else y();`). A comment sitting between the clause and the keyword makes the pass abstain.
 
-`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the newline emitted by formatting passes, including import and export sorting. Set `"crlf"` to keep Windows line endings.
+`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the ending of every line in the file. Lines with the other ending are converted, also inside template literals, where JavaScript reads both as a line feed. Set `"crlf"` to keep Windows line endings.
 
 ### `format.severity`
 
