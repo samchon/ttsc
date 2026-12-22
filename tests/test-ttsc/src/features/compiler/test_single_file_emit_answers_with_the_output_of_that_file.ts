@@ -41,6 +41,8 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   const programs: string[][] = [];
   /** The codes the last build handed to its watch. */
   let reported: number[] = [];
+  /** What a watch remembers of the list before. */
+  const lastProgramFile = {};
   const emit = (
     options: Partial<Parameters<typeof runSingleFileEmit>[0]> & {
       file: string;
@@ -50,6 +52,7 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
       runSingleFileEmit({
         binary: compiler.binary,
         cwd: root,
+        lastProgramFile,
         onProgramFiles: (files, diagnostics) => {
           programs.push([...files]);
           reported = diagnostics.map(({ code }) => Number(code));
@@ -112,12 +115,24 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   compiler.taken();
   const known = programs.length;
   fs.writeFileSync(at("src/b/index.ts"), 'export const second: number = "";\n');
-  assert.throws(
-    () => emit({ file: "src/a/index.ts", out: "refused.js" }),
-    /ttsc single-file emit exited \d+\n[^]*src\/b\/index\.ts[^]*TS2322/,
-  );
-  released("a type error elsewhere");
-  assert.equal(programs.length, known + 1, "a failed build names its files too");
+  // The list of a failed build can be cut. It is believed only when it ends
+  // like the one before (samchon/ttsc#2461).
+  for (const [memory, named] of [
+    [{}, 0],
+    [lastProgramFile, 1],
+  ] as const) {
+    assert.throws(
+      () =>
+        emit({
+          file: "src/a/index.ts",
+          lastProgramFile: memory,
+          out: "refused.js",
+        }),
+      /ttsc single-file emit exited \d+\n[^]*src\/b\/index\.ts[^]*TS2322/,
+    );
+    released("a type error elsewhere");
+    assert.equal(programs.length, known + named);
+  }
   assert.deepEqual(reported, [2322], "and what it failed for");
   fs.writeFileSync(at("src/b/index.ts"), "export const second = 2;\n");
   fs.writeFileSync(at("tsconfig.json"), "{");
