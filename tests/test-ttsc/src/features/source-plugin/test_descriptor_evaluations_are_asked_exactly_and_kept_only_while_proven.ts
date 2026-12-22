@@ -230,7 +230,8 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
     assert.equal(load("index.ts").count, 0, `kept after ${name}`);
   }
 
-  // 2. Every answer that must not be kept, twice each.
+  // 2. Every answer that must not be kept. The rows of one descriptor share one
+  // key, so a kept answer would serve the row after it, which then asks nobody.
   const contents = fs.readFileSync(file("plugin/index.cjs"));
   const failed = (message: string, retry = false) =>
     AuthoredDescriptorEvaluator.failure(message, retry);
@@ -409,15 +410,17 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   for (const [descriptor, rows, evaluations] of [
     ["index.cjs", directRows, 1],
     ["index.ts", typedRows, 2],
-  ] as const)
-    for (const [name, change, message, printed = ""] of rows)
-      for (const pass of [1, 2]) {
-        const loaded = load(descriptor, change);
-        const label = `${descriptor}: ${name} (${pass})`;
-        assert.match(loaded.message, message, label);
-        assert.equal(loaded.printed, printed, label);
-        assert.equal(loaded.count, evaluations, label);
-      }
+  ] as const) {
+    let before = "its edit";
+    for (const [name, change, message, printed = ""] of [...rows, rows[0]!]) {
+      const loaded = load(descriptor, change);
+      const label = `${descriptor}: ${name}, after ${before}`;
+      assert.equal(loaded.count, evaluations, label);
+      assert.match(loaded.message, message, label);
+      assert.equal(loaded.printed, printed, label);
+      before = name;
+    }
+  }
   const alone = load("index.ts", undefined, { TTSC_TTSX_BINARY: "" });
   assert.equal(alone.count, 1);
   assert.match(alone.message, /exit code 1\nCannot find module '\.\/name'$/);
