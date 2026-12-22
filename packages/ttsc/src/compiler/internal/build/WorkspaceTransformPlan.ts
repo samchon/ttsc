@@ -16,6 +16,7 @@ import { isLinkedTransform } from "../sharedHost/isLinkedTransform";
 import type { BuildExecution } from "./BuildExecution";
 import type { RunBuildOptions } from "./RunBuildOptions";
 import type { WatchInputPublication } from "./WatchInputPublication";
+import { createPhysicalPathReader } from "./createPhysicalPathReader";
 import { observeWorkspaceInput } from "./observeWorkspaceInput";
 import { recordHostInputs } from "./recordHostInputs";
 import { workspaceInputsChanged } from "./workspaceInputsChanged";
@@ -28,7 +29,8 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * sibling workspace package contributes only its file-scoped emit hooks on that
  * one Program. Unsupported owners (such as whole-Program or preamble hooks)
  * keep the entry chain. In a watch, one resident host serves the combined
- * chain, and its last Program names the files of the next plan.
+ * chain, and its last Program names the files of the next plan. Where the
+ * upstream compiler emits instead, its own report does.
  *
  * @evidence contracts/common.md#principled-implementation Physical pnpm membership and the nearest config select each owner's plugin chain while the invoking project owns compiler options and Program membership. The driver validates hook kinds and source coverage before any write.
  * @evidence contracts/common.md#clear-and-simple-design One plan serves watch and one-shot emit. The loader resolves each project's plugins in its own context and links the union once.
@@ -121,6 +123,38 @@ export namespace WorkspaceTransformPlan {
     }
   }
 
+  /**
+   * Compare the files the upstream compiler reported after an emit with those
+   * its plan knew, and keep them for the next plan (samchon/ttsc#2470).
+   *
+   * @param members The files the compile reported, or undefined when it
+   *   reported none; the next plan then lists.
+   * @returns True when a source joined that the plan did not know. It may belong
+   *   to another package, so the caller plans again over `members`.
+   * @evidence contracts/common.md#principled-implementation The compiler's own report judges the plan that let it emit.
+   * @evidence contracts/common.md#clear-and-simple-design The plan's one memory is read and replaced in one step.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a report nothing is remembered, and no joined source is taken for the project's own.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and the result say what each outcome asks of the caller.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Both lists carry the compiler's own spelling.
+   * @evidence contracts/performance.md#efficient-algorithms One set and one pass over the files.
+   * @evidence contracts/performance.md#reuse-equivalent-work The report spares the next plan a second load of the Program.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One list is kept for each watched execution and leaves with it.
+   */
+  export function confirm(
+    execution: Execution,
+    members: readonly string[] | undefined,
+  ): boolean {
+    const known = programs.get(execution);
+    if (known === undefined) return false;
+    if (members === undefined) {
+      programs.delete(execution);
+      return false;
+    }
+    programs.set(execution, members);
+    const named = new Set(known);
+    return members.some((file) => !isDeclaration(file) && !named.has(file));
+  }
+
   function* select(
     options: RunBuildOptions,
     execution: Execution,
@@ -199,16 +233,20 @@ export namespace WorkspaceTransformPlan {
       ? (operations.files ?? (plans ? programs.get(execution) : undefined))
       : [];
     let current = operations.files !== undefined || !reachable;
+    const physical = createPhysicalPathReader();
     for (;;) {
       if (files === undefined) {
         files = operations.sources();
         current = true;
+        // The upstream compiler checks no plan, but its own report follows, and
+        // `confirm` compares the two (samchon/ttsc#2470).
+        if (plans && compilers.length === 0) programs.set(execution, files);
       }
       const owners = new Map<string, string[]>();
       const unowned: string[] = [];
       for (const file of files) {
         if (isDeclaration(file)) continue;
-        const real = realPath(file);
+        const real = physical(file);
         if (real !== file) observe?.([file], "realpath:" + real);
         const owner = scope!.owner(real);
         if (owner === null) unowned.push(file);
@@ -225,7 +263,7 @@ export namespace WorkspaceTransformPlan {
         reachable &&
         compilers[0]?.capabilities?.residentBuild === true;
       if (owners.size === 0) {
-        if (!alone && !current) {
+        if (!alone && !current && compilers.length !== 0) {
           files = undefined;
           continue;
         }
@@ -266,7 +304,7 @@ export namespace WorkspaceTransformPlan {
         else projects.push({ cwd, tsconfig, sources });
       }
       if ((projects.length === 1 && !alone) || transforms.length === 0) {
-        if (current) return yield* ordinary();
+        if (current || compilers.length === 0) return yield* ordinary();
         files = undefined;
         continue;
       }

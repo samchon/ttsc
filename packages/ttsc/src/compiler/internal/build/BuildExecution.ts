@@ -861,6 +861,29 @@ export namespace BuildExecution {
         !PassthroughFlags.forwardsTerminalTsgoFlag(buildOptions),
     });
     const emitted = runTsgoBuild(execution, emitOptions, args);
+    // A source joined that the transform plan did not know. If it belongs to
+    // another package, that package's transforms write its output again. After
+    // a failure, the next cycle plans over the reported files.
+    if (
+      compilers.length === 0 &&
+      WorkspaceTransformPlan.confirm(execution, emitted.programFiles) &&
+      emitted.status === 0
+    ) {
+      const replaced = yield* workspaceEmit(
+        reportedOptions,
+        execution,
+        compilers,
+        timing,
+        emitted.programFiles,
+      );
+      if (replaced !== undefined)
+        return completeNativeTransform(
+          checked,
+          replaced,
+          buildOptions,
+          execution,
+        );
+    }
     return appendBuildOutput(checked, emitted);
   }
 
