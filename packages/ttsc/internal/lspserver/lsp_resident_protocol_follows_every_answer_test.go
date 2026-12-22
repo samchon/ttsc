@@ -103,7 +103,8 @@ func TestResidentProtocolFollowsEveryAnswer(t *testing.T) {
     {name: "ends without an answer", ends: true},
     {name: "partial answer", reply: `{"result":["resident"`, ends: true},
     {name: "malformed answer", reply: "usage: plugin <command>\n"},
-    {name: "oversized answer", reply: strings.Repeat("x", nativePluginCommandStdoutLimit+1025)},
+    // One byte above the limit, and otherwise a valid answer.
+    {name: "oversized answer", reply: `{"result":["` + strings.Repeat("x", nativePluginCommandStdoutLimit+1025-len(`{"result":[""]}`)-1) + `"]}` + "\n"},
   } {
     t.Run("first "+broken.name, func(t *testing.T) {
       hosts, source := newAuthoredResidents(t)
