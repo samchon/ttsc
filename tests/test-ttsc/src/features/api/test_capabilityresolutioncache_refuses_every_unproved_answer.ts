@@ -240,6 +240,11 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       ...entry,
       plugins: [{ binary: 7, capabilities: {} }],
     }),
+    // `CapabilityPluginResult.select` hands every recorded binary out.
+    "a binary whose path is empty": (entry) => ({
+      ...entry,
+      plugins: [...entry.plugins, { binary: "", capabilities: {} }],
+    }),
     "capabilities that are a list": (entry) => ({
       ...entry,
       plugins: [{ binary, capabilities: [] }],
