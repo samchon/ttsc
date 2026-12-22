@@ -1,4 +1,5 @@
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import type { TtscWatchInput } from "./TtscWatchInput";
 
 /**
  * What a delivery's watch notifications need from the project selection that
@@ -32,6 +33,12 @@ export interface TtscWatchSelection {
 
   /** The filesystem the delivery reads through. */
   readonly filesystem: TtscTransformFilesystemOperations;
+
+  /**
+   * The state of the consulted configs and the selected one, taken when they
+   * routed the file; absent when the selection kept none (`routedWatchInputs`).
+   */
+  readonly inputs?: readonly TtscWatchInput[];
 
   /** The selected project's tsconfig, as the adapter names it. */
   readonly tsconfig: string;

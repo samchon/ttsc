@@ -26,16 +26,22 @@ import { projectRecordDirectories } from "./projectRecordDirectories";
 const HANDED = new WeakMap<
   TtscCachedProjectTransform,
   {
-    /** Retained generation facts, extended with new routing observations. */
+    /** The generation's own inputs, with the state it recorded. */
     evidenced: readonly TtscWatchInput[];
 
-    /** Watching snapshot, replaced only when another selection input is added. */
+    /** The pass that observed `routed`, `undefined` for a host without passes. */
+    epoch: number | undefined;
+
+    /** Watching snapshot, replaced only when a routing input is new or moved. */
     inputs: readonly TtscWatchInput[];
 
-    /** Incremented only when the retained evidenced input set expands. */
+    /** Incremented only when `routed` changes. */
     revision: number;
 
-    /** Lexical input spellings whose generation observations are already kept. */
+    /** The configs that routed the project's modules, by lexical spelling. */
+    routed: Map<string, TtscWatchInput>;
+
+    /** Lexical spellings of the generation's own inputs. */
     spellings: Set<string>;
 
     /**
@@ -55,9 +61,10 @@ const HANDED = new WeakMap<
  *
  * The generation's inputs are read once per generation and process, and the
  * record below the root of each host the generation is delivered to is written
- * from them until a write lands. Configs consulted while routing another module
- * are added to the same generation's input set. Only that expansion replaces
- * the watching snapshot and requires another write at each host.
+ * from them until a write lands. Configs consulted while routing a module are
+ * kept beside them, and a new pass replaces the state of one that moved
+ * (`observeRouting`). Only such a change replaces the watching snapshot and
+ * requires another write at each host.
  *
  * A fresh-only result with unavailable host observations has no complete
  * dependency closure to put in a record. It returns false without writing or
@@ -107,7 +114,7 @@ const HANDED = new WeakMap<
  * @returns Whether the host was handed the record.
  * @throws {TtscProjectRecordUnwritableError} When a watching session's
  *   successful delivery can be handed no record.
- * @evidence contracts/common.md#principled-implementation Generation observations are retained by lexical input spelling and extended with new routing inputs; each host record is reusable only for the same evidenced snapshot, and bridge registrations receive a new array when that snapshot expands.
+ * @evidence contracts/common.md#principled-implementation Generation observations are retained by lexical input spelling, and routing inputs are kept beside them with the state of the pass that observed them last; each host record is reusable only for the same evidenced snapshot, and bridge registrations receive a new array when that snapshot expands.
  * @evidence contracts/common.md#clear-and-simple-design One generation-owned handoff state separates evidenced inputs, watching snapshot and per-record written version; record serialization and unrecorded host-byte capture remain private helpers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A fresh-only result cannot manufacture persistent proof from current bytes or an older record; an unavailable accepted record loses persistence acceptance and is recovered by the existing writer rather than forcing a new compile. Fallback remains an explicit host capability, and unavailable records preserve the supported volatility or watching error path.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain snapshot expansion, host roots, write-before-registration, fallback and watching failure; parameters and separated tags follow documentation guidance.
@@ -136,31 +143,23 @@ export function notifyProjectRecord(
     // input below replaces the snapshot so its watcher index is refreshed.
     const membership = projectMembershipInput(cached);
     handed = {
+      epoch: cached.deliveryEpoch,
       evidenced,
       inputs: membership === undefined ? evidenced : [...evidenced, membership],
       revision: 0,
+      routed: new Map(),
       spellings: new Set(evidenced.map((input) => input.file)),
       written: new Map(),
     };
     HANDED.set(cached, handed);
   }
-  const added: TtscWatchInput[] = [];
-  for (const input of additionalInputs) {
-    if (handed.spellings.has(input.file)) continue;
-    handed.spellings.add(input.file);
-    added.push(input);
-  }
-  if (added.length !== 0) {
-    const identities = createHostPathIdentityContext();
-    handed.evidenced = [
-      ...handed.evidenced,
-      ...added.map((input) => readUnrecordedState(input, identities)),
-    ];
+  if (observeRouting(handed, cached.deliveryEpoch, additionalInputs)) {
     const membership = projectMembershipInput(cached);
-    handed.inputs =
-      membership === undefined
-        ? handed.evidenced
-        : [...handed.evidenced, membership];
+    handed.inputs = [
+      ...handed.evidenced,
+      ...handed.routed.values(),
+      ...(membership === undefined ? [] : [membership]),
+    ];
     ++handed.revision;
   }
   const records = projectRecordDirectories(project).map(
@@ -191,7 +190,7 @@ export function notifyProjectRecord(
     try {
       handed.written.set(file, {
         digest: writeProjectRecordFile(file, {
-          ...recordOf(cached, handed.evidenced),
+          ...recordOf(cached, [...handed.evidenced, ...handed.routed.values()]),
           ...(privateStorage ? { privateStorage: true as const } : {}),
         }),
         privateStorage,
@@ -229,6 +228,55 @@ export function notifyProjectRecord(
     record: record.file,
   });
   return true;
+}
+
+/**
+ * Take the configs that routed a delivery into what the record holds, and tell
+ * whether that changed it (samchon/ttsc#2430).
+ *
+ * An edit of such a config can leave the generation valid. The generation then
+ * outlives the state it was handed over with, and holding that state would
+ * report the same edit at every later event. So the first delivery of a new
+ * pass replaces every state that moved, its own configs from the routing it
+ * used and the others from the disk. The record's bytes change with it, which
+ * is the signal for a module the host kept from the earlier state.
+ *
+ * Inside a pass the first observation stays, because modules were routed by it.
+ * A host without passes has no such window, and the later observation wins.
+ */
+function observeRouting(
+  handed: {
+    epoch: number | undefined;
+    routed: Map<string, TtscWatchInput>;
+    spellings: ReadonlySet<string>;
+  },
+  epoch: number | undefined,
+  inputs: readonly TtscWatchInput[],
+): boolean {
+  const opened = epoch !== handed.epoch;
+  handed.epoch = epoch;
+  const current = inputs.filter((input) => !handed.spellings.has(input.file));
+  if (opened) {
+    const supplied = new Set(current.map((input) => input.file));
+    for (const file of handed.routed.keys())
+      if (!supplied.has(file)) current.push({ file });
+  }
+  const identities = createHostPathIdentityContext();
+  let moved = false;
+  for (const input of current) {
+    const held = handed.routed.get(input.file);
+    if (held === input) continue;
+    if (held !== undefined && !opened && epoch !== undefined) continue;
+    const observed = readUnrecordedState(input, identities);
+    if (
+      held !== undefined &&
+      JSON.stringify(held.evidence) === JSON.stringify(observed.evidence)
+    )
+      continue;
+    handed.routed.set(input.file, observed);
+    moved = true;
+  }
+  return moved;
 }
 
 /**

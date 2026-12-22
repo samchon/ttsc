@@ -1,3 +1,4 @@
+import { TtscProjectRouting } from "../tsconfig/TtscProjectRouting";
 import { TRANSFORM_CACHE_EPOCHS } from "./TRANSFORM_CACHE_EPOCHS";
 import type { TtscTransformCache } from "./TtscTransformCache";
 import { TtscTransformPredecessors } from "./TtscTransformPredecessors";
@@ -38,5 +39,6 @@ export function resetTtscTransformCache(
 ): void {
   withdrawTtscTransformGenerations(cache);
   TtscTransformPredecessors.release(cache);
+  TtscProjectRouting.release(cache);
   TRANSFORM_CACHE_EPOCHS.delete(cache);
 }

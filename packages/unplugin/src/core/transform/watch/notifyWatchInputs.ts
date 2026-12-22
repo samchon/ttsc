@@ -1,5 +1,3 @@
-import path from "node:path";
-
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -16,7 +14,7 @@ import { generationWatchInputs } from "./generationWatchInputs";
 import { handWatchInputs } from "./handWatchInputs";
 import { notifyProjectRecord } from "./notifyProjectRecord";
 import { projectMembershipInput } from "./projectMembershipInput";
-import { selectionInputs } from "./selectionInputs";
+import { routedWatchInputs } from "./routedWatchInputs";
 
 /**
  * Hand the host what a successful delivery of `file` depends on.
@@ -45,8 +43,8 @@ import { selectionInputs } from "./selectionInputs";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Generation derivation removes disposed scratch inputs. A refused project record requests volatility through a supplied markVolatile callback instead of inventing a record; host-owned cache withdrawal remains that callback's responsibility, not an effect fabricated by this orchestrator.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish module and project dependencies, scratch exclusion and routing, followed by separated tags under documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Generation-owned identity and hostSpelling keep native physical identity separate from adapter spelling; routing observations use the delivery's filesystem capability.
- * @evidence contracts/performance.md#efficient-algorithms No consuming hooks short-circuit all work. Otherwise every routing occurrence is observed once for this delivery, then shared between record and module branches. A project branch delegates full generation/record costs; a module branch delegates selected closure/index/native identity work, maps fresh evidence carriers, copies/spells routed entries and performs final keyed handoff. Costs include bytes, key/path text, cold native observations, membership encoding and callback effects, with call-local arrays sized by these populations even when some underlying generation lists are memoized.
- * @evidence contracts/performance.md#reuse-equivalent-work Generation lists, identities and membership use their owners' qualified immutable/root/options/native-view memos. Routing evidence is observed once here and shared between current branches; actual callbacks still run for each delivery, and new routing spellings extend the record snapshot rather than being dropped because a generation is reused.
+ * @evidence contracts/performance.md#efficient-algorithms No consuming hooks short-circuit all work. Otherwise the routing observations of this delivery are shared between record and module branches. A project branch delegates full generation/record costs; a module branch delegates selected closure/index/native identity work, maps fresh evidence carriers, copies/spells routed entries and performs final keyed handoff. Costs include bytes, key/path text, cold native observations, membership encoding and callback effects, with call-local arrays sized by these populations even when some underlying generation lists are memoized.
+ * @evidence contracts/performance.md#reuse-equivalent-work Generation lists, identities and membership use their owners' qualified immutable/root/options/native-view memos. Routing evidence comes from the selection and is shared between current branches; actual callbacks still run for each delivery, and new routing spellings extend the record snapshot rather than being dropped because a generation is reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Live importers can retain their generation's routing metadata, graph indexes and path identities after eviction. Vite releases an importer on replacement, forgetting or disposal. Retention grows with live importers and the metadata of their generations, without a separate fixed cap. The compiler cache owns emitted output and validation state.
  */
 export function notifyWatchInputs(
@@ -64,11 +62,7 @@ export function notifyWatchInputs(
     return;
   }
   const state = envelopeDerivation(cached);
-  const routedInputs = selectionInputs(
-    [...new Set([...selection.consulted, selection.tsconfig])],
-    selection.filesystem,
-    (input) => input,
-  );
+  const routedInputs = routedWatchInputs(selection);
   // A module handed over without its record depends on its own bytes alone,
   // so no persistent cache may keep it.
   if (

@@ -30,6 +30,7 @@ import { transformProject } from "./generation/transformProject";
 import { preparePluginBuildEnvironments } from "./inputs/preparePluginBuildEnvironments";
 import { TRANSFORM_CACHE_SESSIONS } from "./session/TRANSFORM_CACHE_SESSIONS";
 import { settleProjectMutationEvents } from "./tracker/settleProjectMutationEvents";
+import { TtscProjectRouting } from "./tsconfig/TtscProjectRouting";
 import { resolveCompilerEnvironment } from "./tsconfig/resolveCompilerEnvironment";
 import { resolveProjectSelection } from "./tsconfig/resolveProjectSelection";
 import { isDeclarationFile } from "./utils/isDeclarationFile";
@@ -83,7 +84,7 @@ const PENDING_CAPTURES = new WeakSet<Promise<TtscCachedProjectTransform>>();
  * @evidence contracts/common.md#clear-and-simple-design One coordinator mode shares project selection, admission, compilation and output selection between preparation and delivery; dedicated owners retain proof and lifetime internals, and delivery alone performs host notification.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Wrapper modules cannot poison source baselines. Preparation skips handoff rather than postcompile proof, and superseded preparation stops without reviving withdrawn generations. Incomplete local results share only explicitly nonwatching first deliveries in their exact pass; unknown/watching lifecycles or unsupported withdrawal reject and evict without invented persistent records or dependency closure.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs and argument tags explain project scope, no-transform outcomes, cache epochs and per-build notifications; coordinator prose identifies delivery-only effects and postpreparation admission, with maintained invalidation reference context.
- * @evidence contracts/performance.md#efficient-algorithms Selection and keys pay ancestor/config/alias/option/path-text work. Each iteration may prepare toolchains, settle notifications and replay source/project/external/universal proofs; reuse avoids compilation rather than those checks or output/map/notification/record work. Misses pay native compilation and input populations. Proven first deliveries skip redundant environment preparation and share synchronous proof queries; repeated delivery establishes fresh authority. Startup schedules explicit entries concurrently and skips delivery output/map/registration work. Supersession can repeat the outer loop without a retry or time bound.
+ * @evidence contracts/performance.md#efficient-algorithms A pass pays each ancestor, config and storage reading once; every delivery still pays alias/option/path-text work for its key. Each iteration may prepare toolchains, settle notifications and replay source/project/external/universal proofs; reuse avoids compilation rather than those checks or output/map/notification/record work. Misses pay native compilation and input populations. Proven first deliveries skip redundant environment preparation and share synchronous proof queries; repeated delivery establishes fresh authority. Startup schedules explicit entries concurrently and skips delivery output/map/registration work. Supersession can repeat the outer loop without a retry or time bound.
  * @evidence contracts/performance.md#reuse-equivalent-work Config/options/plugins/aliases key the ordinary project Promise shared by preparation, simultaneous loads and sibling entries; completed generations, pass-qualified terminal verdicts and in-flight work remain reusable only under current source and dependency proof. A compiler-failure verdict from an earlier pass returns its generation to that admission proof instead of forcing a recompile.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Optional cache state retains generation promises and per-key dependency/case facts without a key cap. Large complete output is spilled when private storage is available. Native tasks belong to compiler/capture owners. Fresh-only delivery releases capture resources while retaining an admitted local pass result. Superseded preparation preserves the new owner. Eviction attempts independent disposal of tracked resources, including any spilled output.
  * @evidence contracts/portability.md#os-neutral-implementation Preparation and delivery use the same native project selection, path identity and cache-owned filesystem boundaries, with exact startup entry paths. Generation proof supplies case and watcher policy rather than OS-name assumptions.
@@ -135,13 +136,15 @@ async function runTransformTtsc(
     return undefined;
   }
 
+  // A pass reads what routes its modules once (samchon/ttsc#2428).
+  const routing = TtscProjectRouting.open(cache, filesystem, file, !preparing);
   // Acquire host-owned storage before any generation observes directory inputs.
   // Writing the delivered record must not create a new member of that proof.
-  prepareProjectRecordDirectories(hooks?.project);
+  prepareProjectRecordDirectories(hooks?.project, routing.prepared);
 
   const selection =
     hooks?.projectSelection === undefined
-      ? resolveProjectSelection(file, options.project, filesystem)
+      ? resolveProjectSelection(file, options.project, filesystem, routing)
       : { tsconfig: path.resolve(hooks.projectSelection), consulted: [] };
   const tsconfig = selection.tsconfig;
   const selectedProjectRoot = path.resolve(
@@ -152,10 +155,20 @@ async function runTransformTtsc(
   // `references`, or the `include` of a project searched before the selected
   // one, can move the file (samchon/ttsc#1397). Each notification hands them
   // beside its own inputs, under the same spelling, so a config both name is
-  // registered once.
+  // registered once. Their state is taken here, in the turn that routed by it:
+  // read after the compile, it would hide an edit made meanwhile.
   const watchSelection: TtscWatchSelection = {
     consulted: selection.consulted,
     filesystem,
+    ...(hooks?.project === undefined &&
+    hooks?.addWatchFile === undefined &&
+    hooks?.addWatchFiles === undefined
+      ? {}
+      : {
+          inputs: routing.observe([
+            ...new Set([...selection.consulted, tsconfig]),
+          ]),
+        }),
     tsconfig,
   };
   const aliasPaths = createAliasPaths(aliases);
@@ -180,6 +193,7 @@ async function runTransformTtsc(
     compilerEnvironment,
     compilerOptions: options.compilerOptions,
     filesystem,
+    identities: routing.identities,
     plugins: options.plugins,
     projectRoot: selectedProjectRoot,
     tsconfig,
