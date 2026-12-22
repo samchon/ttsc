@@ -154,7 +154,40 @@ export namespace projectSignals {
     )
       throw new Error(`@ttsc/unplugin: unsafe project signal file: ${file}`);
     overwrite(file, "r+", crypto.randomUUID());
+    if (started !== undefined) {
+      // The half millisecond shows a host that this disk keeps fine times.
+      const before = (started - BEFORE_BUILD_MS + 0.5) / 1_000;
+      fs.utimesSync(file, before, before);
+    }
     return true;
+  }
+
+  /**
+   * Date the signals that `action` moves before a build that began at `start`.
+   *
+   * webpack and Rspack note the start of a build before any hook that could
+   * move a signal for it. A move after that start looks like a change during
+   * the build, which costs a second build and the cache of this one
+   * (samchon/ttsc#2846). The date stays that close to the start because Rspack
+   * takes only a file written after its cache was stored for a changed one.
+   *
+   * @param start Milliseconds since the epoch.
+   * @evidence contracts/common.md#principled-implementation The host decides about every module after the action, so the moves precede the build in fact, and the date says so.
+   * @evidence contracts/common.md#clear-and-simple-design One start holds for the moves of one synchronous call, whichever path makes them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only moves of the action are dated, and a later one keeps its own time, so a change during the build stays visible.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a later date costs in each host and why the earlier one is near.
+   * @evidence contracts/portability.md#os-neutral-implementation File times are set through the native call that Windows and POSIX share.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One assignment around the call.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing is computed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The start is dropped in a finally block.
+   */
+  export function beforeBuild(start: number, action: () => void): void {
+    started = start;
+    try {
+      action();
+    } finally {
+      started = undefined;
+    }
   }
 
   /**
@@ -343,6 +376,12 @@ const TOKEN_LENGTH = 36;
 
 /** How long before the process a new signal is dated. */
 const AGE_MS = 10_000;
+
+/** How long before the build a signal moved for it is dated. */
+const BEFORE_BUILD_MS = 20;
+
+/** The start of the build that signals are moved for, while they are. */
+let started: number | undefined;
 
 /** Keeps the dates of files created twice in one process apart. */
 let created = 0;

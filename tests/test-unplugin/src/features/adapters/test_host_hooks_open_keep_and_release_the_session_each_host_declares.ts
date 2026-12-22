@@ -460,8 +460,11 @@ async function assertCompilers(): Promise<void> {
             watchClose: tap("watchClose"),
             watchRun: tap("watchRun"),
           },
+          // Both hosts note the start of a build before they call a hook.
+          fsStartTime: Date.now() - 2_000,
           options: { module: { rules } },
           watching: {
+            startTime: Date.now() - 3_000,
             watchOptions: { ignored: /node_modules/, poll: 100 },
           },
           watchMode,
@@ -510,6 +513,17 @@ async function assertCompilers(): Promise<void> {
         hooks[watchMode ? "watchRun" : "run"]!();
         const moved = text();
         assert.notEqual(moved, before, `${framework}: proven before make`);
+        const early = compiler.watching.startTime - fs.statSync(orphan).mtimeMs;
+        assert.ok(
+          early > 0 && early < 1_000,
+          `${framework}: moved ${early} ms before the build, not during it`,
+        );
+        assert.equal(projectSignals.move(orphan), true);
+        assert.ok(
+          fs.statSync(orphan).mtimeMs > compiler.fsStartTime,
+          `${framework}: a later move belongs to the build`,
+        );
+        fs.writeFileSync(orphan, moved);
         assert.deepEqual(
           session.calls(),
           only("bridge open polling", "bridge begin 1"),

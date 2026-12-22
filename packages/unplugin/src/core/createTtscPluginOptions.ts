@@ -17,6 +17,7 @@ import { createBuildWatchFile } from "./bridge/createBuildWatchFile";
 import { fallbackToolDirectoryLocation } from "./bridge/fallbackToolDirectoryLocation";
 import { hostToolDirectory } from "./bridge/hostToolDirectory";
 import { openHostWatchBridge } from "./bridge/openHostWatchBridge";
+import { projectSignals } from "./bridge/projectSignals";
 import { refreshProjectRecordFiles } from "./bridge/refreshProjectRecordFiles";
 import { registerProjectRecord } from "./bridge/registerProjectRecord";
 import { createEsbuildOptions } from "./esbuild/createEsbuildOptions";
@@ -307,15 +308,32 @@ export function createTtscPluginOptions(
     recordArgumentsIdentity = undefined;
     // Below the root, and in the fallback a host that cannot write there
     // keeps its records in (samchon/ttsc#1480).
-    refreshProjectRecordFiles(
-      hostToolDirectory(hostRoot()),
-      bridge,
-      undefined,
-      identity,
-    );
-    const fallback = recordFallback();
-    if (fallback !== undefined)
-      refreshProjectRecordFiles(fallback, bridge, undefined, identity, true);
+    const refresh = (): void => {
+      refreshProjectRecordFiles(
+        hostToolDirectory(hostRoot()),
+        bridge,
+        undefined,
+        identity,
+      );
+      const fallback = recordFallback();
+      if (fallback !== undefined)
+        refreshProjectRecordFiles(fallback, bridge, undefined, identity, true);
+    };
+    const native = context.getNativeBuildContext?.();
+    if (native?.framework === "webpack" || native?.framework === "rspack") {
+      const { fsStartTime, watching } = native.compiler as {
+        fsStartTime?: number;
+        watching?: { startTime?: number };
+      };
+      projectSignals.beforeBuild(
+        Math.min(
+          Date.now(),
+          fsStartTime ?? Infinity,
+          watching?.startTime ?? Infinity,
+        ),
+        refresh,
+      );
+    } else refresh();
     recordArgumentsIdentity = identity;
   };
   // Whether a compiler hook opened the pass that `buildStart` belongs to.
