@@ -51,7 +51,7 @@
     "url": "https://github.com/samchon/ttsc/issues"
   },
   "peerDependencies": {
-    "@ttsc/lint": ">=0.31.0"
+    "@ttsc/lint": ">=0.41.0"
   },
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

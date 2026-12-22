@@ -21,7 +21,7 @@ import (
 //     retain distinct targets, units and first-observation owners. Contrast
 //     ordered file exclusions, citation exclusions, reviews and unreadable tags.
 //
-// @evidence contracts/testing.md#behavioral-verification Real graph checks assert inactive references perform no root query, active missing roots report, raw scans project only selected-symbol problems at their strongest owning severity, failed traversal remains failed with one discovery, exclusion coverage passes until reviews are required, and an unreadable tag reports once. Direct inventory loads distinguish two addresses of one physical file and apply expanded file selection after an ordered exclusion.
+// @evidence contracts/testing.md#behavioral-verification Real graph checks assert inactive references perform no root query, active missing roots report, raw scans project only selected-symbol problems at their strongest owning severity, failed traversal remains failed with one discovery, exclusion coverage passes until reviews are required, and an unreadable tag reports once. Direct inventory loads distinguish two addresses of one physical file, apply expanded file selection after an ordered exclusion, and never list a directory that exclusion covers.
 // @evidence contracts/testing.md#independent-expectations H1 cannot activate an H2 claim, while an authored H2 must expose its missing reference. Literal anchor-problem severity and target/ID distinctions follow declared populations and rooted addressing, not cache-generated expectations.
 // @evidence contracts/testing.md#distinguishing-cases Healthy inactive/active claims, claim-versus-reference H2 scan selection, warning/error owners, empty failed traversals, and default-versus-rooted addresses exercise the independent policy boundaries. The reuse test owns volume and expanded-glob controls; the refresh test owns content/failure transitions.
 // @evidence contracts/testing.md#execution-ownership This named native Go unit owns its fixture subtests and directly invokes graph/inventory operations in-process. Public-reader fault injection models a root walk failure without relying on host permission policy; ordinary files and root resolution remain native. No native producer, external bridge or consumer installation runs.
@@ -220,9 +220,11 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   })
   t.Run("ordered file exclusions do not hide later references", func(t *testing.T) {
     root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private.md": "## Private {#private}\n"})
-    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/*.md","!docs/private.md"],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`)
-    reader := &markdownCaptureReader{}
+    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private.md": "## Private {#private}\n", "docs/vendor/nested/item.md": "## Vendored {#vendored}\n"})
+    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md","!docs/private.md","!docs/vendor/**"],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`)
+    // The failure fires only when a walk lists the excluded directory, so it
+    // observes the descent itself rather than what the globs later discard.
+    reader := &markdownCaptureReader{entryFailures: map[string]error{filepath.Join(root, "docs", "vendor", "nested"): fs.ErrPermission}}
     config.inputs = evidenceInputReader{host: reader}
     resolveGraphBases(root, &config)
     capture := &markdownCapture{}
@@ -235,6 +237,9 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     assertNoProblems(t, problems)
     if len(complete) != 2 || reader.reads[filepath.Join(root, "docs", "private.md")] != 1 || reader.reads[filepath.Join(root, "docs", "public.md")] != 1 || len(reader.walks) != 2 {
       t.Fatal("expanded reference selection reused an incomplete traversal or repeated parsing")
+    }
+    if reader.unavailable {
+      t.Fatal("a walk listed a directory every selecting population excludes")
     }
   })
   t.Run("literal leading exclusion marker keeps its glob meaning", func(t *testing.T) {

@@ -1,11 +1,14 @@
 package evidence
 
 import (
+  "bytes"
+  "cmp"
   "encoding/json"
   "path"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
@@ -191,30 +194,39 @@ func readPackageManifest(root string, relative string, readers ...evidenceInputR
   return manifest
 }
 
-func packageTypeEntry(
+// packageTypeEntries lists where a manifest may keep the declarations of one
+// subpath, in the order they are tried. An empty subpath is the package entry.
+//
+// Only `typesVersions` needs more than one answer. It redirects the file another
+// field names, may offer several targets, and leaves that file standing when no
+// target is installed.
+func packageTypeEntries(
   manifest map[string]json.RawMessage,
   subpath string,
-) string {
-  if manifest == nil {
-    return ""
-  }
+) []string {
   key := "."
   if subpath != "" {
     key = subpath
   }
   if entry := exportsTypeEntry(manifest["exports"], key); entry != "" {
-    return entry
+    return []string{entry}
   }
-  if entry := typesVersionsEntry(manifest["typesVersions"], key); entry != "" {
-    return entry
-  }
-  if subpath == "" {
-    for _, field := range []string{"types", "typings"} {
-      var value string
-      if err := json.Unmarshal(manifest[field], &value); err == nil && value != "" {
-        return value
-      }
+  field := func(name string) string {
+    var value string
+    if err := json.Unmarshal(manifest[name], &value); err != nil {
+      return ""
     }
+    return value
+  }
+  declared := ""
+  redirected := subpath
+  if subpath == "" {
+    declared = cmp.Or(field("types"), field("typings"))
+    redirected = cmp.Or(declared, field("main"), "index")
+  }
+  entries := typesVersionsEntries(manifest["typesVersions"], path.Clean(redirected))
+  if declared != "" {
+    return append(entries, declared)
   }
   // Every declaration channel above has been asked first, because a package
   // that names one has said where its declarations are and its runtime entry
@@ -222,16 +234,15 @@ func packageTypeEntry(
   // only when it names TypeScript: a source-first workspace package has no
   // other way to say where its entry is.
   if entry := exportsRuntimeEntry(manifest["exports"], key); entry != "" {
-    return entry
+    return append(entries, entry)
   }
   if subpath != "" {
-    return ""
+    return append(entries, subpath)
   }
-  var main string
-  if err := json.Unmarshal(manifest["main"], &main); err == nil {
-    return typeScriptEntryTarget(main)
+  if entry := typeScriptEntryTarget(field("main")); entry != "" {
+    return append(entries, entry)
   }
-  return ""
+  return entries
 }
 
 // typeScriptEntryTarget returns target when it names TypeScript itself.
@@ -374,18 +385,69 @@ func runtimeConditionEntry(raw json.RawMessage) string {
   return ""
 }
 
-func typesVersionsEntry(raw json.RawMessage, key string) string {
-  if len(raw) == 0 || key != "." {
-    return ""
-  }
-  versions := map[string]map[string][]string{}
-  if err := json.Unmarshal(raw, &versions); err != nil {
-    return ""
-  }
-  for _, mapping := range versions {
-    if entries, exists := mapping["*"]; exists && len(entries) != 0 {
-      return entries[0]
+// typesVersionsEntries lists the files a `typesVersions` map redirects a
+// package-relative path to, as TypeScript reads it: the first range in the
+// manifest that admits the running compiler decides alone, its exact path wins
+// over its patterns, and the pattern with the longest prefix wins among those.
+func typesVersionsEntries(raw json.RawMessage, module string) []string {
+  for _, version := range jsonMembers(raw) {
+    if !shimcore.TypeScriptVersionSatisfiesRange(version.Name) {
+      continue
     }
+    var targets json.RawMessage
+    matched := ""
+    longest := -1
+    for _, mapping := range jsonMembers(version.Value) {
+      if mapping.Name == module {
+        matched, targets = "", mapping.Value
+        break
+      }
+      prefix, suffix, wildcard := strings.Cut(mapping.Name, "*")
+      if !wildcard || len(prefix) <= longest ||
+        len(module) < len(prefix)+len(suffix) ||
+        !strings.HasPrefix(module, prefix) ||
+        !strings.HasSuffix(module, suffix) {
+        continue
+      }
+      longest = len(prefix)
+      matched, targets = module[len(prefix):len(module)-len(suffix)], mapping.Value
+    }
+    var entries []string
+    if err := json.Unmarshal(targets, &entries); err != nil {
+      return nil
+    }
+    for index, entry := range entries {
+      entries[index] = strings.Replace(entry, "*", matched, 1)
+    }
+    return entries
   }
-  return ""
+  return nil
+}
+
+type jsonMember struct {
+  Name  string
+  Value json.RawMessage
+}
+
+// jsonMembers returns an object's members in written order, which a Go map
+// loses, or nothing when raw is not a JSON object.
+func jsonMembers(raw json.RawMessage) []jsonMember {
+  decoder := json.NewDecoder(bytes.NewReader(raw))
+  if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+    return nil
+  }
+  members := []jsonMember{}
+  for decoder.More() {
+    token, err := decoder.Token()
+    name, named := token.(string)
+    if err != nil || !named {
+      return nil
+    }
+    member := jsonMember{Name: name}
+    if err := decoder.Decode(&member.Value); err != nil {
+      return nil
+    }
+    members = append(members, member)
+  }
+  return members
 }

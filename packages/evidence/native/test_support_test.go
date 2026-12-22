@@ -3,9 +3,7 @@ package evidence
 import (
   "encoding/json"
   "errors"
-  "fmt"
   "os"
-  "os/exec"
   "path/filepath"
   "runtime"
   "sort"
@@ -19,6 +17,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 type capturedProjectReporter struct {
@@ -144,7 +143,7 @@ func runIndexRule(
 }
 
 // runIndexRuleAtRoot drives the same project-rule path from a caller-owned
-// root. Loader tests use a workspace-local root so the real Node bridge can
+// root. Loader tests prepare a root whose links let the real Node bridge
 // resolve this package exactly as a consumer does; ordinary cases keep the
 // isolated system temp root above.
 func runIndexRuleAtRoot(
@@ -442,18 +441,9 @@ func countProblemsContaining[T string | graphDiagnostic](problems []T, expected 
 const windowsPrivilegeNotHeld = syscall.Errno(1314)
 
 // linkWindowsPopulationDirectory creates a Windows directory junction, which
-// needs no privilege. mklink is a cmd.exe builtin, so a fixed command is fed
-// over stdin and the paths travel as environment values that delayed expansion
-// substitutes after cmd has classified its metacharacters; no path is ever
-// quoted into a command string.
+// needs no privilege.
 func linkWindowsPopulationDirectory(target, link string) error {
-  command := exec.Command("cmd.exe", "/d", "/q", "/v:on")
-  command.Stdin = strings.NewReader("mklink /J \"!TTSC_EVIDENCE_JUNCTION_LINK!\" \"!TTSC_EVIDENCE_JUNCTION_TARGET!\"\r\nexit /b !errorlevel!\r\n")
-  command.Env = append(os.Environ(), "TTSC_EVIDENCE_JUNCTION_LINK="+link, "TTSC_EVIDENCE_JUNCTION_TARGET="+target)
-  if output, err := command.CombinedOutput(); err != nil {
-    return fmt.Errorf("junction fixture failed: %v: %s", err, string(output))
-  }
-  return nil
+  return windowsjunction.Create(link, target)
 }
 
 // linkDirectory creates a directory link fixture: a symbolic link on POSIX and

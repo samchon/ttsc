@@ -117,7 +117,17 @@ func loadSwaggerInventories(
   // this every cycle, so an unchanged document is re-normalized on every
   // TypeScript keystroke that triggers a rebuild.
   config.inputs.Unavailable()
-  digests := swaggerContentDigests(root, sources, config.inputs)
+  digests := map[string]string{}
+  refusals := map[string]string{}
+  for _, source := range sources {
+    digest, refusal := readSwaggerSource(root, source, config.inputs)
+    if digest != "" {
+      digests[source] = digest
+    }
+    if refusal != "" {
+      refusals[source] = refusal
+    }
+  }
   trace := newEvidenceBridgeTrace("swagger")
   if trace != nil {
     trace.nativeLookup = true
@@ -133,6 +143,16 @@ func loadSwaggerInventories(
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
       config.inputs.unrepeatable()
+    }
+    if refusal, refused := refusals[source]; refused {
+      problems = problems.add(
+        swaggerSeverity(config, source),
+        swaggerUnitsFromOutcome(source, inventories[source], swaggerDocumentOutcome{
+          Rejected: true,
+          Problem:  refusal,
+        })...,
+      )
+      continue
     }
     outcome, hit := lookupSwaggerDocument(source, digests[source])
     if !hit {

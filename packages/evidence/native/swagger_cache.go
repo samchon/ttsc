@@ -5,6 +5,7 @@ import (
   "encoding/hex"
   "strings"
   "sync"
+  "unicode/utf8"
 )
 
 // swaggerCacheLimit bounds the cache so a resident host cannot grow without
@@ -123,41 +124,44 @@ func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) 
   cache.order = append(cache.order, digest)
 }
 
-// swaggerContentDigests hashes each local source's bytes.
+// swaggerDocumentLimit is the largest document the normalizer accepts, in bytes.
+const swaggerDocumentLimit = 16 * 1024 * 1024
+
+// readSwaggerSource hashes a local source's bytes, or says why the normalizer
+// could not take them.
 //
 // The digest is the whole cache key, which is what makes staleness structural
 // rather than improbable: identical bytes normalize to identical operations, so
 // a hit returns what the current file means to the normalizer that first read
 // it. The key names no project root and no normalizer installation. An edit, a
-// truncation, or a same-length replacement all change the digest and miss. A
-// missing or unreadable file yields no digest and is normalized as before, which
-// keeps the normalizer's own diagnostic for it.
+// truncation, or a same-length replacement all change the digest and miss.
 //
-// An HTTP(S) source never participates. A URL has no validator without a
+// A refusal is decided here because it has no key to be remembered under. The
+// normalizer would only repeat it, once per cycle and at the price of a process,
+// for as long as a document that was never generated stays missing.
+//
+// An HTTP(S) source gets neither answer. A URL has no validator without a
 // fetch, and the fetch is most of what the normalizer costs, so a remote
 // document cannot be shown unchanged without paying the price of finding out.
-func swaggerContentDigests(root string, sources []string, readers ...evidenceInputReader) map[string]string {
-  inputs := inputReader(readers)
-  digests := map[string]string{}
-  for _, source := range sources {
-    digest := swaggerContentDigest(root, source, inputs)
-    if digest != "" {
-      digests[source] = digest
-    }
+func readSwaggerSource(root string, source string, readers ...evidenceInputReader) (digest string, refusal string) {
+  if isRemoteSwaggerSource(source) {
+    return "", ""
   }
-  return digests
+  content, err := inputReader(readers).ReadFile(swaggerSourcePath(root, source))
+  switch {
+  case err != nil:
+    return "", err.Error()
+  case len(content) > swaggerDocumentLimit:
+    return "", "the document exceeds the " + decimal(swaggerDocumentLimit) + " byte limit"
+  case !utf8.Valid(content):
+    return "", "the document is not valid UTF-8"
+  }
+  return swaggerDigestOf(content), ""
 }
 
 func swaggerContentDigest(root string, source string, readers ...evidenceInputReader) string {
-  inputs := inputReader(readers)
-  if isRemoteSwaggerSource(source) {
-    return ""
-  }
-  content, err := inputs.ReadFile(swaggerSourcePath(root, source))
-  if err != nil {
-    return ""
-  }
-  return swaggerDigestOf(content)
+  digest, _ := readSwaggerSource(root, source, readers...)
+  return digest
 }
 
 func swaggerDigestOf(content []byte) string {

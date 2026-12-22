@@ -98,15 +98,31 @@ func (set globSet) matches(path string) bool {
   return included
 }
 
+// couldMatchDescendant reports whether a file below directory may be selected,
+// which is what decides whether a walk opens the directory at all.
+//
+// Patterns are applied in their configured order, as matches applies them. An
+// exclusion closes the directory only when it covers every descendant, so a
+// `!vendor/**` keeps the walk out of vendor while a `!**/*.spec.ts` closes
+// nothing, and a later positive pattern opens the directory again.
 func (set globSet) couldMatchDescendant(directory string) bool {
   prefix := splitProjectPath(directory)
+  included := false
   for _, pattern := range set.Patterns {
-    if pattern.Exclude || !couldMatchGlobBelow(pattern.Segments, prefix) {
+    if pattern.Exclude {
+      included = included && !pattern.coversDescendants(prefix)
       continue
     }
-    return true
+    included = included || couldMatchGlobBelow(pattern.Segments, prefix)
   }
-  return false
+  return included
+}
+
+// coversDescendants reports whether pattern matches every path below directory.
+// A trailing `**` matches any remainder, so matching the directory is enough.
+func (pattern globPattern) coversDescendants(directory []string) bool {
+  return pattern.Segments[len(pattern.Segments)-1] == "**" &&
+    matchGlobSegments(pattern.Segments, directory)
 }
 
 func couldMatchGlobBelow(pattern []string, prefix []string) bool {

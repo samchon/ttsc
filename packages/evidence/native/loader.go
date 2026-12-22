@@ -554,10 +554,10 @@ func isCleanProjectRelativePath(value string) bool {
 
 // resolvePackage finds the declaration entry of an installed package.
 //
-// The entry comes from the `types` condition of an `exports` map, then
-// `typesVersions`, then `types` or `typings`. A package that emits JavaScript
-// stops there, because its runtime entry names the emit rather than the
-// declarations a citation addresses.
+// The entry comes from the `types` condition of an `exports` map, then from
+// `types` or `typings` as `typesVersions` redirects it for the running compiler.
+// A package that emits JavaScript stops there, because its runtime entry names
+// the emit rather than the declarations a citation addresses.
 //
 // A source-first workspace package is followed one step further: when its
 // `exports` target or `main` names TypeScript itself, that file is both the
@@ -570,16 +570,11 @@ func (loader *typeScriptLoader) resolvePackage(specifier string) string {
     return ""
   }
   directory, manifest := loader.installedPackage(name)
-  entry := packageTypeEntry(manifest, subpath)
-  if entry == "" {
-    if subpath == "" {
-      return ""
-    }
-    entry = subpath
-  }
-  for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
-    if loader.exists(candidate) {
-      return candidate
+  for _, entry := range packageTypeEntries(manifest, subpath) {
+    for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
+      if loader.exists(candidate) {
+        return candidate
+      }
     }
   }
   return ""
