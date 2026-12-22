@@ -50,11 +50,11 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   const open = () =>
     PluginContentIdentities.open({ projectRoot: root, cacheDir, env: {} });
   // Each question opens the store as another process would.
-  const ask = (binary?: string, store = open()) => {
+  const ask = (binary?: string, file = config) => {
     let foreign = 0;
     compiler.taken();
     const roots = compiler.run(
-      () => ProjectRootFiles.expand(config, binary, {}, store),
+      () => ProjectRootFiles.expand(file, binary, {}, open()),
       () => {
         foreign++;
         return { stdout: '{"files":["./src/main.ts"]}' };
@@ -207,6 +207,22 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   write("node_modules/preset/tsconfig.json", {});
   write("tsconfig.lib.json", { ...lib, extends: "preset/tsconfig.json" });
   always("a config from a package");
+  // Below a linked directory, `..` leaves the link for the compiler and the
+  // link's target for the config reader (samchon/ttsc#2557).
+  write("store/lib/tsconfig.json", { include: ["../shared"] });
+  write("packages/shared/one.ts", "export {};\n");
+  fs.symlinkSync(at("store/lib"), at("packages/lib"), "junction");
+  const linked = at("packages/lib/tsconfig.json");
+  assert.deepEqual(ask(undefined, linked), [1, "packages/shared/one.ts"]);
+  write("packages/shared/two.ts", "export {};\n");
+  assert.deepEqual(ask(undefined, linked), [
+    1,
+    "packages/shared/one.ts",
+    "packages/shared/two.ts",
+  ]);
+  write("tsconfig.lib.json", { ...lib, extends: "./packages/lib/base.json" });
+  write("store/lib/base.json", {});
+  always("a base config below a linked directory");
   write("tsconfig.lib.json", lib);
   if (process.platform !== "win32") {
     fs.renameSync(at("tsconfig.base.json"), at("tsconfig.moved.json"));

@@ -13,6 +13,7 @@ import { outputText } from "../outputText";
 import { resolveTsgo } from "../resolveTsgo";
 import { spawnNative } from "../spawnNative";
 import { readProjectConfig } from "./readProjectConfig";
+import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 
 /**
  * The root files a config selects, as the compiler itself reports them.
@@ -157,8 +158,8 @@ export namespace ProjectRootFiles {
    * candidate its `extends` could select, and the names in each directory its
    * include patterns reach that its extensions can select.
    *
-   * A config reached through a link, and one that extends a package, whose
-   * search is not observed, have no such list.
+   * A chain with a config reached through a link anywhere in its path, and one
+   * that extends a package, whose search is not observed, have no such list.
    */
   function premises(
     config: string,
@@ -218,13 +219,17 @@ export namespace ProjectRootFiles {
 
   /**
    * The digest of a config input, `"directory"` for a directory, null when
-   * nothing is there, or undefined for a link, whose target can move unseen.
+   * nothing is there, or undefined for a file reached through a link. A link's
+   * target can move unseen, and below a linked directory the config reader and
+   * the compiler resolve `..` in different trees (samchon/ttsc#2557).
    */
   function inputText(file: string): string | null | undefined {
     const stats = fs.lstatSync(file, { throwIfNoEntry: false });
     if (stats === undefined) return null;
     if (stats.isSymbolicLink()) return undefined;
     if (stats.isDirectory()) return "directory";
+    if (resolvePhysicalProjectPath(file, "extended config") !== file)
+      return undefined;
     return crypto
       .createHash("sha256")
       .update(fs.readFileSync(file))
