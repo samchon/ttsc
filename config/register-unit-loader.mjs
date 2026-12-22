@@ -112,6 +112,9 @@ function rewriteCommonJsReExports(filename, source) {
   });
 }
 
+/** The URL that begins every module of this checkout. */
+const CHECKOUT = new URL("../", import.meta.url).href;
+
 const UNTRANSFORMED_TYPIA = new URL(
   "./untransformed-typia.cjs",
   import.meta.url,
@@ -197,7 +200,12 @@ export const hooks = registerHooks({
         context,
         nextResolve,
       );
-    if (specifier === "ttsc" || specifier.startsWith("ttsc/"))
+    // A module outside the checkout is a fixture of a case, which gets what the
+    // fixture installed, or nothing.
+    if (
+      (specifier === "ttsc" || specifier.startsWith("ttsc/")) &&
+      context.parentURL?.startsWith(CHECKOUT)
+    )
       return resolve(
         specifier,
         {
