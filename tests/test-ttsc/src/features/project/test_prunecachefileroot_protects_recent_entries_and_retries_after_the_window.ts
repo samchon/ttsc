@@ -83,9 +83,10 @@ export const test_prunecachefileroot_protects_recent_entries_and_retries_after_t
       "capabilities",
     );
     fs.mkdirSync(over, { recursive: true });
-    const oldest = seed(over, "a.json", 20 * minute);
-    const older = seed(over, "b.json", 10 * minute);
-    const recent = seed(over, "c.json", 5 * minute);
+    // The names stand in another order than the uses.
+    const oldest = seed(over, "b.json", 20 * minute);
+    const older = seed(over, "c.json", 10 * minute);
+    const recent = seed(over, "a.json", 5 * minute);
     const options = {
       maxBytes: 25,
       protectedAgeMs: 30 * minute,
