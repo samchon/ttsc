@@ -73,8 +73,13 @@ func TestResolutionTraceKeepsItsSentences(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
+  // A reference a source writes is reported with that source.
+  reported := program.GetProgramDiagnostics()
+  for _, file := range program.GetSourceFiles() {
+    reported = append(reported, program.GetIncludeProcessorDiagnostics(file)...)
+  }
   missing := []string{}
-  for _, diagnostic := range program.GetProgramDiagnostics() {
+  for _, diagnostic := range shimcompiler.SortAndDeduplicateDiagnostics(reported) {
     if diagnostic.Code() != 6053 && diagnostic.Code() != 6231 {
       continue
     }

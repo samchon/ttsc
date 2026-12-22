@@ -126,9 +126,10 @@ func TestDiagnosticsInsideASourcePreambleLoseOnlyTheirPosition(t *testing.T) {
   if !strings.Contains(rendered, expectedUnanchored) {
     t.Fatalf("pretty render changed the independently expected anchor-less report %q:\n%s", expectedUnanchored, rendered)
   }
-  const notice = "\n    Diagnostic refers to generated code; no authored source location is available.\n"
-  if got := strings.Count(rendered, notice); got != 1 {
-    t.Fatalf("pretty render explains %d missing positions, want only the preamble diagnostic's:\n%s", got, rendered)
+  // The explanation belongs to a node a plugin generated. The preamble's report
+  // names the file it was injected into.
+  if strings.Contains(rendered, "refers to generated code") {
+    t.Fatalf("pretty render explains a position no plugin generated:\n%s", rendered)
   }
   if strings.Contains(rendered, "import { missing }") {
     t.Fatalf("pretty render quotes the injected preamble, which the user never wrote:\n%s", rendered)

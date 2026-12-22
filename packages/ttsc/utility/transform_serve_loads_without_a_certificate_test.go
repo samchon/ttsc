@@ -24,8 +24,8 @@ import (
 //  2. Edit a source so that only its source map changes, and require the entry
 //     in the difference.
 //  3. Release the project and require its next certified request to load.
-//  4. Link a plugin that changes trees, and require full answers without a name
-//     and no Program kept.
+//  4. Link a plugin that changes trees, and require answers without a name and
+//     no Program kept: the difference from the last named answer, then the whole.
 //  5. Reduce one graph for a client that joins differences and for one that
 //     needs the whole graph.
 //  6. Load a source transform that fails, and require a framed failure and an
@@ -130,8 +130,12 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
       len(state.committed) != 0 || len(state.sessions) != 0 {
       t.Errorf("%s: %+v, %d Programs and %d answers kept: %s", nonce, answer, len(state.committed), len(state.sessions), stderr)
     }
-    if result := envelope(answer); len(result.TypeScript) != 1 || nonce == "mutated again" && result.Delta != nil {
-      t.Errorf("%s: a partial answer %s", nonce, answer.Stdout)
+    // The client still holds the released answer at the first request, and the
+    // host remembers no answer at the second.
+    full := nonce == "mutated again"
+    result := envelope(answer)
+    if (result.Delta == nil) != full || (len(result.TypeScript) == 1) != full || !full && result.Delta.Base != released.Generation {
+      t.Errorf("%s: full=%t is wanted, not %s", nonce, full, answer.Stdout)
     }
   }
   t.Setenv("TTSC_LINKED_TRANSFORM_PROJECTS", "")

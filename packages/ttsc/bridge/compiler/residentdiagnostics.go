@@ -34,7 +34,7 @@ import (
 // and clears it by assigning the zero value.
 //
 // Upstream decides which files an edit affects, from file versions, references
-// and declaration signatures. Nine of its decisions need help from outside,
+// and declaration signatures. Ten of its decisions need help from outside,
 // because its source stays unmodified:
 //
 //   - A loaded file's recorded signature is its text hash, which never equals
@@ -64,6 +64,9 @@ import (
 //     type, once, and upstream stores it with the file that was checked first.
 //     When no stored result holds it any more, a file that was not checked again
 //     may still raise it, so all are checked.
+//   - Comparing declarations asks the same checkers and may raise such a report
+//     first, which hides it from the check. Checkers of their own check the files
+//     then.
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must use a zero value for
@@ -72,7 +75,7 @@ import (
 // @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the nine upstream decisions that need completion and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten upstream decisions that need completion and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
@@ -233,11 +236,11 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
   return captured, nil
 }
 
-// MovedDeclarations returns the files of the latest checked generation whose
+// MovedDeclarations returns the files of the latest queried generation whose
 // declaration output differs from base's or names files that moved since, and
-// whether that is known. It is
-// known only when the latest comparison ran between base and that generation
-// and kept stored results. A file that is absent from the result, and from
+// whether that is known. It is known only when that query compared exactly
+// these two generations and kept stored results: a query that stopped at a
+// syntax error compared none. A file that is absent from the result, and from
 // base, is new. A file whose text and declarations are the same can still have
 // references that resolve elsewhere, which the caller compares itself.
 //
@@ -253,6 +256,11 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
 // @evidence contracts/performance.md#bound-retention-and-release-resources The generations are weak and the set holds one key per changed file until the next comparison.
 func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map[tspath.PathKey]struct{}, bool) {
   if s.base != base || s.base == (weak.Pointer[Program]{}) {
+    return nil, false
+  }
+  // A query that stopped at a syntax error settled nothing, so the record still
+  // describes the generation before this one.
+  if s.settled != weak.Make(s.wrapper.GetProgram()) {
     return nil, false
   }
   return s.moved, true
@@ -284,12 +292,77 @@ func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program)
   wrapper := s.wrapper
   return GetDiagnosticsOfAnyProgram(ctx, wrapper, nil, false, wrapper.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
     s.compare(ctx)
+    checking := checkingProgram(ctx, program)
+    checkMissing(ctx, wrapper, checking)
     answer := wrapper.GetSemanticDiagnostics(ctx, file)
     if ctx.Err() == nil && s.settleUnlocated(program) {
+      checkMissing(ctx, wrapper, checking)
       answer = wrapper.GetSemanticDiagnostics(ctx, file)
     }
     return answer
   })
+}
+
+// checkingProgram returns the Program whose checkers must check program's
+// files. That is program itself unless comparing declarations made its checkers
+// raise a report without a location. They raise it once, so the check that
+// follows would neither store it with the file that needs it nor tell whether
+// one does. A Program over the same files with checkers of its own is returned
+// then. The semantic stage starts only without such a report, so any there is
+// now comes from the comparison.
+func checkingProgram(ctx context.Context, program *Program) *Program {
+  if len(program.GetGlobalDiagnostics(ctx)) == 0 {
+    return program
+  }
+  for _, file := range program.GetSourceFiles() {
+    if file.ContentMapper() != "" {
+      continue
+    }
+    host := loadedFilesHost{CompilerHost: program.Host(), program: program}
+    if fresh, _, _, err := program.UpdateProgram(ctx, file.PathKey(), host, nil, nil); err == nil && fresh != nil {
+      return fresh
+    }
+    break
+  }
+  return program
+}
+
+// loadedFilesHost answers a Program built again with the files program holds.
+type loadedFilesHost struct {
+  innercompiler.CompilerHost
+  program *Program
+}
+
+func (h loadedFilesHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if file := h.program.GetSourceFileByPath(options.PathKey); file != nil {
+    return file
+  }
+  return h.CompilerHost.GetSourceFile(options)
+}
+
+// checkMissing checks the files without a stored result through checking and
+// stores what it finds. Upstream does so itself for the wrapper's own Program.
+func checkMissing(ctx context.Context, wrapper *incremental.Program, checking *Program) {
+  if checking == wrapper.GetProgram() || ctx.Err() != nil {
+    return
+  }
+  snapshot := snapshotOf(wrapper)
+  var missing []*innerast.SourceFile
+  for _, file := range checking.GetSourceFiles() {
+    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
+      missing = append(missing, file)
+    }
+  }
+  found := checking.GetSemanticDiagnosticsForIncremental(ctx, missing)
+  if ctx.Err() != nil {
+    return
+  }
+  for file, diagnostics := range found {
+    result := &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{}
+    *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(result), incrementalLayout().diagnostics)) = diagnostics
+    snapshot.semanticDiagnostics.Store(file.PathKey(), result)
+  }
+  snapshot.buildInfoEmitPending.Store(true)
 }
 
 // recordUnlocated keeps the reports without a location that previous stored,

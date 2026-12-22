@@ -247,7 +247,8 @@ func TestEmitPluginTransformMatchesPlainEmitForPrinterOptions(t *testing.T) {
       path:    "deep/index.ts",
       source:  printerOptionComment,
       file:    "index.js.map",
-      want:    []string{`"sourceRoot":""`, `"sources":["../../deep/index.ts"]`},
+      want:    []string{`"sources":["../../deep/index.ts"]`},
+      deny:    []string{"sourceRoot"},
     },
     {
       name:    "source_root_names_the_source_from_the_root_folder",

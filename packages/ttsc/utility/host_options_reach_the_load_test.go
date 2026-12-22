@@ -15,7 +15,7 @@ import (
 // in, and an option of another command would change a result silently.
 //
 //  1. Parse the private options of every command, its own and the others'.
-//  2. Parse the summary and thread options and load Programs with the latter.
+//  2. Parse the summary and thread options and load batch checks with the latter.
 //  3. Load a project that turns its emit off, with and without the override.
 //  4. Ask for verbatim sources with manifests that are not one check.
 //  5. Build with and without a summary.
@@ -25,9 +25,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The production parser and loader answer each request.
 // @evidence contracts/testing.md#independent-expectations The refusals and the owner of each option are authored from the launcher's protocol.
 // @evidence contracts/testing.md#distinguishing-cases An absolute path differs from a relative one, the owning command from the others, and a flag without a value from one that takes the next argument. One check is the only manifest that keeps its sources.
-// @evidence contracts/testing.md#execution-ownership An in-process Go unit. Every Program holds one source of a temporary folder, and linked plugins are values.
+// @evidence contracts/testing.md#execution-ownership An in-process sequential Go unit, since it sets the batch marker. Every Program holds one source of a temporary folder, and linked plugins are values.
 func TestHostOptionsReachTheLoad(t *testing.T) {
-  t.Parallel()
+  // Every load but a batch check pins one checker, whatever count it was given.
+  t.Setenv("TTSC_BATCH", "1")
   root := t.TempDir()
   result := filepath.Join(root, "result.json")
   for _, c := range []struct {
