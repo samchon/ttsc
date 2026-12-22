@@ -454,13 +454,11 @@ process.exitCode = 7;
   write("forced/module.rsp", "--module\ncommonjs\n");
   const answers = at("node_modules/.cache/ttsc/answers");
   const loaderAnswers = (): string[] =>
-    fs
-      .readdirSync(answers)
-      .filter((name) =>
-        fs
-          .readFileSync(path.join(answers, name), "utf8")
-          .includes('"kind":"loader"'),
-      );
+    (fs.existsSync(answers) ? fs.readdirSync(answers) : []).filter((name) =>
+      fs
+        .readFileSync(path.join(answers, name), "utf8")
+        .includes('"kind":"loader"'),
+    );
   const known = loaderAnswers();
   const forced = await launch(
     [`@${at("forced/module.rsp")}`, "forced/src/main.ts"],
