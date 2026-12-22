@@ -393,7 +393,7 @@ func (securityDetectPseudoRandomBytes) Visits() []shimast.Kind {
 }
 func (securityDetectPseudoRandomBytes) Check(ctx *Context, node *shimast.Node) {
   obj, prop, ok := propertyAccessParts(node)
-  if !ok || prop != "pseudoRandomBytes" || identifierText(obj) != "crypto" {
+  if !ok || prop != "pseudoRandomBytes" || !readsNodeGlobal(ctx, obj, "crypto", "crypto") {
     return
   }
   message := "Found the deprecated crypto.pseudoRandomBytes name. Use `crypto.randomBytes` instead."
