@@ -40,10 +40,9 @@ const COMPANIONS = [
 const PACK = "lib/pack.js";
 
 /** Tells who patches the installed package which copy runs. */
-const NOTICE = `// Generated. The executables run the modules below, not the separate files of
-// the same names, so a patch of a separate file has no effect on them. Patch the
-// text here, or remove the require of this file from the first lines of each
-// entry you start, which then loads the separate files.
+const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: a
+// package that a patch tool marked runs its separate files. If you edit without
+// such a tool, create a file named .patched beside package.json.
 `;
 
 /**
@@ -144,12 +143,24 @@ function strip(file, source) {
  * Node. Each packed module is an ordinary `Module` in `require.cache` under
  * its real filename. A module already loaded from its file is therefore shared,
  * and a later load of the file finds the packed one.
+ *
+ * WARNING (samchon/ttsc#2522): the pack is a copy, so an edit of a separate file
+ * did nothing. A patched package therefore gets Node's own `require`. pnpm and
+ * Yarn name the folder of a patched package after the patch, and the other tools
+ * leave a file in the package, so one listing per start tells.
  */
 function load(native, owner, sources) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
+  if (
+    /[\\/](?:[^\\/]*_patch_hash=|ttsc-patch-)[^\\/]*[\\/]/.test(root) ||
+    native("node:fs")
+      .readdirSync(root)
+      .some((name) => /^\.(?:patched$|patch-package\.json$|bun-tag-)/.test(name))
+  )
+    return Module.createRequire;
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;

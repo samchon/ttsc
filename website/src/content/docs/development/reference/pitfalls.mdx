@@ -267,15 +267,13 @@ npx ttsc clean
 
 ## A Patch of the Installed `ttsc` Has No Effect
 
-`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code for direct imports, and stack traces name them, but the executables do not read them. An edit made there with `pnpm patch` or `patch-package` changes nothing.
+`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code. The executables use them only when the package carries the mark of a patch tool:
 
-Patch the module's text inside `lib/pack.js`. Or remove this statement from the first lines of the entry you start, for example `lib/launcher/ttsc.js`, and patch the separate file:
+- the folder name `pnpm patch` or Yarn's `patch:` protocol gives the package
+- the `.patch-package.json` file of `patch-package` 8 or later
+- the `.bun-tag-*` file of `bun patch`
 
-```js
-require = require("../pack.js")(__filename);
-```
-
-Preloads and workers are entries of their own, such as `lib/launcher/internal/runtimeHookPreload.js` for the program `ttsx` runs. Each keeps the pack until its own statement is removed.
+Always patch the separate file, never `lib/pack.js`. If the edit still has no effect, your tool left no such mark. This happens with an edit by hand, an older `patch-package`, and a package manager that installs into a plain `node_modules/ttsc`. Create a file named `.patched` beside the `package.json` of `ttsc`, and make it part of the patch.
 
 ## `version` is a smoke verb
 

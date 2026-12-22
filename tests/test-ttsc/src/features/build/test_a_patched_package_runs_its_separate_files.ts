@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies that an installed package a patch tool marked runs its separate
+ * files, and that an unmarked one keeps its pack.
+ *
+ * The executables start from one packed copy of every module. A consumer who
+ * patched a separate file changed nothing and was not told (samchon/ttsc#2522).
+ *
+ * 1. Pack one package per install layout, then edit a separate file of each.
+ * 2. Load the entry: only a marked package runs the edit, also in a module that
+ *    another module loads.
+ *
+ * @evidence contracts/testing.md#distinguishing-cases Each tool's mark stands alone, beside names and folders that only resemble one.
+ * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran.
+ * @evidence contracts/testing.md#behavioral-verification The production packer writes each package, and Node loads it through its ordinary loader.
+ * @evidence contracts/testing.md#execution-ownership A unit case of the test-ttsc runner: no process starts, and the runner removes the packages.
+ */
+export function test_a_patched_package_runs_its_separate_files(): void {
+  const require = createRequire(import.meta.url);
+  const { pack } = require(
+    fileURLToPath(
+      new URL("../../../../../packages/ttsc/build/pack.cjs", import.meta.url),
+    ),
+  ) as {
+    pack(
+      root: string,
+      entries: readonly string[],
+      companions: readonly string[],
+    ): void;
+  };
+  const parent = TestProject.physicalPath(TestProject.tmpdir("ttsc-patched-"));
+  const rows: readonly (readonly [string, string | undefined, string])[] = [
+    ["node_modules/ttsc", undefined, "packed"],
+    [".pnpm/ttsc@1.0.0/node_modules/ttsc", ".patch-note", "packed"],
+    [".pnpm/ttsc@1.0.0_patch_hash=0a1b/node_modules/ttsc", undefined, "edited"],
+    [
+      ".pnpm/ttsc@1.0.0_patch_hash=0a1b_typescript@7.1.0/node_modules/ttsc",
+      undefined,
+      "edited",
+    ],
+    ["unplugged/ttsc-npm-1.0.0-0a1b/node_modules/ttsc", undefined, "packed"],
+    ["unplugged/ttsc-patch-0a1b/node_modules/ttsc", undefined, "edited"],
+    ["package/ttsc", ".patch-package.json", "edited"],
+    ["bun/ttsc", ".bun-tag-0a1b", "edited"],
+    ["hand/ttsc", ".patched", "edited"],
+  ];
+  for (const [place, mark, expected] of rows) {
+    const root = path.join(parent, place);
+    const write = (name: string, text: string): string => {
+      const file = path.join(root, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `"use strict";\n${text}\n`);
+      return file;
+    };
+    const entry = write(
+      "lib/launcher/entry.js",
+      'exports.value = require("../outer").value;',
+    );
+    write("lib/outer.js", 'exports.value = require("./inner").value;');
+    write("lib/inner.js", 'exports.value = "packed";');
+    pack(root, ["lib/launcher/entry.js"], []);
+    write("lib/inner.js", 'exports.value = "edited";');
+    if (mark !== undefined) fs.writeFileSync(path.join(root, mark), "");
+    assert.deepEqual(require(entry), { value: expected }, `${place} ${mark}`);
+  }
+}
