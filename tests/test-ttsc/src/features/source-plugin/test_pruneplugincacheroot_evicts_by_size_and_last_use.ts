@@ -28,6 +28,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 7. Publish binaries within a day of a pass: the entries are read again only once
  *    the sum passes the limit or its record is damaged, and the binary just
  *    published stays, though it is the oldest (samchon/ttsc#2794).
+ * 8. Cut, empty or link the record, move the marker as another ttsc version does,
+ *    or name an entry that is gone: the size is unknown and the entries are read.
+ *    Nothing is written through the link.
+ * 9. Let another build publish and pass while a pass runs: the next sum holds its
+ *    binary, and no binary twice.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped collector runs over real directories; the surviving names and the recorded pass time are compared.
  * @evidence contracts/testing.md#independent-expectations Entry sizes and ages are authored in bytes and milliseconds, and the survivors follow from the documented limit, target and recent window by hand.
@@ -173,15 +178,22 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   assert.deepEqual(entries("outside"), []);
 
   // 7. A build adds its binary to what the last pass left.
-  const publish = (name: string, size: number, age: number): string[] => {
+  const count = (
+    cache: string,
+    added: string,
+    options?: Parameters<typeof prunePluginCacheRoot>[1],
+  ): string[] => {
     const work: string[] = [];
-    prune("grown", {
-      added: seed("grown", name, size, age),
+    prune(cache, {
+      added,
       force: false,
       onWork: (kind) => void work.push(kind),
+      ...options,
     });
     return work;
   };
+  const publish = (name: string, size: number, age: number): string[] =>
+    count("grown", seed("grown", name, size, age));
   const counted = ["resolve"];
   const collected = ["resolve", "snapshot"];
   assert.deepEqual(publish("first", 30, 9 * minute), collected, "no pass yet");
@@ -193,4 +205,54 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   fs.writeFileSync(path.join(root, "grown", ".gc-size"), "\n");
   assert.deepEqual(publish("sixth", 20, 10 * minute), collected);
   assert.deepEqual(entries("grown"), ["fifth", "fourth", "sixth"]);
+
+  // 8. A size that may be too low is not known.
+  const outer = path.join(root, "outer-size");
+  for (const [cache, spoil] of [
+    ["cut", (size) => fs.appendFileSync(size, "+9")],
+    ["empty", (size) => fs.writeFileSync(size, "")],
+    [
+      "linked-size",
+      (size) => {
+        fs.renameSync(size, outer);
+        fs.linkSync(outer, size);
+      },
+    ],
+    // Another ttsc version made a pass and counted nothing.
+    ["other", (_, marker) => fs.writeFileSync(marker, `${now - second}\n`)],
+    ["future", (_, marker) => fs.writeFileSync(marker, `${now + day}\n`)],
+  ] satisfies [string, (size: string, marker: string) => void][]) {
+    assert.deepEqual(count(cache, seed(cache, "one", 20, 0)), collected, cache);
+    assert.deepEqual(count(cache, seed(cache, "two", 20, 0)), counted, cache);
+    spoil(
+      path.join(root, cache, ".gc-size"),
+      path.join(root, cache, ".gc-last-run"),
+    );
+    const held = cache === "linked-size" && fs.readFileSync(outer, "utf8");
+    assert.deepEqual(count(cache, seed(cache, "three", 20, 0)), collected);
+    assert.deepEqual(count(cache, seed(cache, "four", 20, 0)), counted, cache);
+    if (held !== false) assert.equal(fs.readFileSync(outer, "utf8"), held);
+  }
+  assert.deepEqual(
+    count("cut", path.join(root, "cut", "gone")),
+    collected,
+    "an entry that cannot be read",
+  );
+
+  // 9. Another build publishes and passes after this pass read the entries.
+  const first = seed("busy", "first", 40, 9 * minute);
+  fs.mkdirSync(path.join(root, "busy", "gone.lock.v3", "retired"), {
+    recursive: true,
+  });
+  let meanwhile: string[] = [];
+  count("busy", first, {
+    acquireRoot: () => {
+      meanwhile = count("busy", seed("busy", "second", 30, 8 * minute));
+      return null;
+    },
+  });
+  assert.deepEqual(meanwhile, collected);
+  assert.deepEqual(count("busy", seed("busy", "third", 30, 0)), counted);
+  assert.deepEqual(count("busy", seed("busy", "fourth", 20, 0)), collected);
+  assert.deepEqual(entries("busy"), ["fourth", "second", "third"]);
 }

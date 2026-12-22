@@ -35,8 +35,8 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  *
  * A build names the binary it published in `added`. Its bytes are added to what
  * the last pass left, and the entries are read again only when the sum passes
- * the limit (samchon/ttsc#2794). Two builds that end at once can count one
- * binary only, which the daily pass corrects.
+ * the limit (samchon/ttsc#2794). A build killed between its publication and this
+ * call leaves its binary uncounted until the daily pass.
  *
  * Payload deletion acquires the same v3 per-key lease as a builder. A task
  * retired while it was still running remains protected until its exact
@@ -92,15 +92,16 @@ export function prunePluginCacheRoot(
     if (!due && added === undefined) return;
     options.onWork?.("resolve");
     const cacheRoot = SourceBuildCacheLayout.canonicalPluginCacheRoot(root);
+    if (!due && addPluginCacheSize(cacheRoot, added!) <= maxBytes) return;
     const size = path.join(cacheRoot, PLUGIN_CACHE_SIZE_FILE);
-    if (!due) {
-      const total = readPluginCacheSize(size) + directorySize(added!);
-      if (total <= maxBytes) {
-        SourceBuildCacheLayout.replaceCacheMetadataFile(size, `${total}\n`);
-        return;
-      }
-    }
     const marker = path.join(cacheRoot, CachePrunePolicy.GC_MARKER_FILE);
+    // Emptied before the entries are read: a binary published meanwhile is
+    // counted twice at worst, never missed.
+    try {
+      SourceBuildCacheLayout.replaceCacheMetadataFile(size, "");
+    } catch {
+      // The old lines only make the number too high.
+    }
     options.onWork?.("snapshot");
     const remainingBytes = prunePluginCacheEntries(cacheRoot, {
       maxBytes,
@@ -121,10 +122,11 @@ export function prunePluginCacheRoot(
       remainingBytes > maxBytes
         ? now - CachePrunePolicy.GC_INTERVAL_MS + protectedAgeMs
         : now;
-    SourceBuildCacheLayout.replaceCacheMetadataFile(
-      size,
-      `${remainingBytes}\n`,
-    );
+    try {
+      appendPluginCacheSize(size, `=${markerTimestamp} ${remainingBytes}\n`);
+    } catch {
+      // The size stays unknown, so the next build collects again.
+    }
     SourceBuildCacheLayout.replaceCacheMetadataFile(
       marker,
       `${markerTimestamp}\n`,
@@ -134,18 +136,56 @@ export function prunePluginCacheRoot(
   }
 }
 
-/** File of the bytes the last pass left and the binaries published since. */
+/**
+ * File of the bytes the last pass left, `=<time of its marker> <bytes>`, and of
+ * the binaries published since, `+<bytes>`. Each build and pass appends its own
+ * line, so none loses that of another.
+ */
 const PLUGIN_CACHE_SIZE_FILE = ".gc-size";
 
-/** What that file holds; without a readable number the cache may be full. */
-function readPluginCacheSize(file: string): number {
+/**
+ * Count the published entry `added`, and return the size of the cache.
+ *
+ * The size is unknown, and so `Infinity`, when the entry or the file cannot be
+ * read, and when no line belongs to the marker: another version of ttsc then
+ * made the last pass and counted no binary. Two passes that overlap both leave
+ * a line. The larger one is taken, since the pass that emptied the file last saw
+ * every binary without a line.
+ */
+function addPluginCacheSize(root: string, added: string): number {
   try {
-    const text = fs.readFileSync(file, "utf8");
-    if (/^\d+\n$/.test(text)) return Number(text);
+    const file = path.join(root, PLUGIN_CACHE_SIZE_FILE);
+    appendPluginCacheSize(file, `+${directorySize(added, true)}\n`);
+    const marker = fs.readFileSync(
+      path.join(root, CachePrunePolicy.GC_MARKER_FILE),
+      "utf8",
+    );
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    if (lines.pop() !== "") return Infinity;
+    let known = false;
+    let left = 0;
+    let published = 0;
+    for (const line of lines) {
+      const match = /^(?:\+|=(\d+) )(\d+)$/.exec(line);
+      if (match === null) return Infinity;
+      if (match[1] === undefined) published += Number(match[2]);
+      else {
+        known ||= `${match[1]}\n` === marker;
+        left = Math.max(left, Number(match[2]));
+      }
+    }
+    return known ? left + published : Infinity;
   } catch {
-    // No pass recorded one yet.
+    return Infinity;
   }
-  return Infinity;
+}
+
+/** Append one line, but never through a link to a file outside the cache. */
+function appendPluginCacheSize(file: string, line: string): void {
+  const stats = fs.lstatSync(file);
+  if (!stats.isFile() || stats.nlink > 1)
+    throw new Error(`ttsc: linked plugin cache size: ${file}`);
+  fs.appendFileSync(file, line);
 }
 
 /** Resolve explicit GC exclusions without accepting aliases outside root. */
@@ -334,24 +374,30 @@ function readCacheEntryLastUsedAt(dir: string, now: number): number {
   }
 }
 
-/** Sum ordinary payload-file bytes without following listed symbolic entries. */
-function directorySize(dir: string): number {
+/**
+ * Sum ordinary payload-file bytes without following listed symbolic entries.
+ * What cannot be read counts as nothing, or throws when `strict`.
+ */
+function directorySize(dir: string, strict: boolean = false): number {
   let total = 0;
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return total;
   }
   for (const entry of entries) {
     const file = path.join(dir, entry.name);
     try {
       if (entry.isDirectory()) {
-        total += directorySize(file);
+        total += directorySize(file, strict);
       } else if (entry.isFile()) {
         total += fs.statSync(file).size;
       }
-    } catch {}
+    } catch (error) {
+      if (strict) throw error;
+    }
   }
   return total;
 }

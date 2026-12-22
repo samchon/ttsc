@@ -485,10 +485,8 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
       "1\n",
     );
     // The daily pass before a build has been made.
-    fs.writeFileSync(
-      path.join(cache, CachePrunePolicy.GC_MARKER_FILE),
-      `${Date.now()}\n`,
-    );
+    const marker = path.join(cache, CachePrunePolicy.GC_MARKER_FILE);
+    if (!fs.existsSync(marker)) fs.writeFileSync(marker, `${Date.now()}\n`);
     return directory;
   };
   const other = build("own").binary;

@@ -20,8 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a heartbeat and beside a native owner, and require nothing
  *    removed; then require the oldest object alone removed.
  * 4. Add objects within a day of a pass: only the changed buckets are read, again
- *    while another build may write there or the record is damaged, and a pass
- *    starts once the sum passes the limit (samchon/ttsc#2794).
+ *    while another build may write there, in the seconds after a change, and when
+ *    the record is damaged or older than the last pass. A pass starts once the
+ *    sum passes the limit (samchon/ttsc#2794).
  * 5. Prune a cache that links to objects outside it, and require those kept.
  * 6. Prune after a future marker and verify the external hard-link target.
  * 7. Resolve caller-owned caches and verify the entries remain untouched.
@@ -222,9 +223,9 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   // A pass without a heartbeat, or beside a native owner, removes nothing. The
   // owner may come once the pass began; one that was there costs no record.
   const guard = path.join(calmCache, ".ttsc-native-retirements");
-  const claim = (): void => {
-    fs.mkdirSync(guard);
-    fs.writeFileSync(path.join(guard, "guard.json"), "{}");
+  const claim = (location: string = guard): void => {
+    fs.mkdirSync(location);
+    fs.writeFileSync(path.join(location, "guard.json"), "{}");
   };
   const maintenance = path.join(calmCache, ".ttsc-maintenance");
   pruneCalm(0, 0, { startHeartbeat: () => undefined });
@@ -261,13 +262,16 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   redate("51", 180 * minute);
   const collectedAt = path.join(grownCache, ".ttsc-gc");
   fs.writeFileSync(collectedAt, `${now}\n`);
-  const grow = (at: number = now): string[] => {
+  const grow = (at: number = now, meanwhile?: () => void): string[] => {
     const work: string[] = [];
     prune(grownCache, {
       grown: true,
       maxBytes: 12,
       now: at,
-      onWork: (kind) => void work.push(kind),
+      onWork: (kind) => {
+        work.push(kind);
+        if (kind === "measure") meanwhile?.();
+      },
       protectedAgeMs: 0,
       targetBytes: 8,
     });
@@ -279,37 +283,71 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   ]);
   assert.deepEqual(grow(), both);
   assert.deepEqual(grow(), none);
+  // The next object may get the date of a bucket that has just changed.
   add("50", "second", "1");
-  assert.deepEqual(grow(), one);
-  assert.deepEqual(grow(), none);
+  assert.deepEqual([grow(), grow()], [one, one]);
+  redate("50", 2_000);
+  assert.deepEqual([grow(), grow()], [one, one]);
+  redate("50", 3_000);
+  assert.deepEqual([grow(), grow()], [one, none]);
 
   // What another build may still be writing is measured again.
   const writer = path.join(grownCache, ".ttsc-build-leases", "writer.json");
   fs.mkdirSync(path.dirname(writer));
-  fs.writeFileSync(
-    writer,
-    JSON.stringify({
-      directoryName: ".ttsc-build-leases",
-      hostname: "localhost",
-      pid: 2_147_483_647,
-      startedAt: now,
-      status: "active",
-      version: 1,
-    }),
-  );
-  setTimes(writer, now);
+  const write = (): void => {
+    fs.writeFileSync(
+      writer,
+      JSON.stringify({
+        directoryName: ".ttsc-build-leases",
+        hostname: "localhost",
+        pid: 2_147_483_647,
+        startedAt: now,
+        status: "active",
+        version: 1,
+      }),
+    );
+    setTimes(writer, now);
+  };
+  write();
   redate("50", 200 * minute);
   assert.deepEqual([grow(), grow()], [one, one]);
   fs.rmSync(writer);
   assert.deepEqual([grow(), grow()], [one, none]);
+  // It may end or begin while the buckets are read. One that uses this cache as
+  // its own leaves a guard and no lease.
+  write();
+  redate("50", 210 * minute);
+  assert.deepEqual(
+    grow(now, () => fs.rmSync(writer)),
+    one,
+  );
+  assert.deepEqual([grow(), grow()], [one, none]);
+  const owner = path.join(grownCache, ".ttsc-native-retirements");
+  redate("50", 220 * minute);
+  assert.deepEqual(
+    grow(now, () => claim(owner)),
+    one,
+  );
+  fs.rmSync(owner, { recursive: true });
+  assert.deepEqual([grow(), grow()], [one, none]);
 
-  // A record that cannot be true is not used.
+  // A record that cannot be true is not used, nor one from before another pass.
   const measured = path.join(grownCache, ".ttsc-gc-size");
   const dated = fs.statSync(path.join(grownCache, "50")).mtimeMs;
-  for (const record of ["{", "{}", '[["50"]]', `[["50",[${dated},-9]]]`]) {
+  const under = `{"marker":"${now}\\n","buckets":`;
+  for (const record of [
+    "{",
+    "{}",
+    `${under}{}}`,
+    `${under}[["50"]]}`,
+    `${under}[["50",[${dated},-9]]]}`,
+  ]) {
     fs.writeFileSync(measured, record);
     assert.deepEqual(grow(), both, record);
   }
+  assert.deepEqual(grow(), none);
+  fs.writeFileSync(collectedAt, `${now - 1_000}\n`);
+  assert.deepEqual([grow(), grow()], [both, none]);
 
   // Over the limit the oldest object goes, and everything is measured anew.
   add("51", "second", "123");
@@ -317,6 +355,7 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   assert.equal(fs.existsSync(oldest), false);
   assert.deepEqual(grow(), both);
   assert.deepEqual(grow(now + day), [...none!, "snapshot"], "a day later");
+  assert.deepEqual(grow(), [...none!, "snapshot"], "a pass in the future");
 
   // A link in the cache leads to objects that are not the cache's to delete.
   const linkedCache = path.join(root, "linked-objects");

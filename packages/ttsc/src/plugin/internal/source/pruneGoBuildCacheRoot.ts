@@ -35,7 +35,7 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * @evidence contracts/portability.md#os-neutral-implementation Observed ordinary-root spelling, native Dirents and per-file removals avoid shell operations and OS-default identity assumptions; sequential metadata checks do not pin later pathnames.
  * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. One that grew since adds one listing, one stat for each of at most 256 buckets, and the files of the buckets that changed. Otherwise listing includes root/bucket entries and their names; selected-file native stats and two O(N log N) numeric sorts account for N observed files without reading payload bytes. Arrays/Sets retain path text and metadata. Root validation, marker bytes, lease-record scans and heartbeat startup add delegated native/JSON costs; inaccessible observations can undercount rather than certify total disk usage.
  *
- * @evidence contracts/performance.md#reuse-equivalent-work The measured bytes of a bucket stand while its directory keeps its date, and are recorded only while no build may be writing. Go itself establishes the equivalence of objects.
+ * @evidence contracts/performance.md#reuse-equivalent-work The measured bytes of a bucket stand while its directory keeps its date and no pass came between, and are recorded only while no build may be writing. Go itself establishes the equivalence of objects.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources Default 8 GiB triggers removal toward 6 GiB of accounted files, with a target-sized metadata-recent reserve. Live/unknown leases, missing observations, excluded kinds and failed deletion prevent a hard disk bound. Finally calls intent finish; ordinary synchronous callers do not join refresher termination, while opted-in owners join tracked exit/close and receive failures. Native guards can retain inputs without an age bound; record cleanup can fail; marker pacing requires another invocation and does not schedule maintenance itself.
  */
@@ -212,10 +212,16 @@ function pruneGoBuildCacheEntries(
  * The bytes of all objects, read again only in the buckets that changed.
  *
  * Go adds an object by creating a file in its bucket, and that dates the
- * directory. The bytes of a bucket whose date still stands are those of the
- * last measure (samchon/ttsc#2794). Go writes an object in place, so nothing is
- * remembered while another build may be writing one. Each collection removes the
- * record, so that every bucket is read again after it.
+ * directory. The bytes of a bucket whose date still stands are those of the last
+ * measure (samchon/ttsc#2794). Go writes an object in place, so nothing is
+ * remembered while another build may be writing one. A bucket changed within the
+ * last seconds is not remembered either: a coarse file system gives the next
+ * object the same date.
+ *
+ * A record holds only beside the marker it was made under, so every bucket is
+ * read again after a pass, also one of another ttsc version. Until then an
+ * object that a killed Go left short, and a later one completed, counts as
+ * short.
  */
 function measureGoBuildCache(
   root: string,
@@ -223,9 +229,21 @@ function measureGoBuildCache(
   onWork: IGoBuildCachePruneOptions["onWork"],
 ): number {
   const record = path.join(root, GO_BUILD_CACHE_SIZE_FILE);
-  const known = readGoBuildCacheSizes(record);
+  const marker = fs.readFileSync(
+    path.join(root, GO_BUILD_CACHE_GC_MARKER_FILE),
+    "utf8",
+  );
+  const known = readGoBuildCacheSizes(record, marker);
   const sizes = new Map<string, readonly [mtimeMs: number, bytes: number]>();
-  let changed = false;
+  const idle = (): boolean =>
+    !SourceNativeRetirement.isProtected(root) &&
+    GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+      root,
+      GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
+      now,
+    ).length === 0;
+  // Whether no build was writing before the first bucket was read.
+  let idleBefore: boolean | undefined;
   let total = 0;
   for (const name of goBuildCacheBuckets(root)) {
     const bucket = path.join(root, name);
@@ -235,8 +253,8 @@ function measureGoBuildCache(
     const last = known.get(name);
     let size = last;
     if (last?.[0] !== stats.mtimeMs) {
+      idleBefore ??= idle();
       onWork?.("measure");
-      changed = true;
       size = [
         stats.mtimeMs,
         goBuildCacheBucketObjects(bucket).reduce(
@@ -245,21 +263,15 @@ function measureGoBuildCache(
         ),
       ];
     }
-    sizes.set(name, size!);
+    if (stats.mtimeMs < now - GO_BUILD_CACHE_DATE_GRANULARITY_MS)
+      sizes.set(name, size!);
     total += size![1];
   }
-  if (
-    changed &&
-    GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
-      root,
-      GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
-      now,
-    ).length === 0
-  )
+  if (idleBefore === true && idle())
     try {
       SourceBuildCacheLayout.replaceCacheMetadataFile(
         record,
-        JSON.stringify([...sizes]),
+        JSON.stringify({ marker, buckets: [...sizes] }),
       );
     } catch {
       // The next build measures the same buckets once more.
@@ -270,13 +282,25 @@ function measureGoBuildCache(
 /** File of {@link measureGoBuildCache} beside the interval marker. */
 const GO_BUILD_CACHE_SIZE_FILE = ".ttsc-gc-size";
 
-/** What the last measure found, or nothing when its record cannot be read. */
+/** The coarsest dates a supported file system keeps, those of FAT. */
+const GO_BUILD_CACHE_DATE_GRANULARITY_MS = 2_000;
+
+/**
+ * What the last measure under `marker` found, or nothing when its record cannot
+ * be read.
+ */
 function readGoBuildCacheSizes(
   file: string,
+  marker: string,
 ): Map<string, readonly [mtimeMs: number, bytes: number]> {
   try {
-    const entries: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    const record = JSON.parse(fs.readFileSync(file, "utf8")) as {
+      buckets?: unknown;
+      marker?: unknown;
+    };
+    const entries = record.buckets;
     if (
+      record.marker === marker &&
       Array.isArray(entries) &&
       entries.every(
         (entry) =>
