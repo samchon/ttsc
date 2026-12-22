@@ -9,6 +9,15 @@ import (
 
 // GitConfiguration is what Git's configuration adds to the files that decide
 // which sources a worktree ignores. The paths need not exist.
+//
+// @evidence contracts/common.md#principled-implementation Configuration and ignore files are kept apart, because a change of the first can name other ignore files while a change of the second cannot.
+// @evidence contracts/common.md#clear-and-simple-design The type holds two lists of paths; ReadGitConfiguration fills them.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A path that does not exist is listed too, so its creation is not missed.
+// @evidence contracts/common.md#meaningful-documentation The comments name what each list holds and that a path may be absent.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type only carries paths; the functions that fill it choose their form.
+// @evidenceExclude contracts/performance.md#efficient-algorithms A data type chooses no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A data type shares no computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A data type owns no resource; its holder decides how long the lists live.
 type GitConfiguration struct {
   // Files hold configuration, or would once they are created.
   Files []string
