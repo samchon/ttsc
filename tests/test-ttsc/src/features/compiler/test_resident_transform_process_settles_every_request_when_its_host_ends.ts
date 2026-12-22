@@ -14,8 +14,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 1. Read what the client starts and writes, and answer concurrent requests in
  *    order, across split and joined lines.
  * 2. Refuse malformed and mismatched replies.
- * 3. End or break the host while two requests wait, and require the cause in
- *    both errors and in the error of a later request.
+ * 3. End or break the host while two requests wait, and require the cause in both
+ *    errors and in the error of a later request.
  * 4. Cancel before and after a request is written.
  * 5. Stop hosts that obey, ignore a cooperative signal or already ended.
  *
@@ -28,7 +28,12 @@ export async function test_resident_transform_process_settles_every_request_when
   const open = (program: AuthoredHostProcess.IProgram, grace?: number) => {
     const starter = AuthoredHostProcess.starter(program);
     const client = new ResidentTransformProcess(
-      { args: ["serve", "--cwd=x"], binary: "/host", cwd: "/x", env: { A: "1" } },
+      {
+        args: ["serve", "--cwd=x"],
+        binary: "/host",
+        cwd: "/x",
+        env: { A: "1" },
+      },
       starter.start,
       grace,
     );
@@ -88,14 +93,23 @@ export async function test_resident_transform_process_settles_every_request_when
   });
   assert.deepEqual(
     (
-      await Promise.all([ask(joined.client, "a.ts"), ask(joined.client, "b.ts")])
+      await Promise.all([
+        ask(joined.client, "a.ts"),
+        ask(joined.client, "b.ts"),
+      ])
     ).map((reply) => reply.typescript),
     ["1", "2"],
   );
 
   // 2. Replies no request can take.
-  await assert.rejects(ask(echo.client, "swapped.ts"), /invalid transform reply/);
-  await assert.rejects(ask(echo.client, "textless.ts"), /invalid transform reply/);
+  await assert.rejects(
+    ask(echo.client, "swapped.ts"),
+    /invalid transform reply/,
+  );
+  await assert.rejects(
+    ask(echo.client, "textless.ts"),
+    /invalid transform reply/,
+  );
   assert.equal((await ask(echo.client, "c.ts")).typescript, "echo:c.ts é");
   const cyclic: Record<string, unknown> = {};
   cyclic.self = cyclic;
@@ -109,11 +123,14 @@ export async function test_resident_transform_process_settles_every_request_when
 
   // 3. Every end of a host, with the cause the user needs.
   const ends: [RegExp, (host: AuthoredHostProcess) => void][] = [
-    [/^Error: panic: boom$/, (host) => {
-      host.stderr.write("panic: ");
-      host.stderr.write("boom\n");
-      host.exit(2);
-    }],
+    [
+      /^Error: panic: boom$/,
+      (host) => {
+        host.stderr.write("panic: ");
+        host.stderr.write("boom\n");
+        host.exit(2);
+      },
+    ],
     [/exited \(code 7\)$/, (host) => host.exit(7)],
     [/exited \(code 0\)$/, (host) => host.exit(0)],
     [/exited \(code null, signal SIGSEGV\)$/, (host) => host.exit("SIGSEGV")],
@@ -137,7 +154,9 @@ export async function test_resident_transform_process_settles_every_request_when
   const early = new AbortController();
   early.abort("closed");
   await assert.rejects(
-    echo.client.request({ file: "x.ts" }, "transform", { signal: early.signal }),
+    echo.client.request({ file: "x.ts" }, "transform", {
+      signal: early.signal,
+    }),
     { name: "AbortError", message: /cancelled: closed$/ },
   );
   assert.equal(lines.includes('{"file":"x.ts"}'), false);
@@ -190,7 +209,10 @@ export async function test_resident_transform_process_settles_every_request_when
 
 /** Two waiting requests and a later one all fail for `cause`. */
 async function refuses(
-  { client, host }: { client: ResidentTransformProcess; host: AuthoredHostProcess },
+  {
+    client,
+    host,
+  }: { client: ResidentTransformProcess; host: AuthoredHostProcess },
   cause: RegExp,
 ): Promise<void> {
   const waiting = ["a.ts", "b.ts"].map((file) =>

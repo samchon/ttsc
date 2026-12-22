@@ -326,7 +326,6 @@ export namespace CompilerDiagnostics {
       .join("\n");
   }
 
-
   /**
    * Give a result that reports diagnostics without any text a rendered report.
    *

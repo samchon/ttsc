@@ -15,8 +15,8 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  *
  * 1. Read what the client starts and writes for a script and an executable.
  * 2. Deliver one answer in every order and split of its two streams.
- * 3. End, break or corrupt the host at each point of a generation, and require
- *    the client to yield, stop the host and stay usable as a dead one.
+ * 3. End, break or corrupt the host at each point of a generation, and require the
+ *    client to yield, stop the host and stay usable as a dead one.
  * 4. Deliver a large answer in small chunks with work linear in its size.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, request line, answers, signals and hold on the event loop are observed.

@@ -75,7 +75,9 @@ export async function test_resident_transform_serve_hosts_admit_a_new_host_only_
     ResidentTransformServeHosts.retireIdle();
     assert.deepEqual(running(), []);
     const start = program.hosts.length;
-    const held = range(0, limit).map((index) => run(call(`busy-${index}`, "hold")));
+    const held = range(0, limit).map((index) =>
+      run(call(`busy-${index}`, "hold")),
+    );
     assert.equal(await run(call("declined")), undefined);
     ResidentTransformServeHosts.retireIdle();
     assert.deepEqual(running(), range(start, start + limit));

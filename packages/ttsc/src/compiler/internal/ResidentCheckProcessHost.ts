@@ -220,8 +220,8 @@ export class ResidentCheckProcessHost {
    * Two ends belong to an ordinary stop and succeed (samchon/ttsc#2311). A host
    * in the middle of a check cannot read the end of its input, so the forced
    * termination of a host that still owed a reply is the designed stop. A
-   * terminal sends its interrupt to the whole process group, so a host can end by
-   * `SIGINT` before it is asked. Windows reports that end as an exit code,
+   * terminal sends its interrupt to the whole process group, so a host can end
+   * by `SIGINT` before it is asked. Windows reports that end as an exit code,
    * without a signal. Both still require the actual close event.
    *
    * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.

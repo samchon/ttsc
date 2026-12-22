@@ -10,9 +10,9 @@ import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtsc
  * every transform preserves the sources the check reads. A project without a
  * transform joins it to the utility host only when the caller transforms.
  *
- * The packages of a host initialize in the order of their names, and the
- * driver pairs them with the manifest by position. The check's names therefore
- * sort behind the linked transforms.
+ * The packages of a host initialize in the order of their names, and the driver
+ * pairs them with the manifest by position. The check's names therefore sort
+ * behind the linked transforms.
  *
  * @param records The selected plugins in manifest order.
  * @param options What the caller runs, and how a package path is resolved.

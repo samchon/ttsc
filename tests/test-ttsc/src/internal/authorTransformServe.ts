@@ -3,8 +3,8 @@ import { AuthoredHostProcess } from "./AuthoredHostProcess";
 /**
  * The host's side of the `transform-serve` protocol, as `utility.Host` in Go
  * writes it: the frame that ends standard error, then the reply line on
- * standard output. `transform_serve_answers_as_one_shot_transform_test.go` holds
- * the real writer to the same shape.
+ * standard output. `transform_serve_answers_as_one_shot_transform_test.go`
+ * holds the real writer to the same shape.
  *
  * @param handle Answer one request; `undefined` leaves it unanswered.
  */

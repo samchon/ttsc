@@ -15,10 +15,10 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *
  * 1. Read what the owner starts and writes, and the optional reply fields.
  * 2. Send every malformed reply, and require the owner to retire the host.
- * 3. End a host in each way it can end, before and after the stop, on Windows
- *    and elsewhere.
- * 4. Leave a host that survives even the forced end, and require the owner to
- *    say so instead of authorizing a replacement.
+ * 3. End a host in each way it can end, before and after the stop, on Windows and
+ *    elsewhere.
+ * 4. Leave a host that survives even the forced end, and require the owner to say
+ *    so instead of authorizing a replacement.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process behind the start function the owner takes; its start request, written lines, results, signals and closing outcome are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one end or one reply line, and the issue decides which ends are an ordinary stop.
@@ -129,7 +129,11 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     const { owner, host } = open(answering(malformed));
     const waiting = [owner.request("x\n"), owner.request("y\n")];
     for (const request of waiting)
-      await assert.rejects(request, /malformed reply/, JSON.stringify(malformed));
+      await assert.rejects(
+        request,
+        /malformed reply/,
+        JSON.stringify(malformed),
+      );
     await assert.rejects(owner.request("z\n"), /malformed reply/);
     await owner.waitForExit();
     assert.equal(host.running, false);

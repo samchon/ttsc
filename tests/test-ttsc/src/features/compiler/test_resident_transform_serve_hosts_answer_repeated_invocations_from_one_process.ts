@@ -40,24 +40,26 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
   const alpha = path.join(root, "alpha");
   const beta = path.join(root, "beta");
   let release: () => void = () => {};
-  const program: ReturnType<typeof authorTransformServe> = authorTransformServe((request, host) => {
-    const reply = {
-      reply: {
-        generation: String(program.hosts.indexOf(host)),
-        status: 0,
-        stdout: JSON.stringify(request),
-      },
-    };
-    if (request.args[0] === "crash") host.exit(9);
-    else if (request.args[0] === "hold")
-      release = () => {
-        const frames = authorTransformServe.frames(request.nonce, reply);
-        host.stderr.write(frames.stderr);
-        host.stdout.write(frames.stdout);
+  const program: ReturnType<typeof authorTransformServe> = authorTransformServe(
+    (request, host) => {
+      const reply = {
+        reply: {
+          generation: String(program.hosts.indexOf(host)),
+          status: 0,
+          stdout: JSON.stringify(request),
+        },
       };
-    else return reply;
-    return undefined;
-  });
+      if (request.args[0] === "crash") host.exit(9);
+      else if (request.args[0] === "hold")
+        release = () => {
+          const frames = authorTransformServe.frames(request.nonce, reply);
+          host.stderr.write(frames.stderr);
+          host.stdout.write(frames.stdout);
+        };
+      else return reply;
+      return undefined;
+    },
+  );
   const call = (
     env: NodeJS.ProcessEnv = {},
     changed: Partial<ResidentTransformServeHosts.ICall> = {},
