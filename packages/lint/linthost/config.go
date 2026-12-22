@@ -1494,7 +1494,7 @@ func parseExternalConfigStore(raw any, configDir string) (*ConfigStore, error) {
 // guard so a config that `extends` itself (directly or transitively) is
 // rejected.
 func collectConfigStore(raw any, configDir, rootPath string) (*ConfigStore, error) {
-  return collectConfigStoreWithin(raw, configDir, rootPath, configDir)
+  return collectConfigStoreWithin(raw, configDir, rootPath, configDir, nil)
 }
 
 func collectConfigStoreWithin(
@@ -1502,6 +1502,7 @@ func collectConfigStoreWithin(
   configDir string,
   rootPath string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (*ConfigStore, error) {
   store := &ConfigStore{
     patterns:       &userPatternCache{},
@@ -1514,7 +1515,7 @@ func collectConfigStoreWithin(
     chain = []string{rootPath}
     store.paths = append(store.paths, rootPath)
   }
-  if err := collectConfigObject(store, raw, configDir, "config", chain); err != nil {
+  if err := collectConfigObject(store, raw, configDir, "config", chain, proofs); err != nil {
     return nil, err
   }
   return store, nil
@@ -1567,7 +1568,7 @@ func appendExtendsLink(chain []string, next string) ([]string, error) {
 // `chain` carries the resolved absolute paths of the config files already on
 // the current `extends` lineage (root first); appendExtendsLink consults it to
 // reject cyclic or pathologically deep chains before another file is read.
-func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chain []string) error {
+func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chain []string, proofs *configProofs) error {
   if raw == nil {
     return nil
   }
@@ -1602,6 +1603,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     evaluated, err := loadConfigFileEvaluationWithin(
       location,
       store.resolutionRoot,
+      proofs,
     )
     if err != nil {
       return err
@@ -1609,7 +1611,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     appendConfigPaths(store, evaluated.dependencies)
     appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
     appendResidentConfigEvaluation(store, location, evaluated)
-    if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain); err != nil {
+    if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain, proofs); err != nil {
       return err
     }
   }
@@ -1857,7 +1859,7 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version and absolute entry path/content, plus the resolution root for a script config, with recorded dependency fingerprints revalidated on hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Environment, network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned parsed store owns entries/options and public/resident dependency provenance until its consumer releases it. Loader helpers wait for each evaluator child and defer temporary-directory cleanup on success/error; their background contexts provide no caller deadline or external cancellation, and cleanup errors are not surfaced. Memory evaluation entries live for the process and disk entries have no eviction policy here, growing with distinct versioned content/dependency payloads. This loader imposes no total config-byte, branch-population or evaluator-runtime bound.
 func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResolver, error) {
-  return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func loadConfigResolverForEntry(
@@ -1866,6 +1868,7 @@ func loadConfigResolverForEntry(
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, error) {
   if entry == nil {
     return RuleConfig{}, nil
@@ -1885,7 +1888,7 @@ func loadConfigResolverForEntry(
       return nil, fmt.Errorf("@ttsc/lint: \"configFile\" must not be empty")
     }
     location := resolveConfigFilePathForProject(configFile, cwd, tsconfigPath, useExplicitConfigDir)
-    return loadConfigResolver(location, resolutionRoot)
+    return loadConfigResolver(location, resolutionRoot, proofs)
   }
 
   discovered, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
@@ -1899,7 +1902,7 @@ func loadConfigResolverForEntry(
       strings.Join(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), ", then from "),
     )
   }
-  resolver, err := loadConfigResolver(discovered, resolutionRoot)
+  resolver, err := loadConfigResolver(discovered, resolutionRoot, proofs)
   if err != nil {
     return nil, err
   }
@@ -1942,8 +1945,9 @@ func appendConfigDiscovery(store *ConfigStore, origins []string, found string) {
 func loadConfigResolver(
   location string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (RuleResolver, error) {
-  evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot)
+  evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot, proofs)
   if err != nil {
     return nil, err
   }
@@ -1952,6 +1956,7 @@ func loadConfigResolver(
     filepath.Dir(location),
     location,
     resolutionRoot,
+    proofs,
   )
   if err != nil {
     return nil, err
@@ -2276,12 +2281,15 @@ type cachedConfigEvaluation struct {
 }
 
 func loadConfigFileEvaluation(location string) (evaluatedConfigFile, error) {
-  return loadConfigFileEvaluationWithin(location, filepath.Dir(location))
+  return loadConfigFileEvaluationWithin(location, filepath.Dir(location), nil)
 }
 
+// loadConfigFileEvaluationWithin takes an evaluation kept for another package
+// of the check when its inputs stand by proofs.
 func loadConfigFileEvaluationWithin(
   location string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (evaluatedConfigFile, error) {
   if strings.TrimSpace(resolutionRoot) == "" {
     resolutionRoot = filepath.Dir(location)
@@ -2296,6 +2304,7 @@ func loadConfigFileEvaluationWithin(
     return loadJSONConfigEvaluation(location)
   case ".js", ".cjs", ".mjs":
     return loadCachedConfigEvaluationForRoot(
+      proofs,
       location,
       resolutionRoot,
       func(location string) (evaluatedConfigFile, error) {
@@ -2307,6 +2316,7 @@ func loadConfigFileEvaluationWithin(
     // one evaluation of their config. A script config above keeps its root: its
     // process starts in the directory of the check and receives the root.
     return loadCachedConfigEvaluation(
+      proofs,
       location,
       func(location string) (evaluatedConfigFile, error) {
         return loadTypeScriptConfigEvaluationWithin(location, resolutionRoot, (*exec.Cmd).Run)
@@ -2425,6 +2435,7 @@ func configCacheKey(kind, absPath string, content []byte) string {
 // re-runs next time.
 func loadCachedConfigFile(location string, eval func(string) (any, error)) (any, error) {
   evaluated, err := loadCachedConfigEvaluationWithPolicy(
+    nil,
     location,
     func(location string) (evaluatedConfigFile, error) {
       value, err := eval(location)
@@ -2437,18 +2448,21 @@ func loadCachedConfigFile(location string, eval func(string) (any, error)) (any,
 }
 
 func loadCachedConfigEvaluation(
+  proofs *configProofs,
   location string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
-  return loadCachedConfigEvaluationWithPolicy(location, eval, true, "")
+  return loadCachedConfigEvaluationWithPolicy(proofs, location, eval, true, "")
 }
 
 func loadCachedConfigEvaluationForRoot(
+  proofs *configProofs,
   location string,
   resolutionRoot string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
   return loadCachedConfigEvaluationWithPolicy(
+    proofs,
     location,
     eval,
     true,
@@ -2457,6 +2471,7 @@ func loadCachedConfigEvaluationForRoot(
 }
 
 func loadCachedConfigEvaluationWithPolicy(
+  proofs *configProofs,
   location string,
   eval func(string) (evaluatedConfigFile, error),
   dependenciesRequired bool,
@@ -2491,7 +2506,7 @@ func loadCachedConfigEvaluationWithPolicy(
   configEvalCacheMu.Unlock()
   if ok &&
     cached.DependenciesTracked == dependenciesRequired &&
-    configDependencyDigestsAreCurrent(cached.Dependencies) {
+    proofs.current(cached.Dependencies) {
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "memory-hit",
       "dependencies": cached.Dependencies, "dependenciesTracked": cached.DependenciesTracked,
@@ -2500,7 +2515,7 @@ func loadCachedConfigEvaluationWithPolicy(
   }
   if disk, hit := readConfigDiskCache(abs, key); hit &&
     disk.DependenciesTracked == dependenciesRequired &&
-    configDependencyDigestsAreCurrent(disk.Dependencies) {
+    proofs.current(disk.Dependencies) {
     configEvalCacheMu.Lock()
     configEvalCache[key] = disk
     configEvalCacheMu.Unlock()
@@ -2511,6 +2526,9 @@ func loadCachedConfigEvaluationWithPolicy(
     return evaluatedConfigFileFromCache(disk), nil
   }
 
+  // An evaluation can write where the config resolves its modules, so nothing
+  // found before it answers for what it read.
+  defer proofs.forget()
   var evaluated evaluatedConfigFile
   for attempt := 0; attempt < 3; attempt++ {
     evaluated, err = eval(location)

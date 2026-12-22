@@ -87,7 +87,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     }, nil
   }
 
-  first, err := loadCachedConfigEvaluation(config, evaluate)
+  first, err := loadCachedConfigEvaluation(nil, config, evaluate)
   if err != nil {
     t.Fatalf("first load: %v", err)
   }
@@ -98,7 +98,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   configEvalCacheMu.Lock()
   configEvalCache = map[string]cachedConfigEvaluation{}
   configEvalCacheMu.Unlock()
-  second, err := loadCachedConfigEvaluation(config, evaluate)
+  second, err := loadCachedConfigEvaluation(nil, config, evaluate)
   if err != nil {
     t.Fatalf("disk-cache load: %v", err)
   }
@@ -107,7 +107,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   }
 
   write(helper, "beta")
-  third, err := loadCachedConfigEvaluation(config, evaluate)
+  third, err := loadCachedConfigEvaluation(nil, config, evaluate)
   if err != nil {
     t.Fatalf("changed dependency load: %v", err)
   }
@@ -129,13 +129,13 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     return evaluated, nil
   }
   write(config, `module.exports = require("./selection.cjs"); // unstable`)
-  if _, err := loadCachedConfigEvaluation(config, unstable); err != nil {
+  if _, err := loadCachedConfigEvaluation(nil, config, unstable); err != nil {
     t.Fatalf("unstable load: %v", err)
   }
   if unstableCalls != 3 {
     t.Fatalf("unstable evaluation attempts = %d, want bounded 3", unstableCalls)
   }
-  if _, err := loadCachedConfigEvaluation(config, unstable); err != nil {
+  if _, err := loadCachedConfigEvaluation(nil, config, unstable); err != nil {
     t.Fatalf("second unstable load: %v", err)
   }
   if unstableCalls != 6 {
@@ -429,7 +429,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     }
   })
   for index, contextRoot := range []string{rootA, rootA + string(filepath.Separator) + ".", rootB, rootA} {
-    evaluated, err := loadCachedConfigEvaluationForRoot(config, contextRoot, rootEvaluate)
+    evaluated, err := loadCachedConfigEvaluationForRoot(nil, config, contextRoot, rootEvaluate)
     if err != nil {
       t.Fatalf("root cache epoch %d: %v", index, err)
     }

@@ -66,7 +66,7 @@ func (s *siblingLintState) loadSiblingRules(
 ) (RuleResolver, uint64, error) {
   siblingDir := filepath.Dir(siblingConfig)
   if s == nil {
-    rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat)
+    rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat, proofs)
     return rules, 0, err
   }
   return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat, proofs)

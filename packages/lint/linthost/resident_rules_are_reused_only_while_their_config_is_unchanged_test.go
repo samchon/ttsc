@@ -135,10 +135,10 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   if err != nil {
     t.Fatalf("recording a settled configuration: %v", err)
   }
-  if hashRuleConfigs(resolver, time.Now()) == nil {
+  if hashRuleConfigs(resolver, nil, time.Now()) == nil {
     t.Fatal("a configuration that settled before the load began recorded nothing; the memo could never hit and every assertion above it would pass vacuously")
   }
-  if hashRuleConfigs(resolver, time.Now().Add(-time.Hour)) != nil {
+  if hashRuleConfigs(resolver, nil, time.Now().Add(-time.Hour)) != nil {
     t.Fatal("a configuration that moved after the load began was recorded as the state the resolver was built from; the memo would answer from rules the project no longer declares until some later edit happened to disagree")
   }
 
@@ -149,7 +149,7 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
     if err != nil {
       t.Fatalf("stating %s: %v", location, err)
     }
-    if hashRuleConfigs(resolver, info.ModTime()) == nil {
+    if hashRuleConfigs(resolver, nil, info.ModTime()) == nil {
       t.Fatalf("a configuration whose save shares the load's start instant recorded nothing; on a platform with a coarse clock that is every save, and the memo would never record at all")
     }
   }

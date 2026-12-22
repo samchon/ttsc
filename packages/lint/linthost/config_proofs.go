@@ -12,8 +12,8 @@ import (
 // the check: an edit that lands inside it is found by the next one, because what
 // is compared are the bytes the config was evaluated from.
 //
-// A nil *configProofs asks every time. A load uses it, because an answer from
-// before the evaluation says nothing about what the evaluation read.
+// A nil *configProofs asks every time. An evaluation is compared so before it is
+// kept, because an answer from before it says nothing about what it read.
 type configProofs struct {
   mu      sync.Mutex
   answers map[configQuestion]func() string
@@ -50,6 +50,16 @@ func (p *configProofs) ask(about, location string, answer func(string) string) s
   }
   p.mu.Unlock()
   return once()
+}
+
+// forget drops the answers about recorded inputs.
+func (p *configProofs) forget() {
+  if p == nil {
+    return
+  }
+  p.mu.Lock()
+  defer p.mu.Unlock()
+  clear(p.answers)
 }
 
 // statOnce returns a stat that asks for each path once in the check. Discovery

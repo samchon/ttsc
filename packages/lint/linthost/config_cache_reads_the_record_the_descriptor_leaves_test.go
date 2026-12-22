@@ -90,7 +90,7 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     }
 
     evaluations := 0
-    evaluated, err := loadCachedConfigEvaluation(config, func(string) (evaluatedConfigFile, error) {
+    evaluated, err := loadCachedConfigEvaluation(nil, config, func(string) (evaluatedConfigFile, error) {
       evaluations++
       return evaluatedConfigFile{
         value:               map[string]any{"rules": map[string]any{"no-var": "off"}},

@@ -716,7 +716,7 @@ func (cache *residentRuleCache) acquireEntry(
   // a state read afterwards would describe that save rather than the resolver
   // built from what came before it.
   started := time.Now()
-  resolver, err := loadRulesForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
+  resolver, err := loadRulesForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat, proofs)
   if err != nil {
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
@@ -727,7 +727,7 @@ func (cache *residentRuleCache) acquireEntry(
     cache.generation = 0
     return nil, 0, err
   }
-  snapshot := hashRuleConfigs(resolver, started)
+  snapshot := hashRuleConfigs(resolver, proofs, started)
   if snapshot != nil && autoDiscovered {
     afterDiscovered, discoverErr := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
     if !discoveryOK || discoverErr != nil || afterDiscovered == "" || afterDiscovered != beforeDiscovered {
@@ -856,7 +856,10 @@ func entryCacheKey(entry *PluginEntry, cwd, tsconfigPath string) string {
 // Read first and stat second, in that order. A write landing between the two
 // moves the modification time forward and is caught; stating it first would
 // leave the window the check exists to close.
-func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConfigSnapshot {
+//
+// The packages of one check share proofs. The recorded digests are those of the
+// evaluation, so an edit that a shared answer misses fails the next comparison.
+func hashRuleConfigs(resolver RuleResolver, proofs *configProofs, started time.Time) *residentRuleConfigSnapshot {
   if configCacheDisabled() {
     return nil
   }
@@ -864,7 +867,7 @@ func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConf
   if len(state.files) == 0 && len(state.dependencies) == 0 {
     return nil
   }
-  if !configDependencyDigestsAreCurrent(state.dependencies) {
+  if !proofs.current(state.dependencies) {
     return nil
   }
   // A tracked JSON file already has a validated raw-byte digest. It still
@@ -917,7 +920,7 @@ func loadRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if err != nil {
     return nil, err
   }
-  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func loadRulesForEntry(
@@ -926,11 +929,12 @@ func loadRulesForEntry(
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, error) {
   if entry == nil {
     return bindProjectRuleResolver(RuleConfig{})
   }
-  resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
+  resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat, proofs)
   if err != nil {
     return nil, err
   }

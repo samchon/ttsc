@@ -113,7 +113,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
   // evaluation there and starts no process for one.
   load := func(what string) (int, uint64) {
     t.Helper()
-    if _, err := loadCachedConfigEvaluation(config, evaluate); err != nil {
+    if _, err := loadCachedConfigEvaluation(nil, config, evaluate); err != nil {
       t.Fatalf("%s: %v", what, err)
     }
     before := cache.loads
