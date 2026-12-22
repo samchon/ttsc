@@ -12,7 +12,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author a nonexecutable tool and normalize its owned mode to 0755.
  * 2. Restore 0666 and require only owner execution for a selected tool.
  * 3. Keep an already executable selected mode unchanged on the warm call.
- * 4. Reject directory inputs without changing their modes or sentinel bytes,
+ * 4. Repair gofmt and the tools at every depth of a recognized SDK, and no other
+ *    file of it.
+ * 5. Reject directory inputs without changing their modes or sentinel bytes,
  *    including a gofmt directory beside a recognized SDK's ordinary go file.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source permission repair changes the real authored file to the original 0755 and 0766 expectations, then preserves 0700. Authored go and SDK gofmt directories must retain their kind, mode and sentinel bytes while an SDK's ordinary go file still receives the selected policy.
@@ -62,6 +64,33 @@ export function test_source_toolchain_permissions_preserve_owned_and_selected_mo
   ensureExecutableGoToolchain(tool, false);
   assert.equal(fs.statSync(tool).mode & 0o7777, 0o700);
   assert.equal(fs.readFileSync(tool, "utf8"), "authored executable bytes\n");
+
+  // Every regular tool of a recognized SDK follows, at any depth.
+  for (const owned of [true, false]) {
+    const sdk = path.join(root, `sdk-${owned}`);
+    const parts = [
+      "bin/go",
+      "bin/gofmt",
+      "pkg/tool/direct",
+      "pkg/tool/linux_amd64/compile",
+      "pkg/tool/linux_amd64/nested/link",
+    ];
+    TestProject.writeFiles(sdk, {
+      ...Object.fromEntries(parts.map((part) => [part, "inert\n"])),
+      "pkg/include/textflag.h": "inert\n",
+      "src/runtime/runtime.go": "package runtime\n",
+    });
+    const other = path.join(sdk, "pkg", "include", "textflag.h");
+    for (const file of [...parts.map((part) => path.join(sdk, part)), other])
+      fs.chmodSync(file, 0o644);
+    ensureExecutableGoToolchain(path.join(sdk, "bin", "go"), owned);
+    assert.deepEqual(
+      parts.map((part) => fs.statSync(path.join(sdk, part)).mode & 0o7777),
+      parts.map(() => (owned ? 0o755 : 0o744)),
+      `SDK tools (owned=${owned})`,
+    );
+    assert.equal(fs.statSync(other).mode & 0o7777, 0o644);
+  }
 
   const failures: Error[] = [];
   for (const owned of [true, false]) {

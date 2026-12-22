@@ -9,9 +9,11 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 /**
  * Verifies local Go replacement selection refuses a raw target before copy.
  *
- * 1. Read a replacement naming a valid UTF-8 path, as Go reports it.
- * 2. Reject raw path bytes encoded in a Go quote before using the JSON spelling.
- * 3. On Linux, reject raw physical ancestry and differing absolute traversals.
+ * 1. Ask Go nothing without a manifest or a replacement, and report a manifest
+ *    that cannot be read.
+ * 2. Read a replacement naming a valid UTF-8 path, as Go reports it.
+ * 3. Reject raw path bytes encoded in a Go quote before using the JSON spelling.
+ * 4. On Linux, reject raw physical ancestry and differing absolute traversals.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the replacement reader the build uses before it hashes and materializes an external module, and asserts its selection and refusals.
  * @evidence contracts/testing.md#independent-expectations Native fixtures give the real replacement and the valid U+FFFD directory separate filesystem entries. Returned valid selection and exact refusal diagnostics derive from the authored paths.
@@ -39,9 +41,32 @@ export function test_go_replacement_rejects_a_lossy_physical_target(): void {
     fs.writeFileSync(path.join(twin, "go.mod"), dependency);
     const env = { ...process.env, GOENV: "off", GOTOOLCHAIN: "local" };
     const tool = new AuthoredGoTool(path.join(root, "sdk"));
+    const manifest = path.join(main, "go.mod");
+    const select = () =>
+      tool.run(() =>
+        pluginModuleReplaceDirectories(
+          main,
+          env,
+          tool.binary,
+          undefined,
+          undefined,
+          undefined,
+          root,
+        ),
+      );
+    // Go is asked only about a manifest that can hold a replacement.
+    assert.deepEqual(select(), [], "no manifest");
+    fs.writeFileSync(manifest, "module example.com/main\n\ngo 1.25\n");
+    assert.deepEqual(select(), [], "no replacement");
+    assert.equal(tool.commands.length, 0);
+    fs.rmSync(manifest);
+    fs.mkdirSync(manifest);
+    assert.throws(select, /EISDIR|EPERM|EACCES/);
+    fs.rmdirSync(manifest);
+
     const read = (target: string) => {
       fs.writeFileSync(
-        path.join(main, "go.mod"),
+        manifest,
         `module example.com/main\n\ngo 1.25\n\nreplace example.com/dependency => ${target}\n`,
       );
       // Go decodes every quoted spelling below to the replacement character.
@@ -63,17 +88,7 @@ export function test_go_replacement_rejects_a_lossy_physical_target(): void {
               }),
             }
           : undefined;
-      return tool.run(() =>
-        pluginModuleReplaceDirectories(
-          main,
-          env,
-          tool.binary,
-          undefined,
-          undefined,
-          undefined,
-          root,
-        ),
-      );
+      return select();
     };
     const selectedTwin = [
       {

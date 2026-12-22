@@ -16,7 +16,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv and withoutTag over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
- * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags and lookalike tags in withoutTag.
+ * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, and lookalike tags in withoutTag.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` reports the stored GOFLAGS of the temporary GOENV file.
  */
 export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): void {
@@ -91,6 +91,34 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       "-tags=netgo,osusergo,ttsc_compiler_batch",
     ],
     ["7.1", undefined, "-tags='netgo'", "-tags=netgo,ttsc_compiler_batch"],
+    // Go reads an empty variable as an unset one.
+    [
+      "7.1",
+      "-mod=mod -tags=netgo",
+      "",
+      "-mod=mod -tags=netgo,ttsc_compiler_batch",
+    ],
+    // A legacy list keeps a comma, a space or an apostrophe within its tag.
+    [
+      "7.1",
+      undefined,
+      "'-tags=a,b c'",
+      "'-tags= a,b c ttsc_compiler_batch'",
+    ],
+    [
+      "7.1",
+      undefined,
+      "\"-tags='a b'\"",
+      "'-tags= \"a b\" ttsc_compiler_batch'",
+    ],
+    [
+      "7.1",
+      undefined,
+      '"-tags=it\'s c"',
+      '"-tags= it\'s c ttsc_compiler_batch"',
+    ],
+    // No Go field holds both quotes, and no constraint can name such a tag.
+    ["7.1", undefined, "-tags=it's\"c", "-tags=ttsc_compiler_batch"],
   ] as const) {
     if (storedFlags === undefined) fs.rmSync(stored, { force: true });
     else fs.writeFileSync(stored, `GOFLAGS=${storedFlags}\n`);

@@ -15,7 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Describe two installs of one platform package with the same SDK version.
  * 2. Compare their identities and verify the reader only touches two files.
  * 3. Change the version inputs and offer a foreign or unreadable root.
- * 4. Put a directory, and a link to a device, in the place of either file, and
+ * 4. Take away each part of the identity, one at a time, and require a witness of
+ *    the refusal.
+ * 5. Put a directory, and a link to a device, in the place of either file, and
  *    require that no byte is read.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the packaged SDK identity reader over real package manifests and SDK paths. The file reader records and delegates each byte read to Node, and the real witness detects a written version file or manifest.
@@ -84,6 +86,43 @@ export function test_packaged_goroot_identity_uses_the_versioned_package(): void
   fs.writeFileSync(left.manifest, "{}");
   assert.equal(PluginBuildEnvironmentWitness.holds(witness), false);
   assert.equal(read(left), undefined);
+  // Every part of the published identity has to be there.
+  const name = `@ttsc/${process.platform}-${process.arch}`;
+  const refused = (label: string) => {
+    const seen: PluginBuildEnvironmentWitness.Record = new Map();
+    assert.equal(
+      packagedGoRootIdentity(right.manifest, right.sdk, filesystem, seen),
+      undefined,
+      label,
+    );
+    assert.deepEqual(
+      [...seen.keys()],
+      [right.sdk, right.manifest, right.version],
+      `${label} is witnessed`,
+    );
+    return seen;
+  };
+  for (const manifest of [
+    { name: "@ttsc/other", version: "1.2.3" },
+    { version: "1.2.3" },
+    { name },
+    { name, version: "" },
+    { name, version: 1 },
+  ]) {
+    fs.writeFileSync(right.manifest, JSON.stringify(manifest));
+    refused(JSON.stringify(manifest));
+  }
+  fs.writeFileSync(right.manifest, "{");
+  refused("unparsable manifest");
+  // A file that appears later has to retire the answer given without it.
+  fs.rmSync(right.manifest);
+  const absent = refused("absent manifest");
+  assert.equal(PluginBuildEnvironmentWitness.holds(absent), true);
+  right.setPackageVersion("1.2.3");
+  assert.equal(PluginBuildEnvironmentWitness.holds(absent), false);
+  fs.writeFileSync(right.version, " \n");
+  refused("blank VERSION");
+  fs.writeFileSync(right.version, "go1.27.1\n");
   // Reading a FIFO or a device could block or never end, so whatever is no
   // regular file must be refused before a byte is read.
   right.setPackageVersion("1.2.3");

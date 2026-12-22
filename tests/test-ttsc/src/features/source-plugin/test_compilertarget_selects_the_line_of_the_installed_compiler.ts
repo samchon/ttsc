@@ -22,7 +22,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification CompilerTarget.resolve reads real manifests and custom compiler files, with a fresh record store per call as separate launches have.
  * @evidence contracts/testing.md#independent-expectations Literal versions, warnings and requests specify the minimum, the fallback and the query. The authored answers alternate between two lines, so a reused answer shows which run gave it.
- * @evidence contracts/testing.md#distinguishing-cases Older, supported, newer and unreadable versions; a script against a native custom compiler; a refused, killed, unstartable and garbled answer; unchanged against rewritten bytes, and bytes that move while the compiler answers.
+ * @evidence contracts/testing.md#distinguishing-cases Older, supported, newer and unreadable versions; an absent compiler and a missing override; a script against a native custom compiler; a refused, killed, unstartable and garbled answer; unchanged against rewritten bytes, and bytes that move while the compiler answers.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `answerCommands` answers for the custom compiler and the warnings go to the case. One temporary project owns every file.
  */
 export function test_compilertarget_selects_the_line_of_the_installed_compiler(): void {
@@ -87,8 +87,15 @@ export function test_compilertarget_selects_the_line_of_the_installed_compiler()
         version,
       }),
     });
+  // The build itself reports a compiler that cannot be found.
+  assert.equal(resolve(env), "7.1", "no installed compiler");
   install("7.0.2");
   assert.throws(() => resolve(env), /requires TypeScript/);
+  assert.equal(
+    resolve({ ...env, TTSC_TSGO_BINARY: path.join(root, "missing") }),
+    "7.1",
+    "a missing override is not replaced by the installed compiler",
+  );
   for (const version of ["7.1.0-dev.20261020.3", "7.2.0", "7.2.0", "8.0.0"]) {
     install(version);
     assert.equal(resolve(env), "7.1");
