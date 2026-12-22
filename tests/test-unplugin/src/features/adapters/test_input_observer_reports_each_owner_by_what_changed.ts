@@ -26,7 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Register an owner before the observer opens, open it, change the input, and
  *    assert nothing is reported: no root anchored the owner yet.
  * 2. Register an owner of a file, one of the project's membership, and one of
- *    both; change the file, and assert the file's owners are reloaded.
+ *    both; ask which directories need a watch, change the file, and assert the
+ *    file's owners are reloaded.
  * 3. Add a root file to the project, and assert the membership's owners are
  *    invalidated.
  * 4. Register all three again, then change the file and add another root file in
@@ -78,6 +79,8 @@ export async function test_input_observer_reports_each_owner_by_what_changed(): 
 
   const reports: { invalidate: string[]; reload: string[] }[] = [];
   let emit: ((eventType: string, file: string | null) => void) | undefined;
+  /** What a backend that watches single directories asks for each. */
+  let admits: (directory: string) => boolean = () => false;
   const observer = createInputObserver(
     ({ invalidate, reload }: InputObserverChange) =>
       reports.push({
@@ -86,8 +89,9 @@ export async function test_input_observer_reports_each_owner_by_what_changed(): 
       }),
     {
       poll: () => ({ close: () => undefined }),
-      watch: (_scope, listener) => {
+      watch: (_scope, listener, _onError, admit) => {
         emit = listener;
+        admits = admit!;
         return { close: () => undefined };
       },
     },
@@ -111,8 +115,14 @@ export async function test_input_observer_reports_each_owner_by_what_changed(): 
       observer.replace(owners.membership, [membership()]);
       observer.replace(owners.both, [source, membership()]);
     };
+    assert.equal(admits(at("src")), false, "no membership asks for it yet");
     register();
     assert.deepEqual(await settled(), [], "an unchanged project is quiet");
+    // A root file can appear in any directory the walk enters, and in no other.
+    assert.equal(admits(at("src")), true);
+    assert.equal(admits(at("src", "created", "later")), true);
+    assert.equal(admits(at("node_modules", "library")), false);
+    assert.equal(admits(path.dirname(root)), false);
     fs.writeFileSync(at("src", "main.ts"), "export const value = 3;\n");
     emit?.("change", at("src", "main.ts"));
     assert.deepEqual(await settled(), [

@@ -10,6 +10,7 @@ import { findNearestProjectTsconfig } from "../../../../packages/unplugin/src/co
 import { findProjectTsconfigs } from "../../../../packages/unplugin/src/core/discovery/findProjectTsconfigs";
 import type { TtscTransformFilesystemOperations } from "../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { validateGraphInputObservation } from "../../../../packages/unplugin/src/core/transform/inputs/validateGraphInputObservation";
+import { collectExternalInputHashes } from "../../../../packages/unplugin/src/core/transform/project/collectExternalInputHashes";
 import type { TtscWatchInputKeyBaseline } from "../../../../packages/unplugin/src/core/transform/watch/TtscWatchInputKeyBaseline";
 import { captureWatchInputBaseline } from "../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { captureWatchInputFileBaseline } from "../../../../packages/unplugin/src/core/transform/watch/captureWatchInputFileBaseline";
@@ -165,6 +166,17 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
     { ...broadBaseline, graphHash: "not-a-content-state" },
     { ...broadBaseline, realpath: { ok: false, path: specialCandidate } },
     { ...broadBaseline, realpath: { ok: true } },
+    { ...broadBaseline, tree: "not-a-digest" },
+    ...[
+      null,
+      {},
+      { directories: [] },
+      { directories: [], files: "a.ts" },
+      { directories: [], files: [""] },
+      { directories: [], files: [1] },
+      { directories: ["b", "a"], files: [] },
+      { directories: [], files: [], other: [] },
+    ].map((accessibleEntries) => ({ ...broadBaseline, accessibleEntries })),
   ]) {
     assert.equal(
       isWatchInputKeyBaseline(malformed),
@@ -188,6 +200,35 @@ export async function test_transformttsc_predicate_proofs_cover_filesystem_kinds
       "a malformed baseline must never suppress invalidation",
     );
   }
+  // A listing agrees only with the same names in the same groups.
+  const listed = {
+    ...broadBaseline,
+    accessibleEntries: { directories: ["lib"], files: ["a.ts", "b.ts"] },
+  };
+  assert.equal(isWatchInputKeyBaseline(listed), true);
+  for (const [directories, files, agrees] of [
+    [["lib"], ["a.ts", "b.ts"], true],
+    [["lib"], ["a.ts"], false],
+    [["lib"], ["a.ts", "c.ts"], false],
+    [["src"], ["a.ts", "b.ts"], false],
+    [[], ["a.ts", "b.ts", "lib"], false],
+  ] as [string[], string[], boolean][])
+    for (const baseline of [listed, broadBaseline])
+      assert.equal(
+        watchInputEvidenceMatchesBaseline(
+          {
+            identity: broadBaseline.identity,
+            missing: false,
+            state: {
+              codec: "predicates",
+              observation: { accessibleEntries: { directories, files } },
+            },
+          },
+          baseline,
+        ),
+        agrees && baseline === listed,
+        `${files.join()} in ${directories.join()}`,
+      );
   const directory = state({
     kind: "directory",
     realpath: path.join(root, "directory-target"),
@@ -853,6 +894,30 @@ function assertProjectTsconfigDiscovery(): void {
 function assertRealFilesystemKinds(): void {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-predicate-proof-"));
   try {
+    // One entry per physical input, whatever state it is in.
+    const real = fs.realpathSync.native(root);
+    const file = path.join(real, "external.txt");
+    fs.writeFileSync(file, "one");
+    const observe = () =>
+      collectExternalInputHashes([
+        file,
+        path.join(root, "external.txt"),
+        path.join(real, "missing.txt"),
+        real,
+      ]);
+    const before = Object.values(observe());
+    assert.equal(before.length, 3, "two spellings of one file are one input");
+    assert.equal(before[0], sha256(Buffer.from("one")));
+    assert.equal(new Set(before).size, 3, "each state is its own");
+    assert.deepEqual(Object.values(observe()), before);
+    fs.writeFileSync(file, "two");
+    fs.writeFileSync(path.join(real, "missing.txt"), "appeared");
+    assert.deepEqual(Object.values(observe()), [
+      sha256(Buffer.from("two")),
+      sha256(Buffer.from("appeared")),
+      before[2],
+    ]);
+
     const targetDirectory = path.join(root, "directory-target");
     const directoryLink = path.join(root, "candidate");
     fs.mkdirSync(targetDirectory);
