@@ -6,10 +6,15 @@
 package compiler
 
 import (
+  "bytes"
   "context"
+  "crypto/sha256"
+  "encoding/base64"
+  "encoding/binary"
   "fmt"
   "iter"
   "reflect"
+  "slices"
   "sync"
   "sync/atomic"
   "time"
@@ -52,7 +57,8 @@ import (
 //     the files that lie there, although no resolution changed. Such a result is
 //     dropped when modules resolved again.
 //   - A file renamed only in letter case keeps its path key and its text, but
-//     messages write its name. Such a rename starts over.
+//     messages write its name. Such a rename starts over. Build information
+//     records the key alone, so WriteBuildInfo adds how each name was spelled.
 //   - Build information stores locations as offsets and no module resolution.
 //     A result it restores is dropped when a file it points into changed, or when
 //     its file imports a module without a declaration.
@@ -109,6 +115,12 @@ type ResidentDiagnostics struct {
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
   fromBuildInfo bool
+  // spellings are the file names the loaded build info was written for, nil
+  // when it does not say.
+  spellings fileSpellings
+  // plain is true while wrapper was loaded from the project's own build info,
+  // which never says it. tsc trusts that file, and so does a host in its place.
+  plain bool
 }
 
 // Checked returns how many files the latest Diagnostics call type-checked. A
@@ -156,6 +168,9 @@ func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checked
 // payload anchored at logicalBuildInfoPath so the next Diagnostics call reuses
 // unaffected files across processes. Corrupt, non-incremental, foreign-version
 // or mapper-mismatched payloads leave the state unchanged and return false.
+// Where the filesystem ignores letter case, a payload that does not say how its
+// file names were spelled, or a file spelled otherwise now, makes the next call
+// check every file.
 //
 // Reading from data avoids touching host.FS, keeping transient state files out
 // of compiler input observations. logicalBuildInfoPath must be an absolute
@@ -177,29 +192,35 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
   if !ok {
     return false
   }
+  data, spellings, ok := splitFileSpellings(data)
+  if !ok {
+    return false
+  }
   old := readBuildInfoProgramFromBytes(parsed, host, rooted, data)
   if old == nil {
     return false
   }
-  s.wrapper = old
-  s.fromBuildInfo = true
-  s.globals, s.unlocated = nil, nil
-  s.restart = false
-  s.checked = 0
-  s.whole = false
-  s.checkedPaths = nil
-  s.settled, s.base, s.moved = weak.Pointer[Program]{}, weak.Pointer[Program]{}, nil
+  s.restore(old)
+  s.spellings = spellings
   return true
+}
+
+// restore replaces the state with old, a wrapper read from build information.
+// A nil old leaves the state without a previous generation.
+func (s *ResidentDiagnostics) restore(old *incremental.Program) {
+  *s = ResidentDiagnostics{BeforeQuery: s.BeforeQuery, wrapper: old, fromBuildInfo: old != nil}
 }
 
 // WriteBuildInfo serializes the current incremental wrapper's state using
 // upstream's own build-info emitter anchored at logicalBuildInfoPath, without
 // writing to the host filesystem. Returns nil bytes when no wrapper exists or
-// upstream reports no pending build-info update.
+// upstream reports no pending build-info update. Where the filesystem ignores
+// letter case, a line after upstream's document says how the file names were
+// spelled (samchon/ttsc#2686). LoadBuildInfo reads it; tsc would not.
 //
-// @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the format matches tsc --incremental byte for byte.
+// @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the document matches tsc --incremental byte for byte.
 // @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical anchor and captures output through EmitOptions.WriteFile, restoring compiler options via defer.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp, and the added line stands outside its document.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and nil return when no update is pending.
 // @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; no native filesystem path is written here.
 // @evidence contracts/performance.md#efficient-algorithms Traverses the current snapshot once inside upstream snapshotToBuildInfo and encodes one JSON payload in memory.
@@ -233,7 +254,75 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
       return nil
     },
   })
+  if program := s.wrapper.GetProgram(); len(captured) != 0 && program.CaseSensitivity().IsCaseInsensitive() {
+    captured = appendFileSpellings(captured, program)
+  }
   return captured, nil
+}
+
+// fileSpellings holds a digest of each file name of one Program. A digest
+// keeps the record small, and a name is only ever looked up.
+type fileSpellings map[uint64]struct{}
+
+// spellingBytes is the length of one digest.
+const spellingBytes = 8
+
+func spellingOf(name tspath.RootedFilePath) uint64 {
+  sum := sha256.Sum256([]byte(name))
+  return binary.BigEndian.Uint64(sum[:spellingBytes])
+}
+
+// appendFileSpellings adds a line with program's file names to document, which
+// is upstream's JSON and holds no line break.
+func appendFileSpellings(document []byte, program *Program) []byte {
+  files := program.GetSourceFiles()
+  digests := make([]uint64, len(files))
+  for index, file := range files {
+    digests[index] = spellingOf(file.FileName())
+  }
+  // One set of names is one payload, whatever order the files came in.
+  slices.Sort(digests)
+  packed := make([]byte, 0, len(digests)*spellingBytes)
+  for _, digest := range digests {
+    packed = binary.BigEndian.AppendUint64(packed, digest)
+  }
+  return base64.StdEncoding.AppendEncode(append(document, '\n'), packed)
+}
+
+// splitFileSpellings takes the line appendFileSpellings added off data. The
+// spellings are nil when there is none. ok is false for a damaged line.
+func splitFileSpellings(data []byte) (document []byte, spellings fileSpellings, ok bool) {
+  document, line, found := bytes.Cut(data, []byte{'\n'})
+  if !found {
+    return data, nil, true
+  }
+  packed, err := base64.StdEncoding.DecodeString(string(line))
+  if err != nil || len(packed)%spellingBytes != 0 {
+    return nil, nil, false
+  }
+  spellings = make(fileSpellings, len(packed)/spellingBytes)
+  for ; len(packed) != 0; packed = packed[spellingBytes:] {
+    spellings[binary.BigEndian.Uint64(packed)] = struct{}{}
+  }
+  return document, spellings, true
+}
+
+// spell reports whether every file of program that old knew has the name it had
+// then. A case-sensitive filesystem gives another spelling another path key, so
+// its files need no record.
+func (s fileSpellings) spell(program *Program, old incrementalSnapshot) bool {
+  if program.CaseSensitivity().IsCaseSensitive() {
+    return true
+  }
+  for _, file := range program.GetSourceFiles() {
+    if _, known := old.fileInfos.Load(file.PathKey()); !known {
+      continue
+    }
+    if _, same := s[spellingOf(file.FileName())]; !same {
+      return false
+    }
+  }
+  return true
 }
 
 // MovedDeclarations returns the files of the latest queried generation whose
@@ -284,23 +373,35 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/performance.md#reuse-equivalent-work Every stored result upstream proves current is reused unless it names a replaced file or a global declaration changed, and neither case runs a second query. Only a report without a location that its file no longer raises asks the remaining files.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
+  s.begin(ctx, program)
+  return GetDiagnosticsOfAnyProgram(ctx, s.wrapper, nil, false, s.wrapper.GetBindDiagnostics, s.semantic)
+}
+
+// begin makes program the current generation and releases the previous one, so
+// that semantic and settleChanges answer for program.
+func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program) {
   s.advance(ctx, program)
   s.checked, s.whole, s.checkedPaths = 0, false, nil
   if s.BeforeQuery != nil {
     s.BeforeQuery()
   }
+}
+
+// semantic is the semantic stage of the current generation's report. It checks
+// the files without a result that still holds, and answers for file, or for
+// every file when file is nil.
+func (s *ResidentDiagnostics) semantic(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+  s.compare(ctx)
   wrapper := s.wrapper
-  return GetDiagnosticsOfAnyProgram(ctx, wrapper, nil, false, wrapper.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-    s.compare(ctx)
-    checking := checkingProgram(ctx, program)
+  program := wrapper.GetProgram()
+  checking := checkingProgram(ctx, program)
+  checkMissing(ctx, wrapper, checking)
+  answer := wrapper.GetSemanticDiagnostics(ctx, file)
+  if ctx.Err() == nil && s.settleUnlocated(program) {
     checkMissing(ctx, wrapper, checking)
-    answer := wrapper.GetSemanticDiagnostics(ctx, file)
-    if ctx.Err() == nil && s.settleUnlocated(program) {
-      checkMissing(ctx, wrapper, checking)
-      answer = wrapper.GetSemanticDiagnostics(ctx, file)
-    }
-    return answer
-  })
+    answer = wrapper.GetSemanticDiagnostics(ctx, file)
+  }
+  return answer
 }
 
 // checkingProgram returns the Program whose checkers must check program's
@@ -453,6 +554,8 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   s.recordUnlocated(program, old, fromBuildInfo)
   var prior *Program
   if fromBuildInfo {
+    s.restart = s.restart || !s.plain && !s.spellings.spell(program, old)
+    s.spellings, s.plain = nil, false
     next.dropUnprovenResults(ctx, program, old)
   } else {
     prior = previous.GetProgram()
@@ -662,14 +765,34 @@ func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incre
   }
 }
 
-// compare settles the wrapper's pending changes and removes every stored result
-// this generation cannot repeat, so the query that follows checks the rest.
+// compare settles the wrapper's pending changes and records the files the query
+// that follows has to check.
 func (s *ResidentDiagnostics) compare(ctx context.Context) {
-  if s.wrapper.Options().NoCheck.IsTrue() {
+  if s.wrapper.Options().NoCheck.IsTrue() || !s.settleChanges(ctx) {
     return
   }
   snapshot := snapshotOf(s.wrapper)
+  for _, file := range s.wrapper.GetProgram().GetSourceFiles() {
+    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
+      s.checked++
+      s.checkedPaths = append(s.checkedPaths, file.PathKey())
+    }
+  }
+}
+
+// settleChanges compares the wrapper's pending changes and removes every stored
+// result this generation cannot repeat. It reports whether that is done, which
+// only a cancelled context prevents. A generation is settled once.
+//
+// An emit settles its generation too: a report that stopped at a syntax error
+// compared nothing, and upstream's emit would compare the changes without the
+// help this state gives.
+func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
+  snapshot := snapshotOf(s.wrapper)
   program := s.wrapper.GetProgram()
+  if s.settled == weak.Make(program) {
+    return true
+  }
   before := make(map[tspath.PathKey]string)
   snapshot.changedFiles.Range(func(path tspath.PathKey) bool {
     if info, ok := snapshot.fileInfos.Load(path); ok {
@@ -679,7 +802,7 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   })
   WithInternalDeclarations(program, func() { incrementalCollectAllAffectedFiles(ctx, s.wrapper) })
   if ctx.Err() != nil {
-    return
+    return false
   }
   for path, before := range s.globals {
     if info, ok := snapshot.fileInfos.Load(path); !ok || info.Signature() != before {
@@ -695,22 +818,13 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   }
   s.recordMoved(program, snapshot, before)
   s.globals, s.restart = nil, false
-  for _, file := range program.GetSourceFiles() {
-    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
-      s.checked++
-      s.checkedPaths = append(s.checkedPaths, file.PathKey())
-    }
-  }
+  return true
 }
 
 // recordMoved keeps which of the files this comparison settled changed their
 // declarations, for MovedDeclarations. A restart compared nothing.
 func (s *ResidentDiagnostics) recordMoved(program *Program, snapshot incrementalSnapshot, before map[tspath.PathKey]string) {
-  current := weak.Make(program)
-  if s.settled == current {
-    return
-  }
-  s.base, s.settled, s.moved = s.settled, current, nil
+  s.base, s.settled, s.moved = s.settled, weak.Make(program), nil
   if s.restart {
     s.base = weak.Pointer[Program]{}
     return
