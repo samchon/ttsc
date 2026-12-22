@@ -1,6 +1,7 @@
 import fs from "node:fs";
 
 import { OwnedSynchronousProcess } from "../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
+import { answerDirectoryCaseQuery } from "../../../utils/src/internal/answerDirectoryCaseQuery";
 
 /**
  * Run a synchronous task whose commands are answered here, not started.
@@ -8,7 +9,8 @@ import { OwnedSynchronousProcess } from "../../../../packages/ttsc/src/internal/
  * The product hands every synchronous command to the launch owner of its task
  * (`OwnedSynchronousProcess`). A case installs this owner to prove what the
  * product passes to a compiler, Go or a plugin host and what it makes of the
- * answer.
+ * answer. The Windows question for a directory's case policy is no command of
+ * the case: it gets the answer every unit thread gets.
  *
  * @param answer What each command does; omitted fields mean success. It may
  *   also write the files the command would write.
@@ -25,6 +27,8 @@ export function answerCommands<T>(
     {
       cancel: new SharedArrayBuffer(4),
       launch: (binary, args, options) => {
+        const policy = answerDirectoryCaseQuery(binary, args);
+        if (policy !== undefined) return policy;
         const command: answerCommands.ICommand = {
           args,
           binary,

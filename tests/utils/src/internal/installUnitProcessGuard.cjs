@@ -19,9 +19,10 @@ const childProcess = require("node:child_process");
 const { syncBuiltinESMExports } = require("node:module");
 const workerThreads = require("node:worker_threads");
 
+const { answerDirectoryCaseQuery } = require("./answerDirectoryCaseQuery.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
 
-const enterCase = guardUnitProcesses(childProcess);
+const enterCase = guardUnitProcesses(childProcess, answerDirectoryCaseQuery);
 const { Worker } = workerThreads;
 workerThreads.Worker = class extends Worker {
   constructor(file, options) {

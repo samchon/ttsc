@@ -20,7 +20,7 @@ pnpm --filter @ttsc/test-unplugin start --include=x,y
 
 A case returns `false` only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run.
 
-The unit runner fails a case that starts any process, and names the command. There is no exception. Go unit tests run without any program on `PATH`.
+The unit runner fails a case that starts any process, and names the command. There is no exception; the Windows query for a directory's case policy is answered in process. Go unit tests run without any program on `PATH`.
 
 Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
 

@@ -5,11 +5,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
+import { answerDirectoryCaseQuery } from "../../../../utils/src/internal/answerDirectoryCaseQuery";
 import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProcesses";
 
 /**
  * Verifies no unit case can start a process, however it asks and even when the
  * product swallows the error.
+ *
+ * Windows answers for an empty directory only through a program. Any case can
+ * ask, so that one query is finished in process.
  *
  * 1. Guard a module object of its own, call each start with and without arguments,
  *    and require a refusal that names the case and the command.
@@ -17,10 +22,13 @@ import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProc
  * 3. Start a program through both module systems in a thread that evaluates its
  *    source, which skips `--import`, in one that loads a file, and in one with
  *    flags of its own.
+ * 4. Let the product's own observation ask about an empty Windows directory in this
+ *    guarded thread, and require the policy of a new directory. Change each word
+ *    of the query and require the refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification The guard replaces the functions of an object the case supplies, and the case calls them as a product would.
  * @evidence contracts/testing.md#independent-expectations Node's documentation names the seven functions; its asynchronous ones build a ChildProcess and call its spawn method with the file and argv, whose first entry is the program itself.
- * @evidence contracts/testing.md#distinguishing-cases Four entry points, options in place of arguments, a second case and a thread that inherits the guard differ. The installation in this thread proves itself before the first case.
+ * @evidence contracts/testing.md#distinguishing-cases Four entry points, options in place of arguments, a second case and a thread that inherits the guard differ. The case policy query differs from its neighbors by one word. The installation in this thread proves itself before the first case.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Its worker threads are no processes and start none.
  */
 export async function test_unit_process_guard_refuses_every_start(): Promise<void> {
@@ -36,7 +44,10 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     execSync: start,
     spawnSync: start,
   };
-  const enter = guardUnitProcesses(target as unknown as typeof childProcess);
+  const enter = guardUnitProcesses(
+    target as unknown as typeof childProcess,
+    answerDirectoryCaseQuery,
+  );
 
   const first = enter("test_first");
   const refuses = (run: () => unknown, command: string): void =>
@@ -98,4 +109,27 @@ export async function test_unit_process_guard_refuses_every_start(): Promise<voi
     );
     await thread.terminate();
   }
+
+  const observe = createCaseSensitivityObservations({
+    platform: "win32",
+    readdir: () => [],
+  });
+  assert.equal(observe("C:\\work\\empty"), false);
+  const third = enter("test_third");
+  const query = ["file", "queryCaseSensitiveInfo", "C:\\work"];
+  target.spawnSync("fsutil.exe", query);
+  assert.deepEqual(third(), []);
+  const others: [string, string[]][] = [
+    ["fsutil", query],
+    ["fsutil.exe", ["volume", ...query.slice(1)]],
+    ["fsutil.exe", ["file", "setCaseSensitiveInfo", "C:\\work"]],
+    ["fsutil.exe", query.slice(0, 2)],
+    ["fsutil.exe", [...query, "enable"]],
+  ];
+  for (const [file, args] of others)
+    assert.throws(() => target.spawnSync(file, args), /test_third ran fsutil/);
+  assert.deepEqual(
+    third(),
+    others.map(([file, args]) => [file, ...args].join(" ")),
+  );
 }

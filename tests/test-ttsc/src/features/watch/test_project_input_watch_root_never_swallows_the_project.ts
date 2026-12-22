@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification projectInputWatchDirectories and projectInputActiveWatchDirectories preserve the project root while narrowing or rejecting external anchors.
  * @evidence contracts/testing.md#independent-expectations an external recursive anchor may not contain the project and displace its own coverage.
  * @evidence contracts/testing.md#distinguishing-cases a safe sibling keeps its parent anchor, a beside-project target narrows to itself, a containing target is rejected and active merging retains the project root.
- * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it calls the actual root selectors with default identity over TestProject-owned directories. Nearest-existing-directory and native identity/case observations may include read-only Windows fsutil for an empty ancestor; no watcher, compiler or product host starts. Literal selected roots do not certify actual kernel coverage.
+ * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it calls the actual root selectors with default identity over TestProject-owned directories. The process guard answers the case policy of an empty ancestor on Windows; no process and no watcher starts. Literal selected roots do not certify actual kernel coverage.
  */
 export function test_project_input_watch_root_never_swallows_the_project(): void {
   const parent = TestProject.tmpdir("ttsc-project-input-anchor-");
