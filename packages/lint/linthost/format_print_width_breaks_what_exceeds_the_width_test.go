@@ -83,6 +83,7 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
     },
     {name: "array with a last hole", options: `{"printWidth":12}`, src: "const x = [alpha, bravo, ,];\n", want: "const x = [\n  alpha,\n  bravo,\n  ,\n];\n"},
     {name: "array with a last hole and no trailing comma", options: `{"printWidth":12,"trailingComma":"none"}`, src: "const x = [alpha, , bravo, ,];\n", want: "const x = [\n  alpha,\n  ,\n  bravo,\n  ,\n];\n"},
+    {name: "blank lines around a hole", options: `{"printWidth":12}`, src: "const x = [\n  alpha,\n\n  ,\n\n  bravo,\n];\n", want: "const x = [\n  alpha,\n\n  ,\n  bravo,\n];\n"},
     {name: "holes in an argument", options: `{"printWidth":20}`, src: "run([alpha, ,], [,], bravo);\n", want: "run(\n  [alpha, ,],\n  [,],\n  bravo,\n);\n"},
     {name: "object target", src: "({\n  a,\n  b\n} = obj);\n", want: "({\n  a,\n  b,\n} = obj);\n"},
     {name: "object target with a rest", src: "({\n  ra,\n  ...rrest\n} = obj);\n"},
@@ -243,6 +244,7 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
     // A part that keeps its written columns holds the callback behind it.
     {name: "callback behind a chain over lines", src: "items\n  .filter(a)\n  .map((x) => {\n    f(x);\n  });\n"},
     {name: "callback behind a new name over lines", src: "new ns\n  .Thing((x) => {\n    f(x);\n  });\n"},
+    {name: "callback with a signature over lines", src: "run((\n  first,\n  second,\n) => { go(); });\n"},
     {name: "callback with a condition over lines", src: "run(\n  () => {\n    if (\n      ready &&\n      steady\n    ) {\n      go();\n    }\n  },\n);\n"},
     {name: "callback with a comment between clauses", src: "run(() => { switch (n) { case 1: f(); /* c */ default: g(); } });\n"},
 

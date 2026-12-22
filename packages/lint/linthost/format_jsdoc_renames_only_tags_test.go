@@ -104,6 +104,7 @@ func TestFormatJsdocRenamesOnlyTags(t *testing.T) {
       src:  "/**\n * ~ @arg one\n * ~~~ts\n * @virtual\n * ```\n * const a = 1; ~~~\n * @virtual\n * ~~~~\n * @return two\n */\n",
       want: "/**\n * ~ @param one\n * ~~~ts\n * @virtual\n * ```\n * const a = 1; ~~~\n * @virtual\n * ~~~~\n * @returns two\n */\n",
     },
+    {name: "backticks inside a line", src: "/**\n * Type ``` first.\n * @return one\n */\n", want: "/**\n * Type ``` first.\n * @returns one\n */\n"},
     {name: "open tilde fence", src: "/** ~~~\n * @virtual\n * ~~\n * @return two\n */\n"},
     {
       name: "fence with other backticks in it",

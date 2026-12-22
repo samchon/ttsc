@@ -211,6 +211,7 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
       src:     "// File header.\nimport zebra from \"zebra\"; // zebra note\n// alpha note\nimport alpha from \"alpha\";\n// Second section.\n\nimport delta from \"delta\";\nimport beta from \"beta\";\n",
       want:    "// File header.\n// alpha note\nimport alpha from \"alpha\";\nimport zebra from \"zebra\"; // zebra note\n// Second section.\n\nimport beta from \"beta\";\nimport delta from \"delta\";\n",
     },
+    {name: "comment above the first import", options: unsafe, src: "// Note.\nimport { b } from \"m\";\nimport { a } from \"m\";\n"},
     {
       name: "comments of whole imports without the unsafe option",
       src:  "// File header.\nimport zebra from \"zebra\"; // zebra note\n// alpha note\nimport alpha from \"alpha\";\n// Second section.\n\nimport delta from \"delta\";\nimport beta from \"beta\";\n",
