@@ -24,7 +24,8 @@ import (
 //     unchanged store writes nothing.
 //  5. Save beside stores and staging files of every age. An unchanged store only
 //     records its use. A changed one removes what is past its age, never itself,
-//     a younger file or a folder. A file in place of the directory stays.
+//     a younger file or a folder. A file in place of the directory stays, and
+//     nothing is written through a link there.
 //
 // @evidence contracts/testing.md#behavioral-verification The store and the per-file formatter run themselves; the identities, the remembered texts and the bytes on disk are what later commands read.
 // @evidence contracts/testing.md#independent-expectations What decides a formatted text is known from the formatter's inputs. The number of texts and the digest size give each expected size.
@@ -201,5 +202,14 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
   blocked.save(now)
   if info, err := os.Lstat(file); err != nil || info.IsDir() || info.Size() != 0 {
     t.Errorf("a file in place of the directory became %v, %v", info, err)
+  }
+  target := t.TempDir()
+  link := filepath.Join(t.TempDir(), "formats")
+  if err := os.Symlink(target, link); err == nil {
+    blocked.path = filepath.Join(link, "own")
+    blocked.save(now)
+    if entries, err := os.ReadDir(target); err != nil || len(entries) != 0 {
+      t.Errorf("a store was written through a link: %v, %v", entries, err)
+    }
   }
 }

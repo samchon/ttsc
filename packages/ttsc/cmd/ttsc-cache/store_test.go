@@ -15,7 +15,7 @@ import (
 // Verifies: an action is published only after its OutputID body is valid, and a later put replaces its mapping without invalidating an earlier reader.
 // 1. Put an archive, read it, and put a second body for the same action.
 // 2. Reopen the store and require the new generation while the old body still exists.
-// 3. Reject a bad digest without blocking the right body, a truncated body, an unusable index entry, an aliased body and changed bytes, then treat a missing body after interrupted cleanup as a miss.
+// 3. Reject a bad digest without blocking the right body, a truncated body, an unusable index entry, an aliased body, one cut short after its validation and changed bytes, then treat a missing body after interrupted cleanup as a miss.
 //
 // @evidence contracts/testing.md#behavioral-verification Uses actual owned files and the store's put/get operations, asserting returned bytes and the surviving index after failed writes.
 // @evidence contracts/testing.md#independent-expectations SHA-256 is computed directly from literal body bytes; a second mapping for one ActionID follows stock Go's last-valid-put policy, while invalid bytes cannot match their claimed OutputID.
@@ -104,6 +104,13 @@ func TestArtifactStore(t *testing.T) {
     if _, err := reopened.put(aliasAction, digest([]byte("alias")), int64(len("alias")), bytes.NewReader([]byte("alias"))); err == nil {
       t.Fatal("aliased body accepted")
     }
+  }
+  // The digest is read once, so the size tells a body cut short after that.
+  if err := os.Truncate(secondPath, 3); err != nil {
+    t.Fatal(err)
+  }
+  if _, _, found, err := reopened.get(action); err == nil || found {
+    t.Fatalf("a body cut short after its validation was served: %v %v", found, err)
   }
   if err := reopened.close(); err != nil {
     t.Fatal(err)
