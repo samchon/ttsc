@@ -58,17 +58,21 @@ export function withCapturedTtscCacheCommand(
     for (const record of previous)
       if (record.next === undefined) delete process.env[record.name];
       else process.env[record.name] = record.next;
-    // No cleanup call can reach a migration root outside this owned fixture.
-    for (const target of legacyGlobalCacheTargets()) {
-      const relative = path.relative(root, target);
+    // No cleanup call can reach a migration root outside this owned fixture and
+    // the temporary folder its caller gave.
+    for (const target of legacyGlobalCacheTargets())
       assert.ok(
-        relative !== "" &&
-          !path.isAbsolute(relative) &&
-          relative !== ".." &&
-          !relative.startsWith(".." + path.sep),
+        [root, environment.TMPDIR!].some((owned) => {
+          const relative = path.relative(owned, target);
+          return (
+            relative !== "" &&
+            !path.isAbsolute(relative) &&
+            relative !== ".." &&
+            !relative.startsWith(".." + path.sep)
+          );
+        }),
         target,
       );
-    }
     process.stdout.write = ((chunk: string | Uint8Array): boolean => {
       stdout +=
         typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8");
