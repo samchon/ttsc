@@ -21,7 +21,7 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
@@ -35,11 +35,13 @@ export async function test_unit_worker_isolates_and_reports_each_file(): Promise
       'throw new Error("AUTHORED_IMPORT", { cause: new Error("AUTHORED_ROOT") });',
     test_import_starts: `host.start("go version");
 export const test_import_starts = () => host.ran.push("import_starts");`,
-    test_healthy: `export const test_healthy = async () => { host.ran.push("healthy"); };
+    test_healthy: `host.advance(1_500);
+export const test_healthy = async () => { host.ran.push("healthy"); };
 export const helper = () => host.ran.push("helper");
 export const test_value = 1;
 export const test_second = () => { host.ran.push("second"); return true; };`,
-    test_skips: "export const test_skips = async () => false;",
+    test_skips: `host.advance(499);
+export const test_skips = async () => false;`,
     test_throws: `export const test_throws = async () => {
   throw new Error("AUTHORED_FAILURE", { cause: new Error("AUTHORED_CAUSE") });
 };
@@ -92,6 +94,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     const receipts: string[] = [];
     let refusals: string[] = [];
     let directory = "package";
+    let clock = 0;
     const state = {
       env: { KEPT: "1", CHANGED: "before", REMOVED: "1" } as NodeJS.ProcessEnv,
       exitCode: undefined as number | undefined,
@@ -102,6 +105,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
       ran,
       state,
       start: (command: string) => refusals.push(command),
+      advance: (milliseconds: number) => void (clock += milliseconds),
     });
     let commands: Buffer = Buffer.from(
       names
@@ -124,6 +128,7 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
         return part.length;
       },
       print: (text) => void printed.push(text),
+      now: () => clock,
       enterCase: (name) => {
         entered.push(name);
         const own: string[] = [];
@@ -192,13 +197,14 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
     ]),
   ]);
 
-  // Each failure is printed once, with every cause.
+  // Each failure is printed once, with every cause, and so is a slow import.
   const expected = [
     ["Missing callable export test_missing in"],
     ["Missing callable export test_misnamed in"],
     ["Missing callable export test_noncallable in"],
     ["Test import failed", "AUTHORED_IMPORT", "AUTHORED_ROOT"],
     ["Test import failed", "The case started a process: go version"],
+    [`test_healthy took ${(1_500).toLocaleString()} ms to import`],
     ["Test failed: test_throws", "AUTHORED_FAILURE", "AUTHORED_CAUSE"],
     [
       "Test failed: test_swallows",

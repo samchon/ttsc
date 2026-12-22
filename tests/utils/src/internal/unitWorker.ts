@@ -24,6 +24,7 @@ await serveUnitCases({
   read: (buffer) => readSync(CHANNEL, buffer, 0, buffer.length, null),
   write: (bytes) => writeSync(CHANNEL, bytes),
   print: (text) => console.log(text),
+  now: Date.now,
   enterCase,
   state: process,
   pid: process.pid,

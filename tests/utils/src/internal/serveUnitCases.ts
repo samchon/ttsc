@@ -74,6 +74,7 @@ async function runFile(
   let exports: Record<string, unknown>;
   const refusals = host.enterCase(expected);
   recordImport("started");
+  const imported = host.now();
   try {
     exports = await import(moduleUrl);
     requireNoProcess(refusals());
@@ -82,6 +83,10 @@ async function runFile(
     return [fail(host, expected, `Test import failed: ${file}`, error)];
   }
   recordImport("returned");
+  // A case's own time starts after its import, so a slow one is named here.
+  const elapsed = host.now() - imported;
+  if (elapsed >= SLOW_IMPORT_MS)
+    host.print(`  … ${expected} took ${elapsed.toLocaleString()} ms to import`);
   if (typeof exports[expected] !== "function")
     return [
       fail(host, expected, `Missing callable export ${expected} in ${file}`),
@@ -181,6 +186,7 @@ function createReceiver(host: IHost): () => string | undefined {
 }
 
 const LINE_FEED = 10;
+const SLOW_IMPORT_MS = 500;
 
 /** What a worker reaches outside its own logic. */
 interface IHost {
@@ -188,8 +194,10 @@ interface IHost {
   read(buffer: Buffer): number;
   /** Write the start of the bytes to the pipe and return how many. */
   write(bytes: Buffer): number;
-  /** Receives each failure as text. */
+  /** Receives each failure and each slow import as text. */
   print(text: string): void;
+  /** Milliseconds of a clock, to measure imports. */
+  now(): number;
   /** Open a case for the process guard; the result lists what it started. */
   enterCase(name: string): () => readonly string[];
   /** Process state that cases may change. */
