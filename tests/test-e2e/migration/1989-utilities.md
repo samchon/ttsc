@@ -55,8 +55,12 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
 | `plugin_corpus_ttsc_lint_format_subcommand_rewrites_source` | `TestFormatFixtureCorpus` checks quote and semicolon normalization. `test_native_check_arguments_gate_threading_without_name_shortcuts` owns the argument. `utility/lint-write-commands` checks actual publication. |
 | `plugin_corpus_ttsc_lint_checks_the_owning_workspace_project` | `TestCheckDelegatesLinkedWorkspaceLint` covers ordinary, hidden, escaped, external-store, transitive-junction, declaration-only and cycle-to-caller workspace ownership decisions; `watch-workspace-projects` owns the real launcher delegation boundary. |
 
-- The historical config scenes listed in `legacy-unregistered.txt` are source references. `nativeLintConfigCorpus` runs external wrapper fallback, wrapper precedence and typed/CJS configuration graphs. Direct Go tests own the portable config decisions.
-- The historical live-buffer scene is unregistered. The compiler migration records the currently executed and installed LSP transport owners.
+- The lint scenes listed in `legacy-unregistered.txt` never ran and are removed with their helpers and fixtures. An executed test owns each claim.
+  - `nativeLintConfigCorpus` runs external wrapper fallback, wrapper precedence, contributor options, the A-B-A loader and typed/CJS configuration graphs.
+  - `test_lint_config_evaluation_follows_bases_and_contributors` rejects an empty `extends`. `TestLoadRuleConfigPreservesJSONPatternPrecedence` keeps pattern order.
+  - `test_lint_config_scratch_stays_outside_the_users_project` requires the physical path of a temporary directory reached through a link.
+  - `TestCommandCheckReportsImportedSiblingWorkspaceSource` reports an imported source outside the tsconfig selection. `TestCommandBuildGatesEmitAfterMixedDiagnostics` owns the mixed order.
+  - The `lsp_format_buffer_*` Go units own the live buffer. The compiler migration records the LSP transport owners.
 - `compiler.transform-host-failure` (`test_ttsc_transform_host_failure_reports_its_own_program_once`) retains the real transform producer failure boundary on Linux arm64 beside `test_plugin_failure_recheck_follows_the_transform_host_report`. The compiler migration owns that assertion.
 - Esbuild's banner and source-map coordinates remain with the adapter case. The banner dependency case keeps the distinct runtime package owner.
 

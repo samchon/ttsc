@@ -117,7 +117,7 @@ The retired `case_evidence_positive_watch_consumers_share_one_watcher` previousl
 
 `test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs` in the fallback native-plugin tree keeps launch transport and change registration for the declared inputs. The generic watch/native workers own any removal. `evidence.consumer` measures the real plugin's independent notice rather than replacing a generic plugin witness.
 
-The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `case_evidence_cold_prisma_population_controls_native_failure`, `case_evidence_scaffold_hosts_activate_their_own_reference_failures` and `case_evidence_transport_profiles_share_explicit_preparation` have no executable caller in the baseline runner. Record this as a reachability gap instead of treating these exports as baseline coverage. The package tests and generated consumer retain only the assertions cited above.
+The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `case_evidence_cold_prisma_population_controls_native_failure`, `case_evidence_scaffold_hosts_activate_their_own_reference_failures` and `case_evidence_transport_profiles_share_explicit_preparation` had no caller in any runner and are removed with their helpers and fixture. `TestPrismaDecodedActivationPreservesReferenceFailures` and the benchmark-scaffold unit own the activation of each host, and `evidence.consumer` runs the real loaders and their transport.
 
 ## Rehearsal evidence
 

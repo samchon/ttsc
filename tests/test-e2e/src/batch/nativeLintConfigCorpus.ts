@@ -6,7 +6,7 @@ import path from "node:path";
 
 import { TtscCompiler } from "../../../../packages/ttsc/lib/index.js";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
-import { lintGoPath } from "../internal/lint/internal/config-file";
+import { lintGoPath } from "../internal/lint/lintGoPath";
 import {
   type TraceMeasurements,
   readE2eTraceMeasurements,
