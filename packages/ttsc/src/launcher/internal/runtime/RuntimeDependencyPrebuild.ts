@@ -340,10 +340,30 @@ export namespace RuntimeDependencyPrebuild {
      * Start the workers, unless this run already started or stopped them: the
      * entry project compiles, or `dependency` does and the entry's list names
      * it.
+     *
+     * @evidence contracts/common.md#principled-implementation One report starts the workers of the run, and later reports find them started or stopped.
+     * @evidence contracts/common.md#clear-and-simple-design The optional dependency alone tells an entry compile from a dependency compile.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A dependency the list does not name starts no guessed work.
+     * @evidence contracts/common.md#meaningful-documentation States both reports that start workers and when neither does.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Member signature carries no native operation.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Member signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Member signature coordinates no shared work; defer keeps the one start.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Member signature holds no resource.
      */
     compile: (dependency?: string) => void;
 
-    /** Start them for the first listed project a process {@link request}s. */
+    /**
+     * Start them for the first listed project a process {@link request}s.
+     *
+     * @evidence contracts/common.md#principled-implementation Processes below the run report through requests, which this member turns into the same single start.
+     * @evidence contracts/common.md#clear-and-simple-design One call without arguments begins to listen.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a listed project that a process requested starts workers.
+     * @evidence contracts/common.md#meaningful-documentation States which event starts the workers.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation Member signature carries no native operation.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms Member signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Member signature coordinates no shared work.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Member signature holds no resource; defer owns and closes the watch.
+     */
     listen: () => void;
   }
 
