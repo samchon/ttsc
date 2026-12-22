@@ -32,6 +32,9 @@ export interface INpmVersionMetadata {
   optionalDependencies?: Record<string, string>;
   peerDependencies?: Record<string, string>;
   peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+
+  /** Deprecation notice; empty after the author withdrew the deprecation. */
+  deprecated?: string;
   dist?: {
     integrity?: string;
     shasum?: string;
@@ -186,13 +189,21 @@ export async function fetchNpmMetadata(
 }
 
 /**
- * Select the highest published exact version satisfying every requested range;
- * tags resolve through registry metadata and missing candidates throw.
+ * Select the published version that `npm install` would take for every requested
+ * range; tags resolve through registry metadata and missing candidates throw.
  *
- * @evidence contracts/common.md#principled-implementation Semver validates ranges and tag mappings, then filters published versions by the intersection before highest-version selection.
- * @evidence contracts/common.md#clear-and-simple-design This pure selector owns constraint intersection while callers own optional edges and mounted-version pins.
+ * The version tagged `latest` wins when every range accepts it and it is not
+ * deprecated. Otherwise the highest version that is not deprecated wins, and a
+ * deprecated one only when nothing else is left.
+ *
+ * `*` accepts a prerelease only when something else already chose it: the
+ * `latest` tag, a requested tag, or an exact version among the requests, such as
+ * the pin of a mounted package. Semver alone would reject all three.
+ *
+ * @evidence contracts/common.md#principled-implementation Semver validates ranges and tag mappings and filters published versions by the intersection; the order of preference is npm's own manifest selection.
+ * @evidence contracts/common.md#clear-and-simple-design This pure selector owns constraint intersection and preference while callers own optional edges and mounted-version pins.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package-specific version is chosen and incompatible constraints remain an error rather than an arbitrary latest fallback.
- * @evidence contracts/common.md#meaningful-documentation Native prose defines highest-version and failure semantics with tag separation under the documentation skill.
+ * @evidence contracts/common.md#meaningful-documentation Native prose defines preference, prerelease admission and failure semantics with tag separation under the documentation skill.
  */
 export function selectVersion(
   metadata: INpmMetadata,
@@ -218,15 +229,33 @@ export function selectVersion(
     );
   }
 
+  const latest = metadata["dist-tags"]?.latest;
+  const chosen = new Set([
+    latest,
+    ...taggedVersions,
+    ...semverRanges.map((range) => valid(range)),
+  ]);
   const candidates = Object.keys(versions).filter(
     (version) =>
       valid(version) !== null &&
-      semverRanges.every((range) => satisfies(version, range)) &&
+      semverRanges.every(
+        (range) =>
+          satisfies(version, range) ||
+          (validRange(range) === "*" && chosen.has(version)),
+      ) &&
       (taggedVersions.size === 0 || taggedVersions.has(version)),
   );
+  const supported = candidates.filter(
+    (version) => !versions[version]?.deprecated,
+  );
+  if (latest !== undefined && supported.includes(latest)) return latest;
   // Candidates already satisfy every requested constraint, including the
   // explicit prerelease admission of a range or exact registry tag.
-  const selected = maxSatisfying(candidates, "*", { includePrerelease: true });
+  const selected = maxSatisfying(
+    supported.length !== 0 ? supported : candidates,
+    "*",
+    { includePrerelease: true },
+  );
   if (selected) return selected;
   throw new Error(
     `No version of ${metadata.name} satisfies ${requested
