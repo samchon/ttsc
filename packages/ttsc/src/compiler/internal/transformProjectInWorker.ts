@@ -51,6 +51,8 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
  * @param context Compiler context of the requesting {@link TtscCompiler}.
  * @param reuse The answer the caller holds and the changes since, sent to a
  *   resident host; the result then names its own answer as `generation`.
+ * @param pool Where the worker comes from and where a reusable one returns; the
+ *   pool of this thread by default.
  * @returns A promise for the cloned transform result or its serialized failure
  *   description. Worker error/death and postMessage clone failures also
  *   reject.
@@ -68,6 +70,7 @@ import type { transformProjectInMemory } from "./transformProjectInMemory";
 export function transformProjectInWorker(
   context: ITtscCompilerContext,
   reuse?: ResidentTransformChannel.IReuse,
+  pool: { park(worker: Worker): void; take(): Worker } = POOL,
 ): Promise<
   ReturnType<typeof transformProjectInMemory> & { generation?: string }
 > {
@@ -76,16 +79,7 @@ export function transformProjectInWorker(
   // must not inherit the session capability or key a build on its value.
   SidecarEnvironment.write(env, "TTSC_TRANSFORM_POOL", undefined);
   const serializedPlugins = CompilerContextSnapshot.serializePlugins(context);
-  const worker =
-    takeIdleWorker() ??
-    new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          `transformProjectWorker${path.extname(__filename)}`,
-        ),
-      ),
-    );
+  const worker = pool.take();
   worker.ref();
   // Opened once the worker exists: the channel's listener keeps this thread
   // alive until release closes it, so a worker that cannot start must not
@@ -107,7 +101,7 @@ export function transformProjectInWorker(
       worker.off("error", onError);
       worker.off("exit", onExit);
       if (reusable) {
-        parkIdleWorker(worker);
+        pool.park(worker);
       } else {
         void worker.terminate();
       }
@@ -151,6 +145,21 @@ export function transformProjectInWorker(
     }
   });
 }
+
+/** The worker threads of this thread: an idle one, or else a new one. */
+const POOL = {
+  park: parkIdleWorker,
+  take: (): Worker =>
+    takeIdleWorker() ??
+    new Worker(
+      workerModuleUrl(
+        path.join(
+          __dirname,
+          `transformProjectWorker${path.extname(__filename)}`,
+        ),
+      ),
+    ),
+};
 
 /** Worker threads that finished their last transform, ready for the next. */
 const IDLE_WORKERS: Worker[] = [];
