@@ -158,7 +158,7 @@ func placeBraceContinuation(
     // statement that owns it. The whole gap is the target, so a keyword already
     // on its own line at the wrong column is corrected by the same comparison
     // instead of being ceded to a rule that never visits that line.
-    indent, ok := braceContinuationIndent(src, node)
+    indent, ok := braceContinuationIndent(ctx.File, node)
     if !ok {
       return
     }
@@ -186,12 +186,13 @@ func placeBraceContinuation(
 // `format/statement-split` give the statement its own line first, and reads the
 // real column on the next cascade pass. `format/indent` takes the same
 // not-first-on-its-line abstention for the same reason.
-func braceContinuationIndent(src string, node *shimast.Node) (string, bool) {
+func braceContinuationIndent(file *shimast.SourceFile, node *shimast.Node) (string, bool) {
+  src := file.Text()
   start := shimscanner.SkipTrivia(src, node.Pos())
   if start < 0 || start > len(src) {
     return "", false
   }
-  lineStart := lineStartOffset(src, start)
+  lineStart := lineStartOffset(file, start)
   indentEnd := lineStart
   for indentEnd < start && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
     indentEnd++

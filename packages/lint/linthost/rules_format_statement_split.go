@@ -75,7 +75,7 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
       continue
     }
     for i := range list.statements {
-      if pos, end, ok := statementSplitGap(src, list, i, ceded); ok {
+      if pos, end, ok := statementSplitGap(ctx.File, list, i, ceded); ok {
         edits = append(edits, TextEdit{Pos: pos, End: end, Text: layout.eol + layout.indent(list.depth)})
       }
     }
@@ -94,7 +94,8 @@ func (formatStatementSplit) Check(ctx *Context, node *shimast.Node) {
 // statementSplitGap returns the whitespace run before a statement that shares
 // its line with a previous one, which a line break has to replace. ceded
 // reports whether the list stands in an expression the printer lays out.
-func statementSplitGap(src string, list statementList, index int, ceded bool) (pos, end int, ok bool) {
+func statementSplitGap(file *shimast.SourceFile, list statementList, index int, ceded bool) (pos, end int, ok bool) {
+  src := file.Text()
   stmt := list.statements[index]
   // Empty statements (`;`) carry no content. Splitting each one onto
   // its own line only multiplies blank-ish noise, so abstain.
@@ -147,7 +148,7 @@ func statementSplitGap(src string, list statementList, index int, ceded bool) (p
   // rule can undo. Leave the block whole and let the printer decide whether
   // it reflows. The two rules read the same predicate, so they cede the same
   // blocks.
-  if ceded && sharesLineWithBlockOpenBrace(src, stmt, start) {
+  if ceded && sharesLineWithBlockOpenBrace(file, stmt, start) {
     return 0, 0, false
   }
   // The gap behind the previous statement must be pure whitespace, because the
@@ -180,7 +181,8 @@ func statementsHaveCommentBetween(src string, statements []*shimast.Node) bool {
 // directly contains it. It is the test for "this block is still written on one
 // line", which is the state in which splitting the body out would strand the
 // closing brace.
-func sharesLineWithBlockOpenBrace(src string, stmt *shimast.Node, start int) bool {
+func sharesLineWithBlockOpenBrace(file *shimast.SourceFile, stmt *shimast.Node, start int) bool {
+  src := file.Text()
   block := stmt.Parent
   if block == nil || block.Kind != shimast.KindBlock {
     return false
@@ -189,7 +191,7 @@ func sharesLineWithBlockOpenBrace(src string, stmt *shimast.Node, start int) boo
   if open < 0 || open >= len(src) || src[open] != '{' {
     return false
   }
-  return lineStartOffset(src, open) == lineStartOffset(src, start)
+  return lineStartOffset(file, open) == lineStartOffset(file, start)
 }
 
 // gapHasComment reports whether the byte range [start, end) contains the

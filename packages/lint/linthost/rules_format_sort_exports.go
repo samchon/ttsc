@@ -52,7 +52,7 @@ func (formatSortExports) Check(ctx *Context, node *shimast.Node) {
     return
   }
   opts := loadSortExportsOptions(ctx)
-  sorter := exportSorter{src: ctx.File.Text(), opts: opts}
+  sorter := exportSorter{file: ctx.File, src: ctx.File.Text(), opts: opts}
   fixes, _ := sorter.visitList(authoredNodes(ctx.File.Statements.Nodes), true, ctx.File.IsDeclarationFile)
   for _, fix := range fixes {
     ctx.ReportRangeFix(fix.Pos, fix.End, fix.message, fix.TextEdit)
@@ -95,6 +95,7 @@ func loadSortExportsOptions(ctx *Context) resolvedSortExportsOptions {
 
 // exportSorter carries one Check's file state through the recursive walk.
 type exportSorter struct {
+  file *shimast.SourceFile
   src  string
   opts resolvedSortExportsOptions
 }
@@ -235,7 +236,7 @@ func (s exportSorter) sortReExportRuns(stmts []*shimast.Node, spans []statementS
     if last != final && !canReplaceStatementTail(s.src, stmts[last], spans[last], end) {
       continue
     }
-    indent := statementIndent(s.src, start)
+    indent := statementIndent(s.file, start)
     join := s.opts.eol + indent
     separator := s.opts.eol + join
     changed := false
@@ -356,7 +357,7 @@ func (s exportSorter) sortDeclarationRun(stmts []*shimast.Node, spans []statemen
   if newLast != last && !canReplaceStatementTail(s.src, stmts[newLast], spans[newLast], end) {
     return
   }
-  indent := statementIndent(s.src, start)
+  indent := statementIndent(s.file, start)
   var b strings.Builder
   for k, unit := range ordered {
     if k > 0 {

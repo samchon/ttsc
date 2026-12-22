@@ -241,7 +241,7 @@ func printSwitchClause(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     docs = append(docs, doc)
   }
   if statements[0] != nil && statements[0].Kind == shimast.KindBlock &&
-    lineStartOffset(ctx.Source, start) == lineStartOffset(ctx.Source, firstStart) {
+    lineStartOffset(ctx.File, start) == lineStartOffset(ctx.File, firstStart) {
     parts := []Doc{Text(header), Text(" "), docs[0]}
     if len(statements) > 1 {
       rest := joinPrintedNodes(ctx, statements[1:], docs[1:])

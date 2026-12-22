@@ -67,7 +67,7 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   }
   // The `;` must be the first token on its line, a true orphan guard,
   // not a trailing empty statement after other code.
-  lineStart := lineStartOffset(src, semiPos)
+  lineStart := lineStartOffset(ctx.File, semiPos)
   for i := lineStart; i < semiPos; i++ {
     if src[i] != ' ' && src[i] != '\t' {
       return

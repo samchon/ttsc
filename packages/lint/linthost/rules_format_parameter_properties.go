@@ -67,7 +67,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   if ctorStart < 0 || ctorStart > len(src) {
     return
   }
-  lineStart := lineStartOffset(src, ctorStart)
+  lineStart := lineStartOffset(ctx.File, ctorStart)
   for i := lineStart; i < ctorStart; i++ {
     if src[i] != ' ' && src[i] != '\t' {
       return

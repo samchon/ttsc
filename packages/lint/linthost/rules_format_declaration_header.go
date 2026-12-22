@@ -90,8 +90,10 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // The header line starts at the first non-whitespace byte of the line
   // holding the declaration name; decorators and modifiers on that line
   // are carried verbatim in the prefix.
-  headerStart := lineFirstNonSpace(src, name.Pos())
-  if headerStart < 0 {
+  headerStart := lineFirstNonSpace(ctx.File, name.Pos())
+  if shimscanner.SkipTrivia(src, headerStart) < shimscanner.SkipTrivia(src, node.Pos()) {
+    // Other code stands in front on the line. The declaration has no line of
+    // its own to lay out until `format/statement-split` gives it one.
     return
   }
 
@@ -152,7 +154,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  base := src[lineStartOffset(src, headerStart):headerStart]
+  base := src[lineStartOffset(ctx.File, headerStart):headerStart]
   startCol := visualWidth(base, layout.tabWidth)
   flat := prefix + flatTypeParams(paramTexts) + flatHeritage(clauses) + " {"
   region := src[headerStart : bracePos+1]
@@ -672,9 +674,9 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
 
 // lineFirstNonSpace returns the offset of the first non-space, non-tab
 // byte on the line containing `pos`.
-func lineFirstNonSpace(src string, pos int) int {
-  ls := lineStartOffset(src, pos)
-  i := ls
+func lineFirstNonSpace(file *shimast.SourceFile, pos int) int {
+  src := file.Text()
+  i := lineStartOffset(file, pos)
   for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
     i++
   }

@@ -154,14 +154,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     breakSyntaxLines(ctx, node, start, printOpts)
     return
   }
-  printOpts.StartingColumn = leadingColumn(src, start, printOpts.TabWidth)
+  columns := lineColumnsOf(ctx, printOpts.TabWidth)
+  printOpts.StartingColumn = columns.at(start)
 
   // trailingWidth is the column span of the tokens that stay on the
   // node's last line after `end`, a `;`, a `);`, a `) {`. The reflow
   // replaces only [start, end) and cannot move them, so both the fast
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
-  trailingWidth := trailingLineWidth(src, end, printOpts.TabWidth)
+  trailingWidth := columns.at(columns.textEnd(end)) - columns.at(end)
 
   // Fast path: if the node's existing single-line bytes already fit
   // the printWidth budget, prefix column, node width and trailing
@@ -263,8 +264,8 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // A node reflowed on a ternary-arm continuation line (`? expr` or
   // `: expr`) hangs its broken continuation under the arm's expression,
   // two columns past the `?`/`:` marker, not under the marker itself.
-  printOpts.BaseIndent = lineLeadingIndent(src, start, printOpts.TabWidth) +
-    ternaryArmIndentBonus(src, start)
+  printOpts.BaseIndent = lineLeadingIndent(ctx.File, start, printOpts.TabWidth) +
+    ternaryArmIndentBonus(ctx.File, start)
 
   printCtx := NewPrintContext(ctx.File, printOpts)
   printCtx.coveredOnly = true
@@ -330,67 +331,6 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// trailingLineWidth returns the visual column width of src[end:] up to
-// the next newline, with trailing whitespace trimmed. The formatPrintWidth
-// reflow replaces only the node's own byte range, so whatever
-// shares the node's last source line, a statement `;`, a `) {` header
-// tail, a `, nextArg)` continuation, stays put. Charging that width
-// against the budget keeps the rule from emitting a line that overflows
-// by exactly the suffix it could never move.
-//
-// Trailing `//` line comments are excluded from the budget. A line
-// comment runs to the end of the source line by definition, so breaking
-// the reflowed node to make the comment fit cannot help, Prettier 3
-// keeps the node inline and lets the comment trail (see typeorm's
-// `comment.replaceAll(...) // Null bytes' shape that pushed
-// `formatPrintWidth: 'off'` onto the ttsc-lint benchmark branch).
-// Excluding the comment from `trailingLineWidth` matches that
-// behavior: the fast path sees just the un-movable punctuation suffix,
-// and the shrunk-budget re-render does not over-shrink and over-break.
-func trailingLineWidth(src string, end int, tabWidth int) int {
-  if end < 0 || end > len(src) {
-    return 0
-  }
-  if tabWidth <= 0 {
-    tabWidth = 2
-  }
-  lineEnd := trailingSuffixEnd(src, end)
-  return displayWidthFromColumn(src[end:lineEnd], tabWidth, 0)
-}
-
-// trailingSuffixEnd returns the byte offset where the node's un-movable
-// trailing suffix ends on the line that begins at `end`. The walk stops
-// at the first `//` line comment (Prettier-style "free" trailing
-// attachment, see trailingLineWidth) or at the newline, then trims
-// trailing whitespace so a `;<spaces><newline>` tail measures the
-// `;` only. Trailing block comments inside the un-movable suffix span
-// (`} /* note */`) keep their bytes counted; that path is rare and
-// already exercised through the existing block-comment fixture.
-func trailingSuffixEnd(src string, end int) int {
-  lineEnd := end
-  for lineEnd < len(src) && sourceLineBreakSize(src, lineEnd) == 0 {
-    if src[lineEnd] == '/' && lineEnd+1 < len(src) {
-      next := src[lineEnd+1]
-      if next == '/' {
-        // `//` line comment, Prettier treats the whole tail as a
-        // trailing comment that runs to EOL. Drop it from the suffix
-        // budget so the rule does not break the node to chase a
-        // comment that cannot be moved or wrapped.
-        break
-      }
-    }
-    lineEnd++
-  }
-  for lineEnd > end {
-    c := src[lineEnd-1]
-    if c != ' ' && c != '\t' && c != '\r' {
-      break
-    }
-    lineEnd--
-  }
-  return lineEnd
-}
-
 // maxLineWidth returns the widest effective column span among the lines
 // of `text`. The first line is charged `startingColumn`, the prefix
 // already on that source line that the reflow does not re-emit, and
@@ -429,21 +369,6 @@ func maxLineWidth(text string, startingColumn, trailingWidth, tabWidth int) int 
   return widest
 }
 
-// leadingColumn returns the visual column the byte at `pos` occupies on
-// its line. Tabs expand to stops and other text uses terminal display columns.
-// The rule uses this to seed the printer's StartingColumn so fit
-// measurement charges the prefix against the column budget.
-func leadingColumn(src string, pos int, tabWidth int) int {
-  if pos <= 0 {
-    return 0
-  }
-  if tabWidth <= 0 {
-    tabWidth = 2
-  }
-  lineStart := lineStartOffset(src, pos)
-  return displayWidthFromColumn(src[lineStart:pos], tabWidth, 0)
-}
-
 // lineLeadingIndent returns the visual column of the first non-blank
 // byte on the line containing `pos`. That is the indent the line's
 // content starts at, regardless of where on the line the node itself
@@ -466,11 +391,12 @@ func leadingColumn(src string, pos int, tabWidth int) int {
 // so the forward walk is bounded by that invariant in practice). The
 // `i < pos` cap below makes the bound explicit, which keeps the
 // helper safe against future callers that forget the precondition.
-func lineLeadingIndent(src string, pos int, tabWidth int) int {
+func lineLeadingIndent(file *shimast.SourceFile, pos int, tabWidth int) int {
   if tabWidth <= 0 {
     tabWidth = 2
   }
-  lineStart := lineStartOffset(src, pos)
+  src := file.Text()
+  lineStart := lineStartOffset(file, pos)
   col := 0
   for i := lineStart; i < len(src) && i < pos; i++ {
     c := src[i]
@@ -503,19 +429,6 @@ func sliceContainsNewline(src string, start, end int) bool {
   return hasLineBreak(src[start:end])
 }
 
-// lineStartOffset returns the byte offset of the start of the line
-// containing `pos`, which is a compiler position on a UTF-8 boundary. Used by
-// source-layout rules as well as both column helpers above.
-func lineStartOffset(src string, pos int) int {
-  if pos <= 0 {
-    return 0
-  }
-  if pos > len(src) {
-    pos = len(src)
-  }
-  return lastLineOffset(src[:pos])
-}
-
 // ternaryArmIndentBonus returns 2 when the line containing `pos` begins,
 // after its leading whitespace, with a `? ` or `: ` ternary-arm marker,
 // and 0 otherwise. formatPrintWidth adds it to BaseIndent so a node
@@ -524,8 +437,9 @@ func lineStartOffset(src string, pos int) int {
 // only a ternary arm opens a reflow target's line with `? ` / `: `; the
 // two-byte prefix is a heuristic, and a rare false positive only shifts
 // a broken continuation by two columns, it never corrupts bytes.
-func ternaryArmIndentBonus(src string, pos int) int {
-  i := lineStartOffset(src, pos)
+func ternaryArmIndentBonus(file *shimast.SourceFile, pos int) int {
+  src := file.Text()
+  i := lineStartOffset(file, pos)
   for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
     i++
   }

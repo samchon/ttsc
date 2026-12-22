@@ -124,7 +124,7 @@ func (formatSortImports) Check(ctx *Context, node *shimast.Node) {
         continue
       }
     }
-    rebuilt := buildSortedImportBlock(src, decls, runSpans, opts)
+    rebuilt := buildSortedImportBlock(ctx.File, decls, runSpans, opts)
     if rebuilt == src[replaceStart:replaceEnd] {
       continue
     }
@@ -454,7 +454,8 @@ type siEntry struct {
 // buildSortedImportBlock returns the canonical group/sort/merge representation
 // of one run of contiguous import declarations; spans[i] is the span of
 // imports[i].
-func buildSortedImportBlock(src string, imports []*shimast.Node, spans []statementSpan, opts resolvedSortImportsOptions) string {
+func buildSortedImportBlock(file *shimast.SourceFile, imports []*shimast.Node, spans []statementSpan, opts resolvedSortImportsOptions) string {
+  src := file.Text()
   decls := make([]siDecl, 0, len(imports))
   for i, decl := range imports {
     d := parseImportDecl(src, decl)
@@ -477,7 +478,7 @@ func buildSortedImportBlock(src string, imports []*shimast.Node, spans []stateme
   })
 
   var b strings.Builder
-  indent := statementIndent(src, spans[0].start)
+  indent := statementIndent(file, spans[0].start)
   prevGroup := entries[0].group
   for i, e := range entries {
     if i > 0 {

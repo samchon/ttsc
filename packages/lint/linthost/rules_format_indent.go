@@ -46,11 +46,10 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
     return
   }
   layout := loadFormatLayout(ctx)
-  src := ctx.File.Text()
   source := sourceLayoutOf(ctx)
   var edits []TextEdit
   for _, list := range source.lists {
-    indentStatements(src, list, layout, &edits)
+    indentStatements(ctx.File, list, layout, &edits)
   }
   // The closing braces and the headers of members and clauses are no
   // statements. Leaving them out would re-indent the statements of a flat block
@@ -58,9 +57,9 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
   // and report success.
   for _, frame := range source.frames {
     if frame.header {
-      indentHeader(src, frame.node, frame.depth, layout, &edits)
+      indentHeader(ctx.File, frame.node, frame.depth, layout, &edits)
     } else {
-      indentClosingBrace(src, frame.node, frame.depth, layout, &edits)
+      indentClosingBrace(ctx.File, frame.node, frame.depth, layout, &edits)
     }
   }
   if len(edits) == 0 {
@@ -76,7 +75,7 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
 
 // indentStatements aligns the first line of every statement of a list, unless
 // another owner places the list.
-func indentStatements(src string, list statementList, layout formatLayout, edits *[]TextEdit) {
+func indentStatements(file *shimast.SourceFile, list statementList, layout formatLayout, edits *[]TextEdit) {
   // A statement whose indentation is owned by format/print-width's
   // expression reflow (it sits inside a call/new/array/object that the
   // printer lays out) must not be re-indented here: the printer hangs a
@@ -98,9 +97,10 @@ func indentStatements(src string, list statementList, layout formatLayout, edits
   // Each of these reads only the ancestors, which the statements share.
   first := list.statements[0]
   if indentCededToReflow(first) || cededUnderBracelessBody(first) ||
-    cededUnderWrappedFunctionExpression(src, first) || cededByChainedArrowAncestor(first) {
+    cededUnderWrappedFunctionExpression(file, first) || cededByChainedArrowAncestor(first) {
     return
   }
+  src := file.Text()
   want := layout.indent(list.depth)
   for _, stmt := range list.statements {
     start := shimscanner.SkipTrivia(src, stmt.Pos())
@@ -112,8 +112,8 @@ func indentStatements(src string, list statementList, layout formatLayout, edits
     }
     // A statement that shares its line with a previous one belongs to
     // `format/statement-split`, with every line of it.
-    if isIndentation(src[lineStartOffset(src, start):start]) {
-      indentDeclarationLines(src, stmt, start, want, edits)
+    if isIndentation(src[lineStartOffset(file, start):start]) {
+      indentDeclarationLines(file, stmt, start, want, edits)
     }
   }
 }
@@ -121,12 +121,13 @@ func indentStatements(src string, list statementList, layout formatLayout, edits
 // indentClosingBrace aligns the `}` of a block-like node with the line its owner
 // starts on, one level above the statements inside, and leaves it to the
 // printer or to its head wherever the statements inside are left.
-func indentClosingBrace(src string, block *shimast.Node, ownerDepth int, layout formatLayout, edits *[]TextEdit) {
+func indentClosingBrace(file *shimast.SourceFile, block *shimast.Node, ownerDepth int, layout formatLayout, edits *[]TextEdit) {
+  src := file.Text()
   closeBrace := blockCloseBracePos(src, block)
   if closeBrace < 0 {
     return
   }
-  lineStart := lineStartOffset(src, closeBrace)
+  lineStart := lineStartOffset(file, closeBrace)
   want := layout.indent(ownerDepth)
   // A `}` sharing its line with content splits into two cases, and
   // abstaining on both is what let the cascade converge on a malformed
@@ -163,7 +164,7 @@ func indentClosingBrace(src string, block *shimast.Node, ownerDepth int, layout 
     // spanning; the one shape where the two differ — a wrapped header over
     // a one-line body — is a shape Prettier expands as well.
     if start := shimscanner.SkipTrivia(src, block.Pos()); start < 0 ||
-      start > len(src) || lineStartOffset(src, start) == lineStart {
+      start > len(src) || lineStartOffset(file, start) == lineStart {
       return
     }
   } else if src[lineStart:closeBrace] == want {
@@ -174,8 +175,8 @@ func indentClosingBrace(src string, block *shimast.Node, ownerDepth int, layout 
   // block's `}` cedes in lockstep with its body (print-width owns it). So
   // does every brace in a chained-arrow body.
   if indentCededToReflow(block) || cededUnderBracelessBody(block) ||
-    typeLiteralIndentCeded(src, block, ownerDepth, layout) ||
-    cededUnderWrappedFunctionExpression(src, block) ||
+    typeLiteralIndentCeded(file, block, ownerDepth, layout) ||
+    cededUnderWrappedFunctionExpression(file, block) ||
     cededByChainedArrowAncestor(block) {
     return
   }
@@ -196,12 +197,13 @@ func indentClosingBrace(src string, block *shimast.Node, ownerDepth int, layout 
 // indentHeader aligns the header lines of a class, interface or type-literal
 // member, or of a case or default clause, with the depth of the body that holds
 // it.
-func indentHeader(src string, header *shimast.Node, depth int, layout formatLayout, edits *[]TextEdit) {
+func indentHeader(file *shimast.SourceFile, header *shimast.Node, depth int, layout formatLayout, edits *[]TextEdit) {
   if indentCededToReflow(header) || cededByChainedArrowAncestor(header) ||
     cededUnderBracelessBody(header) ||
-    typeLiteralIndentCeded(src, header.Parent, depth-1, layout) {
+    typeLiteralIndentCeded(file, header.Parent, depth-1, layout) {
     return
   }
+  src := file.Text()
   want := layout.indent(depth)
   // A member or clause label sharing a line with the `{` that opened its
   // body, or with the member before it, is the other half of the stranded
@@ -211,13 +213,13 @@ func indentHeader(src string, header *shimast.Node, depth int, layout formatLayo
   // brace pass see the multi-line frame they act on.
   pos := shimscanner.SkipTrivia(src, header.Pos())
   lead := leadingCommentOnLine(src, header.Pos(), pos)
-  if breakOntoOwnLine(src, header, lead, depth, want, layout, edits) {
+  if breakOntoOwnLine(file, header, lead, depth, want, layout, edits) {
     return
   }
   if !sliceContainsNewline(src, lead, pos) {
     pos = lead
   }
-  indentDeclarationLines(src, header, pos, want, edits)
+  indentDeclarationLines(file, header, pos, want, edits)
 }
 
 // leadingCommentOnLine returns where the first block comment begins that stands
@@ -250,15 +252,15 @@ func leadingCommentOnLine(src string, from, pos int) int {
 // and the declaration itself (`class B`, `name: string`) at their original
 // column. A decorator or a declaration that shares a line is no first byte of
 // it, so no line is edited twice.
-func indentDeclarationLines(src string, node *shimast.Node, start int, want string, edits *[]TextEdit) {
-  reindentHeaderLine(src, start, want, edits)
+func indentDeclarationLines(file *shimast.SourceFile, node *shimast.Node, start int, want string, edits *[]TextEdit) {
+  reindentHeaderLine(file, start, want, edits)
   for _, dec := range node.Decorators() {
-    if pos := shimscanner.SkipTrivia(src, dec.Pos()); pos != start {
-      reindentHeaderLine(src, pos, want, edits)
+    if pos := shimscanner.SkipTrivia(file.Text(), dec.Pos()); pos != start {
+      reindentHeaderLine(file, pos, want, edits)
     }
   }
-  if declPos := memberDeclarationStart(src, node); declPos >= 0 {
-    reindentHeaderLine(src, declPos, want, edits)
+  if declPos := memberDeclarationStart(file.Text(), node); declPos >= 0 {
+    reindentHeaderLine(file, declPos, want, edits)
   }
 }
 
@@ -320,7 +322,8 @@ func indentCededToReflow(stmt *shimast.Node) bool {
 // positionally, the enclosing function expression begins on a different
 // physical line than its own parent (the declaration / assignment / return it
 // is the value of), so a same-line `const f = () => { … }` is unaffected.
-func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
+func cededUnderWrappedFunctionExpression(file *shimast.SourceFile, node *shimast.Node) bool {
+  src := file.Text()
   for n := node.Parent; n != nil; n = n.Parent {
     switch n.Kind {
     case shimast.KindSourceFile, shimast.KindModuleBlock:
@@ -334,7 +337,7 @@ func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
       if fnStart < 0 || parentStart < 0 || fnStart > len(src) || parentStart > len(src) {
         continue
       }
-      if lineStartOffset(src, fnStart) != lineStartOffset(src, parentStart) {
+      if lineStartOffset(file, fnStart) != lineStartOffset(file, parentStart) {
         return true
       }
     }
@@ -355,20 +358,9 @@ func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
 // de-indent already-correct source, so cede. When the opening line IS at its
 // depth (a type literal annotating a variable, or a single-line generic
 // argument), the model is correct and the rule owns it.
-func typeLiteralIndentCeded(src string, owner *shimast.Node, ownerDepth int, layout formatLayout) bool {
-  if owner == nil || owner.Kind != shimast.KindTypeLiteral {
-    return false
-  }
-  open := shimscanner.SkipTrivia(src, owner.Pos())
-  if open < 0 || open > len(src) {
-    return false
-  }
-  lineStart := lineStartOffset(src, open)
-  i := lineStart
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
-  return src[lineStart:i] != layout.indent(ownerDepth)
+func typeLiteralIndentCeded(file *shimast.SourceFile, owner *shimast.Node, ownerDepth int, layout formatLayout) bool {
+  return owner != nil && owner.Kind == shimast.KindTypeLiteral &&
+    !frameLineIsWhereDepthSays(file, owner, ownerDepth, layout)
 }
 
 // cededUnderBracelessBody reports whether `node` sits inside the braceless
@@ -481,11 +473,12 @@ func cededByChainedArrowAncestor(node *shimast.Node) bool {
 // the decorator line and the declaration line of a decorated member so both
 // land at the member's nesting depth. A no-op when the run already equals
 // `want`, which keeps the rule idempotent.
-func reindentHeaderLine(src string, pos int, want string, edits *[]TextEdit) {
+func reindentHeaderLine(file *shimast.SourceFile, pos int, want string, edits *[]TextEdit) {
+  src := file.Text()
   if pos < 0 || pos > len(src) {
     return
   }
-  lineStart := lineStartOffset(src, pos)
+  lineStart := lineStartOffset(file, pos)
   if indent := src[lineStart:pos]; indent != want && isIndentation(indent) {
     *edits = append(*edits, TextEdit{Pos: lineStart, End: pos, Text: want})
   }
@@ -508,7 +501,7 @@ func bodyIsEmptyAtBrace(src string, lineStart int, closeBrace int) bool {
 // the frame, and a member indented to `layout.indent(memberDepth)` would land
 // at a column unrelated to its own `{`.
 func frameLineIsWhereDepthSays(
-  src string,
+  file *shimast.SourceFile,
   frame *shimast.Node,
   frameDepth int,
   layout formatLayout,
@@ -516,16 +509,12 @@ func frameLineIsWhereDepthSays(
   if frame == nil {
     return false
   }
+  src := file.Text()
   open := shimscanner.SkipTrivia(src, frame.Pos())
   if open < 0 || open > len(src) {
     return false
   }
-  lineStart := lineStartOffset(src, open)
-  i := lineStart
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
-  return src[lineStart:i] == layout.indent(frameDepth)
+  return statementIndent(file, open) == layout.indent(frameDepth)
 }
 
 // breakOntoOwnLine moves a member or clause header that shares its line with
@@ -547,7 +536,7 @@ func frameLineIsWhereDepthSays(
 // shallower than the `{` the member belongs to, and breaking there would place
 // the member left of its own frame.
 func breakOntoOwnLine(
-  src string,
+  file *shimast.SourceFile,
   header *shimast.Node,
   pos int,
   depth int,
@@ -555,16 +544,17 @@ func breakOntoOwnLine(
   layout formatLayout,
   edits *[]TextEdit,
 ) bool {
+  src := file.Text()
   if pos < 0 || pos > len(src) {
     return false
   }
   if header.Parent != nil && header.Parent.Kind == shimast.KindTypeLiteral {
     return false
   }
-  if !frameLineIsWhereDepthSays(src, header.Parent, depth-1, layout) {
+  if !frameLineIsWhereDepthSays(file, header.Parent, depth-1, layout) {
     return false
   }
-  lineStart := lineStartOffset(src, pos)
+  lineStart := lineStartOffset(file, pos)
   gap := pos
   for gap > lineStart && (src[gap-1] == ' ' || src[gap-1] == '\t') {
     gap--

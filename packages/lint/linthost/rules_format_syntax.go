@@ -137,10 +137,11 @@ func normalizeSyntaxGaps(ctx *Context, node *shimast.Node) {
 // from their bodies so a long body cannot force a short header to split.
 func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOptions) {
   src := ctx.File.Text()
-  line := lineStartOffset(src, start)
+  line := lineStartOffset(ctx.File, start)
+  columns := lineColumnsOf(ctx, opts.TabWidth)
   overflow := func(end int) bool {
-    return end > start && end <= len(src) && !sliceContainsNewline(src, start, end) &&
-      displayWidthFromColumn(src[line:end], opts.TabWidth, 0) > opts.PrintWidth
+    return end > start && end <= len(src) && lineStartOffset(ctx.File, end) == line &&
+      columns.at(end) > opts.PrintWidth
   }
   var edits []TextEdit
   var newline, continuation string
@@ -157,7 +158,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
     }
     if newline == "" {
       layout := loadFormatLayout(ctx)
-      depth := lineLeadingIndent(src, start, layout.tabWidth) / layout.tabWidth
+      depth := lineLeadingIndent(ctx.File, start, layout.tabWidth) / layout.tabWidth
       newline = layout.eol + layout.indent(depth)
       continuation = newline + layout.indent(1)
     }
@@ -183,7 +184,7 @@ func breakSyntaxLines(ctx *Context, node *shimast.Node, start int, opts PrintOpt
       }
       end = shimscanner.SkipTrivia(src, end) + 1
     } else {
-      end = trailingSuffixEnd(src, end)
+      end = columns.textEnd(end)
     }
     if !overflow(end) || hasReflowAncestor(node) {
       return

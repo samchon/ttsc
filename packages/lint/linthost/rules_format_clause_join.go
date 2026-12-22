@@ -213,7 +213,7 @@ func joinClauseBody(
   if headerStart < 0 || headerStart > gapStart {
     return
   }
-  headerLineStart := lineStartOffset(src, headerStart)
+  headerLineStart := lineStartOffset(ctx.File, headerStart)
   if strings.ContainsRune(src[headerLineStart:gapStart], '\n') {
     return
   }
@@ -277,7 +277,7 @@ func reindentJoinedClauseBody(
     (src[headerIndentEnd] == ' ' || src[headerIndentEnd] == '\t') {
     headerIndentEnd++
   }
-  bodyLineStart := lineStartOffset(src, bodyStart)
+  bodyLineStart := lineStartOffset(ctx.File, bodyStart)
   delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.tabWidth) -
     visualWidth(src[bodyLineStart:bodyStart], layout.tabWidth)
   if delta == 0 {

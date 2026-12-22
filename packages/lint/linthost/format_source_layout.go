@@ -63,7 +63,7 @@ func sourceLayoutOf(ctx *Context) *sourceLayout {
 }
 
 func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
-  w := &sourceLayoutWalker{src: file.Text(), layout: &sourceLayout{}}
+  w := &sourceLayoutWalker{file: file, src: file.Text(), layout: &sourceLayout{}}
   w.visit = w.enter
   if file.Statements != nil {
     w.list(file.AsNode(), file.Statements.Nodes)
@@ -77,7 +77,8 @@ func collectSourceLayout(file *shimast.SourceFile) *sourceLayout {
 // sourceLayoutWalker carries the depth of the current node. The child callback
 // is bound once, so the walk allocates only what it records.
 type sourceLayoutWalker struct {
-  src    string
+  file   *shimast.SourceFile
+  src   string
   depth  int
   layout *sourceLayout
   visit  func(*shimast.Node) bool
@@ -97,7 +98,7 @@ func (w *sourceLayoutWalker) enter(node *shimast.Node) bool {
   depth := w.depth
   switch node.Kind {
   case shimast.KindBlock, shimast.KindModuleBlock:
-    if blockContinuesCaseLabel(w.src, node) {
+    if blockContinuesCaseLabel(w.file, node) {
       // The clause already raised the depth of the statements, and the `}`
       // aligns with the label.
       w.frame(node, depth-1, false)
@@ -172,21 +173,14 @@ func (w *sourceLayoutWalker) literal(ranges *[]byteRange, node *shimast.Node) {
 // whose `{` shares the label's line. Prettier indents such a block like the
 // braceless `case X: stmt`, but a block on a line of its own under the clause
 // like any nested block.
-func blockContinuesCaseLabel(src string, node *shimast.Node) bool {
+func blockContinuesCaseLabel(file *shimast.SourceFile, node *shimast.Node) bool {
   if node.Kind != shimast.KindBlock || node.Parent == nil ||
     (node.Parent.Kind != shimast.KindCaseClause && node.Parent.Kind != shimast.KindDefaultClause) {
     return false
   }
+  src := file.Text()
   pos := shimscanner.SkipTrivia(src, node.Pos())
-  if pos < 0 || pos > len(src) {
-    return true
-  }
-  for i := lineStartOffset(src, pos); i < pos; i++ {
-    if src[i] != ' ' && src[i] != '\t' {
-      return true
-    }
-  }
-  return false
+  return pos < 0 || pos > len(src) || !isIndentation(src[lineStartOffset(file, pos):pos])
 }
 
 // byteRange is a half-open [pos, end) span of source bytes.

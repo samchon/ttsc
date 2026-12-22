@@ -261,8 +261,9 @@ func lineBreaks(s string) int {
 }
 
 // statementIndent returns the leading indentation of the line containing pos.
-func statementIndent(src string, pos int) string {
-  start := lineStartOffset(src, pos)
+func statementIndent(file *shimast.SourceFile, pos int) string {
+  src := file.Text()
+  start := lineStartOffset(file, pos)
   end := start
   for end < pos && (src[end] == ' ' || src[end] == '\t') {
     end++
