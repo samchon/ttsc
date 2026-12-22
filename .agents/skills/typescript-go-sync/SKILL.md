@@ -28,8 +28,9 @@ List a symbol the generator does not derive in the directory's `extra-shim.json`
 3. Run the generator with `GOWORK=off`.
 4. Run `pnpm --filter ttsc shim:audit -fix`.
 5. Regenerate the 7.1 facades.
-6. Fix hand-maintained files and `extra-shim.json` for upstream changes.
-7. Document public migrations in the [AST and Checker guide](../../../website/src/content/docs/development/concepts/tsgo.mdx).
+6. Renew the manifest IDs in `packages/ttsc/src/plugin/internal/source/shippedGoModSyntax.ts`. `test_shipped_go_mod_manifests_need_no_go_tool` prints them.
+7. Fix hand-maintained files and `extra-shim.json` for upstream changes.
+8. Document public migrations in the [AST and Checker guide](../../../website/src/content/docs/development/concepts/tsgo.mdx).
 
 Never add a permanent absolute `replace`. When `go work sync` leaves a module stale, set its requirements with `go mod edit -require` and run `go mod download`. Keep previously exported enum families. For 7.1, set `tests/test-e2e/fixtures/ttsc/compiler-target-probe/typescript-7.1.json` to the `typescript` release whose `gitHead` is the new commit.
 

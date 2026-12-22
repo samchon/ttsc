@@ -19,6 +19,7 @@ import { formatGoWorkPath } from "./formatGoWorkPath";
 import { hasLossyGoReplacementPath } from "./hasLossyGoReplacementPath";
 import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironmentFile";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
+import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
 
 /**
@@ -414,6 +415,9 @@ export namespace SourcePluginWorkspace {
    * same qualified tool witness that admits in-load sharing, so the live
    * witness query still runs on every load.
    *
+   * A manifest this package ships, recognized by its bytes, needs no Go at all
+   * ({@link shippedGoModSyntax}, #2301).
+   *
    * @evidence contracts/common.md#principled-implementation Actual go mod edit JSON determines module/replacement identities; current bytes, selected/dispatched-tool metadata and Go's environment-file witness qualify reuse under the existing metadata-distinguishability premise. Environment values are copied at reader creation. Missing go.mod returns the existing empty module observation, and moving tool/manifest inputs cannot publish a parsed record.
    * @evidence contracts/common.md#clear-and-simple-design One factory acquires load-owned native reader state by selected tool; a thin caller view forwards its diagnostic label without duplicating the byte-content map. Current reads and post-parse byte/tool comparisons qualify insertion.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No custom Go manifest parser or global context-insensitive memo is introduced.
@@ -470,6 +474,8 @@ export namespace SourcePluginWorkspace {
             return emptyGoModInfo();
           throw error;
         }
+        const shipped = recallGoModInfo(shippedGoModSyntax(bytes));
+        if (shipped !== undefined) return shipped;
         const cwd = relativeEnvironment
           ? systemTempOutsideProject(projectRoot ?? resolved, [resolved])
           : undefined;
