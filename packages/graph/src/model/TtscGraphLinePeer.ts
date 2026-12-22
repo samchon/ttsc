@@ -130,6 +130,11 @@ export namespace TtscGraphLinePeer {
    * a nonzero status already delivered to the request owner. A transport
    * failure, signal, forced kill or unjoined deadline rejects instead.
    *
+   * The native connection also answers `alive`, whether the operating system
+   * still runs the child. No state owner decides by it, because a child can end
+   * right after the answer; it lets an observer tell a retired child from one
+   * that was only detached.
+   *
    * @evidence contracts/common.md#principled-implementation Node spawn and readline preserve executable, argv and complete lines; the close callback's private retirementError decision accepts normal numeric exit after process/stdio join while transport failure, unknown status, signal and forced termination remain failures. Exit events separately preserve failed request outcomes.
    * @evidence contracts/common.md#clear-and-simple-design One adapter owns actual process I/O and joined EOF shutdown; its private retirementError helper qualifies completion without changing the resident state owners' protocol or diagnostic decisions.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Real process APIs retain their defaults and explicit argv; a supplied host replaces the operating system as a whole, never one answer.
@@ -149,7 +154,7 @@ export namespace TtscGraphLinePeer {
       stderr: "capture" | "drain";
     },
     host: Pick<IGraphHost, "spawn" | "schedule"> = GraphHost.NATIVE,
-  ): Connection {
+  ): Connection & { alive: () => boolean } {
     const child = host.spawn(binary, args, {
       ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
       ...(options.env === undefined ? {} : { env: options.env }),
@@ -246,6 +251,7 @@ export namespace TtscGraphLinePeer {
       get stderr() {
         return stderr;
       },
+      alive: () => child.exitCode === null && child.signalCode === null,
       write: (line, done) => {
         child.stdin.write(line, done);
       },

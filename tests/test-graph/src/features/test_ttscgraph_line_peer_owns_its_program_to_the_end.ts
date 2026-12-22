@@ -75,7 +75,9 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
 
     child.stdin.emit("error", new Error("write EPIPE"));
     child.emit("error", new Error("spawn ENOENT"));
+    assert.equal(peer.alive(), true, "a failed transport is no exit");
     child.exit(null, "SIGSEGV");
+    assert.equal(peer.alive(), false);
     peer.close(false);
     child.stdout.write("late\n");
     await settle();
@@ -291,7 +293,9 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
 
   // A program that ended before its shutdown is joined without a signal.
   const { child, peer, supplied } = open();
+  assert.equal(peer.alive(), true);
   child.close(1);
+  assert.equal(peer.alive(), false);
   await peer.close(true);
   assert.deepEqual([child.kills, supplied.due()], [[], []]);
 }
