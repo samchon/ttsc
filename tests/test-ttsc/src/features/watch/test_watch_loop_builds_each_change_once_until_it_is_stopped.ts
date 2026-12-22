@@ -369,9 +369,14 @@ async function verifyEnds(): Promise<void> {
       );
       await started;
       busy.output.length = 0;
+      const retired = new Promise<void>((resolve) =>
+        busy.thread.once("exit", () => resolve()),
+      );
       end(busy);
       let over = false;
       void busy.ended.then(() => (over = true));
+      // Once the topology's thread has ended, only the build is left.
+      await retired;
       await new Promise<void>((resolve) => setImmediate(resolve));
       assert.equal(over, false, `${name} waits for the running build`);
       // Another interrupt ends the process; a terminal that closes may send its

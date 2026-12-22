@@ -71,6 +71,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     },
     "by-main.js": { main: "d/entry" },
     "by-types": { main: "./other.js", types: "./d/entry.d.mts" },
+    "by-typings": { main: "./other.js", typings: "./d/entry.d.mts" },
     "sub-exported": {
       exports: { ".": "./other.js", "./sub": "./d/entry.mjs" },
     },
@@ -234,6 +235,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
         "by-exports",
         "by-main.js",
         "by-types",
+        "by-typings",
         "sub-exported/sub",
         "sub-only/d/entry.mjs",
       ]
