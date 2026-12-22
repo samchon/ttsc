@@ -70,11 +70,21 @@ export function test_pluginsourcestate_holds_only_while_its_go_toolchain_holds()
   const second = state();
   assert.notEqual(second, first);
   assert.equal(holds(second), true);
+  const kept = go.run(() => readEnvironment(plugin));
 
   fs.writeFileSync(settings, "GOFLAGS=-tags=written\n");
   assert.equal(holds(second), false, "`go env -w` wrote its file");
   const third = state();
   assert.notEqual(third, second);
+
+  // A compile keys on a fresh reading, so a kept one that does not match asks
+  // for a fresh one before it refutes the state.
+  const fresh = go.run(() => readEnvironment(plugin));
+  const refreshing = (_: string, refresh?: boolean) => (refresh ? fresh : kept);
+  assert.equal(
+    pluginSourceStateHolds(plugin, third, { readEnvironment: refreshing }),
+    true,
+  );
 
   // 3. An edit during the reading is part of the state that is kept.
   fs.writeFileSync(settings, "");

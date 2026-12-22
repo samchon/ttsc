@@ -92,10 +92,8 @@ export function transformProjectInWorker(
     serializedPlugins,
   };
   return new Promise((resolve, reject) => {
-    let settled = false;
-    const release = (reusable: boolean): boolean => {
-      if (settled) return false;
-      settled = true;
+    // Without its listeners the worker cannot settle this request again.
+    const release = (reusable: boolean): void => {
       resident.close();
       worker.off("message", onMessage);
       worker.off("error", onError);
@@ -105,10 +103,9 @@ export function transformProjectInWorker(
       } else {
         void worker.terminate();
       }
-      return true;
     };
     const onMessage = (reply: TransformProjectWorkerReply): void => {
-      if (!release(true)) return;
+      release(true);
       if ("output" in reply) {
         const generation = resident.generation();
         resolve(
@@ -121,11 +118,11 @@ export function transformProjectInWorker(
       reject(reply.thrown);
     };
     const onError = (error: Error): void => {
-      if (!release(false)) return;
+      release(false);
       reject(error);
     };
     const onExit = (code: number): void => {
-      if (!release(false)) return;
+      release(false);
       reject(
         new Error(
           `ttsc: the transform worker exited with code ${code} before it answered`,
@@ -140,7 +137,7 @@ export function transformProjectInWorker(
     } catch (error) {
       // A context that cannot be cloned never reached the worker, which stays
       // fit for the next request.
-      if (!release(true)) return;
+      release(true);
       reject(error);
     }
   });

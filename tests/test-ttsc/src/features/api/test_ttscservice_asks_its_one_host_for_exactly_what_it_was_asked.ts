@@ -71,7 +71,14 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
     compiler.run(
       () =>
         new TtscService(
-          { cwd: root, env: { TTSC_NODE_BINARY: node, TTSC_PROBE: "given" } },
+          {
+            cwd: root,
+            env: {
+              TTSC_BATCH: "1",
+              TTSC_NODE_BINARY: node,
+              TTSC_PROBE: "given",
+            },
+          },
           { plugins, start: starter.start },
         ),
       (command) => {
@@ -99,6 +106,8 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
   assert.equal(options.env!.TTSC_PROBE, "given");
   assert.equal(options.env!.TTSC_TSGO_BINARY, compiler.binary);
   assert.equal(options.env!.TTSC_NODE_BINARY, node);
+  // A host that answers many requests is no batch of the build around it.
+  assert.equal(options.env!.TTSC_BATCH, undefined);
 
   // 2. One line for each call, a batch included.
   assert.equal(
