@@ -102,6 +102,16 @@ export function test_runtimeinputcontents_accepts_only_a_file_that_held_still():
     assert.deepEqual(row(absent), [absent, null, null]);
   fs.mkdirSync(at("folder"));
   assert.throws(() => row(at("folder")), /not a regular file/);
+  // A linked directory moves every file below it, which is no link itself.
+  fs.mkdirSync(at("other"));
+  for (const target of ["folder", "other"]) {
+    const below = path.join(at("linked"), "below.ts");
+    const physical = path.join(at(target), "below.ts");
+    fs.writeFileSync(physical, "// below");
+    fs.rmSync(at("linked"), { force: true, recursive: true });
+    fs.symlinkSync(at(target), at("linked"), "junction");
+    assert.deepEqual(row(below), present(below, physical, "// below"));
+  }
   if (links) {
     retarget(source);
     assert.deepEqual(row(link), present(link, source, "// source"));
