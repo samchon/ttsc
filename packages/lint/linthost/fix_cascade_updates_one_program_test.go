@@ -23,6 +23,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases One written file, its importer, and an unrelated file distinguish parse reuse, type-affect, and unscoped rules.
 // @evidence contracts/testing.md#execution-ownership Calls the in-process fix command. No product binary is started.
 func TestFixCascadeUpdatesOneProgram(t *testing.T) {
+  runAlone(t)
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
   const (

@@ -263,9 +263,16 @@ func captureCommandOutput(t *testing.T, fn func(stdout, stderr io.Writer) int) (
 }
 
 // runCommand invokes the command dispatcher with isolated in-memory stdout and
-// stderr buffers and empty stdin.
+// stderr buffers and empty stdin. A project command runs beside other tests; the
+// lsp-* commands share the process's editor state, so their tests take turns.
 func runCommand(t *testing.T, args []string) (int, string, string) {
   t.Helper()
+  if len(args) != 0 {
+    switch args[0] {
+    case "check", "build", "fix", "format", "transform":
+      runBesideOthers(t)
+    }
+  }
   return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
     return runWithIO(args, nil, stdout, stderr)
   })
@@ -796,6 +803,7 @@ func runRuleFindingsSnapshotFile(
   options json.RawMessage,
 ) (string, string, []*Finding) {
   t.Helper()
+  runBesideOthers(t)
   engine, err := newRuleSnapshotEngine(ruleName, options)
   if err != nil {
     t.Fatalf("%s: snapshot engine configuration: %v", ruleName, err)

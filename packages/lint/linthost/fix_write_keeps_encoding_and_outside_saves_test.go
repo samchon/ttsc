@@ -30,6 +30,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Three byte order marks, a save between load and write, and bytes that no text can restore each fail another way when the write ignores the disk.
 // @evidence contracts/testing.md#execution-ownership Calls the in-process fix command twice on temporary projects. No product binary is started.
 func TestFixWriteKeepsEncodingAndOutsideSaves(t *testing.T) {
+  runAlone(t)
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
   const (

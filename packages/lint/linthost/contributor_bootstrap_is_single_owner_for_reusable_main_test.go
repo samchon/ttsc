@@ -186,6 +186,7 @@ func TestMain(m *testing.M) {
     fmt.Fprintf(os.Stderr, "contributor bootstrap lifecycle: %v\n", err)
     os.Exit(1)
   }
+  contributedRules = len(registered.rules) + len(registeredProjectRules)
   code := m.Run()
   if code == 0 && shouldVerifyRecordedBehavioralWitnessCoverage() {
     if err := verifyRecordedBehavioralWitnessCoverage(); err != nil {
