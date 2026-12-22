@@ -82,6 +82,9 @@ export namespace DependencyBuildLockProtocol {
    * generation's signs of life end with an answer, since it is not held any
    * more then; an error keeps them.
    *
+   * @param lockDir The lock directory.
+   * @param generation The generation to retire.
+   * @param makeDirectory Creates the retired directory.
    * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises, and the generation current names rejects it once that history was given up.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the identifier and prepares retired before delegating one native rename boundary; polling behavior is supplied explicitly to the shared owner.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing layout returns false and unexpected errors propagate; no unconditional deletion bypasses the deterministic destination fence.
@@ -96,11 +99,13 @@ export namespace DependencyBuildLockProtocol {
   export function retireDependencyBuildLock(
     lockDir: string,
     generation: string,
+    makeDirectory: (directory: string) => void = (directory) =>
+      fs.mkdirSync(directory),
   ): boolean {
     if (!DependencyBuildGeneration.isDependencyGeneration(generation)) {
       return false;
     }
-    const retired = entomb(lockDir, generation);
+    const retired = entomb(lockDir, generation, makeDirectory);
     LockHolder.drop(lockDir, generation);
     return retired;
   }
@@ -339,7 +344,11 @@ const COLLECTED_SUFFIX = ".collected";
 const COLLECTED = /^[0-9a-f]{32}\.collected$/;
 
 /** Move the held `generation` onto its tombstone; false when it is not held. */
-function entomb(lockDir: string, generation: string): boolean {
+function entomb(
+  lockDir: string,
+  generation: string,
+  makeDirectory: (directory: string) => void,
+): boolean {
   const retiredDir = path.join(
     lockDir,
     DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
@@ -354,7 +363,7 @@ function entomb(lockDir: string, generation: string): boolean {
     const held = LockRecord.generation(currentDir);
     if (held !== null && held !== generation) return false;
     try {
-      fs.mkdirSync(retiredDir);
+      makeDirectory(retiredDir);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
         if (RuntimeFilesystem.isMissingPathError(error)) {
