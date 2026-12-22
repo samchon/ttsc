@@ -57,7 +57,7 @@ export namespace SourceImports {
     const bindings = new Set<string>();
     const effects = new Set<string>();
     for (const [, keyword, call, , specifier] of text.matchAll(IMPORT))
-      (keyword === "import" && call === "" ? effects : bindings).add(
+      (keyword === "import" && call === undefined ? effects : bindings).add(
         located(specifier!),
       );
     const references = new Set<string>();
@@ -160,11 +160,15 @@ type Answers = {
   stems: ReadonlySet<string>;
 };
 
+// A comment ends at its first `*/` and white space is read by one quantifier at
+// a time. A pattern that can divide a run of comments or blanks in several ways
+// tries each of them where no name follows, and their number doubles with every
+// comment.
 const IMPORT =
-  /\b(import|from|require)\s*(\(?)\s*(?:\/\*[^]*?\*\/\s*)*(["'`])([^"'`\r\n]+)\3/g;
+  /\b(import|from|require)\s*(?:(\()\s*)?(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*(["'`])([^"'`\r\n]+)\3/g;
 
 const REFERENCE =
-  /^\s*\/\/\/\s*<reference\s[^>\r\n]*?\b(path|types)\s*=\s*(["'])([^"'\r\n]+)\2/gm;
+  /^[^\S\r\n]*\/\/\/\s*<reference\s[^>\r\n]*?\b(path|types)\s*=\s*(["'])([^"'\r\n]+)\2/gm;
 
 const JSX_SOURCE = /@jsxImportSource\s+([^\s*]+)/g;
 
