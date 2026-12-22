@@ -53,7 +53,7 @@ import { projectRecordArgumentsMatch } from "./projectRecordArgumentsMatch";
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Recorded producer facts stand only after current replay; unavailable clock
  *   authority forces content comparison. This function has no verdict cache and
- *   replays each call. Build-start record owners decide request frequency rather
+ *   replays each call unless its caller supplies a proof that shares answers. Build-start record owners decide request frequency rather
  *   than treating prior successful replay or watcher silence as present validity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The proof owns no independent cache or watcher; its returned mismatch is caller-owned and the process-clock service owns the native reference lifecycle.
  */
@@ -61,6 +61,8 @@ export function projectRecordMoved(
   record: TtscProjectRecord,
   filesystem: TtscTransformFilesystemOperations = DEFAULT_FILESYSTEM_OPERATIONS,
   compilerArgumentsIdentity?: string,
+  /** Proves one input; a start over many records shares its answers. */
+  holds: typeof watchInputEvidenceMatchesDisk = watchInputEvidenceMatchesDisk,
 ): string | undefined {
   if (!filesystem.exists(record.tsconfig)) return record.tsconfig;
   if (!projectRecordArgumentsMatch(record, compilerArgumentsIdentity))
@@ -74,10 +76,7 @@ export function projectRecordMoved(
     return record.recoveryTree.file;
   for (const [input, evidence] of Object.entries(record.inputs)) {
     if (evidence === null || typeof evidence !== "object") return input;
-    if (
-      !watchInputEvidenceMatchesDisk(input, evidence, filesystem, record.root)
-    )
-      return input;
+    if (!holds(input, evidence, filesystem, record.root)) return input;
   }
   if (record.membership === null) return undefined;
   const { policy } = record.membership;

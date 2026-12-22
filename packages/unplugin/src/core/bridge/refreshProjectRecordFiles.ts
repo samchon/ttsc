@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../transform/filesystem/TtscTransformFilesystemOperations";
+import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvidenceMatchesDisk";
 import type { HostWatchBridge } from "./HostWatchBridge";
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 import { fallbackRecordStorage } from "./fallbackRecordStorage";
@@ -55,9 +56,10 @@ import { refreshProjectRecordFile } from "./refreshProjectRecordFile";
  *   selected record names rather than only the current options' project.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Host restore/start owners coordinate project-granularity refresh rather
- *   than per-module replay. This inventory has no cross-call verdict memo;
+ *   than per-module replay. Records that expect the same state of one input
+ *   share its comparison within this synchronous call. No verdict crosses calls;
  *   the supplied bridge owns later qualified observer sharing.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous inventory retains only a call-local name array; the bridge and per-record refresh own transferred registrations and record deletion.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous inventory retains only a call-local name array and verdict map; the bridge and per-record refresh own transferred registrations and record deletion.
  */
 export function refreshProjectRecordFiles(
   toolDirectory: string,
@@ -97,6 +99,7 @@ export function refreshProjectRecordFiles(
       records.some((file) => !privateProjectRecordAvailable(file)))
   )
     throw unsafe();
+  const holds = shareInputProofs();
   for (const file of records) {
     refreshProjectRecordFile(
       file,
@@ -106,6 +109,32 @@ export function refreshProjectRecordFiles(
       privateStorage,
       privateStorage,
       true,
+      holds,
     );
   }
+}
+
+/**
+ * One answer for each recorded state of an input within one synchronous
+ * inventory (samchon/ttsc#2446). A plugin source is proven through the project
+ * that built it, and a workspace fact through the environment of its record, so
+ * neither is shared.
+ */
+function shareInputProofs(): typeof watchInputEvidenceMatchesDisk {
+  const verdicts = new Map<string, boolean>();
+  return (file, evidence, filesystem, projectRoot) => {
+    const prove = (): boolean =>
+      watchInputEvidenceMatchesDisk(file, evidence, filesystem, projectRoot);
+    const { state, workspace } = evidence;
+    if (state === undefined || state.codec === "tree" || workspace) {
+      return prove();
+    }
+    const key = `${file}\0${JSON.stringify(state)}`;
+    let verdict = verdicts.get(key);
+    if (verdict === undefined) {
+      verdict = prove();
+      verdicts.set(key, verdict);
+    }
+    return verdict;
+  };
 }

@@ -45,6 +45,8 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  *
  * @param file The project record (`projectRecordFile`).
  * @param bridge The watching session's bridge, when the host has one.
+ * @param holds Proves one recorded input, for a start over many records that
+ *   shares the answers.
  * @returns False when this record needs a new workspace delivery.
  * @throws When startup requires invalidation and the record cannot be moved.
  * @evidence contracts/common.md#principled-implementation
@@ -81,6 +83,7 @@ export function refreshProjectRecordFile(
   privateStorage = false,
   required = false,
   opaqueRestore = false,
+  holds?: Parameters<typeof projectRecordMoved>[3],
 ): false | void {
   if (privateStorage && !privateProjectRecordAvailable(file)) {
     if (required)
@@ -145,7 +148,12 @@ export function refreshProjectRecordFile(
   // a record the next proof can run over.
   let moved: string | undefined;
   try {
-    moved = projectRecordMoved(record, filesystem, compilerArgumentsIdentity);
+    moved = projectRecordMoved(
+      record,
+      filesystem,
+      compilerArgumentsIdentity,
+      holds,
+    );
   } catch {
     moved = record.root;
   }

@@ -308,6 +308,8 @@ A host with a persistent cache restores a module by the dependencies it recorded
 
   Rspack 1.7.11 restored nothing in the same probe, even under unchanged options, so the probe says nothing of it. Which projects such a cache holds is not the adapter's to know, and the cost is one proof per record of the directory, however many tsconfigs were ever built from that root.
 
+  One start runs all these proofs in one synchronous stretch. Records that expect the same state of an input therefore share its comparison (samchon/ttsc#2446), so a TypeScript library named by every project is read once. A plugin source and a workspace fact are proven for each record, because their proof depends on the project. The next start compares everything again.
+
 - Rollup, and a Vite build on Rollup, serve a module from the cache a build is handed only after asking `shouldTransformCachedModule`, and that is where the adapter proves the module's record (`rollup/createRollupCachedModuleProof.ts`, samchon/ttsc#1491). Rollup clears the cache from its input options before `buildStart`, so a plugin learns which modules the cache holds only as Rollup asks about each.
 
   Rollup keys a cached module by its source alone, so a delivery leaves in the module's `meta` (`rollup/TtscRollupDelivery.ts`) the options it was compiled under (`rollup/rollupDeliveryOptions.ts`), its record storage policy, and the digest of the bytes its process wrote (`TtscProjectRegistration.digest`). Rollup keeps `meta` with each module, including modules passed through untransformed. A record policy change requires fresh delivery, and proof reuse within a pass requires the same path and storage policy.
