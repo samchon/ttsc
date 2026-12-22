@@ -96,9 +96,7 @@ export function runTtscserver(
     const launch = parseLaunchOptions(outputText(query.stdout));
     execution = resolveTtscserverEnv(launch, edges);
   } catch (error) {
-    edges.stderr.write(
-      `ttscserver: ${stripTtscPrefix(formatError(error))}\n`,
-    );
+    edges.stderr.write(`ttscserver: ${stripTtscPrefix(formatError(error))}\n`);
     return 1;
   }
   let result: ReturnType<LSPLaunchEdges["start"]>;
@@ -224,8 +222,6 @@ function resolveTtscserverEnv(
     pluginConfigOrigin: context.projectContext?.pluginConfigOrigin,
     tsgoBinary: context.tsgoBinary,
   });
-  SidecarEnvironment.write(env, "TTSC_LSP_PLUGINS_JSON", undefined);
-  SidecarEnvironment.write(env, "TTSC_LSP_PLUGINS_FILE", undefined);
   const lspPlugins = context.nativePlugins.filter(
     (plugin) => plugin.capabilities?.lsp === true,
   );
@@ -287,6 +283,9 @@ function lspSidecarEnvironment(
       SidecarEnvironment.read(edges.env, "TTSC_TTSX_BINARY") ??
       packagedLauncherPath("ttsx.js"),
   });
+  // A manifest of an outer server names plugins this project did not select.
+  SidecarEnvironment.write(env, "TTSC_LSP_PLUGINS_JSON", undefined);
+  SidecarEnvironment.write(env, "TTSC_LSP_PLUGINS_FILE", undefined);
   const node = edges.node(env, options.cwd, options.identities);
   SidecarEnvironment.write(env, BATCH_ENV, undefined);
   SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);

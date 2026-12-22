@@ -9,8 +9,8 @@ import { resolveTtscserverBinary } from "../../../../../packages/ttsc/src/launch
  * 1. An absolute override wins without a look at any file.
  * 2. Without one, or with a relative one, the platform's own package answers, by
  *    the file name that platform runs.
- * 3. Without that package, the build output inside this package answers, and
- *    only when it exists.
+ * 3. Without that package, the build output inside this package answers, and only
+ *    when it exists.
  *
  * @evidence contracts/testing.md#behavioral-verification The real resolver runs; the places it asks for and its answer are observed.
  * @evidence contracts/testing.md#independent-expectations Package names and file names are written out from the published layout.

@@ -35,8 +35,8 @@ type Answers = {
  * sidecars and the project, and what it makes of every answer.
  *
  * 1. Without an installed server nothing starts and the reason is printed.
- * 2. Every invocation asks for its launch options with the caller's arguments,
- *    and `--stdio` is added unless it is there or the invocation is a banner.
+ * 2. Every invocation asks for its launch options with the caller's arguments, and
+ *    `--stdio` is added unless it is there or the invocation is a banner.
  * 3. A failed, stopped, unstartable or malformed options query ends the launch
  *    with its own status and output, before any project is read.
  * 4. An invocation without a session runs with the caller's environment alone.
@@ -44,10 +44,10 @@ type Answers = {
  *    left over from an outer launch; the manifest is gone when it ends.
  * 6. Each distinct sidecar is asked once for its project inputs, as a batch.
  * 7. A sidecar that fails, stops or answers something else ends the launch.
- * 8. The end of the session is the end of the launch, and the manifest is
- *    removed whatever that end is.
- * 9. A selection that moves once is confirmed; one that never settles is
- *    refused after three attempts.
+ * 8. The end of the session is the end of the launch, and the manifest is removed
+ *    whatever that end is.
+ * 9. A selection that moves once is confirmed; one that never settles is refused
+ *    after three attempts.
  * 10. A project without a config starts plainly, unless the caller named it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher runs over a real project; its requests, printed text, exit status and manifest file are observed.
