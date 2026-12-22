@@ -17,6 +17,8 @@ import (
   "context"
   "reflect"
   "slices"
+  "strings"
+  "sync"
   "time"
   _ "unsafe"
 
@@ -24,6 +26,7 @@ import (
   "github.com/microsoft/TypeScript/tsc/internal/collections"
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
   "github.com/microsoft/TypeScript/tsc/internal/core"
+  innerdiagnostics "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
   "github.com/microsoft/TypeScript/tsc/internal/json"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
@@ -50,8 +53,9 @@ import (
 // When upstream incremental-state tracking is enabled, initial construction
 // tracks loaded files and makes their applicable output pending rather than
 // reusing prior emit signatures or diagnostics. TargetSourceFile still selects
-// single-file emission; noEmit/noEmitOnError, cancellation, blocked output and
-// write failure retain their upstream behavior. A whole-program eligible emit
+// single-file emission; noEmit/noEmitOnError, cancellation and blocked output
+// retain their upstream behavior. A write failure of a whole-program emit is
+// always reported, also where upstream would end the process. An eligible emit
 // attempts pending build info, but a record is not guaranteed on every call.
 // The supplied Program and context must be valid for this emit round. A plugin's
 // output is not a pure function of the source text a build info records — it
@@ -94,7 +98,7 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
   settings := inc.Options()
   if report == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
-    return inc.Emit(ctx, options)
+    return emitPastRefusals(ctx, inc, options)
   }
   // inc keeps the findings, so its own gate does not compute them again.
   withheld := false
@@ -105,7 +109,7 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
     return kept
   })
   if !withheld || ctx.Err() != nil {
-    return inc.Emit(ctx, options)
+    return emitPastRefusals(ctx, inc, options)
   }
   if len(gate) != 0 {
     result := inc.Emit(ctx, options)
@@ -135,7 +139,84 @@ func emitPastWithheld(ctx context.Context, inc *incremental.Program, options Emi
   }
   settings.NoEmitOnError = core.TSFalse
   defer func() { settings.NoEmitOnError = core.TSTrue }()
-  return inc.Emit(ctx, options)
+  return emitPastRefusals(ctx, inc, options)
+}
+
+// emitPastRefusals emits as inc.Emit does, but an output that cannot be written
+// does not end the process (samchon/ttsc#2867).
+//
+// The report of such an output names no file. When a declaration of the same
+// source follows, upstream makes its signature from the reports so far and asks
+// each for its file, on a goroutine whose panic nobody can recover. So the emit
+// is not told of a refusal. The reports are stored where upstream would have
+// stored them once it is over, and a second emit, which finds no output left to
+// write, returns them and writes the build information that records them.
+func emitPastRefusals(ctx context.Context, inc *incremental.Program, options EmitOptions) *EmitResult {
+  if options.TargetSourceFiles != nil {
+    // Upstream stores no report of a single file's emit.
+    return inc.Emit(ctx, options)
+  }
+  again := options
+  write := options.WriteFile
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return inc.Program().Host().FS().WriteFile(name, text)
+    }
+  }
+  var mutex sync.Mutex
+  reports := map[tspath.PathKey]*innerast.DiagnosticsCollection{}
+  unwritten := map[tspath.RootedFilePath]struct{}{}
+  options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    if data.SourceFile == nil {
+      // Build information comes after every output.
+      if len(unwritten) == 0 {
+        return write(name, text, data)
+      }
+      unwritten[name] = struct{}{}
+      return nil
+    }
+    err := write(name, text, data)
+    if err == nil {
+      return nil
+    }
+    mutex.Lock()
+    defer mutex.Unlock()
+    unwritten[name] = struct{}{}
+    source := data.SourceFile.PathKey()
+    if reports[source] == nil {
+      reports[source] = &innerast.DiagnosticsCollection{}
+    }
+    // Upstream names the output a map belongs to.
+    output := tspath.RootedFilePath(strings.TrimSuffix(string(name), ".map"))
+    reports[source].Add(innerast.NewCompilerDiagnostic(innerdiagnostics.Could_not_write_file_0_Colon_1, output, err.Error()))
+    return nil
+  }
+  result := inc.Emit(ctx, options)
+  if result == nil || len(reports) == 0 {
+    return result
+  }
+  snapshot := snapshotOf(inc)
+  for source, refused := range reports {
+    if stored, ok := snapshot.emitDiagnostics.Load(source); ok {
+      for _, diagnostic := range heldDiagnostics(stored) {
+        refused.Add(diagnostic)
+      }
+    }
+    snapshot.emitDiagnostics.Store(source, holdDiagnostics(refused.GetDiagnostics()))
+  }
+  // The first emit judged the errors of the Program without these reports.
+  *snapshot.hasErrors = core.TSUnknown
+  snapshot.buildInfoEmitPending.Store(true)
+  recorded := inc.Emit(ctx, again)
+  if recorded == nil {
+    return nil
+  }
+  result.Diagnostics = recorded.Diagnostics
+  result.EmittedFiles = append(slices.DeleteFunc(result.EmittedFiles, func(name tspath.RootedFilePath) bool {
+    _, refused := unwritten[name]
+    return refused
+  }), recorded.EmittedFiles...)
+  return result
 }
 
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline

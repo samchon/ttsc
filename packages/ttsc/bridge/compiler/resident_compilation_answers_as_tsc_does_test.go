@@ -199,10 +199,12 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     first. After each, the resident answer and files equal a new process's.
 //  2. Edit and delete the output of a referenced project, which the Program
 //     reads, and edit a config the project extends.
-//  3. Delete an output: it stays away until its source changes. Refuse an
-//     output of a source once (samchon/ttsc#2764): the next compile writes it,
-//     whether nothing, another source, the host or that source changed. Refused
-//     build information is written by the next compile too.
+//  3. Delete an output: it stays away until its source changes. Refuse outputs
+//     of a source once (samchon/ttsc#2764, samchon/ttsc#2867): the answer
+//     reports them, the others are written, and the next compile writes the
+//     refused ones, whether nothing, another source, the host or that source
+//     changed. Where tsc ends the process instead, the answer is stated here.
+//     Refused build information is written by the next compile too.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
 //     Move a parameter that a caller's report points at, and delete the target
@@ -223,7 +225,7 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     writes nothing, and a broken config does not end the host.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.
-// @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine on a copy of the disk is the oracle. The declined commands are those whose effect is no build.
+// @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine on a copy of the disk is the oracle. Where it panics on a refused output, the answer is the message a plain tsc prints for the authored refusals. The declined commands are those whose effect is no build.
 // @evidence contracts/testing.md#distinguishing-cases Deleted and foreign build information, a referenced output, a foreign input and each declined command differ in who moved what.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
@@ -290,15 +292,34 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.compile("its source changed", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 1)}})
   })
   t.Run("refused output", func(t *testing.T) {
-    // Upstream's incremental emit, of tsc as well, ends the process when it
-    // writes a declaration after another output of the same source was refused:
-    // that report has no file, and the declaration's signature asks for one. So
-    // a source that declares something has only its declaration refused.
-    for options, output := range map[string]string{
-      `"strict":true`:                     "/project/dist/other.d.ts",
-      `"strict":true,"declaration":false`: "/project/dist/other.js",
-      `"strict":true,"composite":true`:    "/project/dist/other.d.ts",
+    const source, script, declaration = "/project/src/other.ts", "/project/dist/other.js", "/project/dist/other.d.ts"
+    writes := func(project *residentProject) int {
+      count := 0
+      for _, act := range project.disk.asked {
+        if strings.HasPrefix(act, "write ") && strings.HasSuffix(act, ".tsbuildinfo") {
+          count++
+        }
+      }
+      return count
+    }
+    for _, c := range []struct {
+      options string
+      refused []string
+      // reported are the outputs the answer names, in its order. They are stated
+      // where tsc cannot be asked: its incremental emit ends the process when it
+      // writes a declaration after another output of the same source was refused.
+      reported []string
+    }{
+      {`"strict":true`, []string{script, declaration}, nil},
+      {`"strict":true,"declaration":false`, []string{script}, nil},
+      {`"strict":true,"noEmitOnError":true`, []string{script}, nil},
+      {`"strict":true,"composite":true`, []string{declaration}, nil},
+      {`"strict":true,"incremental":true`, []string{script}, []string{script}},
+      {`"strict":true,"composite":true`, []string{script, declaration}, []string{declaration, script}},
+      // A refused map is reported by the name of the output it belongs to.
+      {`"strict":true,"incremental":true,"sourceMap":true,"declarationMap":true`, []string{script + ".map", declaration + ".map"}, []string{declaration, script}},
     } {
+      options := fmt.Sprintf("%s without %v", c.options, c.refused)
       for _, next := range []struct {
         name string
         move func(project *residentProject) []string
@@ -311,15 +332,39 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         }},
         // The declaration stays the text that could not be written.
         {"its source", func(p *residentProject) []string {
-          p.disk.write("/project/src/other.ts", "export const other: number = 1;\n")
-          return []string{"/project/src/other.ts"}
+          p.disk.write(source, "export const other: number = 1;\n")
+          return []string{source}
         }},
       } {
-        project := open(t, nil, options)
+        project := open(t, nil, c.options)
         project.compile("first", ResidentChange{})
-        project.disk.refused = []string{output}
-        if refused := project.compile("refused", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 2)}}); !strings.Contains(refused.Output, "TS5033") {
-          t.Fatalf("the write was not refused: %q", refused.Output)
+        project.disk.refused = c.refused
+        project.disk.write(source, "export const other: number = 2;\n")
+        change := ResidentChange{Complete: true, Paths: []string{source}}
+        if c.reported == nil {
+          if refused := project.compile("refused", change); !strings.Contains(refused.Output, "TS5033") {
+            t.Fatalf("the write was not refused: %q", refused.Output)
+          }
+        } else {
+          want := ""
+          for _, output := range c.reported {
+            want += "error TS5033: Could not write file '" + output + "': " + fs.ErrPermission.Error() + ".\n"
+          }
+          before := maps.Clone(project.disk.files)
+          project.disk.asked = nil
+          refused := project.host.Compile(change)
+          if refused.Declined || refused.Status != 2 || refused.Output != want {
+            t.Errorf("%s: %+v, want status 2 and %q", options, refused, want)
+          }
+          for _, output := range []string{script, declaration} {
+            if wrote := project.disk.files[output].text != before[output].text; wrote == slices.Contains(c.refused, output) {
+              t.Errorf("%s: %s written=%v", options, output, wrote)
+            }
+          }
+          // It is written once, with the reports.
+          if count := writes(project); count != 1 {
+            t.Errorf("%s: build information was written %d times", options, count)
+          }
         }
         // tsc keeps the report and the old output while it has build information.
         project.disk.refused, project.forgets = nil, true
@@ -330,6 +375,28 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
           t.Errorf("%s, settled after %s: %s again", options, next.name, project.disk.asked[index])
         }
       }
+    }
+    // A host that emits its own Program, as a plugin's build does, takes the
+    // same way.
+    project := open(t, nil, `"strict":true,"incremental":true`)
+    project.compile("first", ResidentChange{})
+    project.disk.refused = []string{script}
+    result := EmitFreshWithBuildInfo(context.Background(), project.host.program, EmitOptions{}, nil)
+    if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code() != 5033 {
+      t.Errorf("a fresh emit reports %v", result.Diagnostics)
+    }
+    var emitted []string
+    for _, name := range result.EmittedFiles {
+      emitted = append(emitted, name.AsString())
+    }
+    slices.Sort(emitted)
+    want := []string{declaration, project.buildInformation()}
+    for _, name := range []string{"reader", "value"} {
+      want = append(want, "/project/dist/"+name+".js", "/project/dist/"+name+".d.ts")
+    }
+    slices.Sort(want)
+    if !slices.Equal(emitted, want) {
+      t.Errorf("a fresh emit names %v, want %v", emitted, want)
     }
   })
   t.Run("refused build information", func(t *testing.T) {

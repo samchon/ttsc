@@ -117,7 +117,9 @@ type ResidentCompilationResult struct {
 // Only affected files are written then, as with `tsc --watch`: an output that
 // somebody else deleted returns with the next change of its source. One that
 // could not be written is written again by the next compile, while tsc
-// --incremental repeats the report and leaves the output as it is.
+// --incremental repeats the report and leaves the output as it is. Where a
+// declaration follows the refused output of its source, tsc --incremental ends
+// with a stack trace, and the answer here is the report a plain tsc prints.
 //
 // Build information has the content tsc gives it, with three exceptions:
 //
@@ -472,7 +474,7 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
 
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) *innercompiler.EmitResult {
   p.state.settleChanges(ctx)
-  return p.incrementalProgram.Emit(ctx, options)
+  return emitPastRefusals(ctx, p.incrementalProgram, options)
 }
 
 // parsingHost counts the files its host parses.

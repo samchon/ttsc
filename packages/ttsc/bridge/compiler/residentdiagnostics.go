@@ -523,9 +523,7 @@ func checkMissing(ctx context.Context, wrapper *incremental.Program, checking *P
     return
   }
   for file, diagnostics := range found {
-    result := &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{}
-    *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(result), incrementalLayout().diagnostics)) = diagnostics
-    snapshot.semanticDiagnostics.Store(file.PathKey(), result)
+    snapshot.semanticDiagnostics.Store(file.PathKey(), holdDiagnostics(diagnostics))
   }
   snapshot.buildInfoEmitPending.Store(true)
 }
@@ -947,6 +945,9 @@ type incrementalSnapshot struct {
   emitDiagnostics      *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
   changedFiles         *collections.SyncSet[tspath.PathKey]
   buildInfoEmitPending *atomic.Bool
+  // hasErrors is what build information says of the Program, unknown until an
+  // emit decides it.
+  hasErrors *innercore.Tristate
   // emitSignatures is only deleted from, since upstream does not export the
   // type of its values.
   emitSignatures *collections.SyncMap[tspath.PathKey, any]
@@ -957,7 +958,7 @@ type incrementalSnapshot struct {
 // this file was not updated for, which stops the first use instead of reading
 // unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending, emitSignatures uintptr
+  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending, hasErrors, emitSignatures uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -977,6 +978,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
   layout.changedFiles = field(snapshot, "changedFilesSet", reflect.TypeFor[collections.SyncSet[tspath.PathKey]]()).Offset
   layout.references = field(snapshot, "referencedMap", nil).Offset
   layout.buildInfoEmitPending = field(snapshot, "buildInfoEmitPending", reflect.TypeFor[atomic.Bool]()).Offset
+  layout.hasErrors = field(snapshot, "hasErrors", reflect.TypeFor[innercore.Tristate]()).Offset
   // The type of its values is not exported. A field that is no SyncMap at all
   // stops here like any other mismatch.
   signatures := field(snapshot, "emitSignatures", nil)
@@ -999,6 +1001,7 @@ func snapshotOf(wrapper *incremental.Program) incrementalSnapshot {
     emitDiagnostics:      (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.emitDiagnostics)),
     changedFiles:         (*collections.SyncSet[tspath.PathKey])(unsafe.Add(pointer, layout.changedFiles)),
     buildInfoEmitPending: (*atomic.Bool)(unsafe.Add(pointer, layout.buildInfoEmitPending)),
+    hasErrors:            (*innercore.Tristate)(unsafe.Add(pointer, layout.hasErrors)),
     emitSignatures:       (*collections.SyncMap[tspath.PathKey, any])(unsafe.Add(pointer, layout.emitSignatures)),
   }
 }
@@ -1035,6 +1038,13 @@ func (s incrementalSnapshot) restart(program *Program) {
 // and none for one still in its build-information form.
 func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) []*innerast.Diagnostic {
   return *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics))
+}
+
+// holdDiagnostics makes the stored form of a result computed in this process.
+func holdDiagnostics(diagnostics []*innerast.Diagnostic) *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName {
+  stored := &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{}
+  *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics)) = diagnostics
+  return stored
 }
 
 // dropStale removes the stored results that name a SourceFile program replaced.
