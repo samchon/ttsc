@@ -14,8 +14,7 @@ type stubSource struct {
   diagnosticsFor       func(driver.LSPDocumentVersion) []driver.LSPDiagnostic
   diagnosticsResultFor func(driver.LSPDocumentVersion) driver.LSPDiagnosticsResult
   actions              []driver.LSPCodeAction
-  actionsFor           func(uri string) []driver.LSPCodeAction
-  actionsWithContext   func(uri string, ctx driver.LSPCodeActionContext) []driver.LSPCodeAction
+  actionsFor           func(uri string, rng driver.LSPRange, ctx driver.LSPCodeActionContext) []driver.LSPCodeAction
   commands             []string
   codeActionKinds      []string
   execute              func(command string, args []json.RawMessage) (*driver.LSPWorkspaceEdit, error)
@@ -35,15 +34,12 @@ func (s *stubSource) Diagnostics(doc driver.LSPDocumentVersion) driver.LSPDiagno
   return driver.LSPDiagnosticsResult{Document: s.diagnostics[doc.URI]}
 }
 
-func (s *stubSource) CodeActions(uri string, _ driver.LSPRange, ctx driver.LSPCodeActionContext) []driver.LSPCodeAction {
+func (s *stubSource) CodeActions(uri string, rng driver.LSPRange, ctx driver.LSPCodeActionContext) []driver.LSPCodeAction {
   if s == nil {
     return nil
   }
-  if s.actionsWithContext != nil {
-    return s.actionsWithContext(uri, ctx)
-  }
   if s.actionsFor != nil {
-    return s.actionsFor(uri)
+    return s.actionsFor(uri, rng, ctx)
   }
   return s.actions
 }

@@ -42,10 +42,10 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
   const (
     zero    = `"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}`
     commands = `"documentFormattingProvider":true,"executeCommandProvider":{"commands":["ttsc.lint.fixAll","ttsc.custom","ttsc.none","ttsc.refuse","ttsc.fail","ttsc.format.document"]}`
-    added    =`{"title":"Add import","kind":"quickfix"}`
+    added    = `{"title":"Add import","kind":"quickfix"}`
     fixA     = `{"title":"fix file:///a.ts","kind":"source.fixAll.ttsc"}`
     fixB     = `{"title":"fix file:///b.ts","kind":"source.fixAll.ttsc"}`
-    named    = `{"title":"hidden","command":{"title":"hidden","command":"ttsc.lint.fixAll"}},{"title":"own","command":{"title":"own","command":"ttsc.root.ttsc.custom"}},{"title":"foreign","command":{"title":"foreign","command":"tsgo.extract"}}`
+    named    = `{"title":"hidden","command":{"title":"hidden","command":"ttsc.lint.fixAll"}},{"title":"own","command":{"title":"own","command":"ttsc.root.ttsc.custom"}},{"title":"hidden too","command":{"title":"hidden too","command":"ttsc.none"}},{"title":"foreign","command":{"title":"foreign","command":"tsgo.extract"}}`
     foreign  = `{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":"file:///b.ts","diagnostics":[]}}`
     failed   = `={"jsonrpc":"2.0","id":7,"error":{"code":-32603,"message":"ttsc command \"ttsc.fail\" failed: broken"}}`
   )
@@ -58,6 +58,17 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
       context += `,"only":` + string(kinds)
     }
     return `{"jsonrpc":"2.0","id":` + id + `,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + uri + `"},` + zero + `,"context":{` + context + `}}}`
+  }
+  // The source returns the range and the context it was asked with.
+  const (
+    span    = `{"start":{"line":1,"character":2},"end":{"line":3,"character":4}}`
+    finding = `"diagnostics":[{"message":"found","data":[1]}],"triggerKind":2`
+  )
+  ask := func(kinds string) string {
+    return `{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"file:///asked.ts"},"range":` + span + `,"context":{"only":[` + kinds + `],` + finding + `}}}`
+  }
+  asked := func(kinds string) string {
+    return "=" + result("7", `[{"title":"asked","command":{"title":"asked","command":"tsgo.asked","arguments":[`+span+`,{"only":[`+kinds+`],`+finding+`}]}}]`)
   }
   command := func(id, arguments string) string {
     return `{"jsonrpc":"2.0","id":7,"method":"workspace/executeCommand","params":{"command":"` + id + `","arguments":` + arguments + `}}`
@@ -94,7 +105,7 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
     none, null   = "=" + `{"jsonrpc":"2.0","id":7,"result":[]}`, "=" + `{"jsonrpc":"2.0","id":7,"result":null}`
     kinds        = `{"codeActionKinds":["source.custom"]}`
   )
-  root := driver.ProxyOptions{SuppressedExecuteCommandIDs: []string{"ttsc.lint.fixAll"}, ExecuteCommandIDPrefix: "ttsc.root."}
+  root := driver.ProxyOptions{SuppressedExecuteCommandIDs: []string{"ttsc.lint.fixAll", "ttsc.none"},ExecuteCommandIDPrefix: "ttsc.root."}
   type row struct {
     name         string
     options      driver.ProxyOptions
@@ -167,6 +178,8 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
     {"a plugin's kind", plain, []string{"?" + actions("7", a, fixAll), "=" + result("7", `[`+fixA+`]`)}},
     {"an advertised kind", plain, []string{"?" + actions("7", a, "source.custom", fixAll), "=" + result("7", `[`+fixA+`]`)}},
     {"the formatter's kind", plain, []string{"?" + actions("7", a, "source.format"), "=" + result("7", `[`+fixA+`]`)}},
+    {"the range and context of a plugin's kind", plain, []string{"?" + ask(`"source.fixAll.ttsc"`), asked(`"source.fixAll.ttsc"`)}},
+    {"the range and context beside the server's", plain, []string{">" + ask(`"quickfix","source.fixAll.ttsc"`), "+" + result("7", "[]"), asked(`"quickfix","source.fixAll.ttsc"`)}},
     {"a server that offers actions", plain, started(`"codeActionProvider":true`, "true", ">"+actions("7", a), "<"+result("7", "17"), "?"+actions("7", a, fixAll), "="+result("7", `[`+fixA+`]`))},
     {"a server that limits its actions", plain, started(`"codeActionProvider":{}`, kinds, ">"+actions("7", a), "<"+result("7", "17"))},
     {"a server that refuses actions", plain, started(`"codeActionProvider":false`, kinds, "?"+actions("7", a), "="+result("7", `[`+fixA+`]`))},
@@ -175,6 +188,7 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
     {"prefixed commands beside the server's", root, []string{">" + actions("7", "file:///named.ts"), "+" + result("7", `[`+added+`]`), "=" + result("7", `[`+added+`,`+named+`]`)}},
 
     {"a command", plain, []string{"?" + command("ttsc.custom", "[1,2]"), edited("ttsc.custom 1 2")}},
+    {"a command without arguments", plain, []string{`?{"jsonrpc":"2.0","id":7,"method":"workspace/executeCommand","params":{"command":"ttsc.custom"}}`, edited("ttsc.custom")}},
     {"a prefixed command", root, []string{"?" + command("ttsc.root.ttsc.custom", "[]"), edited("ttsc.custom")}},
     {"another owner's command below the prefix", root, []string{">" + command("ttsc.root.tsgo.extract", "[]")}},
     {"a command without an edit", plain, []string{"?" + command("ttsc.none", "[]"), null}},
@@ -236,15 +250,20 @@ func ownedAnswers(t *testing.T, release <-chan struct{}) *stubSource {
   return &stubSource{
     codeActionKinds: []string{"source.custom"},
     commands:        []string{"ttsc.lint.fixAll", "ttsc.custom", "ttsc.none", "ttsc.refuse", "ttsc.fail", "ttsc.format.document"},
-    actionsFor: func(uri string) []driver.LSPCodeAction {
+    actionsFor: func(uri string, rng driver.LSPRange, ctx driver.LSPCodeActionContext) []driver.LSPCodeAction {
       <-release
       switch uri {
+      case "file:///asked.ts":
+        span, _ := json.Marshal(rng)
+        context, _ := json.Marshal(ctx)
+        return []driver.LSPCodeAction{{Title: "asked", Command: &driver.LSPCommand{Title: "asked", Command: "tsgo.asked", Arguments: []json.RawMessage{span, context}}}}
       case "file:///unsaved.ts":
         t.Error("the source was asked for the actions of an unsaved document")
       case "file:///named.ts":
         return []driver.LSPCodeAction{
           {Title: "hidden", Command: &driver.LSPCommand{Title: "hidden", Command: "ttsc.lint.fixAll"}},
           {Title: "own", Command: &driver.LSPCommand{Title: "own", Command: "ttsc.custom"}},
+          {Title: "hidden too", Command: &driver.LSPCommand{Title: "hidden too", Command: "ttsc.none"}},
           {Title: "foreign", Command: &driver.LSPCommand{Title: "foreign", Command: "tsgo.extract"}},
         }
       }

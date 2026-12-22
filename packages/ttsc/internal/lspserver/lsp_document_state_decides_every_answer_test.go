@@ -122,7 +122,8 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
         if row.before != "" {
           send(row.before)
         }
-        send(`{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + stateDocument + `"},"range":` + row.span + `,"context":{"diagnostics":[]}}}`)
+        const context = `{"diagnostics":[{"message":"found"}],"only":["quickfix"],"triggerKind":2}`
+        send(`{"jsonrpc":"2.0","id":7,"method":"textDocument/codeAction","params":{"textDocument":{"uri":"` + stateDocument + `"},"range":` + row.span + `,"context":` + context + `}}`)
         const answer = `{"jsonrpc":"2.0","id":7,"result":[]}`
         passed := string(proxy.augmentUpstream(mustParseEnvelope(t, answer), []byte(answer)))
         synctest.Wait()
@@ -130,7 +131,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
         if frames := stateFrames(t, output); len(frames) == 1 {
           _ = json.Unmarshal(frames[0].Result, &actions)
         }
-        if row.augmented && (passed != "" || len(actions) != 1) || !row.augmented && (passed != answer || output.Len() != 0) {
+        if row.augmented && (passed != "" || len(actions) != 1 || actions[0].Title != stateDocument+row.span+context) || !row.augmented && (passed != answer || output.Len() != 0) {
           t.Fatalf("upstream's answer passed as %q and the editor received %q", passed, output)
         }
       })
@@ -328,8 +329,10 @@ type stateSource struct {
 
 func (source *stateSource) CommandIDs() []string { return []string{formatDocumentCommand} }
 
-func (source *stateSource) codeActionsFor(context.Context, string, LSPRange, LSPCodeActionContext) []LSPCodeAction {
-  return []LSPCodeAction{{Title: "ttsc"}}
+func (source *stateSource) codeActionsFor(_ context.Context, uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction {
+  span, _ := json.Marshal(rng)
+  asked, _ := json.Marshal(ctx)
+  return []LSPCodeAction{{Title: uri + string(span) + string(asked)}}
 }
 
 func (source *stateSource) executeCommandFor(_ context.Context, _ string, _ []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error) {

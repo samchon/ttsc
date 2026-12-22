@@ -49,7 +49,7 @@ func TestLSPProxyAnswersCancelledRequests(t *testing.T) {
       }
       h := newProxyHarness(t, &stubSource{
         commands: []string{"ttsc.lint.fixAll", "ttsc.format.document"},
-        actionsWithContext: func(string, driver.LSPCodeActionContext) []driver.LSPCodeAction {
+        actionsFor: func(string, driver.LSPRange, driver.LSPCodeActionContext) []driver.LSPCodeAction {
           block()
           return []driver.LSPCodeAction{{Title: "ttsc fix", Kind: "source.fixAll.ttsc"}}
         },
