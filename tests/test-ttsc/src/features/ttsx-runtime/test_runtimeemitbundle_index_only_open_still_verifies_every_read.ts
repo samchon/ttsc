@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
+import { placeRunBundle } from "../../internal/placeRunBundle";
 
 /**
  * Verifies that opening a run's artifact by its index alone serves no byte it
@@ -39,9 +40,9 @@ export function test_runtimeemitbundle_index_only_open_still_verifies_every_read
       const directory = path.join(root, name);
       fs.mkdirSync(directory);
       assert.equal(
-        RuntimeEmitBundle.write(directory, [
-          ["first.js", Buffer.from(first).toString("base64")],
-          ["second.js", Buffer.from(second).toString("base64")],
+        placeRunBundle(directory, [
+          ["first.js", first],
+          ["second.js", second],
         ]),
         true,
       );

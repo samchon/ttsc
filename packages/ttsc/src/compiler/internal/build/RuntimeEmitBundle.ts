@@ -10,7 +10,7 @@ import path from "node:path";
  * The artifact is immutable until that run is released.
  *
  * @evidence contracts/common.md#principled-implementation A checksummed normalized range index covers the complete bounded body without gaps; each output hash is verified when the artifact is admitted whole and again when read, and an index-only opener serves readers that read through those verified reads alone.
- * @evidence contracts/common.md#clear-and-simple-design One owner handles private byte storage; producer admission and source ownership remain with their existing owners.
+ * @evidence contracts/common.md#clear-and-simple-design One owner handles private byte storage through one writer and one way into a run; producer admission and source ownership remain with their existing owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing names never adopt authored bytes. Outputs requiring native map lookup or colliding with the private artifact retain physical restoration.
  * @evidence contracts/common.md#meaningful-documentation The prose states run ownership, immutable storage, complete validation and body retention policy.
  * @evidence contracts/portability.md#os-neutral-implementation Native path grammar and file identity reject escapes and artifact aliases without inferring case policy from OS names.
@@ -40,7 +40,7 @@ export class RuntimeEmitBundle {
   /** Retain only the validated index and immutable artifact boundaries. */
   private constructor(
     root: string,
-    outputs: [string, number, number, string][],
+    outputs: OutputRange[],
     private readonly dataOffset: number,
   ) {
     this.root = root;
@@ -51,45 +51,9 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Write one run-owned artifact, or return false to restore ordinary files.
-   * Noncanonical or external source-map references need native file lookup;
-   * their completed build remains reusable through physical restoration.
-   *
-   * @evidence contracts/common.md#principled-implementation Validated encoded inputs become contiguous raw ranges with individual hashes and a checksummed index. Native top-component identity detects artifact-name collisions before directory creation.
-   * @evidence contracts/common.md#clear-and-simple-design The boolean selects representation only; the cache owner keeps admission, producer execution and physical restoration policy.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only exact recorded sibling map references use virtual lookup; other references retain native semantics without guessed case folding or filesystem fallback for JavaScript.
-   * @evidence contracts/common.md#meaningful-documentation The prose specifies the physical fallback, run ownership and unchanged completed-build reuse.
-   * @evidence contracts/portability.md#os-neutral-implementation Native lstat compares artifact device/inode against each first component; native directory and exclusive file operations preserve actual alias policy.
-   * @evidence contracts/performance.md#efficient-algorithms Validation, hashing and writing scale with input bytes and names; one directory operation per distinct parent precedes sequential body writes, and only one decoded output buffer is needed at a time.
-   * @evidence contracts/performance.md#reuse-equivalent-work Representation refusal still permits the caller to reuse the admitted complete emit as ordinary files.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns run storage. Finally attempts closure and removes incomplete owned artifacts, including after a failed close; close/removal errors propagate and may retain resources. Total file bytes are capped before creation.
-   */
-  public static write(root: string, outputs: [string, string][]): boolean {
-    const decoded: [string, Buffer][] = [];
-    for (const output of outputs) {
-      if (
-        !Array.isArray(output) ||
-        output.length !== 2 ||
-        typeof output[0] !== "string" ||
-        typeof output[1] !== "string"
-      )
-        throw new Error("invalid runtime output bundle population");
-      const bytes = Buffer.from(output[1], "base64");
-      if (bytes.toString("base64") !== output[1])
-        throw new Error("invalid runtime output bundle bytes");
-      decoded.push([output[0], bytes]);
-    }
-    const composed = this.compose(decoded, undefined);
-    if (!composed.bundleable || composed.size > this.maxBytes) return false;
-    return this.place(root, decoded, (fd) => {
-      this.writeAll(fd, composed.head);
-      for (const [, bytes] of decoded) this.writeAll(fd, bytes);
-    });
-  }
-
-  /**
    * Write a completed emit's outputs and its owner's annex as one persistent
-   * document in this artifact's format, at `file`, which must not exist.
+   * document in this artifact's format, at `file`, which must not exist. A
+   * write that fails can leave an incomplete file, which the caller removes.
    *
    * WARNING (samchon/ttsc#1852): a persistent document holds raw bytes in the
    * run artifact's own layout, never encoded text. The earlier document was
@@ -100,39 +64,51 @@ export class RuntimeEmitBundle {
    * layout is restored by one file copy.
    *
    * @param file Absolute path of the document to create.
-   * @param outputs Relative output coordinates and their exact bytes.
+   * @param outputs Relative output coordinates, each named once, and their exact
+   *   bytes.
    * @param annex Owner text stored beside the index under its own checksum,
    *   such as the checksum of the record these outputs belong to.
    * @evidence contracts/common.md#principled-implementation The document is the artifact itself: a checksummed range index, a checksummed annex and contiguous raw bodies whose hashes the index carries, so restoring it changes no byte.
-   * @evidence contracts/common.md#clear-and-simple-design One layout serves persistent and run-owned storage; the cache owner keeps keying, admission and publication.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or duplicate coordinates throw before anything is created, and an existing path is never replaced.
-   * @evidence contracts/common.md#meaningful-documentation The prose states the layout, the regression it prevents and each parameter's role.
-   * @evidence contracts/portability.md#os-neutral-implementation Coordinates are validated native relative paths; one exclusive create and sequential writes use Node file semantics only.
+   * @evidence contracts/common.md#clear-and-simple-design One layout serves persistent and run-owned storage; the cache owner keeps keying, admission, publication and the removal of its own temporary file.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing path is never replaced, and every reader refuses a document that is incomplete or names an output outside its root.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the layout, the regression it prevents, each parameter's role and what a failed write leaves.
+   * @evidence contracts/portability.md#os-neutral-implementation One exclusive create and sequential writes use Node file semantics only.
    * @evidence contracts/performance.md#efficient-algorithms One hash pass over B body bytes and one sequential write; the index and annex are serialized once.
    * @evidence contracts/performance.md#reuse-equivalent-work A published document supplies every later run's artifact by copy, without re-encoding.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally and a document left incomplete is removed; the caller bounds total bytes before calling.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the caller bounds total bytes before calling.
    */
   public static archive(
     file: string,
     outputs: readonly [string, Buffer][],
     annex: string,
   ): void {
-    const composed = this.compose(outputs, annex);
+    let end = 0;
+    const payload = JSON.stringify(
+      outputs.map(([name, bytes]): OutputRange => {
+        const offset = end;
+        end += bytes.length;
+        return [name, offset, bytes.length, this.digest(bytes)];
+      }),
+    );
+    const metadata = Buffer.from(
+      JSON.stringify({
+        payload,
+        hash: this.digest(payload),
+        annex,
+        annexHash: this.digest(annex),
+        bundleable: this.ownsItsMaps(outputs),
+      }),
+    );
+    const prefix = Buffer.alloc(12);
+    this.magic.copy(prefix);
+    prefix.writeUInt32LE(metadata.length, 8);
     const fd = fs.openSync(file, "wx");
-    let completed = false;
     try {
-      this.writeAll(fd, composed.head);
+      this.writeAll(fd, prefix);
+      this.writeAll(fd, metadata);
       for (const [, bytes] of outputs) this.writeAll(fd, bytes);
-      completed = true;
     } finally {
-      try {
-        fs.closeSync(fd);
-      } catch (error) {
-        completed = false;
-        throw error;
-      } finally {
-        if (!completed) fs.unlinkSync(file);
-      }
+      fs.closeSync(fd);
     }
   }
 
@@ -141,9 +117,9 @@ export class RuntimeEmitBundle {
    * Throws for anything that is not a complete, self-consistent document.
    *
    * @param file Absolute path of a document written by {@link archive}.
-   * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, both metadata checksums, unique validated coordinates and contiguous ranges covering the whole body are established before any field is returned; body hashes are checked by whichever reader takes the bytes.
+   * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, both metadata checksums, contained coordinates and ranges covering the whole body are established before any field is returned; body hashes are checked by whichever reader takes the bytes.
    * @evidence contracts/common.md#clear-and-simple-design The lookup needs the annex to decide; reading bodies is left to the restore it then chooses.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A document without an annex, such as a bare run artifact, is refused rather than read as an empty one.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A document without an annex is refused rather than read as an empty one.
    * @evidence contracts/common.md#meaningful-documentation The prose states what is validated here and what remains for the byte reader.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links and the shared coordinate grammar refuses escapes.
    * @evidence contracts/performance.md#efficient-algorithms Reads the fixed prefix and the metadata section only, independent of body size.
@@ -171,8 +147,6 @@ export class RuntimeEmitBundle {
     const fd = fs.openSync(file, "r");
     try {
       const index = this.readIndex(fd, stat.size);
-      if (index.annex === undefined)
-        throw new Error("runtime output document has no annex");
       return {
         annex: index.annex,
         bundleable: index.bundleable,
@@ -187,27 +161,61 @@ export class RuntimeEmitBundle {
    * Make a persistent document a run's own artifact in `root`: a hard link to
    * the immutable document, or a copy where links are refused. Returns false,
    * leaving nothing behind, when an output coordinate aliases the artifact's
-   * name there; the caller then restores ordinary files.
+   * name there; the caller then restores ordinary files. Each output's parent
+   * directory is created, since module coordinates resolve through it.
+   *
+   * Only a name starting with a dot can fold to the artifact's own, whose first
+   * character has no other case or normalization form, and only a name with a
+   * tilde can be a short-name alias of it. Those names alone are asked of the
+   * filesystem, rather than every output of a large build.
    *
    * @param file A document {@link inspect} reported as bundleable.
    * @param root The run's empty private output directory.
    * @param names The document's output coordinates, from {@link inspect}.
-   * @evidence contracts/common.md#principled-implementation The link names the document's immutable bytes and a copy is byte-identical, so the run artifact carries the document's index and hashes; native identity of the created file against each first output component detects a name collision before any reader trusts the layout.
-   * @evidence contracts/common.md#clear-and-simple-design Placement rules are shared with write; only the byte source differs.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing artifact is never replaced, and refusal removes the copy.
-   * @evidence contracts/common.md#meaningful-documentation The prose states the copy, the refusal and the caller's fallback.
-   * @evidence contracts/portability.md#os-neutral-implementation Exclusive native copy and lstat identity carry the host's alias rules; no case policy is assumed.
+   * @evidence contracts/common.md#principled-implementation The link names the document's immutable bytes and a copy is byte-identical, so the run artifact carries the document's index and hashes; native identity of the created file against each first output component that could alias it detects a name collision before any reader trusts the layout.
+   * @evidence contracts/common.md#clear-and-simple-design One operation places the artifact, decides collisions and undoes its own placement.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing artifact is never replaced, and refusal removes the link or copy.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the link, the refusal, the caller's fallback and which names are asked.
+   * @evidence contracts/portability.md#os-neutral-implementation Exclusive native link or copy and lstat identity carry the host's alias rules; no case policy is assumed.
    * @evidence contracts/performance.md#efficient-algorithms One native link, or a copy of B bytes where links are refused, and one directory creation per distinct output parent; no body is decoded or hashed here.
-   * @evidence contracts/performance.md#reuse-equivalent-work The run owns its copy, so collection of the document cannot remove an executing emit.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources No descriptor outlives the call; a refused copy is unlinked.
+   * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources No descriptor is opened; a refused or failed placement is unlinked.
    */
   public static restore(file: string, root: string, names: string[]): boolean {
-    return this.place(
-      root,
-      names.map((name) => [name]),
-      undefined,
-      file,
-    );
+    const artifact = path.join(root, this.filename);
+    try {
+      // A published document is immutable: it is replaced by renaming a new
+      // file over its name, never rewritten. A link therefore gives the run
+      // its own name for the same bytes without copying them, and removing
+      // or replacing the document leaves the run's bytes in place.
+      fs.linkSync(file, artifact);
+    } catch {
+      fs.copyFileSync(file, artifact, fs.constants.COPYFILE_EXCL);
+    }
+    let placed = false;
+    try {
+      const own = fs.lstatSync(artifact, { bigint: true });
+      for (const name of new Set(
+        names
+          .map((name) => name.split(path.sep)[0]!)
+          .filter((name) => name.startsWith(".") || name.includes("~")),
+      )) {
+        try {
+          const stat = fs.lstatSync(path.join(root, name), { bigint: true });
+          if (stat.dev === own.dev && stat.ino === own.ino) return false;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        }
+      }
+      for (const directory of new Set(
+        names.map((name) => path.dirname(path.join(root, name))),
+      ))
+        fs.mkdirSync(directory, { recursive: true });
+      placed = true;
+      return true;
+    } finally {
+      if (!placed) fs.unlinkSync(artifact);
+    }
   }
 
   /**
@@ -271,34 +279,14 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Validate a population and build the document head: prefix and metadata.
-   * `bundleable` is false when a JavaScript output names a source map that is
-   * not its own recorded sibling, which needs native file lookup.
+   * Whether every source map a JavaScript output names is inline or that
+   * output's own recorded sibling. Any other reference needs native file
+   * lookup, so its build is restored as ordinary files.
    */
-  private static compose(
-    outputs: readonly [string, Buffer][],
-    annex: string | undefined,
-  ): { head: Buffer; size: number; bundleable: boolean } {
-    const names = new Set<string>();
-    const index: [string, number, number, string][] = [];
-    let size = 0;
-    for (const output of outputs) {
-      if (
-        !Array.isArray(output) ||
-        output.length !== 2 ||
-        typeof output[0] !== "string" ||
-        !Buffer.isBuffer(output[1]) ||
-        !this.safeRelative(output[0]) ||
-        names.has(output[0])
-      )
-        throw new Error("invalid runtime output bundle population");
-      names.add(output[0]);
-      index.push([output[0], size, output[1].length, this.digest(output[1])]);
-      size += output[1].length;
-    }
-    let bundleable = true;
-    for (const [name, bytes] of outputs) {
-      if (!/\.(?:[cm]?js|jsx)$/i.test(name)) continue;
+  private static ownsItsMaps(outputs: readonly [string, Buffer][]): boolean {
+    const names = new Set(outputs.map(([name]) => name));
+    return outputs.every(([name, bytes]) => {
+      if (!/\.(?:[cm]?js|jsx)$/i.test(name)) return true;
       // The directive is the text's last line, so only a tail is decoded. A
       // longer last line is an inline map, which needs no file lookup.
       const url = /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/
@@ -306,114 +294,28 @@ export class RuntimeEmitBundle {
           bytes.subarray(Math.max(0, bytes.length - 8192)).toString("utf8"),
         )?.[1]
         ?.trim();
-      if (
-        url &&
-        !url.startsWith("data:") &&
-        (url !== path.basename(name) + ".map" || !names.has(name + ".map"))
-      ) {
-        bundleable = false;
-        break;
-      }
-    }
-    const payload = JSON.stringify(index);
-    const metadata = Buffer.from(
-      JSON.stringify({
-        payload,
-        hash: this.digest(payload),
-        ...(annex === undefined
-          ? {}
-          : { annex, annexHash: this.digest(annex), bundleable }),
-      }),
-    );
-    const prefix = Buffer.alloc(12);
-    this.magic.copy(prefix);
-    prefix.writeUInt32LE(metadata.length, 8);
-    return {
-      head: Buffer.concat([prefix, metadata]),
-      size: 12 + metadata.length + size,
-      bundleable,
-    };
-  }
-
-  /**
-   * Create the artifact in `root`, from `fill` or by copying `source`, unless
-   * an output's first component is the artifact itself under this host's alias
-   * rules; then reserve each output's parent directory.
-   *
-   * Only a name starting with a dot can fold to the artifact's own, whose first
-   * character has no other case or normalization form, and only a name with a
-   * tilde can be a short-name alias of it. Those names alone are asked of the
-   * filesystem, rather than every output of a large build.
-   */
-  private static place(
-    root: string,
-    outputs: readonly (readonly [string, ...unknown[]])[],
-    fill: ((fd: number) => void) | undefined,
-    source?: string,
-  ): boolean {
-    const file = path.join(root, this.filename);
-    if (source !== undefined)
-      try {
-        // A published document is immutable: it is replaced by renaming a new
-        // file over its name, never rewritten. A link therefore gives the run
-        // its own name for the same bytes without copying them, and removing
-        // or replacing the document leaves the run's bytes in place.
-        fs.linkSync(source, file);
-      } catch {
-        fs.copyFileSync(source, file, fs.constants.COPYFILE_EXCL);
-      }
-    // A successful link or copy already owns the path, even if open fails.
-    let fd: number | undefined;
-    let completed = false;
-    try {
-      fd = fs.openSync(file, source === undefined ? "wx" : "r");
-      const own = fs.fstatSync(fd, { bigint: true });
-      for (const name of new Set(
-        outputs
-          .map(([name]) => name.split(path.sep)[0]!)
-          .filter((name) => name.startsWith(".") || name.includes("~")),
-      )) {
-        try {
-          const stat = fs.lstatSync(path.join(root, name), { bigint: true });
-          if (stat.dev === own.dev && stat.ino === own.ino) return false;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-        }
-      }
-      // Output coordinates resolve through their native parent directories.
-      for (const directory of new Set(
-        outputs.map(([name]) => path.dirname(path.join(root, name))),
-      ))
-        fs.mkdirSync(directory, { recursive: true });
-      fill?.(fd);
-      completed = true;
-      return true;
-    } finally {
-      try {
-        if (fd !== undefined) fs.closeSync(fd);
-      } catch (error) {
-        completed = false;
-        throw error;
-      } finally {
-        if (!completed && (source !== undefined || fd !== undefined))
-          fs.unlinkSync(file);
-      }
-    }
+      return (
+        !url ||
+        url.startsWith("data:") ||
+        (url === path.basename(name) + ".map" && names.has(name + ".map"))
+      );
+    });
   }
 
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
-   * bytes: magic, both checksums, the coordinate grammar and contiguous ranges
-   * covering exactly the body.
+   * bytes. The checksums prove the index as {@link archive} wrote it, so what
+   * remains to ask is whether each name stays below its root and whether the
+   * ranges cover the body exactly, which a truncated or extended file fails.
    */
   private static readIndex(
     fd: number,
     size: number,
     expectedAnnex?: string,
   ): {
-    rows: [string, number, number, string][];
+    rows: OutputRange[];
     start: number;
-    annex: string | undefined;
+    annex: string;
     bundleable: boolean;
   } {
     const prefix = Buffer.alloc(12);
@@ -428,44 +330,22 @@ export class RuntimeEmitBundle {
     if (
       typeof document.payload !== "string" ||
       document.hash !== this.digest(document.payload) ||
-      (document.annex !== undefined &&
-        (typeof document.annex !== "string" ||
-          document.annexHash !== this.digest(document.annex)))
+      typeof document.annex !== "string" ||
+      document.annexHash !== this.digest(document.annex)
     )
       throw new Error("invalid runtime output bundle checksum");
     // A concurrent publication can replace the inspected path. Check the
     // record on the descriptor supplying the actual run bytes.
     if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
       throw new Error("runtime cache outputs belong to another record");
-    const outputs: unknown = JSON.parse(document.payload);
-    const names = new Set<string>();
-    let end = 0;
+    const rows: OutputRange[] = JSON.parse(document.payload);
     if (
-      !Array.isArray(outputs) ||
-      !outputs.every((row) => {
-        if (
-          !Array.isArray(row) ||
-          row.length !== 4 ||
-          typeof row[0] !== "string" ||
-          !this.safeRelative(row[0]) ||
-          names.has(row[0]) ||
-          row[1] !== end ||
-          !Number.isSafeInteger(row[2]) ||
-          row[2] < 0 ||
-          row[2] > size - start - end ||
-          typeof row[3] !== "string" ||
-          !/^[a-f0-9]{64}$/.test(row[3])
-        )
-          return false;
-        names.add(row[0]);
-        end += row[2];
-        return true;
-      }) ||
-      end !== size - start
+      !rows.every(([name]) => this.safeRelative(name)) ||
+      rows.reduce((end, [, , length]) => end + length, start) !== size
     )
       throw new Error("invalid runtime output bundle population");
     return {
-      rows: outputs as [string, number, number, string][],
+      rows,
       start,
       annex: document.annex,
       bundleable: document.bundleable === true,
@@ -476,11 +356,11 @@ export class RuntimeEmitBundle {
    * Validate complete run storage, returning undefined only for absence. A
    * restored document must still carry the expected record digest.
    *
-   * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, metadata checksum, unique native coordinates and contiguous ranges are validated before all output hashes are streamed and compared.
+   * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, metadata checksums, contained native coordinates and ranges covering the whole body are validated before all output hashes are streamed and compared.
    * @evidence contracts/common.md#clear-and-simple-design One opener returns the index only after the complete artifact is admitted; no partial population escapes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, inaccessible or nonordinary storage throws; only ENOENT denotes an ordinary physical generation.
    * @evidence contracts/common.md#meaningful-documentation The prose distinguishes absence from validation failure and promises complete storage validation.
-   * @evidence contracts/portability.md#os-neutral-implementation Native lstat rejects links and path grammar rejects absolute, parent, dot, null and drive-relative coordinates.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat rejects links and path grammar rejects absolute, parent, dot and drive-relative coordinates.
    * @evidence contracts/performance.md#efficient-algorithms Opening reads all B body bytes through one reusable 64 KiB buffer and parses N index entries; it retains no decoded body population.
    * @evidence contracts/performance.md#reuse-equivalent-work The returned index serves the same immutable run-owned artifact across module requests without retaining their text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts descriptor closure; a close failure propagates without certifying release. Bounded metadata and validation buffers are temporary, while only the range index belongs to the returned owner.
@@ -494,8 +374,8 @@ export class RuntimeEmitBundle {
 
   /**
    * {@link open}, hashing every body only when `whole`. Without it the header,
-   * the checksummed index and its contiguous ranges over exactly the body are
-   * still validated.
+   * the checksummed index and its ranges over exactly the body are still
+   * validated.
    */
   private static opened(
     root: string,
@@ -588,7 +468,7 @@ export class RuntimeEmitBundle {
    * it restores it, and each process that serves the run then read every body
    * twice more, a tenth of a second of a warm run on a large project.
    *
-   * @evidence contracts/common.md#principled-implementation The header, both checksums and contiguous ranges covering exactly the body are validated as by open; every body a reader receives is hash-verified by read, so no unverified byte is served.
+   * @evidence contracts/common.md#principled-implementation The header, both checksums and ranges covering exactly the body are validated as by open; every body a reader receives is hash-verified by read, so no unverified byte is served.
    * @evidence contracts/common.md#clear-and-simple-design The same memo serves both openers, and a whole admission answers this one too; only the body pass differs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Admission of a persistent document keeps open's complete validation; this opener never marks an artifact as validated whole, so shared still validates it before answering.
    * @evidence contracts/common.md#meaningful-documentation The prose names the reader it serves, why the body pass proves nothing for it, and where whole admission still happens.
@@ -637,59 +517,33 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Resolve a private output coordinate through its native parent when needed.
-   * This establishes containment only; inventory and provenance remain
-   * separate.
+   * The absolute private coordinate `file` names and its name below the root,
+   * or null outside it. A spelling below the root's own spelling is its name by
+   * construction, which every module read asks for; any other spelling resolves
+   * its native parent, never the virtual output leaf. This establishes
+   * containment only; inventory and provenance remain separate.
    *
-   * @evidence contracts/common.md#principled-implementation A normalized descendant must reconstruct the exact absolute spelling; otherwise native parent realpath supplies a second containment check without following the virtual output leaf.
-   * @evidence contracts/common.md#clear-and-simple-design One coordinate owner serves reads and provenance validation with the same native alias rules.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A case-folded relative path alone cannot establish containment, and a contained coordinate supplies no output membership or source ownership.
-   * @evidence contracts/common.md#meaningful-documentation The prose distinguishes private containment, native parent resolution and independent ownership.
-   * @evidence contracts/portability.md#os-neutral-implementation Exact path reconstruction rejects distinct native siblings even when Node relative-path comparison folds case; parent realpath admits actual directory aliases without OS-name dispatch.
-   * @evidence contracts/performance.md#efficient-algorithms Canonical descendants require only path operations; other spellings attempt one parent realpath and repeat the bounded path check.
-   * @evidence contracts/performance.md#reuse-equivalent-work The immutable physical root serves all coordinates without caching mutable alias observations.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each call returns its coordinate and retains no native handle or alias history.
-   */
-  public resolve(file: string): string | null {
-    return this.locate(file)?.[0] ?? null;
-  }
-
-  /**
-   * {@link resolve}, with the coordinate's name relative to the root. A
-   * normalized spelling below the root's own spelling is its name by
-   * construction, which every module read asks for; any other spelling takes
-   * the native containment check. The name is never empty and never leaves the
-   * root.
-   *
-   * @evidence contracts/common.md#principled-implementation The name is the suffix of a normalized spelling below the root's own spelling, or the relative path the native containment check validated; both identify the same coordinate resolve returns.
-   * @evidence contracts/common.md#clear-and-simple-design resolve and read share this one coordinate owner, and callers that need the name take it here instead of deriving it again.
+   * @evidence contracts/common.md#principled-implementation The name is the suffix of a normalized spelling below the root's physical spelling, reached directly or through the native parent of the asked path.
+   * @evidence contracts/common.md#clear-and-simple-design One coordinate owner serves reads and provenance validation, and callers that need the name take it here instead of deriving it again.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A coordinate outside the root returns null; the name grants no inventory membership or source ownership.
-   * @evidence contracts/common.md#meaningful-documentation The prose states both routes to the name and its containment guarantee.
-   * @evidence contracts/portability.md#os-neutral-implementation The same native parent resolution and exact reconstruction as resolve apply, with no OS-name dispatch.
+   * @evidence contracts/common.md#meaningful-documentation The prose states both routes to the name, its containment guarantee and independent ownership.
+   * @evidence contracts/portability.md#os-neutral-implementation Exact comparison with the physical spelling rejects distinct native siblings without guessing case policy; parent realpath admits actual directory aliases without OS-name dispatch.
    * @evidence contracts/performance.md#efficient-algorithms A spelling below the root costs one resolve and one prefix comparison; other spellings attempt one parent realpath.
-   * @evidence contracts/performance.md#reuse-equivalent-work Callers receive the name the containment check computed, so they never compute a relative path again.
+   * @evidence contracts/performance.md#reuse-equivalent-work The immutable physical root serves all coordinates without caching mutable alias observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each call returns its pair without retaining external alias paths.
    */
   public locate(file: string): [string, string] | null {
-    const absolute = path.resolve(file);
-    if (absolute.startsWith(this.prefix)) {
-      const name = absolute.slice(this.prefix.length);
-      if (name.length !== 0 && name !== "." && name !== "..")
-        return [absolute, name];
-    }
-    const contained = (candidate: string): [string, string] | null => {
-      const relative = path.relative(this.root, candidate);
-      return RuntimeEmitBundle.safeRelative(relative) &&
-        path.join(this.root, relative) === candidate
-        ? [candidate, relative]
+    const below = (candidate: string): [string, string] | null =>
+      candidate.startsWith(this.prefix)
+        ? [candidate, candidate.slice(this.prefix.length)]
         : null;
-    };
-    const direct = contained(absolute);
+    const absolute = path.resolve(file);
+    const direct = below(absolute);
     if (direct !== null) return direct;
     try {
       // Outside spellings are mutable even though the run root is private.
       const resolved = fs.realpathSync.native(path.dirname(absolute));
-      return contained(path.join(resolved, path.basename(absolute)));
+      return below(path.join(resolved, path.basename(absolute)));
     } catch {
       return null;
     }
@@ -791,11 +645,8 @@ export class RuntimeEmitBundle {
   /** A transported output is a normalized native private descendant. */
   private static safeRelative(name: string): boolean {
     return (
-      name.length !== 0 &&
-      !name.includes("\0") &&
-      !path.isAbsolute(name) &&
-      path.parse(name).root === "" &&
       path.normalize(name) === name &&
+      path.parse(name).root === "" &&
       name !== "." &&
       name !== ".." &&
       !name.startsWith(".." + path.sep)
@@ -807,3 +658,6 @@ export class RuntimeEmitBundle {
     return crypto.createHash("sha256").update(bytes).digest("hex");
   }
 }
+
+/** An output's name, the offset and size of its body, and its hash. */
+type OutputRange = [name: string, offset: number, size: number, hash: string];

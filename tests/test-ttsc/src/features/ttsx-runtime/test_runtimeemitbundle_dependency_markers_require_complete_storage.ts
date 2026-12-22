@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { readDependencyCache } from "../../../../../packages/ttsc/src/launcher/internal/runtime/readDependencyCache";
+import { placeRunBundle } from "../../internal/placeRunBundle";
 
 /**
  * Verifies dependency markers select explicit bundles and refuse damaged
@@ -40,9 +41,7 @@ export function test_runtimeemitbundle_dependency_markers_require_complete_stora
       metaPath,
       JSON.stringify({ ...meta, bundledOutputs: true }),
     );
-    RuntimeEmitBundle.write(emitDir, [
-      ["main.js", Buffer.from("exports.value = 7;").toString("base64")],
-    ]);
+    placeRunBundle(emitDir, [["main.js", "exports.value = 7;"]]);
     assert.equal(readDependencyCache(root, metaPath)?.bundledOutputs, true);
     fs.writeFileSync(artifact, "damaged");
     assert.equal(readDependencyCache(root, metaPath), null);

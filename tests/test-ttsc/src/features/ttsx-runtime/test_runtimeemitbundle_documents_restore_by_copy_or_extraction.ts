@@ -15,13 +15,13 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  *
  * 1. Archive outputs with an owner annex and inspect the document.
  * 2. Restore it by copy and read through the run bundle; extract it as files.
- * 3. Refuse what cannot be trusted: a bare artifact, a damaged body, an occupied
- *    destination, and a map reference needing file lookup.
+ * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
+ *    occupied destination, and a map reference needing file lookup.
  * 4. Replace a verified document before restoration and reject both forms.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
- * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, a bare run artifact without an annex, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
+ * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, an absent document, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export and calls the maintained owner over an owned temporary tree without a compiler or product host; finally removes the tree.
  */
 export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction(): void {
@@ -110,20 +110,8 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     );
     assert.deepEqual(occupied, []);
 
-    // A run artifact carries no annex, so it is not a document.
     assert.throws(() =>
-      RuntimeEmitBundle.inspect(path.join(extracted, "..", "missing.emit")),
-    );
-    const bare = path.join(root, "bare");
-    fs.mkdirSync(bare);
-    assert.equal(
-      RuntimeEmitBundle.write(bare, [
-        ["main.js", Buffer.from("exports.value = 7;").toString("base64")],
-      ]),
-      true,
-    );
-    assert.throws(() =>
-      RuntimeEmitBundle.inspect(path.join(bare, RuntimeEmitBundle.filename)),
+      RuntimeEmitBundle.inspect(path.join(root, "missing.emit")),
     );
 
     // A damaged body is never restored as an output.
