@@ -26,7 +26,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. Edit a source and exchange the toolchain while the build runs.
  * 4. Refuse the layouts a contributor merge would overwrite.
  * 5. Refuse a cache inside a source, end a load's epoch, and compare what a
- *    compile and an adoption remove from the cache.
+ *    compile, an adoption and a compile after a counted one remove from the
+ *    cache.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
@@ -442,6 +443,20 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   append(path.join(rule, "rule.go"));
   build("", standard);
   assert.deepEqual([builds().length, fs.existsSync(unused)], [1, false]);
+  // The next one adds what it stored to a known size and removes nothing.
+  const idle = abandon(managed);
+  append(path.join(rule, "rule.go"));
+  let objects = "";
+  before = (command) => {
+    if (step(command) !== "build") return;
+    objects = command.env.GOCACHE!;
+    fs.mkdirSync(path.join(objects, "00"));
+    fs.writeFileSync(path.join(objects, "00", "object"), "data");
+  };
+  build("", standard);
+  before = () => {};
+  assert.deepEqual([builds().length, fs.existsSync(idle)], [1, true]);
+  assert.equal(fs.existsSync(path.join(objects, ".ttsc-gc-size")), true);
   const kept = abandon(pluginRoot(root, path.join(root, "own")));
   build("own");
   assert.deepEqual([builds().length, fs.existsSync(kept)], [1, true]);

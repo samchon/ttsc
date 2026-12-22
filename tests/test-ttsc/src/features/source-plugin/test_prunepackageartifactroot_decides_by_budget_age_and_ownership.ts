@@ -13,7 +13,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a recorded use is not idle.
  * 2. Prune an expired root at the deepest known level, and one level below it.
  * 3. Prune expired roots with a linked and an unknown entry, a root of another
- *    name, one beside another cache and one that is a link: all stay.
+ *    name, one beside another cache and one that is a link: all stay. A root
+ *    counted within a day is not counted again unless a build may have added to
+ *    it.
  * 4. Prune an expired root under a pending, then an unknown native owner, and
  *    after a joined one. Prune one without a heartbeat, and one whose native
  *    owner appears once the pass began: both stay. No pass leaves a record.
@@ -28,7 +30,8 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
     TestProject.tmpdir("ttsc-artifact-prune-"),
   );
   const now = 1_800_000_000_000;
-  const month = 30 * 24 * 60 * 60 * 1_000;
+  const day = 24 * 60 * 60 * 1_000;
+  const month = 30 * day;
   const limit = 16 * 1024 * 1024 * 1024;
   let serial = 0;
 
@@ -51,6 +54,7 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
   ): boolean => {
     let running = 0;
     prunePackageArtifactRoot(entry.cache, entry.artifacts, now, {
+      force: true,
       startHeartbeat: () => (++running, { stop: () => --running }),
       ...options,
     });
@@ -122,7 +126,29 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
     true,
     "an entry that is no file, directory or link",
   );
-  assert.equal(survives(unknown), false, "the same root with known entries");
+  assert.equal(
+    survives(unknown, { force: false }),
+    true,
+    "the same root with known entries, counted already",
+  );
+  assert.equal(survives(unknown), false, "the same root after another build");
+
+  // A build that adds nothing here counts nothing within a day.
+  const counted = seed(0);
+  let entries = 0;
+  const daily = (at: number): number => {
+    entries = 0;
+    prunePackageArtifactRoot(counted.cache, counted.artifacts, at, {
+      inspect: (file) => (++entries, fs.lstatSync(file)),
+      startHeartbeat: () => ({ stop: () => undefined }),
+    });
+    return entries;
+  };
+  assert.deepEqual(
+    [now, now + day - 1, now + day].map(daily),
+    // The marker of the first count is an entry of the second.
+    [3, 0, 4],
+  );
 
   assert.equal(
     survives(seed(month + 1, "artifacts")),

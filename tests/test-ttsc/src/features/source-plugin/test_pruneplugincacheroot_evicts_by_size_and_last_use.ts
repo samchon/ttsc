@@ -25,6 +25,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Leave coordination directories to their own rules, however old they are.
  * 6. Name an entry in use that lies outside the cache or is a link: the pass
  *    removes nothing and records no pass.
+ * 7. Publish binaries within a day of a pass: the entries are read again only once
+ *    the sum passes the limit or its record is damaged, and the binary just
+ *    published stays, though it is the oldest (samchon/ttsc#2794).
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped collector runs over real directories; the surviving names and the recorded pass time are compared.
  * @evidence contracts/testing.md#independent-expectations Entry sizes and ages are authored in bytes and milliseconds, and the survivors follow from the documented limit, target and recent window by hand.
@@ -168,4 +171,26 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   }
   prune("outside");
   assert.deepEqual(entries("outside"), []);
+
+  // 7. A build adds its binary to what the last pass left.
+  const publish = (name: string, size: number, age: number): string[] => {
+    const work: string[] = [];
+    prune("grown", {
+      added: seed("grown", name, size, age),
+      force: false,
+      onWork: (kind) => void work.push(kind),
+    });
+    return work;
+  };
+  const counted = ["resolve"];
+  const collected = ["resolve", "snapshot"];
+  assert.deepEqual(publish("first", 30, 9 * minute), collected, "no pass yet");
+  assert.deepEqual(publish("second", 30, 8 * minute), counted);
+  assert.deepEqual(publish("third", 40, 7 * minute), counted, "the limit");
+  assert.deepEqual(publish("fourth", 20, 6 * minute), collected);
+  assert.deepEqual(entries("grown"), ["fourth", "third"]);
+  assert.deepEqual(publish("fifth", 40, 0), counted, "60 bytes were left");
+  fs.writeFileSync(path.join(root, "grown", ".gc-size"), "\n");
+  assert.deepEqual(publish("sixth", 20, 10 * minute), collected);
+  assert.deepEqual(entries("grown"), ["fifth", "fourth", "sixth"]);
 }

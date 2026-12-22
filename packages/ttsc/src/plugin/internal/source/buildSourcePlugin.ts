@@ -613,16 +613,13 @@ function buildSourcePluginAttempt(
     });
     if (managePluginCache && compiled) {
       // The pre-build daily pass cannot account for the binary this cold build
-      // just published. Attempt size-policy maintenance after publication, once this
-      // process has released its per-key build lock. A process that adopted a
+      // just published. Count it after publication, once this process has released
+      // its per-key build lock; only a full cache is collected. A process that adopted a
       // binary already published adds nothing to account for; its producer ran
       // this pass. Running it on every adoption walked the whole plugin cache in
       // each warm process (samchon/ttsc#1852).
       OwnedSynchronousProcess.checkpoint();
-      prunePluginCacheRoot(pluginRoot, {
-        force: true,
-        protectedEntries: [cacheDir],
-      });
+      prunePluginCacheRoot(pluginRoot, { added: cacheDir });
     }
     return { binary: built, workspaceEnvironment };
   } catch (error) {
@@ -974,8 +971,18 @@ function compileSourcePlugin(opts: {
         // size policy after every actual cold-build attempt so churn cannot
         // grow the cache unchecked behind a fresh daily marker. Cancellation
         // still releases the lease and scratch, but admits no new maintenance.
-        pruneGoBuildCacheRoot(attemptedGoBuildCacheRoot, { force: true });
-        prunePackageArtifactRoot(attemptedGoBuildCacheRoot, opts.artifactRoot);
+        pruneGoBuildCacheRoot(attemptedGoBuildCacheRoot, { grown: true });
+        prunePackageArtifactRoot(
+          attemptedGoBuildCacheRoot,
+          opts.artifactRoot,
+          undefined,
+          {
+            // Only a build that asks for package artifacts can have added some.
+            force:
+              SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") ===
+              "1",
+          },
+        );
       }
     }
     // The toolchain was read for the key before the lock wait and the build,

@@ -20,6 +20,12 @@ export interface IGoBuildCachePruneOptions {
   /** Ignore the interval marker; build-lease exclusion still applies. */
   force?: boolean;
 
+  /**
+   * Whether the caller just added objects. A cache whose last pass is recent is
+   * then measured, and collected when it is over `maxBytes`.
+   */
+  grown?: boolean;
+
   /** Size that triggers LRU pruning. */
   maxBytes?: number;
 
@@ -30,18 +36,19 @@ export interface IGoBuildCachePruneOptions {
   now?: number;
 
   /**
-   * Told each time the collector resolves its root, for a caller that measures.
+   * Told each time the collector resolves its root, measures one bucket or takes
+   * a snapshot of all objects, for a caller that measures its work.
    *
-   * @evidence contracts/common.md#principled-implementation Resolving the root is the first work a pass that is not due must avoid, so its count is the measure.
+   * @evidence contracts/common.md#principled-implementation Resolving the root is the first work a pass that is not due must avoid, and reading a bucket the work an unchanged one must, so their counts are the measure.
    * @evidence contracts/common.md#clear-and-simple-design One callback names the step and carries nothing else.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The callback reports work and cannot change what the collector does.
    * @evidence contracts/common.md#meaningful-documentation The comment states when it is called and for whom.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The member declares a signature only and holds no resource.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The member declares a signature only; the collector owns the strategy it reports.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The member declares a signature only and shares no work.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The step name carries no operating system interface.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The step names carry no operating system interface.
    */
-  onWork?: (work: "resolve") => void;
+  onWork?: (work: "resolve" | "measure" | "snapshot") => void;
 
   /** Recent-age threshold for cohort selection, with the mtime allowance added. */
   protectedAgeMs?: number;

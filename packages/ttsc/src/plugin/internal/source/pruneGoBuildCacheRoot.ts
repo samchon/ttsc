@@ -19,6 +19,11 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * Go's trim marker are outside this byte policy. Missing observations or failed
  * removals can leave actual storage above its thresholds without a hard bound.
  *
+ * A caller that just added objects asks between two daily passes with `grown`.
+ * The size is then measured from the buckets that changed, and only a cache over
+ * its limit is collected. A measure takes no maintenance intent, because it
+ * removes nothing.
+ *
  * Pending, unknown or malformed native guards skip eviction regardless of lease
  * heartbeat age. Shared-cache admission remains independent of this deletion
  * protection. Older versions do not cooperate with native guards.
@@ -28,9 +33,9 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Go bucket spelling follows its object-cache layout; missing heartbeat startup yields instead of assuming exclusion.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain lease exclusion and which populations are outside the byte policy; inline prose explains delayed over-budget retry.
  * @evidence contracts/portability.md#os-neutral-implementation Observed ordinary-root spelling, native Dirents and per-file removals avoid shell operations and OS-default identity assumptions; sequential metadata checks do not pin later pathnames.
- * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. Otherwise listing includes root/bucket entries and their names; selected-file native stats and two O(N log N) numeric sorts account for N observed files without reading payload bytes. Arrays/Sets retain path text and metadata. Root validation, marker bytes, lease-record scans and heartbeat startup add delegated native/JSON costs; inaccessible observations can undercount rather than certify total disk usage.
+ * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. One that grew since adds one listing, one stat for each of at most 256 buckets, and the files of the buckets that changed. Otherwise listing includes root/bucket entries and their names; selected-file native stats and two O(N log N) numeric sorts account for N observed files without reading payload bytes. Arrays/Sets retain path text and metadata. Root validation, marker bytes, lease-record scans and heartbeat startup add delegated native/JSON costs; inaccessible observations can undercount rather than certify total disk usage.
  *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Go establishes object equivalence; maintenance chooses eviction rather than reusable computation identity.
+ * @evidence contracts/performance.md#reuse-equivalent-work The measured bytes of a bucket stand while its directory keeps its date, and are recorded only while no build may be writing. Go itself establishes the equivalence of objects.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources Default 8 GiB triggers removal toward 6 GiB of accounted files, with a target-sized metadata-recent reserve. Live/unknown leases, missing observations, excluded kinds and failed deletion prevent a hard disk bound. Finally calls intent finish; ordinary synchronous callers do not join refresher termination, while opted-in owners join tracked exit/close and receive failures. Native guards can retain inputs without an age bound; record cleanup can fail; marker pacing requires another invocation and does not schedule maintenance itself.
  */
@@ -43,20 +48,20 @@ export function pruneGoBuildCacheRoot(
     | undefined;
   try {
     const now = options.now ?? Date.now();
-    if (
-      !isCacheCollectionDue(
-        root,
-        GO_BUILD_CACHE_GC_MARKER_FILE,
-        now,
-        GO_BUILD_CACHE_GC_INTERVAL_MS,
-        options.force,
-      )
-    ) {
-      return;
-    }
+    const maxBytes = options.maxBytes ?? GO_BUILD_CACHE_MAX_BYTES;
+    const due = isCacheCollectionDue(
+      root,
+      GO_BUILD_CACHE_GC_MARKER_FILE,
+      now,
+      GO_BUILD_CACHE_GC_INTERVAL_MS,
+      options.force,
+    );
+    if (!due && options.grown !== true) return;
     options.onWork?.("resolve");
     const cacheRoot = GoBuildCacheCoordination.canonicalGoBuildCacheRoot(root);
     if (SourceNativeRetirement.isProtected(cacheRoot)) return;
+    if (!due && measureGoBuildCache(cacheRoot, now, options.onWork) <= maxBytes)
+      return;
     const marker = path.join(cacheRoot, GO_BUILD_CACHE_GC_MARKER_FILE);
 
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
@@ -85,8 +90,9 @@ export function pruneGoBuildCacheRoot(
     // guard, and may have started since the look above.
     if (SourceNativeRetirement.isProtected(cacheRoot)) return;
     removeStagingLeftovers(cacheRoot);
+    options.onWork?.("snapshot");
     const remainingBytes = pruneGoBuildCacheEntries(cacheRoot, {
-      maxBytes: options.maxBytes ?? GO_BUILD_CACHE_MAX_BYTES,
+      maxBytes,
       now,
       protectedAgeMs: options.protectedAgeMs ?? GO_BUILD_CACHE_PROTECTED_AGE_MS,
       remove: options.remove ?? ((file) => fs.rmSync(file, { force: true })),
@@ -95,7 +101,6 @@ export function pruneGoBuildCacheRoot(
     // If recent protection or a transient delete failure left the cache above
     // the ceiling, retry after the protection window instead of suppressing
     // every maintenance attempt for a full day.
-    const maxBytes = options.maxBytes ?? GO_BUILD_CACHE_MAX_BYTES;
     const protectedAgeMs =
       options.protectedAgeMs ?? GO_BUILD_CACHE_PROTECTED_AGE_MS;
     const markerTimestamp =
@@ -106,6 +111,8 @@ export function pruneGoBuildCacheRoot(
       marker,
       `${markerTimestamp}\n`,
     );
+    // The next measure starts anew, so no wrong one outlives a day.
+    fs.rmSync(path.join(cacheRoot, GO_BUILD_CACHE_SIZE_FILE), { force: true });
   } catch {
     // Go-cache GC is opportunistic; builds still proceed when it fails.
   } finally {
@@ -201,40 +208,134 @@ function pruneGoBuildCacheEntries(
   return total;
 }
 
+/**
+ * The bytes of all objects, read again only in the buckets that changed.
+ *
+ * Go adds an object by creating a file in its bucket, and that dates the
+ * directory. The bytes of a bucket whose date still stands are those of the
+ * last measure (samchon/ttsc#2794). Go writes an object in place, so nothing is
+ * remembered while another build may be writing one. Each collection removes the
+ * record, so that every bucket is read again after it.
+ */
+function measureGoBuildCache(
+  root: string,
+  now: number,
+  onWork: IGoBuildCachePruneOptions["onWork"],
+): number {
+  const record = path.join(root, GO_BUILD_CACHE_SIZE_FILE);
+  const known = readGoBuildCacheSizes(record);
+  const sizes = new Map<string, readonly [mtimeMs: number, bytes: number]>();
+  let changed = false;
+  let total = 0;
+  for (const name of goBuildCacheBuckets(root)) {
+    const bucket = path.join(root, name);
+    // Dated before it is read: what comes later dates it again.
+    const stats = fs.statSync(bucket, { throwIfNoEntry: false });
+    if (stats === undefined) continue;
+    const last = known.get(name);
+    let size = last;
+    if (last?.[0] !== stats.mtimeMs) {
+      onWork?.("measure");
+      changed = true;
+      size = [
+        stats.mtimeMs,
+        goBuildCacheBucketObjects(bucket).reduce(
+          (sum, object) => sum + object.size,
+          0,
+        ),
+      ];
+    }
+    sizes.set(name, size!);
+    total += size![1];
+  }
+  if (
+    changed &&
+    GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+      root,
+      GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
+      now,
+    ).length === 0
+  )
+    try {
+      SourceBuildCacheLayout.replaceCacheMetadataFile(
+        record,
+        JSON.stringify([...sizes]),
+      );
+    } catch {
+      // The next build measures the same buckets once more.
+    }
+  return total;
+}
+
+/** File of {@link measureGoBuildCache} beside the interval marker. */
+const GO_BUILD_CACHE_SIZE_FILE = ".ttsc-gc-size";
+
+/** What the last measure found, or nothing when its record cannot be read. */
+function readGoBuildCacheSizes(
+  file: string,
+): Map<string, readonly [mtimeMs: number, bytes: number]> {
+  try {
+    const entries: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (
+      Array.isArray(entries) &&
+      entries.every(
+        (entry) =>
+          Array.isArray(entry) &&
+          Array.isArray(entry[1]) &&
+          Number.isSafeInteger(entry[1][1]) &&
+          entry[1][1] >= 0,
+      )
+    )
+      return new Map(entries);
+  } catch {
+    // Absent or damaged.
+  }
+  return new Map();
+}
+
 /** Snapshot ordinary files in Go's two-hex object buckets. */
 function collectGoBuildCacheObjects(root: string): GoBuildCacheObject[] {
-  const output: GoBuildCacheObject[] = [];
-  let buckets: fs.Dirent[];
+  return goBuildCacheBuckets(root).flatMap((name) =>
+    goBuildCacheBucketObjects(path.join(root, name)),
+  );
+}
+
+/** Names of Go's two-hex object buckets. */
+function goBuildCacheBuckets(root: string): string[] {
   try {
-    buckets = fs.readdirSync(root, { withFileTypes: true });
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter(
+        (entry) => entry.isDirectory() && /^[0-9a-f]{2}$/.test(entry.name),
+      )
+      .map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+/** Snapshot ordinary files directly inside one bucket. */
+function goBuildCacheBucketObjects(directory: string): GoBuildCacheObject[] {
+  const output: GoBuildCacheObject[] = [];
+  let files: fs.Dirent[];
+  try {
+    files = fs.readdirSync(directory, { withFileTypes: true });
   } catch {
     return output;
   }
-  for (const bucket of buckets) {
-    if (!bucket.isDirectory() || !/^[0-9a-f]{2}$/.test(bucket.name)) {
+  for (const file of files) {
+    if (!file.isFile()) {
       continue;
     }
-    const directory = path.join(root, bucket.name);
-    let files: fs.Dirent[];
+    const absolute = path.join(directory, file.name);
     try {
-      files = fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      if (!file.isFile()) {
-        continue;
-      }
-      const absolute = path.join(directory, file.name);
-      try {
-        const stats = fs.statSync(absolute);
-        output.push({
-          file: absolute,
-          lastUsedAt: stats.mtimeMs,
-          size: stats.size,
-        });
-      } catch {}
-    }
+      const stats = fs.statSync(absolute);
+      output.push({
+        file: absolute,
+        lastUsedAt: stats.mtimeMs,
+        size: stats.size,
+      });
+    } catch {}
   }
   return output;
 }

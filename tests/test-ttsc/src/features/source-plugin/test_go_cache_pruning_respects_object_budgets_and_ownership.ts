@@ -19,9 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    pass; stay between target and limit, and require nothing removed. Prune
  *    without a heartbeat and beside a native owner, and require nothing
  *    removed; then require the oldest object alone removed.
- * 4. Prune a cache that links to objects outside it, and require those kept.
- * 5. Prune after a future marker and verify the external hard-link target.
- * 6. Resolve caller-owned caches and verify the entries remain untouched.
+ * 4. Add objects within a day of a pass: only the changed buckets are read, again
+ *    while another build may write there or the record is damaged, and a pass
+ *    starts once the sum passes the limit (samchon/ttsc#2794).
+ * 5. Prune a cache that links to objects outside it, and require those kept.
+ * 6. Prune after a future marker and verify the external hard-link target.
+ * 7. Resolve caller-owned caches and verify the entries remain untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual cache collectors and the public root resolution used by preparation. It checks precise retained populations, external marker bytes, object content and maintenance-file absence.
  * @evidence contracts/testing.md#independent-expectations Authored byte counts and timestamps prescribe the budget and recency order. A 31-day-old artifact generation and a two-hour-old build lease exhaust their published lifetimes without using any output of the collectors as an oracle.
@@ -245,6 +248,75 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   pruneCalm(0, 0);
   assert.deepEqual(calm.map(fs.existsSync), [false, false]);
   assert.deepEqual(others.map(fs.existsSync), [true, true, true, true]);
+
+  // Within a day of a pass a build measures only the buckets it changed.
+  const grownCache = path.join(root, "grown-objects");
+  const oldest = writeObject(grownCache, "50", now - 240 * minute, "123456");
+  writeObject(grownCache, "51", now - 180 * minute);
+  const add = (bucket: string, name: string, contents: string): void =>
+    fs.writeFileSync(path.join(grownCache, bucket, name), contents);
+  const redate = (bucket: string, age: number): void =>
+    setTimes(path.join(grownCache, bucket), now - age);
+  redate("50", 240 * minute);
+  redate("51", 180 * minute);
+  const collectedAt = path.join(grownCache, ".ttsc-gc");
+  fs.writeFileSync(collectedAt, `${now}\n`);
+  const grow = (at: number = now): string[] => {
+    const work: string[] = [];
+    prune(grownCache, {
+      grown: true,
+      maxBytes: 12,
+      now: at,
+      onWork: (kind) => void work.push(kind),
+      protectedAgeMs: 0,
+      targetBytes: 8,
+    });
+    return work;
+  };
+  const [none, one, both] = [0, 1, 2].map((buckets) => [
+    "resolve",
+    ...Array<string>(buckets).fill("measure"),
+  ]);
+  assert.deepEqual(grow(), both);
+  assert.deepEqual(grow(), none);
+  add("50", "second", "1");
+  assert.deepEqual(grow(), one);
+  assert.deepEqual(grow(), none);
+
+  // What another build may still be writing is measured again.
+  const writer = path.join(grownCache, ".ttsc-build-leases", "writer.json");
+  fs.mkdirSync(path.dirname(writer));
+  fs.writeFileSync(
+    writer,
+    JSON.stringify({
+      directoryName: ".ttsc-build-leases",
+      hostname: "localhost",
+      pid: 2_147_483_647,
+      startedAt: now,
+      status: "active",
+      version: 1,
+    }),
+  );
+  setTimes(writer, now);
+  redate("50", 200 * minute);
+  assert.deepEqual([grow(), grow()], [one, one]);
+  fs.rmSync(writer);
+  assert.deepEqual([grow(), grow()], [one, none]);
+
+  // A record that cannot be true is not used.
+  const measured = path.join(grownCache, ".ttsc-gc-size");
+  const dated = fs.statSync(path.join(grownCache, "50")).mtimeMs;
+  for (const record of ["{", "{}", '[["50"]]', `[["50",[${dated},-9]]]`]) {
+    fs.writeFileSync(measured, record);
+    assert.deepEqual(grow(), both, record);
+  }
+
+  // Over the limit the oldest object goes, and everything is measured anew.
+  add("51", "second", "123");
+  assert.deepEqual(grow(), [...one!, "snapshot"]);
+  assert.equal(fs.existsSync(oldest), false);
+  assert.deepEqual(grow(), both);
+  assert.deepEqual(grow(now + day), [...none!, "snapshot"], "a day later");
 
   // A link in the cache leads to objects that are not the cache's to delete.
   const linkedCache = path.join(root, "linked-objects");

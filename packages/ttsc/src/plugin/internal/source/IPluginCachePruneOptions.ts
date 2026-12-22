@@ -39,6 +39,13 @@ export interface IPluginCachePruneOptions {
     acquire: (lockDir: string) => PluginBuildLockLease | null,
   ) => PluginBuildLockLease | null;
 
+  /**
+   * The entry the caller just published, which this invocation protects. Its
+   * bytes join those the last pass left, and a recent pass is repeated only
+   * when the sum is over `maxBytes` or unknown.
+   */
+  added?: string;
+
   /** Ignore the once-daily marker. */
   force?: boolean;
 

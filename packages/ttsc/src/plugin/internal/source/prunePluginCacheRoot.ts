@@ -33,6 +33,11 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * Exceptions are swallowed; native calls and delegated retries can still block
  * a build.
  *
+ * A build names the binary it published in `added`. Its bytes are added to what
+ * the last pass left, and the entries are read again only when the sum passes
+ * the limit (samchon/ttsc#2794). Two builds that end at once can count one
+ * binary only, which the daily pass corrects.
+ *
  * Payload deletion acquires the same v3 per-key lease as a builder. A task
  * retired while it was still running remains protected until its exact
  * release-owned completion or proven process absence. Old v2 clients use an
@@ -63,7 +68,7 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Old v2 capabilities are not assumed expired; unknown ownership defers reclamation instead of hiding protocol uncertainty under a timeout.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish target-sized recent protection, retry behavior and the later end of a coordination root.
  * @evidence contracts/portability.md#os-neutral-implementation Root and history-child lstat/realpath checks and payload Dirent selection use observed native kinds and spelling; these sequential observations do not pin pathnames against replacement. Native deletion failures defer eviction without assuming volume case policy.
- * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read. Otherwise the age and size phases share one recursive payload metadata snapshot; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
+ * @evidence contracts/performance.md#efficient-algorithms A root whose marker is recent costs one marker read, and after a build the size of one entry and one small record. Otherwise the age and size phases share one recursive payload metadata snapshot; two entry sorts add O(E log E) comparisons. Work includes entry/path text, native size/timestamp observations, explicit exclusions and repeated per-key owner/generation/observer/reader JSON and liveness scans, plus recursive deletion contents. Binary bytes are not read, but inaccessible size observations can undercount. Delegated lock inspection/retirement can retry without a deadline.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Producers and build locks establish valid binary reuse; this operation selects reclamation candidates.
  *
@@ -75,35 +80,41 @@ export function prunePluginCacheRoot(
 ): void {
   try {
     const now = options.now ?? Date.now();
-    if (
-      !isCacheCollectionDue(
-        root,
-        CachePrunePolicy.GC_MARKER_FILE,
-        now,
-        CachePrunePolicy.GC_INTERVAL_MS,
-        options.force,
-      )
-    ) {
-      return;
-    }
+    const maxBytes = options.maxBytes ?? CachePrunePolicy.MAX_BYTES;
+    const added = options.added;
+    const due = isCacheCollectionDue(
+      root,
+      CachePrunePolicy.GC_MARKER_FILE,
+      now,
+      CachePrunePolicy.GC_INTERVAL_MS,
+      options.force,
+    );
+    if (!due && added === undefined) return;
     options.onWork?.("resolve");
     const cacheRoot = SourceBuildCacheLayout.canonicalPluginCacheRoot(root);
+    const size = path.join(cacheRoot, PLUGIN_CACHE_SIZE_FILE);
+    if (!due) {
+      const total = readPluginCacheSize(size) + directorySize(added!);
+      if (total <= maxBytes) {
+        SourceBuildCacheLayout.replaceCacheMetadataFile(size, `${total}\n`);
+        return;
+      }
+    }
     const marker = path.join(cacheRoot, CachePrunePolicy.GC_MARKER_FILE);
     options.onWork?.("snapshot");
     const remainingBytes = prunePluginCacheEntries(cacheRoot, {
-      maxBytes: options.maxBytes ?? CachePrunePolicy.MAX_BYTES,
+      maxBytes,
       now,
-      protectedEntries: canonicalPluginCacheProtectedEntries(
-        cacheRoot,
-        options.protectedEntries ?? [],
-      ),
+      protectedEntries: canonicalPluginCacheProtectedEntries(cacheRoot, [
+        ...(options.protectedEntries ?? []),
+        ...(added === undefined ? [] : [added]),
+      ]),
       protectedAgeMs:
         options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS,
       targetBytes: options.targetBytes ?? CachePrunePolicy.TARGET_BYTES,
     });
     pruneLockRoots(cacheRoot, options.acquireRoot);
     removeStagingLeftovers(cacheRoot);
-    const maxBytes = options.maxBytes ?? CachePrunePolicy.MAX_BYTES;
     const protectedAgeMs =
       options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS;
     const markerTimestamp =
@@ -111,12 +122,30 @@ export function prunePluginCacheRoot(
         ? now - CachePrunePolicy.GC_INTERVAL_MS + protectedAgeMs
         : now;
     SourceBuildCacheLayout.replaceCacheMetadataFile(
+      size,
+      `${remainingBytes}\n`,
+    );
+    SourceBuildCacheLayout.replaceCacheMetadataFile(
       marker,
       `${markerTimestamp}\n`,
     );
   } catch {
     // Plugin-cache GC is opportunistic; builds still proceed when it fails.
   }
+}
+
+/** File of the bytes the last pass left and the binaries published since. */
+const PLUGIN_CACHE_SIZE_FILE = ".gc-size";
+
+/** What that file holds; without a readable number the cache may be full. */
+function readPluginCacheSize(file: string): number {
+  try {
+    const text = fs.readFileSync(file, "utf8");
+    if (/^\d+\n$/.test(text)) return Number(text);
+  } catch {
+    // No pass recorded one yet.
+  }
+  return Infinity;
 }
 
 /** Resolve explicit GC exclusions without accepting aliases outside root. */

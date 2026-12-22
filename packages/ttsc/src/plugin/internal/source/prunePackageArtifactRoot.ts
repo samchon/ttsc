@@ -2,8 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { CachePrunePolicy } from "./CachePrunePolicy";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { isCacheCollectionDue } from "./isCacheCollectionDue";
 
 /**
  * Reclaim a default-owned package artifact population after size or idle age.
@@ -18,6 +20,10 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * like one over the size limit; refusing it would exempt the largest roots from
  * both limits. Removal unlinks an entry that is a link and never follows it.
  *
+ * A root is counted once a day, and after each build that could add to it, which
+ * asks with `force` (samchon/ttsc#2794).
+ *
+ * @param options.force Count whenever the last count was.
  * @param options.inspect Metadata of one entry, replaceable by tests.
  * @param options.maxEntries Entries a kept population may have.
  * @param options.startHeartbeat Starts what keeps the maintenance record fresh,
@@ -27,7 +33,7 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and unresolved native owners refuse reclamation rather than being silently ignored.
  * @evidence contracts/common.md#meaningful-documentation The comment states whole-generation eviction and its concurrency and accounting limits.
  * @evidence contracts/portability.md#os-neutral-implementation Native path, directory and metadata APIs inspect ordinary entries on Windows and POSIX.
- * @evidence contracts/performance.md#efficient-algorithms A bounded metadata walk visits at most 100000 entries and six directory levels; it reads no body bytes.
+ * @evidence contracts/performance.md#efficient-algorithms A root counted within a day costs one marker read unless a build added to it. Otherwise a bounded metadata walk visits at most 100000 entries and six directory levels; it reads no body bytes.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This routine decides deletion from mutable ownership and filesystem state, not reusable compilation identity.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Sixteen GiB, 100000 entries or 30 idle days triggers best-effort generation removal; active/unknown owners, locked files and errors can defer reclamation without a hard ceiling.
  */
@@ -36,6 +42,7 @@ export function prunePackageArtifactRoot(
   artifactRoot: string,
   now: number = Date.now(),
   options: {
+    force?: boolean;
     inspect?: (file: string) => IArtifactEntry;
     maxEntries?: number;
     startHeartbeat?: (file: string) => { stop: () => void } | undefined;
@@ -45,6 +52,16 @@ export function prunePackageArtifactRoot(
     | GoBuildCacheCoordination.GoBuildCacheCoordinationRecord
     | undefined;
   try {
+    if (
+      !isCacheCollectionDue(
+        artifactRoot,
+        CachePrunePolicy.GC_MARKER_FILE,
+        now,
+        CachePrunePolicy.GC_INTERVAL_MS,
+        options.force,
+      )
+    )
+      return;
     const cacheRoot =
       GoBuildCacheCoordination.canonicalGoBuildCacheRoot(goBuildRoot);
     const parent = fs.realpathSync.native(path.dirname(artifactRoot));
@@ -79,11 +96,20 @@ export function prunePackageArtifactRoot(
     const marker = path.join(physical, ".last-used");
     const lastUsed = SourceBuildCacheLayout.readTimestamp(marker);
     const expired = lastUsed !== null && now - lastUsed > 30 * DAY_MS;
-    const oversized = exceedsArtifactBudget(
-      physical,
-      options.maxEntries ?? 100000,
-      options.inspect ?? fs.lstatSync,
-    );
+    let oversized: boolean;
+    try {
+      oversized = exceedsArtifactBudget(
+        physical,
+        options.maxEntries ?? 100000,
+        options.inspect ?? fs.lstatSync,
+      );
+    } finally {
+      // A root that is kept for an unknown entry is not counted again either.
+      SourceBuildCacheLayout.replaceCacheMetadataFile(
+        path.join(physical, CachePrunePolicy.GC_MARKER_FILE),
+        `${now}\n`,
+      );
+    }
     if (expired || oversized) fs.rmSync(physical, { recursive: true });
   } catch {
     // A failed ownership observation or locked Windows body defers collection.
