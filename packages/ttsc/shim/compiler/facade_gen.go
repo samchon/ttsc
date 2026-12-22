@@ -43,12 +43,12 @@ type DuplicateSourceFile = tsccompiler.DuplicateSourceFile
 
 const EmitAll = tsccompiler.EmitAll
 
-func EmitFreshWithBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 tsccompiler.EmitOptions) *tsccompiler.EmitResult {
-  return tsccompiler.EmitFreshWithBuildInfo(p0, p1, p2)
+func EmitFreshWithBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 tsccompiler.EmitOptions, p3 func([]*tscast.Diagnostic) bool) *tsccompiler.EmitResult {
+  return tsccompiler.EmitFreshWithBuildInfo(p0, p1, p2, p3)
 }
 
-func EmitFromBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 *tsctsoptions.ParsedCommandLine, p3 []byte, p4 tsccompiler.EmitOptions) (*tsccompiler.EmitResult, []*tscast.Diagnostic, int) {
-  return tsccompiler.EmitFromBuildInfo(p0, p1, p2, p3, p4)
+func EmitFromBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 *tsctsoptions.ParsedCommandLine, p3 []byte, p4 tsccompiler.EmitOptions, p5 func([]*tscast.Diagnostic) bool) (*tsccompiler.EmitResult, []*tscast.Diagnostic, int) {
+  return tsccompiler.EmitFromBuildInfo(p0, p1, p2, p3, p4, p5)
 }
 
 type EmitHost = tsccompiler.EmitHost

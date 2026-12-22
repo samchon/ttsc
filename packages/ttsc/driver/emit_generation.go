@@ -132,27 +132,63 @@ func (p *Program) resolveBeforePlugins() {
 // resolves the module of each `export { … } from` again to do so. After a plugin
 // has rewritten that specifier the lookup fails and leaves TS2307 on the
 // checker, which noEmitOnError then answers by withholding the build
-// (samchon/ttsc#2457). Only a plugin that projects source text gets this early
-// pass: any other may add export specifiers the pass would miss.
-func (p *Program) resolveReexports() {
+// (samchon/ttsc#2457).
+//
+// The caller runs the returned function once the plugins are done. It marks
+// what the other exports of those files name, which need no module, so an export
+// that a plugin added or removed is judged as the plugin left it.
+func (p *Program) resolveReexports() (finish func()) {
+  finish = func() {}
   if p.TSProgram == nil || p.Checker == nil {
-    return
+    return finish
   }
   options := p.TSProgram.Options()
   if options.NoEmit.IsTrue() || !options.GetEmitDeclarations() || !p.plugins.hasBuildHook(func(plugin any) bool {
-    _, projection := plugin.(sourceTransformPlugin)
-    return projection
+    _, program := plugin.(ProgramPlugin)
+    return program
   }) {
-    return
+    return finish
   }
   resolver := p.Checker.NewEmitResolver(shimprinter.NewEmitContext())
+  factory := shimast.NewNodeFactory(shimast.NodeFactoryHooks{})
+  var marked []*shimast.SourceFile
   for _, file := range p.sourceFilesRaw() {
-    if slices.ContainsFunc(file.Imports(), func(specifier *shimast.Node) bool {
+    if !slices.ContainsFunc(file.Imports(), func(specifier *shimast.Node) bool {
       return specifier.Parent != nil && specifier.Parent.Kind == shimast.KindExportDeclaration
     }) {
-      resolver.PrecalculateDeclarationEmitVisibility(file)
+      continue
+    }
+    statements := file.Statements
+    file.Statements = factory.NewNodeList(exportStatements(statements.Nodes, true))
+    resolver.PrecalculateDeclarationEmitVisibility(file)
+    file.Statements = statements
+    marked = append(marked, file)
+  }
+  return func() {
+    for _, file := range marked {
+      // The compiler has this file as marked. A file of its own holds the rest.
+      rest := factory.NewSourceFile(file.ParseOptions(), "", factory.NewNodeList(exportStatements(file.Statements.Nodes, false)), nil)
+      resolver.PrecalculateDeclarationEmitVisibility(rest.AsSourceFile())
     }
   }
+}
+
+// exportStatements selects the `export … from` statements, or all others. An
+// ambient module declaration can hold both, so its own statements stand for it.
+func exportStatements(statements []*shimast.Node, reexports bool) []*shimast.Node {
+  var selected []*shimast.Node
+  for _, statement := range statements {
+    if statement.Kind == shimast.KindModuleDeclaration && statement.Name().Kind == shimast.KindStringLiteral {
+      if body := statement.Body(); body != nil {
+        selected = append(selected, exportStatements(body.Statements(), reexports)...)
+      }
+      continue
+    }
+    if (statement.Kind == shimast.KindExportDeclaration && statement.ModuleSpecifier() != nil) == reexports {
+      selected = append(selected, statement)
+    }
+  }
+  return selected
 }
 
 // changesTrees reports whether a linked hook may change syntax trees in place

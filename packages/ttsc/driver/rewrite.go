@@ -250,18 +250,14 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     }
     return DefaultWriteFile(string(fileName), text)
   }
-  var checked int
-  result, rawDiags := p.emitPastWithheld(func() (*shimcompiler.EmitResult, []*ast.Diagnostic) {
-    result, diagnostics, count := shimcompiler.EmitFromBuildInfo(
-      context.Background(),
-      p.TSProgram,
-      p.ParsedConfig,
-      buildInfoBytes,
-      shimcompiler.EmitOptions{WriteFile: wf},
-    )
-    checked = count
-    return result, diagnostics
-  })
+  result, rawDiags, checked := shimcompiler.EmitFromBuildInfo(
+    context.Background(),
+    p.TSProgram,
+    p.ParsedConfig,
+    buildInfoBytes,
+    shimcompiler.EmitOptions{WriteFile: wf},
+    onlyWithheld,
+  )
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
 
@@ -348,36 +344,23 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
 // whole program, and tsgo's incremental program returns early on a
 // single-file request without writing any, so routing it there would
 // only add a snapshot computation nothing reads.
-func (p *Program) emitProgram(options shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+//
+// The compiler's own noEmitOnError gate knows nothing of the findings this
+// driver withholds. When only those closed it, both lanes emit with the option
+// off (samchon/ttsc#2462).
+func (p *Program) emitProgram(emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   ctx := context.Background()
-  result, _ := p.emitPastWithheld(func() (*shimcompiler.EmitResult, []*ast.Diagnostic) {
-    var result *shimcompiler.EmitResult
-    if shimcompiler.EmitsWholeProgram(options) && p.emitsBuildInfo() {
-      result = shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, options)
-    } else {
-      result = p.TSProgram.Emit(ctx, options)
-    }
-    return result, result.Diagnostics
-  })
-  return result
-}
-
-// emitPastWithheld runs emit, which returns the compiler's result and the
-// findings it reports. The compiler's own noEmitOnError gate knows nothing of
-// the findings this driver withholds. When only those closed it, emit runs again
-// with the option off (samchon/ttsc#2462). The findings are computed once, and
-// the compiler writes at most build information before the gate, which the second
-// run replaces. That build information records the option as off, so a compiler
-// that reads it later can only emit more, not less.
-func (p *Program) emitPastWithheld(emit func() (*shimcompiler.EmitResult, []*ast.Diagnostic)) (*shimcompiler.EmitResult, []*ast.Diagnostic) {
-  result, diagnostics := emit()
+  if shimcompiler.EmitsWholeProgram(emit) && p.emitsBuildInfo() {
+    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, onlyWithheld)
+  }
+  result := p.TSProgram.Emit(ctx, emit)
   options := p.TSProgram.Options()
-  if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(diagnostics) {
-    return result, diagnostics
+  if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
+    return result
   }
   options.NoEmitOnError = shimcore.TSFalse
   defer func() { options.NoEmitOnError = shimcore.TSTrue }()
-  return emit()
+  return p.TSProgram.Emit(ctx, emit)
 }
 
 // emitsBuildInfo reports whether this program's resolved options ask tsgo to

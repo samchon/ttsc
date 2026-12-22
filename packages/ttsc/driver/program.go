@@ -1397,8 +1397,10 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
-    p.resolveReexports()
-    p.pluginsApplyErr = p.plugins.apply(p)
+    finish := p.resolveReexports()
+    if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
+      finish()
+    }
   }
   return p.pluginsApplyErr
 }
@@ -1770,9 +1772,9 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
 // including program/global findings when the native syntax/options stages reach
 // them. Type resolution can still inspect dependencies outside that selection.
 // A nil slice requests the whole program; an empty non-nil slice performs no
-// compiler query but still reports any latched plugin failure. The resident graph shard producer uses it
-// for the compiler-invalidated closure; callers that need the complete project
-// continue to use Diagnostics.
+// compiler query but still reports any latched plugin failure. It carries no
+// result between generations; callers that need the complete project use
+// Diagnostics.
 //
 // @evidence contracts/common.md#principled-implementation Selected-file queries preserve the native staged global/program qualification when applicable, and nil versus empty selection remains explicit.
 // @evidence contracts/common.md#clear-and-simple-design Selection delegates to the existing aggregation policy.
@@ -1895,7 +1897,9 @@ func filterDiagnostics(in []*ast.Diagnostic) []*ast.Diagnostic {
 // without a body that another declaration of the same symbol follows. tsgo
 // checks every declaration of a symbol, where tsc checks only the last, so
 // these are false positives. The last declaration, a callback type and an
-// `infer` type inside a signature stay reported.
+// `infer` type inside a signature stay reported. So does an implementation or a
+// class that a later namespace or interface merges with, although tsc is silent
+// there too: its type parameter is unused.
 func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
   if d == nil || d.File() == nil {
     return false

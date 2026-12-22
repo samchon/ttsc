@@ -22,6 +22,8 @@ import (
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
   "github.com/microsoft/TypeScript/tsc/internal/collections"
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
+  "github.com/microsoft/TypeScript/tsc/internal/core"
+  "github.com/microsoft/TypeScript/tsc/internal/json"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -65,7 +67,10 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms The fresh wrapper reuses the checked Program but builds snapshot file hashes, references and semantic metadata; eligible output then incurs emission and additional build-info table traversal/JSON serialization. File, reference, source/output-byte and diagnostic populations drive this work. Delegating the actual engine avoids a separate record implementation, not those traversals; prior snapshot skipping is unsafe without plugin-equivalent inputs/effects.
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied checked Program is reused, while no previous incremental wrapper is admitted. Skipping effectful emission requires identity and invalidation covering all plugin/runtime/configuration/contributor dependencies and effects; quiet source text alone cannot authorize it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation acquires an incremental snapshot with file/reference/pending/diagnostic state plus temporary emission and build-info serialization storage. It retains the supplied Program while upstream work runs; returned results and WriteFile callback data may retain output or semantic references afterward. This adapter keeps no historical snapshot registry or independent running-task owner, and caller/host/upstream own result, callback and Program lifetimes on success, error or cancellation.
-func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions) *EmitResult {
+//
+// withheld, when not nil, names findings that must not close the noEmitOnError
+// gate, as for EmitFromBuildInfo.
+func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) *EmitResult {
   incrementalProgram := incremental.NewProgram(
     program,
     nil,
@@ -73,7 +78,48 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
     time.Now,
     false,
   )
-  return incrementalProgram.Emit(ctx, options)
+  return emitPastWithheld(ctx, incrementalProgram, options, withheld)
+}
+
+// emitPastWithheld emits as inc.Emit does, but when noEmitOnError would stop it
+// only for findings that withheld accepts, it emits with the option off.
+//
+// The option belongs to the emit state a build info records. It is off only
+// after inc compared its options with the recorded ones, and the build info
+// written meanwhile states it as on. Otherwise every second build would find
+// the option changed and emit every file again.
+func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) *EmitResult {
+  settings := inc.Options()
+  if withheld == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
+    return inc.Emit(ctx, options)
+  }
+  // inc keeps the findings, so its own gate does not compute them again.
+  gate := innercompiler.HandleNoEmitOptions(ctx, inc, options.TargetSourceFiles, nil)
+  if gate == nil || ctx.Err() != nil || !withheld(gate.Diagnostics) {
+    return inc.Emit(ctx, options)
+  }
+  write := options.WriteFile
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return inc.Program().Host().FS().WriteFile(name, text)
+    }
+  }
+  options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    if data != nil {
+      if info, ok := data.BuildInfo.(*incremental.BuildInfo); ok && info.Options != nil {
+        info.Options.Set("noEmitOnError", core.TSTrue)
+        stated, err := json.Marshal(info)
+        if err != nil {
+          return err
+        }
+        text = string(stated)
+      }
+    }
+    return write(name, text, data)
+  }
+  settings.NoEmitOnError = core.TSFalse
+  defer func() { settings.NoEmitOnError = core.TSTrue }()
+  return inc.Emit(ctx, options)
 }
 
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
@@ -86,6 +132,10 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // whole-program diagnostics and the exact number of files whose semantic
 // diagnostics were computed in this call (0 when NoCheck is enabled).
 //
+// withheld, when not nil, reports whether findings are all ones the caller
+// keeps from its reports. Such findings do not close the noEmitOnError gate; the
+// returned diagnostics still hold them.
+//
 // @evidence contracts/common.md#principled-implementation Delegates build-info decoding, affected-file calculation, diagnostic collection and incremental emit directly to upstream incremental.ReadBuildInfoProgram and incremental.NewProgram.
 // @evidence contracts/common.md#clear-and-simple-design One entry point coordinates the upstream incremental diagnostic and emit stages for in-process hosts without duplicating affected-file analysis.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
@@ -94,7 +144,7 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks/emits only upstream's affected files when buildInfoBytes matches; falls back to linear whole-program work on a miss.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper and snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
-func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions) (*EmitResult, []*innerast.Diagnostic, int) {
+func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, withheld func([]*innerast.Diagnostic) bool) (*EmitResult, []*innerast.Diagnostic, int) {
   var oldProgram *incremental.Program
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
     oldProgram = readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes)
@@ -122,7 +172,7 @@ func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsopt
     }
     return inc.GetSemanticDiagnostics(ctx, file)
   })
-  emitResult := inc.Emit(ctx, options)
+  emitResult := emitPastWithheld(ctx, inc, options, withheld)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)
   }

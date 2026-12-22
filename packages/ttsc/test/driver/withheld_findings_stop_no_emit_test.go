@@ -4,6 +4,7 @@ import (
   "fmt"
   "path/filepath"
   "slices"
+  "strings"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -29,6 +30,9 @@ import (
 //  3. Require every output and no finding from the first, and from the second no
 //     output but build information and exactly the real finding.
 //  4. Require that the option still holds afterwards.
+//  5. Build the first project four times, each from the last build information,
+//     and require output only once: the record states the option as set and
+//     leaves nothing pending.
 //
 // @evidence contracts/testing.md#behavioral-verification EmitAllRaw, EmitAll, EmitIncremental and EmitWithPluginTransformers with and without a transform run over real Programs; written names and returned findings are compared.
 // @evidence contracts/testing.md#independent-expectations tsc accepts the first project and rejects the second with one finding; the authored source and options determine the output names.
@@ -91,6 +95,45 @@ func TestDriverWithheldFindingsStopNoEmit(t *testing.T) {
         }
         if !prog.TSProgram.Options().NoEmitOnError.IsTrue() {
           t.Errorf("%s: the emit left noEmitOnError off", name)
+        }
+        if err := prog.Close(); err != nil {
+          t.Fatal(err)
+        }
+      }
+      if state == "" || rejected {
+        continue
+      }
+      // Each fresh emit and every later build must leave a state from which an
+      // unchanged project emits nothing.
+      var record string
+      for build, emits := range []bool{true, false, false, false} {
+        prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+        if err != nil || len(diags) != 0 {
+          t.Fatalf("build %d: load: %v %#v", build, err, diags)
+        }
+        var written, records []string
+        write := func(file shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
+          if base := filepath.Base(string(file)); base == "state.tsbuildinfo" {
+            records = append(records, text)
+          } else {
+            written = append(written, base)
+          }
+          return nil
+        }
+        var diagnostics []driver.Diagnostic
+        if build == 0 {
+          _, diagnostics, err = prog.EmitAll(nil, write)
+        } else {
+          _, diagnostics, _, err = prog.EmitIncremental([]byte(record), write)
+        }
+        if err != nil || len(diagnostics) != 0 || (len(written) != 0) != emits || len(records) > 1 {
+          t.Errorf("build %d: wrote %v and %d records, reported %v, %v", build, written, len(records), diagnostics, err)
+        }
+        if len(records) != 0 {
+          record = records[len(records)-1]
+        }
+        if !strings.Contains(record, `"noEmitOnError":true`) || strings.Contains(record, "affectedFilesPendingEmit") {
+          t.Errorf("build %d: the state asks for another emit: %s", build, record)
         }
         if err := prog.Close(); err != nil {
           t.Fatal(err)
