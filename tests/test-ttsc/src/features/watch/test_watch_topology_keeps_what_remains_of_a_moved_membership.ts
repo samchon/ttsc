@@ -25,7 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Report the last member of a directory outside the project gone: nothing
  *    watches that directory.
  * 3. Where names fold case, report a second spelling of a member and drop it: the
- *    member is still heard.
+ *    member is still heard. A JSON member is no output of itself where `outDir`
+ *    names its folder in another case (samchon/ttsc#2751).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.
  * @evidence contracts/testing.md#independent-expectations Which source the authored project emits to which file fixes what is an output after each report.
@@ -87,6 +88,20 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
     assert.deepEqual(await edited(member), ["compiler"]);
   } finally {
     folding.topology.close();
+  }
+  const copying = open(
+    { compilerOptions: { outDir: "SRC", rootDir: "src" }, include: ["src"] },
+    () => () => false,
+  );
+  try {
+    const { at, edited, report, topology, write } = copying;
+    const member = write("src/data.json");
+    await report([member]);
+    topology.setProjectInputs({ files: [member], globs: [], root: at("") });
+    await topology.whenIdle();
+    assert.ok((await edited(member)).includes("project"));
+  } finally {
+    copying.topology.close();
   }
 }
 

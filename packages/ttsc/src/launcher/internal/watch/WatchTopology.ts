@@ -6466,10 +6466,14 @@ function inferPerSourceCompilerOutputs(
     };
     if (extension === ".json") {
       // The compiler copies every JSON member to `outDir`, whichever option
-      // admitted it, but never onto itself.
+      // admitted it, but never onto itself, in whatever case `outDir` names it.
       if (emit.javascript && emit.outDir !== undefined) {
         const jsonStem = mappedStem(emit.outDir, false);
-        if (jsonStem !== undefined && jsonStem !== path.resolve(stem))
+        if (
+          jsonStem !== undefined &&
+          WatchPaths.pathKey(`${jsonStem}.json`, identities) !==
+            WatchPaths.pathKey(input, identities)
+        )
           outputs.add(`${jsonStem}.json`);
       }
       continue;
