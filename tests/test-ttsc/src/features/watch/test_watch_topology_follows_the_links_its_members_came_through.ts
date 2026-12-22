@@ -240,7 +240,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const building = open();
   // Any platform moves any link, so each takes another one.
   const moving = (
-    { darwin: "extra", linux: "out", win32: "whole" } as const
+    { darwin: "extra", linux: "hop", win32: "whole" } as const
   )[platform];
   const move = (version: number): void => {
     unlink(links[moving]);

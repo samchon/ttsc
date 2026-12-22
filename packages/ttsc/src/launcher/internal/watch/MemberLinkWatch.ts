@@ -141,6 +141,8 @@ export class MemberLinkWatch {
     }
     const visited = new Set<string>();
     const fresh: Holder[] = [];
+    const passed = new Map<string, string>();
+    const walked = new Set<string>();
     for (const directory of directories) {
       addLinks(directory, links, visited);
       if (path.basename(directory) === "node_modules") continue;
@@ -154,12 +156,13 @@ export class MemberLinkWatch {
           addLinks(location, links, visited);
         for (const [link, target] of holder.links)
           if (directories.has(target)) addLinks(link, links, visited);
-        if (
-          since !== undefined &&
-          holder !== previous.get(location) &&
-          !changedBeforeRead(holder.changedAt, since)
-        )
-          fresh.push(holder);
+        if (since === undefined || holder === previous.get(location)) continue;
+        if (!changedBeforeRead(holder.changedAt, since)) fresh.push(holder);
+        // One a source reaches first may have led to a member through others
+        // when the build read it. Those inside packages stand for themselves.
+        if (!isInsidePackages(directory))
+          for (const link of [location, ...holder.links.keys()])
+            addLinks(link, passed, walked);
       }
     }
     this.names = new Set(
@@ -183,7 +186,7 @@ export class MemberLinkWatch {
     );
     if (
       since !== undefined &&
-      [...links.keys(), ...doubtful].some(
+      [...links.keys(), ...passed.keys(), ...doubtful].some(
         (link) =>
           !heard.has(link) && !changedBeforeRead(linkChangedAt(link), since),
       )
@@ -258,11 +261,7 @@ export class MemberLinkWatch {
       return answer;
     };
     for (const directory of directories) {
-      if (
-        directory.split(path.sep).includes("node_modules") ||
-        !supplied(directory)
-      )
-        continue;
+      if (isInsidePackages(directory) || !supplied(directory)) continue;
       const holder = path.join(directory, "node_modules");
       if (!this.holders.has(holder)) {
         absent.push(holder);
@@ -388,6 +387,10 @@ function addLinks(
   } catch {
     // It vanished; its own place tells.
   }
+}
+
+function isInsidePackages(directory: string): boolean {
+  return directory.split(path.sep).includes("node_modules");
 }
 
 function isLink(location: string): boolean {
