@@ -60,6 +60,11 @@ func TestFormatSemiStripsOnlyWhatTheParserRestores(t *testing.T) {
       want: "class F {\n  a = 1;\n  in\n  b = 1;\n  instanceof\n  c = 1\n  input\n}\n",
     },
     {
+      name: "semicolon behind the body of an accessor",
+      src:  "class F {\n  get a() { return 1 };\n  set a(b) {} ;\n  c = 1;\n}\n",
+      want: "class F {\n  get a() { return 1 }\n  set a(b) {} \n  c = 1\n}\n",
+    },
+    {
       name: "field named like a modifier",
       src:  "class F {\n  get;\n  a;\n  set;\n  b;\n  static;\n  c;\n  export;\n  e;\n  default;\n  class;\n  const;\n  enum;\n  get = 1;\n  \"set\";\n  d;\n}\n",
       want: "class F {\n  get;\n  a\n  set;\n  b\n  static;\n  c\n  export;\n  e\n  default;\n  class\n  const;\n  enum\n  get = 1\n  \"set\"\n  d\n}\n",

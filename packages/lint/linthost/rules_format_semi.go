@@ -142,14 +142,6 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
     if !hasSemi {
       return
     }
-    if !preferNeverSafeKind(node.Kind) {
-      // Dropping the `;` after a class field or a type alias can
-      // change parse, e.g. `class A { x: number; [k](): void {} }`
-      // would reparse `[k]` as a computed index access on `number`.
-      // Keep the terminator on those kinds even in prefer:"never"
-      // mode.
-      return
-    }
     if nextStatementHasASIHazard(src, end) {
       // Stripping `;` here would let ASI fail. Prettier defends with a
       // leading-`;` on the next statement; this rule conservatively
@@ -157,12 +149,8 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
       // it didn't visit.
       return
     }
-    pos := end - 1
-    if pos < 0 {
-      pos = 0
-    }
     ctx.ReportRangeFix(
-      pos,
+      end-1,
       end,
       "Unexpected trailing semicolon.",
       TextEdit{Pos: end - 1, End: end, Text: ""},
@@ -176,12 +164,8 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
   // banner underlines "the place a semicolon should follow". The fix
   // itself is a zero-width insertion at node.End(), keeping the edit
   // disjoint from any other rule's edits on the same statement.
-  pos := end - 1
-  if pos < 0 {
-    pos = 0
-  }
   ctx.ReportRangeFix(
-    pos,
+    end-1,
     end,
     "Missing semicolon.",
     TextEdit{Pos: end, End: end, Text: ";"},
@@ -205,16 +189,16 @@ func (formatSemi) Check(ctx *Context, node *shimast.Node) {
 // no line terminator means ASI cannot fire, so stripping would be a
 // syntax error, not a style change.
 //
-// Hazard tokens per the ASI spec:
+// The hazards are the tokens that can both begin a statement and go on with an
+// expression:
 //
-//   - `[`: bracket access continues an expression
-//   - `(`: call expression continues
-//   - “ ` “: tagged template literal continues
-//   - `+`, `-`, `*`: binary operator continues
-//   - `,`: comma operator continues
-//   - `/`: division operator or regex literal continues (a leading `//`
-//     or `/*` is trivia consumed by scanPastTrivia; a bare `/` is a
-//     hazard).
+//   - `[`: bracket access
+//   - `(`: call expression
+//   - “ ` “: tagged template literal
+//   - `+`, `-`: binary operator
+//   - `/`: a division instead of a regular expression (a leading `//` or `/*`
+//     is trivia consumed by scanPastTrivia)
+//   - `<`: a comparison instead of a type assertion or a JSX element
 func nextStatementHasASIHazard(src string, end int) bool {
   i, sawNewline := scanPastTrivia(src, end)
   if i >= len(src) {
@@ -233,19 +217,8 @@ func nextStatementHasASIHazard(src string, end int) bool {
     // `a = 1; /* note */ b = 2`). Keep it.
     return true
   }
-  if c == '/' {
-    // bare `/` starts a regex literal or division, hazard.
-    return true
-  }
   switch c {
-  // If the next significant byte is one of these, dropping the terminator
-  // could let the following line re-associate with the prior expression.
-  // `( [`, a unary `+ -`, and a tagged-template backtick are the cases
-  // actually reachable from a valid statement start; `<` matters in .tsx
-  // (a leading `<` opens a JSX element). The remaining infix bytes cannot
-  // begin a valid statement on their own, but are listed defensively so
-  // the strip always cedes rather than risk a parse-changing edit.
-  case '[', '(', '`', '+', '-', '*', ',', '.', '<', '>', '=', '?', '%', '&', '|', '^':
+  case '[', '(', '`', '+', '-', '/', '<':
     return true
   }
   return false
@@ -301,37 +274,6 @@ func scanPastTrivia(src string, pos int) (next int, sawNewline bool) {
     return i, sawNewline
   }
   return len(src), sawNewline
-}
-
-// preferNeverSafeKind reports whether stripping the trailing semicolon
-// is safe for `kind`. Statement kinds end at a line break or `}` in
-// practice; declaration-style kinds (PropertyDeclaration,
-// TypeAliasDeclaration) live next to other class/module members where
-// the explicit terminator disambiguates the next token. The
-// prefer:"never" branch refuses to touch those.
-func preferNeverSafeKind(kind shimast.Kind) bool {
-  switch kind {
-  case
-    shimast.KindVariableStatement,
-    shimast.KindExpressionStatement,
-    shimast.KindReturnStatement,
-    shimast.KindThrowStatement,
-    shimast.KindBreakStatement,
-    shimast.KindContinueStatement,
-    shimast.KindDoStatement,
-    shimast.KindDebuggerStatement,
-    shimast.KindImportDeclaration,
-    shimast.KindImportEqualsDeclaration,
-    shimast.KindExportDeclaration,
-    shimast.KindExportAssignment,
-    // `type T = …;` is a statement-position declaration; Prettier drops
-    // its terminator under semi:false. The nextStatementHasASIHazard
-    // guard keeps it whenever removal would let ASI mis-associate the
-    // following statement (e.g. a leading `(`/`[`).
-    shimast.KindTypeAliasDeclaration:
-    return true
-  }
-  return false
 }
 
 // isTypeMemberKind reports whether `kind` is an interface or
@@ -407,13 +349,11 @@ func stripMemberSemicolon(ctx *Context, src string, node *shimast.Node, isClassF
 // findMemberSeparator returns the offset of the separator byte that closes
 // `node`, or -1 when the member carries none.
 //
-// The byte is located robustly. typescript-go consumes it as a separate
-// token before closing the node (parseTypeMemberSemicolon and
-// parseSemicolonAfterPropertyName both run ahead of finishNode), so End()
-// normally sits just past it; an error-recovery path that returns without
-// consuming leaves it outside instead. Accept either a separator already
-// at End()-1 or the first one reached scanning horizontal whitespace
-// forward from End().
+// typescript-go consumes the byte as a separate token before closing the node
+// (parseTypeMemberSemicolon and parseSemicolonAfterPropertyName both run ahead
+// of finishNode), so End() sits just past it. The `;` behind the body of a class
+// accessor is an element of its own instead, which the scan over horizontal
+// whitespace reaches.
 //
 // A `,` counts only where Prettier would print a `;`, which is what
 // memberTakesSemicolonTerminator answers. The exclusion is not cosmetic:
@@ -462,9 +402,9 @@ func findMemberSeparator(src string, node *shimast.Node, isClassField bool) int 
 //     by semi:false in a flat list. memberListBreaks is the same question
 //     insertMemberSemicolon asks from the other end.
 //   - A newline-separated next member in a broken list drops the separator
-//     unless its lead token would re-associate with the prior member: the
-//     full expression-ASI hazard set for class fields (`[ ( ` + - * / ,`),
-//     and a name that is an operator), or just a call/construct/generic
+//     unless its lead token would re-associate with the prior member: a
+//     computed name, a generator's `*` or a name that is an operator for
+//     class fields, or just a call/construct/generic
 //     signature (`(` / `<`) for type members (a leading `[` is an index
 //     signature there, not a continuation). Prettier defends the same
 //     shapes, printing `a: number;` ahead of a call signature even under
@@ -486,8 +426,7 @@ func memberSemicolonRedundant(src string, node *shimast.Node, after int, isClass
     return false
   }
   if isClassField {
-    switch c {
-    case '[', '(', '`', '+', '-', '*', '/', ',':
+    if c == '[' || c == '*' {
       return false
     }
     // An initializer goes on with a member that is named like an operator.

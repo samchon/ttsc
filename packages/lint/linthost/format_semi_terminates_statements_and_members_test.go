@@ -101,6 +101,7 @@ func TestFormatSemiTerminatesStatementsAndMembers(t *testing.T) {
       src:  "type Opened = {\n  [K in string]: string };\ntype Closed = { [K in string]: string\n};\n",
       want: "type Opened = {\n  [K in string]: string; };\ntype Closed = { [K in string]: string\n};\n",
     },
+    {name: "mapped type with a member, which only the checker refuses", src: "type A = {\n  [K in string]: string\n  a: number\n};\n"},
     {
       name: "flat and terminated mapped types",
       src:  "type Flat = { [K in string]: string };\ntype Wrapped = { [K in string]: string\n};\ntype Done = {\n  [K in string]: string;\n};\n",
