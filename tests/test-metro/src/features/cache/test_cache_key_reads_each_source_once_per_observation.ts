@@ -21,8 +21,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Record an input outside the project, compute the static key and require no
  *    read. Require the same key after both files change.
- * 2. Add a member between the two observations and require a nonce, then compare
- *    the settled membership and its restoration.
+ * 2. Require one project map per observation. Add a member, a nested project and an
+ *    edit of its config between the two observations and require a nonce, then
+ *    compare each settled state and its restoration.
  * 3. In the full key, count two reads of a source reached through two roots and of
  *    the recorded input. Change the source between observations and require a
  *    nonce, then compare its settled content and a new member.
@@ -57,18 +58,32 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
 
   const reads = new Map<string, number>();
   let listings = 0;
+  let maps = 0;
   const key = (
     staticKey: boolean,
     hooks: {
       listing?: (count: number) => void;
+      map?: (count: number) => void;
       read?: (count: number) => void;
     } = {},
   ) => {
     reads.clear();
     listings = 0;
+    maps = 0;
     return computeProjectFingerprint({
       projectRoot,
       staticKey,
+      projectDiscoveryFilesystem: {
+        readdir(directory) {
+          if (directory === projectRoot) {
+            maps += 1;
+            hooks.map?.(maps);
+          }
+          return fs.readdirSync(directory, { withFileTypes: true });
+        },
+        realpath: fs.realpathSync.native,
+        stat: fs.statSync,
+      },
       inputFilesystem: {
         ...DEFAULT_FILESYSTEM_OPERATIONS,
         readdir(directory) {
@@ -100,6 +115,7 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   );
   const observation = listings / 2;
   assert.ok(Number.isInteger(observation) && observation > 0);
+  assert.equal(maps, 2, "each observation maps the projects once");
   fs.writeFileSync(source, "export const a=2;");
   fs.writeFileSync(recorded, "declare const recorded: 2;");
   assert.equal(key(true), initial, "no content enters it");
@@ -118,6 +134,23 @@ export function test_cache_key_reads_each_source_once_per_observation(): void {
   assert.match(expanded, digest);
   assert.notEqual(expanded, initial);
   fs.unlinkSync(added);
+  assert.equal(key(true), initial);
+
+  // A project appears, then its config changes, between the two maps.
+  const nested = path.join(projectRoot, "src", "tsconfig.json");
+  for (const text of ['{"include":["."]}', '{"include":["*"]}']) {
+    assert.match(
+      key(true, {
+        map: (count) => {
+          if (count === 2) fs.writeFileSync(nested, text);
+        },
+      }),
+      /^nonce:/,
+      "the two observations must agree on the projects",
+    );
+    assert.notEqual(key(true), initial);
+  }
+  fs.unlinkSync(nested);
   assert.equal(key(true), initial);
 
   // 3. The full key.

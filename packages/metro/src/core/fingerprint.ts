@@ -351,12 +351,12 @@ function projectViewRoots(
     : [resolvedBase, directory];
 }
 
-/** One stable implicit-project view and the config graph that produced it. */
+/** One project view and the config graph that produced it. */
 interface TtscMetroFingerprintProjectView extends TtscMetroProjectView {
   readonly configSources: ReturnType<typeof readTsconfigSourceSnapshot>;
 }
 
-/** Stable routed projects plus every config candidate the map observed. */
+/** Routed projects plus every config candidate the map observed. */
 interface TtscMetroFingerprintProjectMap {
   readonly discoveryInputs: readonly string[];
   readonly projects: readonly TtscMetroFingerprintProjectView[];
@@ -605,7 +605,13 @@ function normalizedExplicitProject(
     : explicitProject;
 }
 
-/** Resolve every implicit project whose files can be delivered below base. */
+/**
+ * Resolve every implicit project whose files can be delivered below base.
+ *
+ * One pass, because it proves nothing alone. The candidates, their existence,
+ * the config texts and the selected projects all enter the observation, and
+ * {@link computeProjectFingerprint} requires two equal ones.
+ */
 function fingerprintProjectViews(props: {
   compilerOptions?: Record<string, unknown>;
   explicitProject?: string;
@@ -619,40 +625,37 @@ function fingerprintProjectViews(props: {
   if (primary.explicitProject !== undefined) {
     return {
       discoveryInputs: [primary.tsconfig],
-      projects: [stableFingerprintProjectView(primary, props.compilerOptions)],
+      projects: [withConfigSources(primary)],
     };
   }
-  const firstMap = findProjectTsconfigs(
+  const map = findProjectTsconfigs(
     primary.base,
     props.projectDiscoveryFilesystem,
   );
-  if (!firstMap.complete) {
+  if (!map.complete) {
     throw new Error(
       "Unable to enumerate Metro's implicit TypeScript projects.",
     );
   }
-  const projects = [
-    stableFingerprintProjectView(primary, props.compilerOptions),
-  ];
+  const view = (tsconfig: string): TtscMetroFingerprintProjectView =>
+    withConfigSources(
+      createProjectView({
+        base: primary.base,
+        compilerOptions: props.compilerOptions,
+        explicitProject: undefined,
+        tsconfig,
+      }),
+    );
+  const projects = [withConfigSources(primary)];
   const seenProjects = new Set<string>([snapshotPathKey(primary.tsconfig)]);
-  for (const tsconfig of firstMap.files) {
+  for (const tsconfig of map.files) {
     const resolved = path.resolve(tsconfig);
     const key = snapshotPathKey(resolved);
     if (seenProjects.has(key)) {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: resolved,
-        }),
-        props.compilerOptions,
-      ),
-    );
+    projects.push(view(resolved));
   }
   // A solution config routes its files to the projects it references, and the
   // worker compiles those (samchon/ttsc#1397), so their configs and inputs
@@ -665,17 +668,7 @@ function fingerprintProjectViews(props: {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: referenced,
-        }),
-        props.compilerOptions,
-      ),
-    );
+    projects.push(view(referenced));
   }
   // A worker compiles every delivered file under its nearest config, wherever
   // that lies, and the compiler does not report the include expansion that
@@ -687,37 +680,7 @@ function fingerprintProjectViews(props: {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: recorded,
-        }),
-        props.compilerOptions,
-      ),
-    );
-  }
-  const secondMap = findProjectTsconfigs(
-    primary.base,
-    props.projectDiscoveryFilesystem,
-  );
-  const selectedAfter = resolveProjectView(props);
-  if (
-    !secondMap.complete ||
-    !sameProjectMap(firstMap.files, secondMap.files) ||
-    !sameProjectMap(firstMap.candidates, secondMap.candidates) ||
-    !samePath(primary.tsconfig, selectedAfter.tsconfig) ||
-    stableStringify(primary.discoveryInputs) !==
-      stableStringify(selectedAfter.discoveryInputs) ||
-    projects.some(
-      (project) =>
-        stableStringify(readTsconfigSourceSnapshot(project.tsconfig)) !==
-        stableStringify(project.configSources),
-    )
-  ) {
-    throw new Error("Metro's implicit TypeScript project map changed.");
+    projects.push(view(recorded));
   }
   const routedRoots = projects.map((project) => project.roots[0]!);
   // A project beside the base, referenced or recorded, also walks the base
@@ -739,7 +702,7 @@ function fingerprintProjectViews(props: {
     discoveryInputs: [
       ...new Set([
         ...primary.discoveryInputs.map((input) => input.file),
-        ...firstMap.candidates,
+        ...map.candidates,
         ...props.recordedProjects,
       ]),
     ].sort(),
@@ -768,38 +731,15 @@ function fingerprintProjectViews(props: {
   };
 }
 
-/** Read one implicit project's policy between equal complete config snapshots. */
-function stableFingerprintProjectView(
+/** Attach the complete config graph behind one project's policy. */
+function withConfigSources(
   project: TtscMetroProjectView,
-  compilerOptions?: Record<string, unknown>,
 ): TtscMetroFingerprintProjectView {
-  const before = readTsconfigSourceSnapshot(project.tsconfig);
-  const refreshed = createProjectView({
-    base: project.base,
-    compilerOptions,
-    explicitProject: project.explicitProject,
-    tsconfig: project.tsconfig,
-  });
-  const after = readTsconfigSourceSnapshot(project.tsconfig);
-  if (
-    before.some((entry) => entry.contents === null) ||
-    after.some((entry) => entry.contents === null) ||
-    stableStringify(before) !== stableStringify(after)
-  ) {
-    throw new Error("Unable to read a stable TypeScript project config graph.");
+  const configSources = readTsconfigSourceSnapshot(project.tsconfig);
+  if (configSources.some((entry) => entry.contents === null)) {
+    throw new Error("Unable to read a TypeScript project config graph.");
   }
-  return { ...refreshed, configSources: after };
-}
-
-/** Whether two complete lexical config enumerations name the same paths. */
-function sameProjectMap(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((entry, index) => samePath(entry, right[index]!))
-  );
+  return { ...project, configSources };
 }
 
 /** Equality of resolved lexical spellings, preserving distinct native names. */
