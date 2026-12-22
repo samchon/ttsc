@@ -27,7 +27,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    import named. Each directory of links that the topology does not hear has
  *    one watcher, none is recursive, and another link in it starts nothing.
  * 2. Remove each link and create it anew with another target, as an install does:
- *    each step starts one build. Once the build reported the new members, moving
+ *    each step starts one build, though a build without the package came between
+ *    them. Once the build reported the new members, moving
  *    the link back starts one again.
  * 3. Edit the file behind the moved directory link: its new target is watched.
  * 4. Remove every such member: only the links are released.
@@ -203,6 +204,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
         [build],
         named(`${name} is gone`),
       );
+      assert.deepEqual(await report(), [], named(`built without ${name}`));
       link(target(name, 2), links[name]);
       const [first, ...rest] = await watch.event(links[name]);
       assert.deepEqual(first, build, named(`${name} is back`));
