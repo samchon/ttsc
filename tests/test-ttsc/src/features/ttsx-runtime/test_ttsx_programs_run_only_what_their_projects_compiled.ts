@@ -171,7 +171,14 @@ export const under = COMPILED_UNDER;
   const lowered = ({ commands }: AuthoredProgram.IResult): number =>
     commands.filter((args) => args[0] === at("node_modules/loose/index.ts"))
       .length;
+  // What `new URL(name, import.meta.url)` gives to an import or a worker.
+  const url = (name: string): string => pathToFileURL(at(name)).href;
   const names = [
+    ["./es%6D.mjs"],
+    [`${url("src/esm.mjs")}?url`],
+    [url("src/folder")],
+    [url("src/absent.js")],
+    ["./a%2Fb.js"],
     ["./value.js"],
     ["./twin.ts"],
     ["./twin.tsx"],
@@ -209,6 +216,11 @@ export const under = COMPILED_UNDER;
       url: pathToFileURL(at("src/main.ts")).href,
       under: ["es2022", true],
     },
+    ["./es%6D.mjs", { found: "mts" }],
+    [`${url("src/esm.mjs")}?url`, { found: "mts" }],
+    [url("src/folder"), { found: "index" }],
+    [url("src/absent.js"), "ERR_MODULE_NOT_FOUND"],
+    ["./a%2Fb.js", "ERR_INVALID_MODULE_SPECIFIER"],
     ["./value.js", { value: "source" }],
     ["./twin.ts", { twin: "ts" }],
     ["./twin.tsx", { twin: "tsx" }],
@@ -332,8 +344,9 @@ export const under = COMPILED_UNDER;
   assert.equal(outside.compiled, 1);
 
   // 4. A CommonJS entry is the main module of its program. Its format comes
-  // from the package the link leads to.
-  const main = `const path = require("node:path");
+  // from the package the link leads to. A `require` reads `%75` as text.
+  const unnamed = ["absent-package", "./absent", "./absent.js", "./val%75e"];
+  const main =`const path = require("node:path");
 const attempt = (name) => {
   try {
     return require(name);
@@ -349,7 +362,7 @@ report({
   value: require("./value").value,
   resolved: path.basename(require.resolve("./value.js")),
   plain: require("./plain.cjs").parent,
-  missing: ["absent-package", "./absent", "./absent.js"].map(attempt),
+  missing: ${JSON.stringify(unnamed)}.map(attempt),
 });
 if (process.argv[2] === "remapped")
   report([require("node:sqlite").source, require("node:custom").source]);
@@ -382,7 +395,7 @@ process.exitCode = 7;
     value: "source",
     resolved: "value.ts",
     plain: true,
-    missing: ["absent-package", "./absent", "./absent.js"].map((missing) => [
+    missing: unnamed.map((missing) => [
       "MODULE_NOT_FOUND",
       `Cannot find module '${missing}'`,
     ]),

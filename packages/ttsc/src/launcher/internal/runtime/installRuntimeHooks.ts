@@ -256,7 +256,7 @@ function resolveCommonJsRequest(
       return resolved;
     } catch (error) {
       for (const parent of parents) {
-        const rescued = probeRescuableSpecifier(specifier, parent);
+        const rescued = probeRescuableSpecifier(specifier, parent, false);
         if (rescued === null) continue;
         selected = rescued;
         return fileURLToPath(rescued);
@@ -408,7 +408,11 @@ function resolve(
       if (compiled !== undefined)
         result = { shortCircuit: true, url: compiled };
     } catch (error) {
-      const rescued = probeRescuableSpecifier(specifier, context.parentURL);
+      const rescued = probeRescuableSpecifier(
+        specifier,
+        context.parentURL,
+        !hasCondition(context, "require"),
+      );
       if (rescued === null) {
         throw error;
       }
@@ -2892,10 +2896,13 @@ function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
  * directory indexes for an extensionless form. Returns a `file:` URL for the
  * first match, or `null` when nothing matches.
  *
- * Handles two shapes:
+ * Handles three shapes:
  *
  * - A relative specifier (`./x`) resolved against a `file:` parent — a normal
- *   `import`/`require` inside a served module;
+ *   `import`/`require` inside a served module. An `import` names it as a URL, so
+ *   `%20` is a space there and plain text in a `require`;
+ * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()` and
+ *   to a `Worker` (samchon/ttsc#2547);
  * - An already-absolute specifier with no parent — the main entry of a
  *   `child_process.fork(__dirname + "/servant.js")`. fork's main module reaches
  *   the resolve hook as an absolute `.js` path with `parentURL` undefined, and
@@ -2905,6 +2912,7 @@ function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
 function probeRescuableSpecifier(
   specifier: string,
   parentURL: string | undefined,
+  imported: boolean,
 ): string | null {
   // A `?query` / `#hash` suffix is part of module identity, not the path; strip
   // it before resolving and re-attach it to the resolved URL so a loader keying
@@ -2918,8 +2926,18 @@ function probeRescuableSpecifier(
     if (parentURL === undefined || !parentURL.startsWith("file:")) {
       return null;
     }
-    const parentDir = path.dirname(fileURLToPath(parentURL));
-    base = path.resolve(parentDir, pathname);
+    if (imported) {
+      const named = pathOfFileURL(pathname, parentURL);
+      if (named === null) return null;
+      base = named;
+    } else {
+      const parentDir = path.dirname(fileURLToPath(parentURL));
+      base = path.resolve(parentDir, pathname);
+    }
+  } else if (imported && /^file:/i.test(pathname)) {
+    const named = pathOfFileURL(pathname);
+    if (named === null) return null;
+    base = named;
   } else if (path.isAbsolute(pathname)) {
     base = pathname;
   } else {
@@ -2956,6 +2974,18 @@ function probeRescuableSpecifier(
     }
   }
   return null;
+}
+
+/**
+ * The path a file URL names, or `null` for one that names no path, such as an
+ * encoded separator. Node's own error then stands.
+ */
+function pathOfFileURL(specifier: string, parentURL?: string): string | null {
+  try {
+    return path.resolve(fileURLToPath(new URL(specifier, parentURL)));
+  } catch {
+    return null;
+  }
 }
 
 function isRelativeSpecifier(specifier: string): boolean {
