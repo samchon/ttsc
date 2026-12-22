@@ -129,6 +129,42 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     );
     assert.equal(typeof base.cacheStores, "function");
 
+    // Metro's own worker package is found in the project, then beside the
+    // project's Metro. A project spelling is resolved, and another package's
+    // `worker.js` is not taken for this adapter's.
+    const workerOf = (root: string, transformerPath?: string): unknown =>
+      withTtsc({ projectRoot: root, transformer: {}, transformerPath })
+        .transformer.__ttscMetroOriginalTransformerPath;
+    const hoisted = tempProjectRoot();
+    const hoistedWorker = writePackage(
+      hoisted,
+      "metro-transform-worker",
+      "index.js",
+    );
+    assert.equal(workerOf(hoisted), fs.realpathSync(hoistedWorker));
+    const nested = tempProjectRoot();
+    writePackage(nested, "metro", "index.js");
+    const nestedWorker = writePackage(
+      nested,
+      "metro/node_modules/metro-transform-worker",
+      "index.js",
+    );
+    assert.equal(workerOf(nested), fs.realpathSync(nestedWorker));
+    const relativeWorker = writeModule(nested, "own-worker.cjs", "");
+    assert.equal(
+      workerOf(nested, "./own-worker.cjs"),
+      fs.realpathSync(relativeWorker),
+    );
+    const foreignWorker = writePackage(nested, "foreign", "lib/worker.js");
+    assert.equal(workerOf(nested, foreignWorker), foreignWorker);
+    const unowned = writeModule(nested, "loose/lib/worker.js", "");
+    assert.equal(workerOf(nested, unowned), unowned, "no manifest names it");
+    assert.equal(
+      workerOf(projectRoot, base.transformerPath),
+      "metro-transform-worker",
+      "a wrapped worker without its record falls back to Metro's default",
+    );
+
     let cached: unknown = null;
     const rawStore = {
       name: "raw",
@@ -307,7 +343,8 @@ export async function assertWithTtscAddsTransformerWhenAbsent(): Promise<void> {
  *
  * 1. Drive every spelling of a third-party transformer through `withTtsc`.
  * 2. Drive every spelling that names this package, which must never be adopted.
- * 3. Read each result back out of `TTSC_METRO_OPTIONS`, which is what Metro's
+ * 3. Wrap a chained config again, with and without a newer transformer.
+ * 4. Read each result back out of `TTSC_METRO_OPTIONS`, which is what Metro's
  *    workers actually consult.
  */
 export async function assertWithTtscChainsAnExistingTransformer(): Promise<void> {
@@ -425,6 +462,46 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       "and the transformer Metro loads is unchanged",
     );
 
+    // The transformer the first wrap replaced is no longer in the config's own
+    // field, so a later wrap must remember it (samchon/ttsc#2387).
+    withTtsc(withTtsc(config));
+    assert.equal(
+      publishedUpstream(ENV_KEY),
+      fs.realpathSync(absolute),
+      "wrapping again must keep the chained transformer",
+    );
+    withTtsc(config, { upstreamTransformer: "explicit-upstream" });
+    assert.equal(publishedUpstream(ENV_KEY), "explicit-upstream");
+    const replacement = writeModule(
+      absoluteRoot,
+      "vendor/later-transformer.cjs",
+      "module.exports = {};\n",
+    );
+    const changed = withTtsc({
+      ...config,
+      transformer: { ...config.transformer, babelTransformerPath: replacement },
+    });
+    assert.equal(
+      publishedUpstream(ENV_KEY),
+      fs.realpathSync(replacement),
+      "a transformer named after the first wrap replaces the remembered one",
+    );
+    assert.equal(
+      changed.transformer.babelTransformerPath,
+      once.transformer.babelTransformerPath,
+      "and this package's transformer is the one Metro loads again",
+    );
+
+    // An empty option asks for detection, which starts at the config.
+    withTtsc(
+      {
+        projectRoot: absoluteRoot,
+        transformer: { babelTransformerPath: absolute },
+      },
+      { upstreamTransformer: "" },
+    );
+    assert.equal(publishedUpstream(ENV_KEY), fs.realpathSync(absolute));
+
     // A second installed copy of this package must be refused too, and this is
     // the row that matters most: adopted, it would recurse into itself on every
     // file. A directory comparison cannot see it, because a differently hoisted
@@ -501,11 +578,17 @@ export async function assertWithTtscResolvesUpstreamFromTheProject(): Promise<vo
       "@react-native/metro-babel-transformer",
       "index.js",
     );
-    withTtsc({ projectRoot: autoRoot });
+    const detected = withTtsc({ projectRoot: autoRoot });
     assert.equal(
       publishedUpstream(ENV_KEY),
       fs.realpathSync(autoTarget),
       "an automatic candidate only the app installed must be found from the project",
+    );
+    withTtsc(detected);
+    assert.equal(
+      publishedUpstream(ENV_KEY),
+      fs.realpathSync(autoTarget),
+      "wrapping again must detect from the project again",
     );
 
     const explicitRoot = tempProjectRoot();
