@@ -50,6 +50,20 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
     {"functional-parameters", "", "function f() { return { arguments }; } function g() { return arguments[0]; }", []string{"arguments", "arguments"}},
     {"functional-parameters", "", "class A { constructor(...a) {} f(...b) {} } (...c) => 1;", []string{"...a", "...b", "...c"}},
     {"functional-parameters", `{"enforceParameterCount":true}`, "declare function f(): void; const g = () => 1;", []string{"() => 1"}},
+    {"functional-parameters", `{"enforceParameterCount":"exactlyOne"}`, "function f() {} const g = (a, b) => 1; const h = (a) => 1; class A { m() {} }", []string{"function f() {}", "(a, b) => 1", "m() {}"}},
+    {"functional-parameters", `{"enforceParameterCount":"atLeastOne"}`, "const f = function () {}; const g = (a, b) => 1; const h = (a) => 1;", []string{"function () {}"}},
+    {"functional-parameters", `{"enforceParameterCount":false}`, "const f = () => 1;", nil},
+    {"functional-parameters", `{"allowRestParameter":true}`, "function f(...a) { arguments; }", []string{"arguments"}},
+    {"functional-parameters", `{"allowArgumentsKeyword":true}`, "function f(...a) { arguments; }", []string{"...a"}},
+
+    {"no-classes", "", "class A {} f(class {});", []string{"class A {}", "class {}"}},
+    {"no-conditional-statements", "", "if (a) {} switch (b) {} c ? d : e; f && g;", []string{"if (a) {}", "switch (b) {}"}},
+    {"no-loop-statements", "", "for (;;) {} for (a in b) {} for (a of c) {} while (d) {} do {} while (e); f.map(g);",
+      []string{"for (;;) {}", "for (a in b) {}", "for (a of c) {}", "while (d) {}", "do {} while (e);"}},
+    {"no-try-statements", "", "try { a; } catch {} try { b; } finally {}", []string{"try { a; } catch {}", "try { b; } finally {}"}},
+    {"no-try-statements", `{"allowCatch":true}`, "try { a; } catch {} try { b; } finally {} try { c; } catch {} finally {}", []string{"try { b; } finally {}", "try { c; } catch {} finally {}"}},
+    {"no-try-statements", `{"allowFinally":true}`, "try { a; } catch {} try { b; } finally {} try { c; } catch {} finally {}", []string{"try { a; } catch {}", "try { c; } catch {} finally {}"}},
+    {"no-try-statements", `{"allowCatch":true,"allowFinally":true}`, "try { a; } catch {} finally {}", nil},
 
     {"no-return-void", "", "class A { constructor() { return; } set a(b) { return; } } type F = () => string; interface I { f(): string; }", nil},
     {"no-return-void", "", "class A { constructor() { f(() => { return; }); } get a(): void { return; } }", []string{"return;", "get a(): void { return; }", "return;"}},
@@ -62,11 +76,19 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
     {"no-let", `{"ignoreIdentifierPattern":"^m"}`, "let ma, b; ", []string{"let"}},
     {"no-let", `{"ignoreIdentifierPattern":"^m"}`, "let { mc: a } = c; let {} = c;", []string{"let", "let"}},
 
+    {"no-let", `{"ignoreIdentifierPattern":["^m","^n"]}`, "let ma, nb; let c;", []string{"let"}},
+    {"no-let", `{"allowInForLoopInit":true}`, "for (let i = 0; ; ) { let a; } for (let b of c) {} for (const d of e) {}", []string{"let", "let"}},
+    {"no-let", `{"allowInFunctions":true}`, "let a; function f() { let b; } const g = () => { let c; }; class A { m() { let d; } static { let e; } }", []string{"let", "let"}},
+
     {"no-mixed-types", "", "type A = { f: () => void; g(): void; (): void; new (): A; [a: string]: (() => void) };", nil},
     {"no-mixed-types", "", "interface A { [a: string]: number; b: number; c: string[]; }", nil},
     {"no-mixed-types", "", "interface A { a: number; f: () => void; } type B = { g(): void; b; }", []string{"f: () => void;", "b;"}},
     {"no-mixed-types", "", "interface A { [a: string]: number; new (): A; }", []string{"new (): A;"}},
 
+    {"immutable-data", "", "a.b++; --a.c; delete a.d; a[0] += 1; (a.e) = 1; a.f ??= 1; a++; --a; -a.g; a = 1; a.h === 1;", []string{"a.b", "a.c", "a.d", "a[0]", "(a.e)", "a.f"}},
+    {"immutable-data", "", "a.copyWithin(1); a.fill(1); a.pop(); a.push(1); a.reverse(); a.shift(); a.sort(); a.splice(1); a.unshift(1); a.add(1); a.clear(); a.delete(1); a.set(1, 2); a.map(b);",
+      []string{"a.copyWithin", "a.fill", "a.pop", "a.push", "a.reverse", "a.shift", "a.sort", "a.splice", "a.unshift", "a.add", "a.clear", "a.delete", "a.set"}},
+    {"immutable-data", `{"ignoreMapsAndSets":true}`, "a.add(1); a.clear(); a.delete(1); a.set(1, 2); a.push(1);", []string{"a.push"}},
     {"immutable-data", "", "[3, 1].sort(); [...a].reverse(); a.slice().sort().reverse(); new Map().set(1, 2).set(3, 4); Array.from(a).push(1); Object.keys(a).sort();", nil},
     {"immutable-data", "", "a.filter(b).sort(); 'a'.split('').reverse(); (a.concat(b) as A).sort(); a.union(b).add(1);", nil},
     {"immutable-data", "", "Array.of(a).push(1); Object.entries(a).sort(); a.map(b).fill(1).sort(); a.splice(1).sort();", []string{"a.splice"}},
@@ -94,6 +116,8 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
     {"type-declaration-immutability", "", "interface A { readonly a: (b: C[]) => void; b(): C[]; readonly [c: string]: 1; } type B = { readonly a: readonly C[] };", nil},
     {"type-declaration-immutability", "", "interface A { [a: string]: 1; } type B = { [a: string]: 1 }; interface C { readonly [a: string]: D[]; }",
       []string{"interface A { [a: string]: 1; }", "type B = { [a: string]: 1 };", "interface C { readonly [a: string]: D[]; }"}},
+    {"type-declaration-immutability", `{"ignoreInterfaces":true}`, "interface A { a: 1; } type B = { a: 1 };", []string{"type B = { a: 1 };"}},
+    {"type-declaration-immutability", `{"rules":[{"identifiers":"^I"},{"identifiers":["^X","^T"]}]}`, "type IA = { a: 1 }; type TB = [1]; type C = { a: 1 };", []string{"type IA = { a: 1 };", "type TB = [1];"}},
   } {
     var findings []*Finding
     if row.options == "" {

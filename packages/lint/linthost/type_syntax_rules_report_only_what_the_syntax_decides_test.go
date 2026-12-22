@@ -17,7 +17,7 @@ import (
 //
 //  1. Run each rule on the forms it must report and on their nearest twins.
 //  2. Require the exact text of every finding, in order.
-//  3. Apply the fixes that delete one of two assertions or name a primitive.
+//  3. Apply the fixes that delete one of two assertions, hoist `type` or name a primitive.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings, and the fixer applies the edits.
 // @evidence contracts/testing.md#independent-expectations The meaning of each authored form in TypeScript decides its row, as the upstream rules document it.
@@ -94,6 +94,9 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c() d: A; }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b class C { constructor(private d: A) {} }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B extends A { c: A; }", nil},
+
+    {"typescript/no-import-type-side-effects", "import { type A } from 'a'; import { type B, type C as D } from 'b';", []string{"import { type A } from 'a';", "import { type B, type C as D } from 'b';"}},
+    {"typescript/no-import-type-side-effects", "import { type A, B } from 'a'; import C, { type D } from 'c'; import E from 'e'; import * as F from 'f'; import {} from 'g'; import 'h'; import type { I } from 'i'; import { type as J } from 'j';", nil},
 
     {"typescript/no-empty-object-type", "type A = {}; let b: {} | null;", []string{"{}", "{}"}},
     {"typescript/no-empty-object-type", "type A<T> = T & {}; type B = { c: 1 };", nil},
@@ -178,6 +181,10 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
   assertFixSnapshot(t, "typescript/no-extra-non-null-assertion",
     "a!?.b; a!?.[b]; a!?.(); (a!)?.b; (a!)!;\n",
     "a?.b; a?.[b]; a?.(); (a)?.b; (a!);\n")
+  // A tab or a comment may follow the modifier, and `type as` imports the type `as`.
+  assertFixSnapshot(t, "typescript/no-import-type-side-effects",
+    "import { type\tA, type/* b */B, type as } from 'a';\n",
+    "import type { A, /* b */B, as } from 'a';\n")
   // No primitive can stand in a heritage clause.
   assertFixSnapshot(t, "typescript/no-wrapper-object-types",
     "let a: String; interface B extends Number {} class C implements Boolean {}\n",

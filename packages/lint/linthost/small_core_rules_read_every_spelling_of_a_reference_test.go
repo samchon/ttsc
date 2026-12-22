@@ -87,7 +87,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"prefer-named-capture-group", "f(/(a)/, /(?i:(a))/, /[(](a)/, /\\((a)/, /[[a]b](a)/v);", []string{"/(a)/", "/(?i:(a))/", "/[(](a)/", "/\\((a)/", "/[[a]b](a)/v"}},
     {"prefer-named-capture-group", "f(/(?i:a)/, /(?-i:a)/, /(?:a)/, /(?<a>b)/, /(?=a)(?!b)(?<=c)(?<!d)/, /[(a)]/, /\\(a\\)/, /[\\](]/);", nil},
     {"prefer-named-capture-group", "f(/(a(b))(?<c>d)(e)/, new RegExp('(a)'), RegExp(`(a)`, b), new window.RegExp('(a)'), RegExp(/(a)/));", []string{"/(a(b))(?<c>d)(e)/", "/(a(b))(?<c>d)(e)/", "/(a(b))(?<c>d)(e)/", "new RegExp('(a)')", "RegExp(`(a)`, b)", "new window.RegExp('(a)')", "/(a)/"}},
-    {"prefer-named-capture-group", "new RegExp; RegExp(a); RegExp('(a'); RegExp('a)(b'); RegExp('(?:a)'); new A('(a)'); a.RegExp('(a)'); function f(RegExp) { RegExp('(a)'); }", nil},
+    {"prefer-named-capture-group", "new RegExp; RegExp(a); RegExp('(a'); RegExp('a)(b'); RegExp('(?:a)'); new A('(a)'); a.RegExp('(a)'); window.A('(a)'); globalThis[a]('(a)'); function f(RegExp) { RegExp('(a)'); }", nil},
 
     {"prefer-rest-params", "function f() { return arguments; } function g() { return arguments[0]; } function h() { return { arguments }; } class A { constructor() { f(arguments); } b() { arguments; } }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
     {"prefer-rest-params", "function f() { return () => arguments[0]; } function g(a = arguments) {} function h(a = arguments) { arguments[0]; arguments[1]; }", []string{"arguments", "arguments", "arguments", "arguments", "arguments"}},
@@ -167,7 +167,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"grouped-accessor-pairs", "f({ get [`a`]() { return 1; }, b: 1, set 'a'(v) {}, get 1() { return 1; }, c: 1, set [1](v) {} });", []string{"set 'a'(v) {}", "set [1](v) {}"}},
     {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set '#a'(v) {} static get c() { return 1; } d; set c(v) {} static get [e]() { return 1; } f; set [e](v) {} get #g() { return 1; } set #g(v) {} }", nil},
     {"grouped-accessor-pairs", "class A { get [a.b]() { return 1; } c; set [ a . b ](v) {} } f({ get [d]() { return 1; }, e: 1, set [(d)](v) {} });", []string{"set [ a . b ](v) {}", "set [(d)](v) {}"}},
-    {"grouped-accessor-pairs", "f({ get [a]() { return 1; }, b: 1, set [c](v) {}, set a(v) {}, set ['a'](v) {} }); class D { get e() { return 1; } get e() { return 2; } f; set e(v) {} }", nil},
+    {"grouped-accessor-pairs", "f({ get [a]() { return 1; }, b: 1, set [c](v) {}, set a(v) {}, set ['a'](v) {} }); class D { get e() { return 1; } get e() { return 2; } f; set e(v) {} } class G { get h() { return 1; } i; get h() { return 2; } }", nil},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {
@@ -181,5 +181,10 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     if !reflect.DeepEqual(got, row.want) {
       t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
     }
+  }
+
+  // The message names the group, since one pattern can hold several.
+  if got, want := regexpUnnamedCaptures("(a(b))(?<c>d)(e)"), []string{"(a(b))", "(b)", "(e)"}; !reflect.DeepEqual(got, want) {
+    t.Errorf("the pattern has the unnamed groups %q, want %q", got, want)
   }
 }
