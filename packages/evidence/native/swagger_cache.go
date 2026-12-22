@@ -186,6 +186,9 @@ func swaggerSourcePath(root string, source string) string {
 //
 // A source is skipped when the normalizer reports no digest, which is how a
 // remote document stays out of the cache no matter what it returns.
+//
+// A refusal that read a URL is skipped too. The served document may be what is
+// wrong, and no local byte would tell that it was repaired (samchon/ttsc#2817).
 func rememberSwaggerDocument(
   root string,
   source string,
@@ -198,7 +201,17 @@ func rememberSwaggerDocument(
     }
     return
   }
+  if outcome.Rejected && refersToRemoteSwagger(outcome.References) {
+    return
+  }
   swaggerDocuments.store(swaggerDocumentKey(root, source, digest, outcome.References), outcome)
+}
+
+// refersToRemoteSwagger reports whether an outcome was read from a URL.
+func refersToRemoteSwagger(references []swaggerReference) bool {
+  return slices.ContainsFunc(references, func(reference swaggerReference) bool {
+    return isRemoteSwaggerSource(reference.Location)
+  })
 }
 
 // swaggerDocumentKey is what a local outcome is remembered under, and empty for
@@ -216,9 +229,7 @@ func swaggerDocumentKey(root string, source string, digest string, references []
 func lastingSwaggerOutcomes(root string, result swaggerNormalizationResult) map[string]any {
   lasting := map[string]any{}
   for _, document := range result.Documents {
-    if document.Digest == "" || isRemoteSwaggerSource(document.Source) || slices.ContainsFunc(document.References, func(reference swaggerReference) bool {
-      return isRemoteSwaggerSource(reference.Location)
-    }) {
+    if document.Digest == "" || isRemoteSwaggerSource(document.Source) || refersToRemoteSwagger(document.References) {
       continue
     }
     lasting[swaggerDocumentKey(root, document.Source, document.Digest, document.References)] = swaggerDocumentOutcome{

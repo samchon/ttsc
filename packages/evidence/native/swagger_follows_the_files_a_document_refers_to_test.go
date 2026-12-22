@@ -17,10 +17,11 @@ import (
 //  2. Write the file, edit it, and require one process for each.
 //  3. Ask for the same bytes in another directory.
 //  4. Refer to a URL too, and require that no cycle stands for the next.
+//  5. Refuse what the URL serves, and require one process for each cycle until it is repaired.
 //
 // @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over files in memory with a supplied bridge that reports the bytes it read. Each step counts the Checks and the processes.
 // @evidence contracts/testing.md#independent-expectations The step says whether the referred file moved, and that alone decides whether a process is due.
-// @evidence contracts/testing.md#distinguishing-cases A file that stays missing, appears, stays and changes are separate. Equal bytes elsewhere refer to other files and must miss. A URL answers from memory and still leaves the question open.
+// @evidence contracts/testing.md#distinguishing-cases A file that stays missing, appears, stays and changes are separate. Equal bytes elsewhere refer to other files and must miss. A URL answers from memory and still leaves the question open. A refusal that rests on a file alone is remembered, and one that read a URL is not.
 // @evidence contracts/testing.md#execution-ownership In-process rule that writes nothing to the disk. The process is a function of the case.
 func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   isolateSwaggerCache(t)
@@ -30,7 +31,7 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   g.write("api/main.yaml", "paths: { /orders: { $ref: orders.yaml } }\n")
 
   const remote = "https://example.com/items.yaml"
-  processes, served := 0, false
+  processes, served, refused := 0, false, false
   g.bridge = evidenceBridgeEdge{lookPath: noProcess.lookPath, run: func(command *exec.Cmd) error {
     processes++
     digest := g.documentDigest("api/main.yaml")
@@ -38,6 +39,8 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
     result := swaggerNormalizationResult{}
     if referred.Digest == "" {
       result.Problems = []swaggerDocumentProblem{{Source: "api/main.yaml", Message: "no such file", Digest: digest, References: []swaggerReference{referred}}}
+    } else if refused {
+      result.Problems = []swaggerDocumentProblem{{Source: "api/main.yaml", Message: "no path item", Digest: digest, References: []swaggerReference{{Location: remote}, referred}}}
     } else {
       references := []swaggerReference{referred}
       if served {
@@ -86,4 +89,12 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
   for range 2 {
     expect("the URL from memory", "", 1, 0)
   }
+
+  refused = true
+  g.write("api/main.yaml", "paths: { /orders: { $ref: orders.yaml }, /item: { $ref: '"+remote+"' } }\n")
+  for range 2 {
+    expect("a served document without the path item", "no path item", 1, 1)
+  }
+  refused = false
+  expect("the served document repaired", "", 1, 1)
 }
