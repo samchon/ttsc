@@ -29,7 +29,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run over real files with one supplied process. Each launch compares the documents that were asked for and the units that arrived, and the last step lists the store.
  * @evidence contracts/testing.md#independent-expectations The documents a process is due for are literals of the step. The units are derived from the bytes on disk, so an answer of an earlier state differs.
- * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable and each kind of NODE_OPTIONS move separately. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
+ * @evidence contracts/testing.md#distinguishing-cases An edited document, an edited file it refers to, a returned text, a parser of other bytes, a module that appears where it was looked for in vain, another executable, one of the same size, each variable that selects modules and each kind of NODE_OPTIONS move separately. Another loader and another project of the installation find nothing. A refusal, a URL, an incomplete observation, a shim, a damaged file and an outcome with other fields are asked in every launch.
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
@@ -180,6 +180,16 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   write(map[string]string{"node": "one longer runtime"})
   launch("another executable", all...)
   launch("another executable again")
+  if err := os.Chtimes(filepath.Join(root, "node"), clock, clock.Add(-time.Hour)); err != nil {
+    t.Fatal(err)
+  }
+  launch("another executable of the same size", all...)
+  launch("that executable again")
+  for _, name := range []string{"NODE_PATH", "HOME", "USERPROFILE"} {
+    t.Setenv(name, filepath.Join(root, "modules"))
+    launch("another "+name, all...)
+    launch("another "+name+" again")
+  }
 
   for _, options := range []struct {
     value string
@@ -303,6 +313,34 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
     t.Errorf("the store holds %d files", len(found))
   }
   launch("beyond the limit", "a.json", "b.json")
+
+  // One installation holds the answers of every loader and project below it.
+  write(map[string]string{"nested/a.json": "{}"})
+  clock = clock.Add(time.Second)
+  openBridgeAnswers(bridge, swaggerBridge, root).keep(observe(), map[string]any{"one text": swaggerDocumentOutcome{Problem: "kept"}})
+  for _, asker := range []struct {
+    name   string
+    bridge evidenceBridge
+    root   string
+    want   bool
+  }{
+    {"the same loader and project", swaggerBridge, root, true},
+    {"another loader", prismaBridge, root, false},
+    {"another project", swaggerBridge, filepath.Join(root, "nested"), false},
+  } {
+    outcome := swaggerDocumentOutcome{}
+    if hit := openBridgeAnswers(bridge, asker.bridge, asker.root).find("one text", &outcome); hit != asker.want {
+      t.Errorf("%s was answered = %t, want %t", asker.name, hit, asker.want)
+    }
+  }
+  // Windows reads a variable by any spelling of its name.
+  environment := []string{"Path=/bin", "Node_Options=--require=./setup.cjs", "home=/one"}
+  if settings, inert := nodeSettings(environment, "windows"); inert || !slices.Equal(settings, []string{"HOME=/one", "NODE_OPTIONS=--require=./setup.cjs"}) {
+    t.Errorf("Windows settings %q, inert = %t", settings, inert)
+  }
+  if settings, inert := nodeSettings(environment, "linux"); !inert || len(settings) != 0 {
+    t.Errorf("Linux settings %q, inert = %t", settings, inert)
+  }
 
   // Without an installation nothing is kept, and nothing is made.
   bare := t.TempDir()
