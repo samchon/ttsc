@@ -901,7 +901,7 @@ function assertRealFilesystemKinds(): void {
     const observe = () =>
       collectExternalInputHashes([
         file,
-        path.join(root, "external.txt"),
+        [real, ".", "external.txt"].join(path.sep),
         path.join(real, "missing.txt"),
         real,
       ]);
