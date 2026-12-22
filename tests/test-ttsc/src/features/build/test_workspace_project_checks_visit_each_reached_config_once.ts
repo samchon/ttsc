@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { createWorkspaceProjectChecks } from "../../../../../packages/ttsc/src/launcher/internal/createWorkspaceProjectChecks";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -18,10 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Make B fail with output, and C throw, then require the assembled result.
  * 3. Call the hook again in the same cycle and require no further check.
  * 4. Close a watch during a check and discard both late output and rejection.
+ * 5. Report a member outside the workspace by its link and by its target, and
+ *    require both queues to check the link once.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.
  * @evidence contracts/testing.md#independent-expectations Literal per-config outputs, statuses and diagnostics authored by the recording check fix the expected assembly and order.
- * @evidence contracts/testing.md#distinguishing-cases A transitive delegation, a cycle back to the consumer's physical config, the owner config, a repeated delegation, a failing status, a thrown check and a later nonzero status each take a different branch.
+ * @evidence contracts/testing.md#distinguishing-cases A transitive delegation, a cycle back to the consumer's physical config, the owner config, a repeated delegation, a failing status, a thrown check, a later nonzero status and one config under two names each take a different branch.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export. The consumer config exists in a TestProject allocation because the hook resolves its directory natively; no compiler starts.
  */
 export async function test_workspace_project_checks_visit_each_reached_config_once(): Promise<void> {
@@ -111,4 +114,30 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
     assert.deepEqual(await pending, empty);
     assert.deepEqual(started, [b]);
   }
+
+  // An external member is checked through the workspace's own link to it, and
+  // its physical name never starts a second check.
+  const target = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-workspace-member-"),
+  );
+  const physical = path.join(target, "tsconfig.json");
+  const logical = path.join(root, "member", "tsconfig.json");
+  fs.writeFileSync(physical, "{}");
+  fs.symlinkSync(target, path.dirname(logical), "junction");
+  const visited: string[] = [];
+  const visit = (
+    target: string,
+    enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+  ): TtscBuildResult => {
+    visited.push(target);
+    enqueue(target, [physical, logical]);
+    return empty;
+  };
+  createWorkspaceProjectChecks({}, visit)(consumer, [logical, physical]);
+  assert.deepEqual(visited.splice(0), [logical]);
+  await createWorkspaceProjectChecks.async(async (...args) => visit(...args))(
+    consumer,
+    [logical, physical],
+  );
+  assert.deepEqual(visited, [logical]);
 }

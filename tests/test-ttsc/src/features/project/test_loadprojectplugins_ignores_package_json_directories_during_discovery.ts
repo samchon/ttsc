@@ -20,10 +20,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    hashes matching the authored manifest bytes and directory marker.
  * 4. Replace the nearer directory with a manifest and require discovery to stop
  *    there.
+ * 5. Cut that manifest short and require an error that names it, for its reader
+ *    rarely wrote the file.
  *
  * @evidence contracts/testing.md#behavioral-verification Discovery reports no plugins and records the nearer directory plus ancestor manifest with exact fingerprints; replacing the directory with a regular manifest removes the unconsulted ancestor from host inputs and proofs.
  * @evidence contracts/testing.md#independent-expectations Manifest boundaries require regular files. Independent SHA-256 over authored bytes and the declared directory domain marker constrain the proofs, while the nearer regular file must stop the candidate search before the ancestor.
- * @evidence contracts/testing.md#distinguishing-cases The same selected project first has a nearer directory and then a nearer regular manifest. Both loads have no plugins; exact hashes distinguish directory kind from file bytes, and ancestor inclusion versus absence distinguishes discovery's stopping boundary.
+ * @evidence contracts/testing.md#distinguishing-cases The same selected project first has a nearer directory and then a nearer regular manifest. Both loads have no plugins; exact hashes distinguish directory kind from file bytes, and ancestor inclusion versus absence distinguishes discovery's stopping boundary. A truncated manifest beside the same valid tsconfig fails with its own path.
  * @evidence contracts/testing.md#execution-ownership This source unit calls loadProjectPlugins directly on a workspace whose nearer package.json is a directory, before any descriptor evaluation or native build; it asserts no plugins, both recorded host inputs and their fingerprints.
  */
 export const test_loadprojectplugins_ignores_package_json_directories_during_discovery =
@@ -74,5 +76,13 @@ export const test_loadprojectplugins_ignores_package_json_directories_during_dis
     assert.equal(
       Object.hasOwn(local.hostInputRealpaths, workspaceManifest),
       false,
+    );
+
+    fs.writeFileSync(projectManifest, '{ "name": "broken", \n', "utf8");
+    assert.throws(
+      () => loadProjectPlugins({ binary: "", tsconfig }),
+      (error: unknown) =>
+        error instanceof Error &&
+        error.message.startsWith(`ttsc: failed to parse ${projectManifest}`),
     );
   };
