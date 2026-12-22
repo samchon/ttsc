@@ -154,6 +154,12 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
       temp: "C:\\work\\temp-alias",
       parent: /no writable temporary directory on C:\\ for config/,
     },
+    {
+      name: "installation whose private directory has another spelling",
+      owner: "C:\\misnamed",
+      temp: "C:\\work\\temp-alias",
+      parent: /no writable temporary directory on C:\\ for config/,
+    },
     // A place that cannot be written gives way, a broken disk does not.
     ...["EACCES", "EPERM", "ENOENT", "ENOTDIR", "EROFS"].map((code) => ({
       name: code,
@@ -189,6 +195,7 @@ export function test_lint_config_scratch_keeps_the_drive_of_the_config(): void {
         "C:\\store",
         "C:\\shared\\node_modules\\.cache\\ttsc\\temp",
         "C:\\diverted\\node_modules\\.cache",
+        "C:\\misnamed\\node_modules\\.Cache",
       ],
       // The nearest installation is blocked, so it cannot hide a wrong choice.
       files: [`${project}\\node_modules\\.cache`],

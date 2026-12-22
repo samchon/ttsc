@@ -28,8 +28,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    and in the empty directory outside: each is asked about.
  * 3. Create the missing file and the missing directory with a source: each is asked
  *    about. A further source in that directory is, too.
- * 4. Remove the directory outside and create it again: the source it returns with
- *    is asked about, and so is the next one.
+ * 4. Remove the directory outside: its watcher closes, since a new directory can get
+ *    the identity of the old one. Create it again: the source it returns with is
+ *    asked about, and so is the next one.
  * 5. Report the same members again: no watcher opens or closes. Report one more
  *    under the same config: the patterns' directories are not walked again.
  * 6. Remove `src/empty` from the patterns: its watcher closes with the report that
@@ -168,6 +169,10 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     deliverWatchEvent(recorder.watchers, at("shared", "src"), "rename");
     await topology.whenIdle();
     asked.length = 0;
+    assert.ok(
+      !watched(at("shared", "src")),
+      named("a watch does not stay with a directory that is gone"),
+    );
     await expect(
       write(at("shared", "src", "b.ts")),
       "a directory that returned",

@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    member at another entry of the package answers nothing (samchon/ttsc#2517),
  *    and a comment can suppress the report (samchon/ttsc#2541).
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
- *    silent import asks once.
+ *    silent import asks once, and so does each that moves the set of them.
  * 3. Install the declarations: their event starts one build.
  * 4. Report the declarations as a member: the import is answered and the places
  *    are given up.
@@ -308,6 +308,10 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
     assert.equal(watch.asked(), 1);
     await edit(`${binding}export const two = 2;\n`);
     assert.equal(watch.asked(), 1, "the same imports ask nothing");
+    await edit(`${binding}import "another";\n`);
+    assert.equal(watch.asked(), 2, "one more import asks beside the first");
+    await edit(binding);
+    assert.equal(watch.asked(), 3, "one import less asks for the rest");
 
     // 3.
     write(declarations, "declare const value: 1;\nexport default value;\n");
@@ -324,7 +328,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       ),
     );
     assert.deepEqual(await watch.report(), []);
-    assert.equal(watch.asked(), 1, "a member answers the import");
+    assert.equal(watch.asked(), 3, "a member answers the import");
     assert.ok(
       watch.recorder.watchers.every(
         ({ active, location }) =>

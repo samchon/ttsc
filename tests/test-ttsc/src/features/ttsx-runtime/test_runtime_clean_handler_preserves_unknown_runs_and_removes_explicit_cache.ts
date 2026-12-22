@@ -9,7 +9,7 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
 /**
  * Exercise clean's actual source dispatcher, effects and returned report text.
  *
- * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero, writes exact kept lines and removes the machine-wide cache of earlier versions; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
+ * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero, writes exact kept lines and removes the machine-wide cache of earlier versions; a second one reports the kept runs alone; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
  * @evidence contracts/testing.md#independent-expectations Authored directory paths, empty legacy main.js and malformed owner bytes define independent protected inputs; exact kept strings, absence after explicit selection and empty-tree removal distinguish preservation from deletion.
  * @evidence contracts/testing.md#distinguishing-cases Default conservative cleanup contrasts with explicit whole-cache authorization; an empty runtime tree is independently removable. No dead process, acquired dead lock or simultaneous waiting-run lifecycle is fabricated or covered.
  * @evidence contracts/testing.md#execution-ownership One source-unit entry calls runTtsc and TtscCompiler over an owned workspace. Synchronous stdout/stderr capture and ambient environment inputs restore in finally, with native migration roots checked inside the fixture before effects. No process or worker starts. CLI process bootstrap/exit transport remains separate.
@@ -78,8 +78,21 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
           ordinary.stdout,
         ),
       );
-    check("not empty report", () =>
-      assert.doesNotMatch(ordinary.stdout, /no cache directories found/),
+    // Nothing is left to remove, but the kept runs were found.
+    const repeated = withCapturedTtscCacheCommand(root, [
+      "clean",
+      "--cwd",
+      root,
+    ]);
+    check("repeated report", () =>
+      assert.deepEqual(
+        repeated.stdout
+          .trimEnd()
+          .split(/\r?\n/)
+          .map((line) => line.slice(0, "ttsc: kept ".length)),
+        ["ttsc: kept ", "ttsc: kept "],
+        repeated.stdout,
+      ),
     );
     const explicit = withCapturedTtscCacheCommand(root, [
       "clean",
