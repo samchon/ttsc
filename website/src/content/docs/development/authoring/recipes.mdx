@@ -319,7 +319,7 @@ Because the compiler owns emission, `sourceMap`, `inlineSourceMap`, and `inlineS
 
 ## Watch Mode
 
-`ttsc --watch` starts a fresh plugin process for each invocation. The source build cache avoids rebuilding the Go binary after the first run, but every rebuild still pays process startup and backend initialization. Keep state in files under `outDir` if needed; do not rely on process globals.
+`ttsc --watch` builds the Go binary once. It then starts the plugin's command for every rebuild, unless the plugin declares a resident capability: `residentCheck` for checks or `residentBuild` for emits. Such a host stays running and gets the changes of each rebuild, so it can keep its Program. The [protocol](/docs/development/concepts/protocol#resident-check-watch) describes the requests. Do not rely on process globals: a host can be replaced between two rebuilds.
 
 ## Next
 
