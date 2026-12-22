@@ -103,7 +103,7 @@ jobs:
       - name: Show the formatter's patch
         run: |
           set -f
-          paths=$(node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.command)')
+          paths=$(node -e 'process.stdout.write(require(process.env.GITHUB_EVENT_PATH).inputs.command ?? "")')
           git diff --stat
           git diff -- $paths > "$RUNNER_TEMP/format.patch"
           cat "$RUNNER_TEMP/format.patch"
