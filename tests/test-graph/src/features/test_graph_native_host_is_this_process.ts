@@ -16,7 +16,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  * timer that cannot be withdrawn, would reach only installed programs.
  *
  * 1. Compare what the host states with Node's own values and the package's files.
- * 2. Schedule two tasks, withdraw one and wait for the other.
+ * 2. Schedule two tasks, withdraw one and wait for the other. Leave one for the
+ *    exit, and run the listener Node was given.
  * 3. Record a status and ask for a project's temporary directory.
  *
  * @evidence contracts/testing.md#behavioral-verification The production host object is asked for each member that needs no other program.
@@ -48,6 +49,17 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
     }, 5);
   });
   assert.deepEqual(ran, ["due"]);
+
+  // The listener is taken back out, so the end of the test process is its own.
+  const listeners = process.listeners("exit");
+  host.atExit(() => ran.push("left"));
+  const added = process
+    .listeners("exit")
+    .filter((listener) => !listeners.includes(listener));
+  assert.equal(added.length, 1);
+  process.off("exit", added[0]!);
+  added[0]!(0);
+  assert.deepEqual(ran, ["due", "left"]);
 
   const status = process.exitCode;
   try {

@@ -64,6 +64,9 @@ export interface IGraphHost {
   /** The temporary directory for files of a project, outside its repository. */
   readonly temporary: (projectRoot: string) => string;
 
+  /** Run a synchronous task when this process exits. A kill skips it. */
+  readonly atExit: (task: () => void) => void;
+
   /** Run a task later, and return how to withdraw it. */
   readonly schedule: (task: () => void, milliseconds: number) => () => void;
 

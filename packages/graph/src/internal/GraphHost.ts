@@ -36,6 +36,9 @@ export namespace GraphHost {
     discover: resolveCapabilityPluginResolution,
     resolver: () => new CapabilityPluginResolver(),
     temporary: (projectRoot) => systemTempOutsideProject(projectRoot),
+    atExit: (task) => {
+      process.once("exit", () => task());
+    },
     schedule: (task, milliseconds) => {
       const timer = setTimeout(task, milliseconds);
       return () => clearTimeout(timer);

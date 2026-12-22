@@ -86,15 +86,15 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
   const session = new TtscGraphSession(project, supplied.host);
   /** The recorded exchange names the published file as `/project` does. */
   const recorded = (text: string): string => {
-    const file = fs
+    const directory = fs
       .readdirSync(temporary)
       .find((name) => name.startsWith("ttsc-graph-artifacts-"));
-    return file === undefined
-      ? text
-      : text.replace(
-          JSON.stringify(path.join(temporary, file)),
-          '"/project/artifacts.json"',
-        );
+    if (directory === undefined) return text;
+    const [file] = fs.readdirSync(path.join(temporary, directory));
+    return text.replace(
+      JSON.stringify(path.join(temporary, directory, file!)),
+      '"/project/artifacts.json"',
+    );
   };
   try {
     let previous: TtscGraphMemory | undefined;

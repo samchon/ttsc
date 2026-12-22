@@ -120,6 +120,8 @@ export function suppliedGraphHost(supplied: {
   const tasks = new Set<{ due: number; task: () => void }>();
   /** The projects a temporary directory was asked for. */
   const placed: string[] = [];
+  /** The tasks left for the end of the process. */
+  const leaving: (() => void)[] = [];
   const released = { proofs: 0, resolvers: 0 };
   let now = 0;
   const plugins = () => supplied.plugins?.() ?? [];
@@ -193,6 +195,9 @@ export function suppliedGraphHost(supplied: {
         released.resolvers++;
       },
     }),
+    atExit: (task) => {
+      leaving.push(task);
+    },
     schedule: (task, milliseconds) => {
       const entry = { due: now + milliseconds, task };
       tasks.add(entry);
@@ -219,6 +224,7 @@ export function suppliedGraphHost(supplied: {
     exits,
     released,
     placed,
+    leaving,
     /** The times, from now, at which a task is due. */
     due: () => [...tasks].map((entry) => entry.due - now),
     /** Move the clock and run what became due, in order. */

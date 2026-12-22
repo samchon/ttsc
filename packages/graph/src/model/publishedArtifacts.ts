@@ -6,6 +6,7 @@ import {
   type ITtscCapabilityPlugin,
   type ITtscCapabilityPluginResolution,
 } from "ttsc";
+import { OwnedTempDirectory } from "ttsc/internal/owned-temp";
 import { HeldTerminationSignals } from "ttsc/internal/termination-signals";
 
 import { GraphHost } from "../internal/GraphHost";
@@ -33,7 +34,7 @@ import { TtscLintDaemon } from "./TtscLintDaemon";
  * @evidence contracts/common.md#meaningful-documentation Native prose documents synchronous ownership and the freshness snapshot's required ordering.
  * @evidence contracts/performance.md#efficient-algorithms Discovery runs once per publication, distinct input paths are merged and fingerprinted once, and publisher JSON is concatenated in one pass.
  * @evidence contracts/performance.md#reuse-equivalent-work This one-shot caller has no resident sidecar owner; resident consumers use publishArtifactsResident and session freshness reuse instead of repeatedly spawning this path.
- * @evidence contracts/performance.md#bound-retention-and-release-resources SpawnSync owns each child through completion; the exchange file is overwritten per process/project/compiler context, but historical context files have no explicit reclamation yet.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources SpawnSync owns each child through completion; one exchange file per project and compiler context is overwritten in a directory the process removes at exit, and a later process collects that of a killed one.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths and temporary storage use Node path/os APIs; sidecars receive argument arrays and hidden Windows child windows without shell composition.
  */
 export function publishArtifacts(
@@ -44,7 +45,7 @@ export function publishArtifacts(
   },
   host: Pick<
     IGraphHost,
-    "env" | "discover" | "spawnSync" | "temporary"
+    "env" | "discover" | "spawnSync" | "temporary" | "atExit"
   > = GraphHost.NATIVE,
 ): IPublishedArtifacts {
   const invocation = {
@@ -53,7 +54,7 @@ export function publishArtifacts(
       options.runExternalCode,
       host.env,
     ),
-    temporary: host.temporary,
+    host,
   };
   const discovery = host.discover({
     capability: "graphNodes",
@@ -107,7 +108,7 @@ export function publishArtifacts(
  * @evidence contracts/common.md#meaningful-documentation Native prose explains resident reuse, direct-command fallback and the reason to invalidate the Program before input collection.
  * @evidence contracts/performance.md#efficient-algorithms Independent publishers run concurrently within each of two ordered phases; deduplication avoids repeatedly hashing the same declared file path.
  * @evidence contracts/performance.md#reuse-equivalent-work Session-owned daemons reuse process and plugin loading only while binary, manifest, project and compiler argument contexts match; changed inputs rebuild the publication.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the resolver and daemons. Failed publication joins every selected verb and releases its proof; successful publication transfers proof release to the session. Cancellation closes and joins an active daemon or supervised direct command. One exchange file per process/project/compiler context still has no historical-file reclamation.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the resolver and daemons. Failed publication joins every selected verb and releases its proof; successful publication transfers proof release to the session. Cancellation closes and joins an active daemon or supervised direct command. The exchange files stay until the process exits, one per project and compiler context.
  * @evidence contracts/portability.md#os-neutral-implementation The fallback preserves native argument-vector invocation and Node path resolution; daemon ownership uses the same cross-platform process boundary.
  */
 export async function publishArtifactsResident(
@@ -126,7 +127,7 @@ export async function publishArtifactsResident(
     | undefined
     | Promise<Pick<TtscLintDaemon, "ask" | "close"> | undefined>,
   resolver: Pick<CapabilityPluginResolver, "resolve" | "runCommand">,
-  host: Pick<IGraphHost, "env" | "temporary"> = GraphHost.NATIVE,
+  host: Pick<IGraphHost, "env" | "temporary" | "atExit"> = GraphHost.NATIVE,
 ): Promise<IPublishedArtifactsResident> {
   options.signal?.throwIfAborted();
   const invocation = {
@@ -135,7 +136,7 @@ export async function publishArtifactsResident(
       options.runExternalCode,
       options.environment ?? host.env,
     ),
-    temporary: host.temporary,
+    host,
   };
   const discovery = await resolver.resolve(
     { capability: "graphNodes", cwd: options.cwd, tsconfig: options.tsconfig },
@@ -414,7 +415,7 @@ function assemble<
     cwd: string;
     tsconfig: string;
     environment: NodeJS.ProcessEnv;
-    temporary: IGraphHost["temporary"];
+    host: Pick<IGraphHost, "temporary" | "atExit">;
   },
   inputs: IArtifactInputs,
   fingerprint: string,
@@ -428,11 +429,10 @@ function assemble<
   if (published.length === 0)
     return { file: null, fingerprint, inputs, discovery };
 
-  // One file per process, project and compiler context, overwritten, rather than a fresh temp
-  // directory per call. A directory per call is a leak nothing here is
-  // positioned to clean — the path outlives this function by design, since the
-  // native producer reads it after we return — and `loadGraph` is a library
-  // entry a caller may run in a loop.
+  // One file per process, project and compiler context, overwritten, rather than
+  // one per call: the path outlives this function by design, since the native
+  // producer reads it after we return, and `loadGraph` is a library entry a
+  // caller may run in a loop.
   //
   // Per project as well as per process, because `TtscGraphSession` is exported
   // and a consumer holding one per workspace is an ordinary thing to do. Keyed
@@ -446,11 +446,41 @@ function assemble<
   // project (#1888): a TEMP inside the user's repository would leave the file
   // there as an untracked change.
   const file = path.join(
-    options.temporary(options.cwd),
-    `ttsc-graph-artifacts-${String(process.pid)}-${projectKey(options)}.json`,
+    exchangeDirectory(options.host.temporary(options.cwd), options.host),
+    `${projectKey(options)}.json`,
   );
   fs.writeFileSync(file, JSON.stringify(published));
   return { file, fingerprint, inputs, discovery };
+}
+
+/** This process's exchange directory below each temporary directory. */
+const EXCHANGES = new Map<string, string>();
+
+/**
+ * The directory this process publishes into, removed when it exits. Its name
+ * holds the owner, so a later process collects what a killed one left. A sweep
+ * of the temporary directory can take it during a session, so it is made again
+ * when it is gone.
+ */
+function exchangeDirectory(
+  temporary: string,
+  host: Pick<IGraphHost, "atExit">,
+): string {
+  const known = EXCHANGES.get(temporary);
+  if (known !== undefined && fs.existsSync(known)) return known;
+  const directory = OwnedTempDirectory.create(
+    `ttsc-graph-artifacts-${String(process.pid)}-`,
+    temporary,
+  );
+  EXCHANGES.set(temporary, directory);
+  host.atExit(() => {
+    try {
+      fs.rmSync(directory, { force: true, recursive: true });
+    } catch {
+      // A producer may still read it; a later process collects it.
+    }
+  });
+  return directory;
 }
 
 /**
