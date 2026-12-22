@@ -48,7 +48,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
           t.Fatal("inactive reference root was queried")
         }
       }
-      if reader.reads[filepath.Join(root, "claim.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "claim.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("claim observation repeated")
       }
     })
@@ -83,7 +83,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
       } else {
         assertNoProblems(t, reporter.messages)
       }
-      if reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("symbol/severity change repeated content discovery")
       }
     })
@@ -104,11 +104,11 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   })
   t.Run("walk failure keeps strongest active owner", func(t *testing.T) {
     root := linkedPopulationWorkspace(t)
-    reader := &markdownCaptureReader{walkFailures: map[string]error{root: fs.ErrPermission}}
-    options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"error"}}]}`
+    reader := &markdownCaptureReader{listFailures: map[string]error{root: fs.ErrPermission}}
+    options :=`{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"error"}}]}`
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
-    if len(reader.walks) != 1 || len(reporter.findings) != 1 || reporter.findings[0].Severity != rule.SeverityError || !reader.unavailable {
-      t.Fatalf("failed walk lost ownership: walks=%v findings=%v unavailable=%v", reader.walks, reporter.findings, reader.unavailable)
+    if reader.listings[root] != 1 || len(reporter.findings) != 1 || reporter.findings[0].Severity != rule.SeverityError || !reader.unavailable {
+      t.Fatalf("failed walk lost ownership: listings=%v findings=%v unavailable=%v", reader.listings, reporter.findings, reader.unavailable)
     }
     assertProblemContains(t, reporter.messages, "could not walk Markdown root")
     if reporter.state.(*graphCycleState).Corpus.Markdown != nil {
@@ -118,12 +118,11 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   t.Run("broader discovery cannot repair a captured root failure", func(t *testing.T) {
     root := linkedPopulationWorkspace(t)
     writeMarkdownCaptureFiles(t, root, map[string]string{"docs/claim.md": "## Claim {#claim}\n<!-- @evidence extra/ref.md#ref Answers the reference. -->\n", "extra/ref.md": "## Ref {#ref}\n"})
-    reader := &markdownCaptureReader{walkFailures: map[string]error{root: fs.ErrPermission}}
-    reader.afterWalk = func() { delete(reader.walkFailures, root); reader.afterWalk = nil }
+    reader := &markdownCaptureReader{listFailures: map[string]error{root: fs.ErrPermission}}
     options := `{"claims":[{"type":"markdown","files":["docs/*.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["extra/*.md"],"symbol":"h2","severity":"error"}}]}`
     first := runMarkdownCaptureGraph(t, root, options, reader)
-    if len(reader.walks) != 1 || len(first.findings) != 1 || first.findings[0].Severity != rule.SeverityError {
-      t.Fatalf("root failure was retried or lost: walks=%v findings=%v", reader.walks, first.findings)
+    if reader.listings[root] != 1 || len(first.findings) != 1 || first.findings[0].Severity != rule.SeverityError {
+      t.Fatalf("root failure was retried or lost: listings=%v findings=%v", reader.listings, first.findings)
     }
     second := runMarkdownCaptureGraph(t, root, options, reader)
     assertNoProblems(t, second.messages)
@@ -290,7 +289,7 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
           t.Fatal("capture lost exclusion meaning")
         }
       }
-      if reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("exclusion policy repeated the captured analysis")
       }
     })
@@ -301,8 +300,8 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2"}}]}`
     reader := &markdownCaptureReader{}
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
-    if countProblemsContaining(reporter.messages, "Unreadable @evidenceReview") != 1 || reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
-      t.Fatalf("unreadable annotation capture=%v reads=%v walks=%v", reporter.messages, reader.reads, reader.walks)
+    if countProblemsContaining(reporter.messages, "Unreadable @evidenceReview") != 1 || reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
+      t.Fatalf("unreadable annotation capture=%v reads=%v listings=%v", reporter.messages, reader.reads, reader.listings)
     }
   })
 }

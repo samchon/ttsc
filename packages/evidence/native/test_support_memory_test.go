@@ -134,6 +134,8 @@ type memoryProject struct {
   root    string
   inputs  memoryInputs
   sources []*shimast.SourceFile
+  // reader answers instead of inputs when a case observes the questions.
+  reader rule.ProjectInputReader
 }
 
 var memoryProjects atomic.Int64
@@ -185,6 +187,9 @@ func (project memoryProject) check(config string, severity rule.Severity) *captu
     reporter,
   )
   context.Inputs = project.inputs
+  if project.reader != nil {
+    context.Inputs = project.reader
+  }
   context.PhysicalSource = func(name string) (string, bool) {
     return name, slices.ContainsFunc(project.sources, func(source *shimast.SourceFile) bool {
       return string(source.FileName()) == name

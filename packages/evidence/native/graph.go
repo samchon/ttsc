@@ -52,6 +52,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     return
   }
   inputs := newGraphInputs(ctx.Inputs)
+  defer inputs.base.release()
   config.inputs = evidenceInputReader{host: inputs}
   config.bridge = graph.bridge
   resolveGraphSeverities(&config, ctx.Severity)
@@ -165,6 +166,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     prisma,
     swagger,
   )
+  inputs.base.keepFiles()
   evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
   if !hit || !proof.stands(root, ctx, inputs.base) {
     graphEvaluations.count()

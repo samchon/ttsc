@@ -3,6 +3,8 @@ package evidence
 import (
   "encoding/binary"
   "hash/maphash"
+  "io/fs"
+  "os"
   "path/filepath"
   "weak"
 
@@ -15,7 +17,7 @@ import (
 // its own reads apart, because the evaluation outlives the Check in the cache.
 type graphInputs struct {
   rule.ProjectInputReader
-  base rule.ProjectInputReader
+  base *checkInputs
   // unrepeatable marks an answer that can change while every read answers as
   // before, such as a remote document or a loader that failed to start.
   unrepeatable bool
@@ -25,7 +27,123 @@ func newGraphInputs(host rule.ProjectInputReader) *graphInputs {
   if host == nil {
     host = rule.NewProjectInputTrace(nil)
   }
-  return &graphInputs{ProjectInputReader: host, base: host}
+  base := &checkInputs{ProjectInputReader: host, answers: map[inputQuestion]inputAnswer{}}
+  return &graphInputs{ProjectInputReader: base, base: base}
+}
+
+// checkInputs asks its host each question once while one Check runs. Several
+// populations share one base and every base shares its ancestors, so they would
+// otherwise list the same directories and resolve the same paths again. An error
+// is an answer too.
+//
+// File contents are kept only from keepFiles on: an artifact loader compares a
+// file with what another process read, and must ask for it again.
+type checkInputs struct {
+  rule.ProjectInputReader
+  // answers is nil once the Check ended, and every question then reaches the
+  // host.
+  answers map[inputQuestion]inputAnswer
+  files   bool
+}
+
+type inputOperation uint8
+
+const (
+  inputReadFile inputOperation = iota
+  inputStat
+  inputLstat
+  inputReadDir
+  inputReadlink
+  inputEvalSymlinks
+)
+
+type inputQuestion struct {
+  operation inputOperation
+  name      string
+}
+
+type inputAnswer struct {
+  content []byte
+  info    os.FileInfo
+  entries []os.DirEntry
+  path    string
+  err     error
+}
+
+func (inputs *checkInputs) once(operation inputOperation, name string, ask func() inputAnswer) inputAnswer {
+  // Both separators name one file on Windows, and callers use both.
+  question := inputQuestion{operation: operation, name: filepath.FromSlash(name)}
+  if answer, known := inputs.answers[question]; known {
+    return answer
+  }
+  answer := ask()
+  if inputs.answers != nil {
+    inputs.answers[question] = answer
+  }
+  return answer
+}
+
+// keepFiles lets one read of a file serve the comparison with an earlier
+// evaluation and the evaluation that follows when they differ.
+func (inputs *checkInputs) keepFiles() { inputs.files = true }
+
+// release ends the Check. What it published still holds this reader.
+func (inputs *checkInputs) release() { inputs.answers, inputs.files = nil, false }
+
+func (inputs *checkInputs) ReadFile(name string) ([]byte, error) {
+  if !inputs.files {
+    return inputs.ProjectInputReader.ReadFile(name)
+  }
+  answer := inputs.once(inputReadFile, name, func() (answer inputAnswer) {
+    answer.content, answer.err = inputs.ProjectInputReader.ReadFile(name)
+    return answer
+  })
+  return answer.content, answer.err
+}
+
+func (inputs *checkInputs) Stat(name string) (os.FileInfo, error) {
+  answer := inputs.once(inputStat, name, func() (answer inputAnswer) {
+    answer.info, answer.err = inputs.ProjectInputReader.Stat(name)
+    return answer
+  })
+  return answer.info, answer.err
+}
+
+func (inputs *checkInputs) Lstat(name string) (os.FileInfo, error) {
+  answer := inputs.once(inputLstat, name, func() (answer inputAnswer) {
+    answer.info, answer.err = inputs.ProjectInputReader.Lstat(name)
+    return answer
+  })
+  return answer.info, answer.err
+}
+
+func (inputs *checkInputs) ReadDir(name string) ([]os.DirEntry, error) {
+  answer := inputs.once(inputReadDir, name, func() (answer inputAnswer) {
+    answer.entries, answer.err = inputs.ProjectInputReader.ReadDir(name)
+    return answer
+  })
+  return answer.entries, answer.err
+}
+
+func (inputs *checkInputs) Readlink(name string) (string, error) {
+  answer := inputs.once(inputReadlink, name, func() (answer inputAnswer) {
+    answer.path, answer.err = inputs.ProjectInputReader.Readlink(name)
+    return answer
+  })
+  return answer.path, answer.err
+}
+
+func (inputs *checkInputs) EvalSymlinks(name string) (string, error) {
+  answer := inputs.once(inputEvalSymlinks, name, func() (answer inputAnswer) {
+    answer.path, answer.err = inputs.ProjectInputReader.EvalSymlinks(name)
+    return answer
+  })
+  return answer.path, answer.err
+}
+
+// WalkDir walks over the kept listings.
+func (inputs *checkInputs) WalkDir(name string, visit fs.WalkDirFunc) error {
+  return rule.WalkProjectInputs(inputs, name, visit)
 }
 
 // recorded runs work with its reads recorded.

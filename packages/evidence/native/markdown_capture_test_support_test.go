@@ -16,13 +16,18 @@ import (
 // foreign reader. Native operations provide ordinary fixture results; explicit
 // read failures and post-consumption hooks model the transitions a case owns.
 // Witnesses record returned bytes, never a later filesystem read.
+//
+// A Check walks through ReadDir, so listings counts its discovery. A loader
+// called without one walks the reader itself, which walks counts.
 type markdownCaptureReader struct {
-  reads         map[string]int
-  hashes        map[string]string
-  failures      map[string]error
-  walkFailures  map[string]error
+  reads    map[string]int
+  hashes   map[string]string
+  failures map[string]error
+  // listFailures refuse one listing each.
+  listFailures  map[string]error
   entryFailures map[string]error
   stats         map[string]int
+  listings      map[string]int
   afterRead     func(string)
   afterWalk     func()
   walks         []string
@@ -62,28 +67,33 @@ func (reader *markdownCaptureReader) Stat(name string) (os.FileInfo, error) {
   reader.stats[name]++
   return os.Stat(name)
 }
-func (*markdownCaptureReader) Lstat(name string) (os.FileInfo, error)     { return os.Lstat(name) }
-func (*markdownCaptureReader) ReadDir(name string) ([]os.DirEntry, error) { return os.ReadDir(name) }
-func (*markdownCaptureReader) Readlink(name string) (string, error)       { return os.Readlink(name) }
+func (reader *markdownCaptureReader) ReadDir(name string) ([]os.DirEntry, error) {
+  if reader.listings == nil {
+    reader.listings = map[string]int{}
+  }
+  reader.listings[name]++
+  if err := reader.listFailures[name]; err != nil {
+    delete(reader.listFailures, name)
+    reader.Unavailable()
+    return nil, err
+  }
+  return os.ReadDir(name)
+}
+func (*markdownCaptureReader) Lstat(name string) (os.FileInfo, error) { return os.Lstat(name) }
+func (*markdownCaptureReader) Readlink(name string) (string, error)   { return os.Readlink(name) }
 func (*markdownCaptureReader) EvalSymlinks(name string) (string, error) {
   return filepath.EvalSymlinks(name)
 }
 func (reader *markdownCaptureReader) Unavailable() { reader.unavailable = true }
 func (reader *markdownCaptureReader) WalkDir(name string, visit fs.WalkDirFunc) error {
   reader.walks = append(reader.walks, name)
-  var result error
-  if err := reader.walkFailures[name]; err != nil {
-    reader.Unavailable()
-    result = visit(name, nil, err)
-  } else {
-    result = filepath.WalkDir(name, func(current string, entry fs.DirEntry, err error) error {
-      if failure := reader.entryFailures[current]; failure != nil {
-        err = failure
-        reader.Unavailable()
-      }
-      return visit(current, entry, err)
-    })
-  }
+  result := filepath.WalkDir(name, func(current string, entry fs.DirEntry, err error) error {
+    if failure := reader.entryFailures[current]; failure != nil {
+      err = failure
+      reader.Unavailable()
+    }
+    return visit(current, entry, err)
+  })
   if reader.afterWalk != nil {
     reader.afterWalk()
   }

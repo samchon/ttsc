@@ -20,7 +20,8 @@ import "io/fs"
 //
 // A capture parses each addressed file once. Replaying recorded entries costs
 // a traversal of those entries without raw reads or parsing; new file selections
-// may require another discovery. Key construction depends on glob text and
+// may require another discovery, for which the reader of the Check lists no
+// directory twice. Key construction depends on glob text and
 // population sizes, including sorting distinct ordered glob sets.
 //
 // Check releases its maps and traversal records when evaluation ends. Their
