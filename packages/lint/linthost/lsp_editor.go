@@ -239,11 +239,27 @@ func bindEditorCycle(prog *program, engine *Engine, format bool) func() {
 // A buffer whose text is already parsed does not build a generation. A path
 // the Program does not contain is kept on the overlay for the next load and
 // is not treated as a topology change.
-func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
+//
+// held names further dirty buffers whose text an earlier request brought. The
+// result is false when one of them is not here, so its text is missing.
+func (s *editorLintState) syncOverlays(overlays []serveOverlay, held ...string) bool {
   if s == nil || s.overlay == nil {
-    return
+    return false
   }
-  want := make(map[string]string, len(overlays))
+  want := make(map[string]string, len(overlays)+len(held))
+  complete := true
+  for _, uri := range held {
+    path, err := filePathFromURI(uri)
+    if err != nil || path == "" {
+      continue
+    }
+    buffer, known := s.overlaid[path]
+    if !known {
+      complete = false
+      continue
+    }
+    want[path] = buffer.text
+  }
   for _, item := range overlays {
     path, err := filePathFromURI(item.URI)
     if err != nil || path == "" {
@@ -269,12 +285,13 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
     changed = append(changed, s.hold(path, text, spellings)...)
   }
   if len(changed) == 0 || residentPrograms == nil {
-    return
+    return complete
   }
   applied := residentPrograms.applyKnownSources(changed)
   if len(applied) > 0 {
     s.followChanges(true, applied)
   }
+  return complete
 }
 
 // hold puts text over path and its other spellings, and returns all of them.

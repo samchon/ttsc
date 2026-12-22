@@ -41,6 +41,7 @@ type serveClientRequest struct {
   Content       string                 `json:"content,omitempty"`
   HasContent    bool                   `json:"hasContent,omitempty"`
   Overlays      []serveDocumentOverlay `json:"overlays,omitempty"`
+  HeldOverlays  []string               `json:"heldOverlays,omitempty"`
 }
 
 // serveDocumentOverlay is one dirty editor buffer sent to the resident daemon.
@@ -67,10 +68,13 @@ type DocumentOverlay struct {
 // serveClientResponse mirrors linthost's serveLSPResponse: the verb's JSON
 // result verbatim, the exit code the one-shot verb would have returned, and
 // the stderr text of a failed verb, which a daemon before it omits.
+// KeepsOverlays says that the daemon holds the text of every overlay the request
+// named; a daemon that cannot be told of an unchanged one by name omits it.
 type serveClientResponse struct {
-  Result json.RawMessage `json:"result"`
-  Code   int             `json:"code"`
-  Error  string          `json:"error,omitempty"`
+  Result        json.RawMessage `json:"result"`
+  Code          int             `json:"code"`
+  Error         string          `json:"error,omitempty"`
+  KeepsOverlays bool            `json:"keepsOverlays,omitempty"`
 }
 
 // residentSidecar is one long-lived `@ttsc/lint lsp-serve` child. It answers a
@@ -83,6 +87,10 @@ type residentSidecar struct {
   stdout           *bufio.Reader
   everServed       atomic.Bool
   stopClosingPipes func() bool
+
+  // overlays holds the unsaved texts the running child has, by URI. It is empty
+  // while the child has not said that it keeps them. mu guards it.
+  overlays map[string]string
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
   // set for a change the proxy cannot localize.
@@ -203,6 +211,8 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   sc.changedSet = nil
   sc.externalSet = nil
   sc.pendingMu.Unlock()
+  buffers := req.Overlays
+  req.Overlays, req.HeldOverlays = sc.unsentOverlays(buffers)
   line, err := json.Marshal(req)
   if err != nil {
     return serveClientResponse{}, err
@@ -239,7 +249,27 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
     return serveClientResponse{}, err
   }
   sc.everServed.Store(true)
+  sc.overlays = nil
+  if response.KeepsOverlays {
+    sc.overlays = make(map[string]string, len(buffers))
+    for _, buffer := range buffers {
+      sc.overlays[buffer.URI] = buffer.Text
+    }
+  }
   return response, nil
+}
+
+// unsentOverlays parts the dirty buffers into those whose text the child does
+// not have and the URIs of those it already holds. The caller holds sc.mu.
+func (sc *residentSidecar) unsentOverlays(buffers []serveDocumentOverlay) (unsent []serveDocumentOverlay, held []string) {
+  for _, buffer := range buffers {
+    if text, known := sc.overlays[buffer.URI]; known && text == buffer.Text {
+      held = append(held, buffer.URI)
+    } else {
+      unsent = append(unsent, buffer)
+    }
+  }
+  return unsent, held
 }
 
 // spawn starts the resident child with the base project args and the lsp-serve
@@ -292,6 +322,7 @@ func (sc *residentSidecar) kill() {
   }
   sc.process = nil
   sc.stdout = nil
+  sc.overlays = nil
 }
 
 // InvalidateResidentPrograms queues supplied changed URIs for existing residents,
