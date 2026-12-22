@@ -34,8 +34,8 @@ import (
 //  4. Edit a source behind a restored answer: one shard follows on its base.
 //  5. Edit a source of a loaded session many times. The next server restores the
 //     last state, and the file stays in proportion to the answer. A step that
-//     another server wrote too is passed over, and a torn one does not hide the
-//     steps after it.
+//     another server wrote too is passed over, one that deletes a source takes
+//     its shard out, and a torn one does not hide the steps after it.
 //  6. Let two servers write under different manifests. The step of one does not
 //     follow from the answer of the other.
 //
@@ -322,6 +322,23 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Errorf("the file grew from %d to %d bytes", sizes[0], largest)
   }
   restores("the edits of a loaded session")
+  if err := os.Remove(stored); err != nil {
+    t.Fatal(err)
+  }
+  leaving := filepath.Join(root, "src", "leaving.ts")
+  writeGraphFile(t, leaving, "export const leaving = 1;\n")
+  deleted := answers(serve(host, driver.LoadProgramOptions{}, edits(1, func(int) {
+    if err := os.Remove(leaving); err != nil {
+      t.Fatal(err)
+    }
+  })))
+  if len(deleted) != 2 || deleted[0].Snapshot == nil || deleted[1].Snapshot == nil {
+    t.Fatalf("a deleted source was answered with %+v", deleted)
+  }
+  if next := deleted[1].Snapshot; next.BaseGeneration != deleted[0].Snapshot.Generation || len(next.Deletes) != 1 {
+    t.Errorf("a deleted source withdrew %v on %q", next.Deletes, next.BaseGeneration)
+  }
+  restores("a source deleted in a loaded session")
   // The next request must name the generation as the file does. Another name
   // would make it write the file anew and heal it by accident.
   first(host)
