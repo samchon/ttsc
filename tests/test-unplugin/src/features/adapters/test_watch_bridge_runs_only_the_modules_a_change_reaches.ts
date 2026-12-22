@@ -17,6 +17,7 @@ import { hostInputStateHash } from "../../../../../packages/unplugin/src/core/tr
 import { captureCompilerArguments } from "../../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
+import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
@@ -75,14 +76,19 @@ function createProject() {
   const tsconfig = path.join(root, "tsconfig.json");
   fs.writeFileSync(tsconfig, "{}");
   const record = projectRecordFile(path.join(root, ".ttsc"), tsconfig);
-  writeProjectRecordFile(record, {
-    compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
-    inputs: {},
-    membership: null,
-    root,
-    signal: 0,
-    tsconfig,
-  });
+  /** Write the record of a generation that read `inputs`. */
+  const state = (inputs: readonly TtscWatchInput[]): void =>
+    void writeProjectRecordFile(record, {
+      compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
+      inputs: Object.fromEntries(
+        inputs.map(({ evidence, file }) => [file, evidence!]),
+      ),
+      membership: null,
+      root,
+      signal: 0,
+      tsconfig,
+    });
+  state([]);
 
   const reached = new Map<string, readonly string[]>([
     [source("a.ts"), [source("c.ts")]],
@@ -140,6 +146,7 @@ function createProject() {
     record,
     root,
     source,
+    state,
     watched,
   };
 }
@@ -287,7 +294,9 @@ async function assertModuleSignals(): Promise<void> {
     settled("an unreported change");
 
     // Only a compile shows whether an unread input is read now.
-    assert.deepEqual(host.hear("loose.d.ts"), ["a.ts"], "one module probes");
+    assert.deepEqual(host.hear("loose.d.ts"), [], "its host may build anyway");
+    assert.deepEqual(host.advance(999), []);
+    assert.deepEqual(host.advance(1), ["a.ts"], "one module probes");
     host.build("a.ts");
     settled("an unread input");
 
@@ -405,6 +414,13 @@ async function assertPooledWorkers(): Promise<void> {
     assert.deepEqual(other.advance(LONG), [], "one delivery answers both");
     assert.deepEqual(one.hear("types.d.ts"), ["b.ts"]);
     assert.deepEqual(one.advance(50), ["b.ts"], "an older one does not");
+
+    // One compile of any worker shows what an unread input reaches now.
+    assert.deepEqual(other.hear("loose.d.ts"), []);
+    project.state(project.compile().inputs);
+    assert.deepEqual(other.advance(LONG), [], "the record states the input");
+    assert.deepEqual(other.hear("loose.d.ts"), []);
+    assert.deepEqual(other.advance(1_000), ["b.ts"], "it states an older one");
   } finally {
     for (const worker of workers) await worker.bridge.close();
   }
@@ -424,8 +440,8 @@ async function assertRestoredSession(): Promise<void> {
     host.build("a.ts");
     assert.deepEqual(project.moved(), [], "every module runs already");
 
-    assert.deepEqual(host.hear("types.d.ts"), ["a.ts", "b.ts"]);
-    assert.deepEqual(host.advance(50), ["a.ts"], "another host may hold b");
+    assert.deepEqual(host.hear("types.d.ts"), ["b.ts"]);
+    assert.deepEqual(host.advance(1_000), ["a.ts"], "another host may hold b");
     host.build("a.ts");
     assert.deepEqual(project.moved(), [], "b was told of this change");
 
@@ -482,6 +498,9 @@ function assertRefusedSignals(): void {
 }
 
 function assertDifferingInputs(): void {
+  const policy = readProjectMembershipPolicy(
+    path.join(createProject().root, "tsconfig.json"),
+  );
   const input = (name: string, hash: string): TtscWatchInput => ({
     evidence: {
       identity: name,
@@ -492,9 +511,28 @@ function assertDifferingInputs(): void {
   });
   const before = [input("kept", "1"), input("moved", "1"), input("gone", "1")];
   const after = [input("new", "1"), input("moved", "2"), input("kept", "1")];
+  const membership = (digest: string): TtscWatchInput => ({
+    evidence: {
+      identity: "root",
+      missing: false,
+      state: { codec: "membership", digest, directories: [], policy },
+    },
+    file: path.resolve("root"),
+  });
   assert.deepEqual(
-    differingWatchInputs(before, after),
-    new Set(["new", "moved", "gone"].map((name) => path.resolve(name))),
+    differingWatchInputs(
+      [...before, membership("1")],
+      [membership("2"), ...after],
+    ),
+    {
+      files: new Set(["new", "moved", "gone"].map((name) => path.resolve(name))),
+      membership: true,
+    },
   );
-  assert.deepEqual(differingWatchInputs(before, [...before]), new Set());
+  const same = { files: new Set(), membership: false };
+  assert.deepEqual(differingWatchInputs(before, [...before]), same);
+  assert.deepEqual(
+    differingWatchInputs([membership("1")], [membership("1")]),
+    same,
+  );
 }

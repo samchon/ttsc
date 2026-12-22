@@ -190,12 +190,36 @@ export namespace projectSignals {
       if (module === undefined || module.length === 0)
         known.set(file, undefined);
       else if (fs.existsSync(module)) known.set(file, module);
-      else for (const stale of [file, `${file}${ACKNOWLEDGED}`]) discard(stale);
+      else discard(file);
     }
   }
 
   /**
+   * Remove the signal of a module that no longer exists, and its answer.
+   *
+   * @evidence contracts/common.md#principled-implementation A module that is gone has no run left to ask for, and one created again gets a signal with another text.
+   * @evidence contracts/common.md#clear-and-simple-design Two removals; whether the module is gone is the caller's to know.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the two named files are removed, and one that is held stays instead of failing the build.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what goes, and the comment what a held file costs.
+   * @evidence contracts/portability.md#os-neutral-implementation The removal accepts a file already gone and one that Windows refuses to unlink.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Two files are named and removed.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A module vanishes once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources It keeps the number of signals at the number of living modules.
+   */
+  export function discard(file: string): void {
+    for (const stale of [file, `${file}${ACKNOWLEDGED}`])
+      try {
+        fs.rmSync(stale, { force: true });
+      } catch {
+        // Held by another process; the next listing removes it.
+      }
+  }
+
+  /**
    * Tell the host's other processes that a delivery answered this signal.
+   *
+   * @param generation The digest of the generation the module was delivered
+   *   from.
    *
    * @evidence contracts/common.md#principled-implementation The copied text names the exact move that was answered, so a later move asks again.
    * @evidence contracts/common.md#clear-and-simple-design One short file beside the signal carries the answer between processes.
@@ -206,11 +230,13 @@ export namespace projectSignals {
    * @evidence contracts/performance.md#reuse-equivalent-work An answer that already stands is not written again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One file per signal, removed with it.
    */
-  export function acknowledge(file: string): void {
+  export function acknowledge(file: string, generation = ""): void {
     const token = text(file)?.slice(0, TOKEN_LENGTH);
-    if (token === undefined || text(`${file}${ACKNOWLEDGED}`) === token) return;
+    if (token === undefined) return;
+    const answer = `${token}${generation}`;
+    if (text(`${file}${ACKNOWLEDGED}`) === answer) return;
     try {
-      overwrite(`${file}${ACKNOWLEDGED}`, "w", token);
+      overwrite(`${file}${ACKNOWLEDGED}`, "w", answer);
     } catch {
       // The other processes then ask for one more run than they need.
     }
@@ -218,6 +244,10 @@ export namespace projectSignals {
 
   /**
    * Whether some process delivered after the signal last moved.
+   *
+   * @param generation Accept only a delivery from this generation. A worker
+   *   that registers one asks so, because another worker of the pool may have
+   *   run the module from the same generation already.
    *
    * @evidence contracts/common.md#principled-implementation Equal texts show an answer to the last move; no times of two files are compared.
    * @evidence contracts/common.md#clear-and-simple-design One comparison of two short texts.
@@ -228,9 +258,16 @@ export namespace projectSignals {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Another process may answer at any time, so each question reads anew.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
-  export function acknowledged(file: string): boolean {
+  export function acknowledged(file: string, generation?: string): boolean {
     const token = text(file)?.slice(0, TOKEN_LENGTH);
-    return token !== undefined && text(`${file}${ACKNOWLEDGED}`) === token;
+    const answer = text(`${file}${ACKNOWLEDGED}`);
+    return (
+      token !== undefined &&
+      answer !== undefined &&
+      (generation === undefined
+        ? answer.startsWith(token)
+        : answer === `${token}${generation}`)
+    );
   }
 
   /**
@@ -310,13 +347,5 @@ function overwrite(file: string, flags: "r+" | "w", token: string): void {
       throw new Error(`@ttsc/unplugin: incomplete project signal: ${file}`);
   } finally {
     fs.closeSync(handle);
-  }
-}
-
-function discard(file: string): void {
-  try {
-    fs.rmSync(file, { force: true });
-  } catch {
-    // Held by another process; the next listing removes it.
   }
 }

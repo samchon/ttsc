@@ -226,9 +226,10 @@ export interface HostWatchBridge {
    * disk now, which is how a record handed over at a build start, read from the
    * file rather than delivered, is taken (`refreshProjectRecordFiles`).
    *
-   * @param delivery The module delivered, the file that runs it and what its
-   *   generation says a change reaches. Without it the registration speaks for
-   *   the whole project, and every later change runs all of it.
+   * @param delivery The module delivered, the file that runs it, what its
+   *   generation says a change reaches and the digest that names the generation
+   *   in every worker of a pool. Without it the registration speaks for the
+   *   whole project, and every later change runs all of it.
    * @returns The state the module was delivered under, for {@link owes}, or
    *   `undefined` when it is owed a run already or no module was named.
    * @evidence contracts/common.md#principled-implementation
@@ -267,6 +268,7 @@ export interface HostWatchBridge {
     requiredSignal?: boolean,
     delivery?: {
       affected?: TtscProjectRegistration["affected"];
+      digest?: string;
       file: string;
       signal: string;
     },

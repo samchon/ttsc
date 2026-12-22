@@ -3,13 +3,19 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createInputObserver } from "../observer/createInputObserver";
+import { projectMembershipDigest } from "../transform/project/projectMembershipDigest";
+import { projectMembershipMatches } from "../transform/project/projectMembershipMatches";
+import { walkProjectInputs } from "../transform/project/walkProjectInputs";
 import { hostDeclaresPolling } from "../transform/tracker/hostDeclaresPolling";
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
+import { watchInputEvidenceMatchesDisk } from "../transform/watch/watchInputEvidenceMatchesDisk";
 import type { HostWatchBridge } from "./HostWatchBridge";
 import type { HostWatchBridgeOperations } from "./HostWatchBridgeOperations";
 import { differingWatchInputs } from "./differingWatchInputs";
+import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
 import { projectSignals } from "./projectSignals";
+import { readProjectRecordFile } from "./readProjectRecordFile";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
 /**
@@ -31,12 +37,14 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * **Which modules a change owes a run.** The last successful generation knows
  * which modules an input reaches (`TtscProjectRegistration.affected`). Those
  * modules are owed a run, and so is every module whose last delivery failed.
- * All modules are owed one when no generation can answer: a root file appeared
- * or vanished, or nothing was delivered yet. A module that changed itself is
- * owed one too, but its host watches it, so the bridge only checks later that
- * it ran. A change that reaches no delivered module still runs one of them,
- * because only a new generation shows whether the change made the file reach
- * more modules than it did.
+ * All modules are owed one when no generation can answer, as before the first
+ * delivery. A module that changed itself is owed one too, but its host watches
+ * it, so the bridge only checks later that it ran. A change that reaches no
+ * delivered module, a new root file included, still runs one of them, because
+ * only a new generation shows whether the file reaches more modules than it
+ * did: a global declaration reaches all. That run waits a second for a build
+ * the host starts by itself, whose generation answers as well. A file that
+ * vanished needs none, since the last generation knows what it reached.
  *
  * A new generation is also compared with the one before it
  * (`differingWatchInputs`). A compile can read a change before the observer
@@ -64,11 +72,13 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * the process may be the one that holds it.
  *
  * Worker processes that share modules (`pooled`) stop asking for a module once
- * any of them delivered it.
+ * any of them delivered it, and a worker that registers a generation passes
+ * over the modules another one delivered from it.
  *
  * The files stay when the bridge closes: a host with a persistent cache recorded
  * them as dependencies, and a build start proves the record against the disk
- * (`refreshProjectRecordFiles`).
+ * (`refreshProjectRecordFiles`). Only the signal of a deleted module goes, once
+ * its host has let go of the module.
  *
  * @param root The directory whose pinned scope observes the project.
  * @param operations Observer watch/poll/case capabilities and the retry timer,
@@ -112,7 +122,8 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  * @evidence contracts/performance.md#efficient-algorithms
  *   A change asks the matcher once per delivered module, after one pass over
  *   the generation's graph, and writes one short file per module it reaches. A
- *   delivery of a registered generation costs a few lookups. Delays grow
+ *   delivery of a registered generation costs a few lookups. A vanished file
+ *   that reaches nothing costs a project walk instead of a compile. Delays grow
  *   fourfold, which lowers the frequency of retries, not their total.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
@@ -123,7 +134,8 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   A project keeps its modules, one timer and one generation's inputs, and a
- *   completed webpack compile drops the modules it no longer depends on. Close
+ *   completed webpack compile drops the modules it no longer depends on. The
+ *   signal of a deleted module leaves the disk with it. Close
  *   cancels the timers, drops all of it and disposes the observer.
  */
 export function openHostWatchBridge(
@@ -169,6 +181,15 @@ export function openHostWatchBridge(
   const settle = (project: BridgeProject, key: string): void => {
     project.owed.delete(key);
     if (project.owed.size === 0) cancel(project);
+  };
+  /** Drop a module its host no longer holds, and a deleted one's signal. */
+  const forget = (project: BridgeProject, key: string): void => {
+    const signal = project.modules.get(key)?.signal;
+    project.modules.delete(key);
+    project.owed.delete(key);
+    if (signal === undefined || fs.existsSync(key)) return;
+    projectSignals.discard(signal);
+    project.signals.delete(signal);
   };
 
   /** Move one signal; a write that fails is tried again on the schedule. */
@@ -231,10 +252,20 @@ export function openHostWatchBridge(
             ? projectSignals.ofProject(record)
             : project.modules.get(key)?.signal;
         // A deleted module has no run left to answer with.
-        if (signal === undefined || (key !== EVERY && !fs.existsSync(key))) {
-          project.modules.delete(key);
+        if (signal === undefined || (key !== EVERY && !fs.existsSync(key)))
+          forget(project, key);
+        else if (project.probe?.module === key) {
+          const inputs = recordedInputs(record, project.probe.files);
+          if (inputs === undefined) continue;
+          // The report ended the conditions of what changed.
           project.owed.delete(key);
-        } else if (host.pooled === true && projectSignals.acknowledged(signal))
+          project.probe = undefined;
+          project.inputs = inputs;
+          observer.replace(record, inputs, false, observer.begin());
+        } else if (
+          host.pooled === true &&
+          projectSignals.acknowledged(signal)
+        )
           project.owed.delete(key);
       }
       move(record, project, [...project.owed.keys()]);
@@ -262,6 +293,7 @@ export function openHostWatchBridge(
         settled ||= module.settledIn === pass;
       }
       const fresh = !project.owed.has(key);
+      if (project.probe?.module === key) project.probe = undefined;
       project.owed.set(key, pass);
       return fresh;
     };
@@ -297,7 +329,9 @@ export function openHostWatchBridge(
   ): { modules: string[]; restored: string[] } => {
     const modules: string[] = [];
     for (const [key, module] of project.modules)
-      if (module.failed || reaches(key)) modules.push(key);
+      if (module.failed || reaches(key))
+        if (fs.existsSync(key)) modules.push(key);
+        else forget(project, key);
     const files: string[] = [];
     if (reachesRestored !== undefined && host.modules === true) {
       projectSignals.list(record, project.signals);
@@ -312,20 +346,29 @@ export function openHostWatchBridge(
   };
 
   /** Hear that `files` changed, or, without them, the project's membership. */
-  const raise = (record: string, files?: ReadonlySet<string>): void => {
+  const raise = (
+    record: string,
+    files: ReadonlySet<string> = NOTHING,
+  ): void => {
     const project = projects.get(record);
     if (project === undefined) return;
     const affected =
       project.good?.affected ?? GENERATIONS.get(record)?.affected;
-    const changed = [...(files ?? [])].filter((file) =>
-      project.modules.has(file),
-    );
+    const changed: string[] = [];
+    for (const file of files)
+      if (project.modules.has(file)) changed.push(file);
+      else if (host.modules === true && !fs.existsSync(file)) {
+        // A deleted module that the host restored and nothing delivered.
+        const signal = projectSignals.ofModule(record, file);
+        projectSignals.discard(signal);
+        project.signals.delete(signal);
+      }
     if (
-      files === undefined ||
       affected === undefined ||
       project.anonymous ||
       requiredSignalRecord === record
     ) {
+      if (host.modules === true) projectSignals.list(record, project.signals);
       project.changed = undefined;
       owe(record, project, [EVERY, ...project.modules.keys()], changed);
       return;
@@ -336,12 +379,70 @@ export function openHostWatchBridge(
     const reaches = (module: string): boolean =>
       reachedBy(affected, module, files);
     const { modules, restored } = select(record, project, reaches, reaches);
-    if (modules.length === 0 && changed.length === 0) {
-      const [any] = project.modules.keys();
-      if (any !== undefined) modules.push(any);
-    }
+    // Whatever is owed already brings the next generation too.
+    const probe =
+      modules.length === 0 &&
+      ![...changed, ...project.owed.keys()].some(
+        (key) => key === EVERY || fs.existsSync(key),
+      ) &&
+      !observeWithout(record, project, files)
+        ? [...project.modules.keys()].find((key) => fs.existsSync(key))
+        : undefined;
+    // It waits as a changed module does: its host may be about to build.
+    if (probe !== undefined) changed.push(probe);
     if (modules.length + changed.length + restored.length !== 0)
       owe(record, project, modules, changed, restored);
+    if (probe !== undefined) project.probe = { files, module: probe };
+  };
+
+  /**
+   * Go on observing a project whose vanished `files` reach no module.
+   *
+   * The report ended their conditions and the membership's, and no compile
+   * follows to register new ones. The last generation still names every module
+   * a remaining file reaches.
+   *
+   * @returns False when the project may hold a file that generation lacks.
+   */
+  const observeWithout = (
+    record: string,
+    project: BridgeProject,
+    files: ReadonlySet<string>,
+  ): boolean => {
+    if (files.size === 0 || [...files].some((file) => fs.existsSync(file)))
+      return false;
+    const known = new Set(
+      project.inputs?.map((input) => path.resolve(input.file)),
+    );
+    const inputs: TtscWatchInput[] = [];
+    for (const input of project.inputs ?? []) {
+      if (files.has(path.resolve(input.file))) continue;
+      const state = input.evidence?.state;
+      if (input.evidence === undefined || state?.codec !== "membership") {
+        inputs.push(input);
+        continue;
+      }
+      const walked = walkProjectInputs(input.file, undefined, state.policy);
+      if (
+        !walked.complete ||
+        walked.files.some((file) => !known.has(path.resolve(file)))
+      )
+        return false;
+      inputs.push({
+        evidence: {
+          ...input.evidence,
+          state: {
+            ...state,
+            digest: projectMembershipDigest(state.policy, walked.directories),
+            directories: walked.directories.map((directory) => directory.path),
+          },
+        },
+        file: input.file,
+      });
+    }
+    project.inputs = inputs;
+    observer.replace(record, inputs, false, observer.begin());
+    return true;
   };
 
   const observer = createInputObserver(
@@ -383,10 +484,7 @@ export function openHostWatchBridge(
           project.watched =
             depends(projectSignals.ofProject(record)) || depends(record);
           for (const [key, module] of project.modules)
-            if (!depends(module.signal)) {
-              project.modules.delete(key);
-              project.owed.delete(key);
-            }
+            if (!depends(module.signal)) forget(project, key);
           if (!project.watched) project.owed.clear();
         } else if (completed)
           for (const [key, owedIn] of project.owed)
@@ -436,7 +534,8 @@ export function openHostWatchBridge(
       } else if (startedAt !== undefined) project.anonymous = true;
       const answer = (): string | undefined => {
         if (module === undefined || project.owed.has(key)) return undefined;
-        if (host.pooled === true) projectSignals.acknowledge(module.signal);
+        if (host.pooled === true)
+          projectSignals.acknowledge(module.signal, delivery?.digest);
         return module.state;
       };
 
@@ -460,7 +559,7 @@ export function openHostWatchBridge(
         ) {
           // Delivered from a state that a change heard since has left.
           if (!project.owed.has(key)) owe(record, project, [key]);
-        } else settle(project, key);
+        } else if (project.probe?.module !== key) settle(project, key);
         return answer();
       }
 
@@ -474,6 +573,8 @@ export function openHostWatchBridge(
       project.changed = NOTHING;
       settle(project, EVERY);
       settle(project, key);
+      if (project.probe !== undefined) settle(project, project.probe.module);
+      project.probe = undefined;
       if (!failed) {
         project.good = {
           affected: delivery?.affected ?? previous?.affected,
@@ -497,17 +598,19 @@ export function openHostWatchBridge(
       }
       if (!failed && delivery !== undefined) {
         // Modules delivered earlier, from states this generation has left.
-        const moved =
+        // Two matchers know every module a root file reaches that appeared or
+        // vanished. The membership of a record was proven by the observer when
+        // the bridge took it.
+        const differing =
           previous === undefined
-            ? NOTHING
-            : differingWatchInputs(
-                previous.affected === undefined
-                  ? previous.inputs.filter(
-                      (input) => input.evidence?.state?.codec !== "membership",
-                    )
-                  : previous.inputs,
-                inputs,
-              );
+            ? undefined
+            : differingWatchInputs(previous.inputs, inputs);
+        const moved =
+          differing?.membership === true &&
+          previous?.affected !== undefined &&
+          delivery.affected === undefined
+            ? undefined
+            : (differing?.files ?? NOTHING);
         const matchers = [previous?.affected, delivery.affected].filter(
           (matcher) => matcher !== undefined,
         );
@@ -530,11 +633,20 @@ export function openHostWatchBridge(
             ? reaching(untold)
             : undefined,
         );
+        // Another worker of the pool may have run some from this generation.
+        const stands = (signal: string): boolean =>
+          host.pooled === true &&
+          delivery.digest !== undefined &&
+          projectSignals.acknowledged(signal, delivery.digest);
         const modules = stale.modules.filter(
-          (other) => other !== key && !project.owed.has(other),
+          (other) =>
+            other !== key &&
+            !project.owed.has(other) &&
+            !stands(project.modules.get(other)!.signal),
         );
-        if (modules.length + stale.restored.length !== 0)
-          owe(record, project, modules, [], stale.restored);
+        const restored = stale.restored.filter((signal) => !stands(signal));
+        if (modules.length + restored.length !== 0)
+          owe(record, project, modules, [], restored);
       }
       if (host.pooled === true && !project.owed.has(EVERY))
         projectSignals.acknowledge(projectSignals.ofProject(record));
@@ -583,6 +695,13 @@ interface BridgeProject {
 
   privateStorage: boolean;
 
+  /**
+   * An owed module that only carries the next compile, and the files it is to
+   * read, none for the project's membership. Whichever compiler or worker
+   * records their current state first has answered it.
+   */
+  probe?: { files: ReadonlySet<string>; module: string } | undefined;
+
   /** Every known module signal, with the module it runs. */
   signals: Map<string, string | undefined>;
 
@@ -624,6 +743,38 @@ const CHANGED_MODULE_DELAY_MS = 1_000;
 
 /** The longest delay a Node timer takes as given, in milliseconds. */
 const MAX_TIMER_DELAY_MS = 2 ** 31 - 1;
+
+/**
+ * The inputs a record states, if it holds the current state of `files`, or,
+ * without them, of the project's membership.
+ */
+function recordedInputs(
+  file: string,
+  files: ReadonlySet<string>,
+): readonly TtscWatchInput[] | undefined {
+  const record = readProjectRecordFile(file);
+  if (record === undefined) return undefined;
+  const current =
+    files.size === 0
+      ? record.membership !== null &&
+        projectMembershipMatches(record.root, {
+          codec: "membership",
+          ...record.membership,
+        })
+      : [...files].every((input) => {
+          const evidence = record.inputs[input];
+          return (
+            evidence !== undefined &&
+            watchInputEvidenceMatchesDisk(
+              input,
+              evidence,
+              undefined,
+              record.root,
+            )
+          );
+        });
+  return current ? projectRecordWatchInputs(record) : undefined;
+}
 
 /** A matcher that cannot answer reaches the module. */
 function reachedBy(

@@ -73,7 +73,7 @@ export function registerProjectRecord(props: {
   };
 }): string | undefined {
   const { module, registration } = props;
-  const { affected, failed, inputs, record } = registration;
+  const { affected, digest, failed, inputs, record } = registration;
   const privateStorage = registration[MANAGED_PROJECT_RECORDS] === true;
   const files =
     module === undefined
@@ -90,6 +90,7 @@ export function registerProjectRecord(props: {
       ? undefined
       : {
           ...(affected === undefined ? {} : { affected }),
+          ...(digest === undefined ? {} : { digest }),
           file: module.file,
           signal: files.module,
         },
