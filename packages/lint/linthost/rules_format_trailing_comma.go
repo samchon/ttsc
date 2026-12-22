@@ -327,7 +327,7 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
   )
 }
 
-// considerFunctionParameterComma reuses the same trailing-comma logic for
+// normalizeFunctionParameterComma reuses the same trailing-comma logic for
 // a parameter list. The closing `)` lives between the parameter list's
 // End() and the next non-trivia byte; rather than carry token positions
 // around, the scanner walks forward in source until it finds the close
@@ -423,8 +423,8 @@ func lastParameterIsRest(list *shimast.NodeList) bool {
 // close token is not the next non-trivia token, and the function returns
 // -1.
 //
-// The strict "trivia-only" contract is load-bearing for the sole caller
-// `considerFunctionParameterComma`. An unparenthesized arrow parameter
+// The strict "trivia-only" contract is load-bearing for
+// `normalizeFunctionParameterComma`. An unparenthesized arrow parameter
 // `a => …` has no opening paren, so a looser scanner would walk past
 // `=>` and the body and land on some unrelated `)` (e.g. the close of
 // an outer call), causing the rule to insert a spurious `,` after the

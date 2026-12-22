@@ -53,12 +53,15 @@ type formatPrintWidth struct{ optionsRule }
 // reflow oscillates against `format/trailing-comma` on every cascade
 // pass. The config layer mirrors `format.trailingComma` into both
 // rules' option blobs (see `expandFormatBlock` in config_format.go).
+// BracketSpacing is mirrored for the same reason, against
+// `format/bracket-spacing`.
 type formatPrintWidthOptions struct {
-  PrintWidth    *int    `json:"printWidth"`
-  TabWidth      *int    `json:"tabWidth"`
-  UseTabs       *bool   `json:"useTabs"`
-  EndOfLine     *string `json:"endOfLine"`
-  TrailingComma *string `json:"trailingComma"`
+  PrintWidth     *int    `json:"printWidth"`
+  TabWidth       *int    `json:"tabWidth"`
+  UseTabs        *bool   `json:"useTabs"`
+  EndOfLine      *string `json:"endOfLine"`
+  TrailingComma  *string `json:"trailingComma"`
+  BracketSpacing *bool   `json:"bracketSpacing"`
 }
 
 var formatPrintWidthOptionsCache = newJSONOptionsCache[formatPrintWidthOptions](nil)
@@ -138,6 +141,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if opts.TrailingComma != nil {
     printOpts.TrailingComma = *opts.TrailingComma
   }
+  printOpts.TightBraces = opts.BracketSpacing != nil && !*opts.BracketSpacing
 
   src := ctx.File.Text()
   start := shimscanner.SkipTrivia(src, node.Pos())

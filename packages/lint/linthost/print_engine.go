@@ -78,7 +78,7 @@ import "strings"
 // Defaults of 0 keep the engine usable for top-of-file reflow without
 // a wrapper.
 //
-// @evidence contracts/common.md#principled-implementation Width, indentation, line terminator, comma policy and starting geometry represent the decisions needed to render the doc algebra in its surrounding source position.
+// @evidence contracts/common.md#principled-implementation Width, indentation, line terminator, comma policy, brace padding and starting geometry represent the decisions needed to render the doc algebra in its surrounding source position.
 // @evidence contracts/common.md#clear-and-simple-design One options record keeps output policy separate from layout structure and source grammar dispatch.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Options encode supported formatting policy instead of fixture-dependent widths or post-render patches.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains column units, first-line asymmetry, continuation indentation and defaults; members and tags follow documentation guidance.
@@ -101,6 +101,10 @@ type PrintOptions struct {
 
   // TrailingComma is all, es5 or none; empty retains the all default.
   TrailingComma string
+
+  // TightBraces drops the space inside the flat braces of objects and named
+  // imports or exports, Prettier's bracketSpacing false.
+  TightBraces bool
 
   // StartingColumn accounts for text preceding the first printed character.
   StartingColumn int

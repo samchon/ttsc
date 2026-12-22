@@ -73,7 +73,7 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
     {
       name: "every option",
       config: map[string]any{"format": map[string]any{
-        "semi": false, "singleQuote": true, "trailingComma": "es5",
+        "semi": false, "singleQuote": true, "trailingComma": "es5", "bracketSpacing": false,
         "printWidth": 100, "tabWidth": 4, "useTabs": true, "endOfLine": "crlf",
         "sortImports": map[string]any{
           "order": []any{"<TYPES>", "", "^[./]"}, "caseSensitive": true, "combineTypeAndValue": true, "unsafeSortRuntimeImports": true,
@@ -85,7 +85,8 @@ func TestFormatBlockPropagatesPrettierOptionsToRule(t *testing.T) {
         "format/orphan-semi":        `{"semi":false}`,
         "format/quotes":             `{"prefer":"single"}`,
         "format/trailing-comma":     `{"mode":"es5"}`,
-        "format/print-width":        `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf","trailingComma":"es5"}`,
+        "format/bracket-spacing":    `{"spacing":false}`,
+        "format/print-width":        `{"printWidth":100,"tabWidth":4,"useTabs":true,"endOfLine":"crlf","trailingComma":"es5","bracketSpacing":false}`,
         "format/indent":             `{"tabWidth":4,"useTabs":true,"endOfLine":"crlf"}`,
         "format/whitespace":         `{"endOfLine":"crlf"}`,
         "format/brace-continuation": `{"endOfLine":"crlf"}`,

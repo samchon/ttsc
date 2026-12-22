@@ -165,12 +165,15 @@ func expandFormatBlock(raw map[string]any) (map[string]any, error) {
   // rules disagree on `es5` / `none` projects and oscillate on every
   // cascade pass, the trailing-comma rule says "no comma" while the
   // printer adds one back. See `printArgList` in print_nodes_call.go.
+  // `bracketSpacing` is mirrored for the same reason: the printer writes the
+  // brace pairs that `format/bracket-spacing` pads.
   layoutOpts, err := collectLayoutOpts(raw)
   if err != nil {
     return nil, err
   }
   pwOpts := cloneStringAnyMap(layoutOpts)
   pwOpts["trailingComma"] = tcMode
+  pwOpts["bracketSpacing"] = bracketSpacing
   if v, ok := raw["printWidth"]; ok {
     n, err := asInt("format.printWidth", v)
     if err != nil {

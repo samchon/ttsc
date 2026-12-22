@@ -10,7 +10,8 @@ import "testing"
 // columns rather than bytes. Each of those exceptions stands beside a list that
 // follows the ordinary width rule.
 //
-//  1. Group the sources by print width: eighty, seventy, sixty, forty, twenty.
+//  1. Group the sources by print width: eighty, seventy, sixty, forty, twenty,
+//     and forty without bracket spacing.
 //  2. Format each source, and format each result again.
 //  3. Require the canonical layouts unchanged and the flat ones broken.
 //
@@ -420,4 +421,26 @@ const x = {
 };
 `,
   }})
+
+  // Without bracket spacing the printer writes tight braces too, and the two
+  // columns they save count.
+  assertFormatCases(t, map[string]any{"printWidth": 40, "bracketSpacing": false}, []formatCase{
+    {name: "tight_objects_in_a_broken_array_stay", src: "const e = [\n  {a: 1, b: 2},\n  {c: 3, d: 4},\n];\n"},
+    {
+      name: "padded_objects_of_an_array_lose_their_spaces",
+      src:  "const e = [{ a: 1, b: 2 }, { c: 3, d: 4 }];\n",
+      want: "const e = [\n  {a: 1, b: 2},\n  {c: 3, d: 4},\n];\n",
+    },
+    {
+      name: "tight_objects_join_one_call_line",
+      src:  "run(\n  {a: 1},\n  {b: 2},\n);\n",
+      want: "run({a: 1}, {b: 2});\n",
+    },
+    {
+      name: "tight_import_at_the_width_joins",
+      src:  "import {\n  alpha,\n  bravo,\n} from \"module-abc\";\n",
+      want: "import {alpha, bravo} from \"module-abc\";\n",
+    },
+    {name: "tight_import_past_the_width_stays_broken", src: "import {\n  alpha,\n  bravo,\n} from \"module-abcd\";\n"},
+  })
 }

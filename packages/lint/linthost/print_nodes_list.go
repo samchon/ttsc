@@ -50,7 +50,7 @@ type listShape struct {
   OpenTok  string
   CloseTok string
   Items    []Doc
-  Space    bool // emit a space after OPEN / before CLOSE in flat mode
+  Space    bool // emit a space after OPEN / before CLOSE in flat mode, unless braces are tight
   AddComma bool // emit a trailing comma in broken mode
   // HugLast keeps the final item attached to OPEN instead of exploding the
   // whole list. Ordinarily it also stays against CLOSE, so a multi-line
@@ -197,7 +197,7 @@ func printListPlain(ctx *PrintContext, shape listShape) Doc {
   sep := Concat(Text(","), Line())
 
   flatPad := Doc{Kind: docNil}
-  if shape.Space {
+  if shape.Space && !ctx.Opts.TightBraces {
     flatPad = Text(" ")
   }
 

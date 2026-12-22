@@ -21,7 +21,8 @@ import (
 //           }`
 //
 // The flat form uses a single space inside the braces, matching
-// Prettier's `bracketSpacing: true` default. Empty object literals
+// Prettier's `bracketSpacing: true` default, and none when
+// PrintOptions.TightBraces is set. Empty object literals
 // collapse to `{}` with no inner space, matching every formatter.
 //
 // The second return value is the `covered` flag: see PrintNode. It is

@@ -17,10 +17,9 @@ import (
 //              c,
 //           }`
 //
-// The open/close braces always carry a single space inside in flat
-// mode, matching Prettier's `bracketSpacing: true` default for import
-// declarations (which is hard-coded; Prettier ignores `bracketSpacing`
-// for imports). Empty named imports `{}` collapse cleanly.
+// The open/close braces carry a single space inside in flat mode, matching
+// Prettier's `bracketSpacing: true` default, and none when
+// PrintOptions.TightBraces is set. Empty named imports `{}` collapse cleanly.
 //
 // The second return value is the `covered` flag: see PrintNode.
 func printNamedImports(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
