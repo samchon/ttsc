@@ -1,5 +1,8 @@
 import path from "node:path";
 
+/** The path rules of one system. */
+type PathRules = typeof path;
+
 /**
  * Drives that exist only in memory, for the rules that depend on which drive a
  * path leads to. A Windows layout then holds on every system. Names compare
@@ -15,7 +18,7 @@ export class AuthoredVolumes {
   private created = 0;
 
   public constructor(
-    public readonly path: path.PlatformPath,
+    public readonly path: PathRules,
     layout: {
       directories: readonly string[];
       files?: readonly string[];

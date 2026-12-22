@@ -91,7 +91,7 @@ export function test_descriptor_scratch_is_allocated_where_its_entry_can_be_reac
     ["no parent", path.posix, [], undefined, [], [], undefined],
   ] as [
     name: string,
-    paths: path.PlatformPath,
+    paths: typeof path,
     candidates: string[],
     record: string | undefined,
     codes: string[],
