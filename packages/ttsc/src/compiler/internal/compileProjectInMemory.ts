@@ -223,7 +223,7 @@ function compileProjectWithPlugins(
     throw error;
   } finally {
     try {
-      fs.rmSync(tempRoot, { force: true, recursive: true });
+      (options.edges?.remove ?? removeDirectory)(tempRoot);
     } catch (cleanupError) {
       if (failed) {
         throw new AggregateError(
@@ -248,6 +248,11 @@ function compileProjectWithPlugins(
       throw cleanupError;
     }
   }
+}
+
+/** Remove a directory this compile created, with everything below it. */
+function removeDirectory(directory: string): void {
+  fs.rmSync(directory, { force: true, recursive: true });
 }
 
 /**

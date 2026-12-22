@@ -37,6 +37,9 @@ export interface BuildEdges {
 
   /** Build ttsc's own compiler host, or find the built one. */
   readonly compiler?: typeof buildNativeCompiler;
+
+  /** Remove the private output directory of an in-memory compile. */
+  readonly remove?: (directory: string) => void;
 }
 
 type StartResident = (
