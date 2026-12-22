@@ -3,7 +3,6 @@ package linthost
 import (
   "bytes"
   "fmt"
-  "os"
   "path/filepath"
   "reflect"
   "strings"
@@ -21,17 +20,19 @@ import (
 // draw no finding from its rule. A fixture whose exact finding sequence matches
 // records its rules' behavioral witnesses.
 //
-//  1. Load and classify test/testdata/corpus, then materialize each positive or
-//     clean entry as its own temporary project.
-//  2. Resolve the real config and evaluate rules with their required checker.
+//  1. Load and classify test/testdata/corpus, then make each positive or clean
+//     entry a project of its own in memory. Only a fixture that needs the check
+//     command is written.
+//  2. Parse its config and evaluate rules with their required checker.
 //  3. Compare every finding's source file, rule, severity and line.
 //  4. Record a behavioral witness for each rule of a fully matching fixture.
 //
-// @evidence contracts/testing.md#behavioral-verification Each materialized project reaches loadRules, the production engine cycle, the real checker when a rule needs one, and the production diagnostic renderer; every case compares the complete ordered source/rule/severity/line sequence, rejecting extra companion findings, and warning-only cases retain the real check failure assertion.
+// @evidence contracts/testing.md#behavioral-verification Each project reaches the production config parser, the production engine cycle, the real checker when a rule needs one, and the production diagnostic renderer; every case compares the complete ordered source/rule/severity/line sequence, rejecting extra companion findings, and warning-only cases retain the real check failure assertion.
 // @evidence contracts/testing.md#independent-expectations Expected findings come from the authored `// expect:` annotations of each fixture, resolved by the corpus loader's annotation parser; neither Engine nor its renderer generates the expected diagnostic sequence, and the loader's parsing is separately verified by its own cases.
 // @evidence contracts/testing.md#distinguishing-cases Owns the classified non-skipped corpus, including options, renamed source files, TSX, companion inputs, checker-required rules and warning fixtures whose TypeScript errors must still fail check. The separate four-case command entry owns clean and warning-only success controls.
-// @evidence contracts/testing.md#execution-ownership TestLintFixtureCorpus is the discoverable Go entry; dynamically named fixture subcases share one selected Go process and are not separately addressable Evidence declarations. Real config, program and renderer operations run in-process over disposable t.TempDir projects without per-fixture native compilation or child hosts; a corpus that cannot be loaded or classified fails the entry.
+// @evidence contracts/testing.md#execution-ownership TestLintFixtureCorpus is the discoverable Go entry; dynamically named fixture subcases share one selected Go process and are not separately addressable Evidence declarations. Real config, program and renderer operations run in-process over projects in memory without per-fixture native compilation or child hosts; config discovery on the disk belongs to the find-lint-config cases; a corpus that cannot be loaded or classified fails the entry.
 func TestLintFixtureCorpus(t *testing.T) {
+  runBesideOthers(t)
   cases, err := loadLintCorpus(lintCorpusRoot)
   if err != nil {
     t.Fatal(err)
@@ -42,11 +43,16 @@ func TestLintFixtureCorpus(t *testing.T) {
   for _, fixture := range cases {
     t.Run(fixture.RelativeFile, func(t *testing.T) {
       t.Parallel()
-      projectRoot := t.TempDir()
-      if err := materializeCorpusProject(projectRoot, fixture); err != nil {
+      projectRoot := memoryProjectRoot(t)
+      files, err := corpusProjectFiles(fixture, true)
+      if err != nil {
         t.Fatal(err)
       }
-      resolver, err := loadRules(lintManifest(t), projectRoot, "tsconfig.json")
+      config, err := decodeConfigJSON([]byte(files["lint.config.json"]))
+      if err != nil {
+        t.Fatal(err)
+      }
+      resolver, err := parseExternalConfigStore(config, projectRoot)
       if err != nil {
         t.Fatal(err)
       }
@@ -61,21 +67,17 @@ func TestLintFixtureCorpus(t *testing.T) {
       var findings []*Finding
       if !engine.NeedsTypeChecker() && len(fixture.Companions) == 0 {
         location := filepath.Join(projectRoot, filepath.FromSlash(fixture.SourcePath))
-        source, err := os.ReadFile(location)
-        if err != nil {
-          t.Fatal(err)
-        }
         var file *shimast.SourceFile
         if strings.EqualFold(filepath.Ext(location), ".tsx") {
-          file = parseTSXFile(t, location, string(source))
+          file = parseTSXFile(t, location, fixture.Source)
         } else {
-          file = parseTSFile(t, location, string(source))
+          file = parseTSFile(t, location, fixture.Source)
         }
         project := &program{cwd: projectRoot}
         project.identity = normalizeProjectIdentity(project.identity, projectRoot, filepath.Join(projectRoot, "tsconfig.json"))
         findings = project.runCycleOver(engine, []*shimast.SourceFile{file})
       } else {
-        project, _, err := loadFixtureProgram(t, projectRoot, loadProgramOptions{
+        project, _, err := loadMemoryProgram(t, projectRoot, files, loadProgramOptions{
           forceNoEmit: true, needsRuleChecker: engine.needsStandalone,
         })
         if project != nil {
@@ -125,9 +127,14 @@ func TestLintFixtureCorpus(t *testing.T) {
         // Warning-only fixtures formerly failed because of TypeScript errors.
         // Preserve that exact command assertion, rather than treating warnings
         // as errors or relying on their count to predict the process status.
+        // The command reads its project from the disk.
+        written := t.TempDir()
+        if err := materializeCorpusProject(written, fixture); err != nil {
+          t.Fatal(err)
+        }
         var stdout, stderr bytes.Buffer
         status := RunCheckWithIO([]string{
-          "--cwd", projectRoot,
+          "--cwd", written,
           "--plugins-json", lintManifest(t), "--noEmit",
         }, &stdout, &stderr)
         if status == 0 {
