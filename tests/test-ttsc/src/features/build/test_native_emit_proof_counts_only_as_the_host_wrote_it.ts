@@ -19,7 +19,8 @@ import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
  * a module by that statement, so a broken one that is believed serves the wrong
  * file, and one that is dropped in silence hides a broken host.
  *
- * 1. Give each kind of statement after a passed, a failed and a killed run.
+ * 1. Give each kind of statement after a passed run, and one of each kind the
+ *    build tells apart after a failed and a killed one.
  * 2. Disturb the private folder of the statement during the run.
  * 3. Run a host published before the statement existed: it is never asked, and its
  *    outputs are found from outside.
@@ -100,35 +101,43 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
 
   const ledger = new TestFailureLedger();
 
-  // 1. Each statement against each end of the run.
-  type Verdict = Record<string, string[]> | RegExp | undefined;
+  // 1. Each statement after a passed run. A killed host is not read at all, and
+  // a failed one tells a whole, a missing, a cut-off and a misshapen statement
+  // apart, so one statement of each kind meets those ends.
+  type Verdict = "believed" | "dropped" | RegExp;
   const unread = /^Error: ttsc: native emit provenance could not be read$/;
   const invalid =
     /^Error: ttsc: native compiler returned invalid emit provenance$/;
-  for (const [name, statement, passed, failed] of [
-    ["one owner", { [output]: [source] }, "believed", "believed"],
-    ["no owner", { [output]: [] }, "believed", "believed"],
+  const killed = { signal: "SIGKILL" } as const;
+  for (const [name, statement, ...ends] of [
+    [
+      "one owner",
+      { [output]: [source] },
+      [{}, 0, "believed"],
+      [{ status: 2 }, 2, "believed"],
+      [killed, 1, "dropped"],
+    ],
+    ["no owner", { [output]: [] }, [{}, 0, "believed"]],
     [
       "two owners",
       { [output]: [source, at("src/other.ts")] },
-      "believed",
-      "believed",
+      [{}, 0, "believed"],
     ],
-    ["no output", {}, "believed", "believed"],
-    ["nothing written", undefined, unread, undefined],
-    ["a cut-off text", '{"', unread, undefined],
-    ["no object", [], invalid, undefined],
-    ["null", null, invalid, undefined],
-    ["a relative output", { "dist/main.js": [source] }, invalid, undefined],
-    ["a relative source", { [output]: ["main.ts"] }, invalid, undefined],
-    ["an owner outside a list", { [output]: source }, invalid, undefined],
-    ["an owner that is no name", { [output]: [1] }, invalid, undefined],
-  ] as [
-    string,
-    unknown,
-    "believed" | RegExp | undefined,
-    "believed" | undefined,
-  ][]) {
+    ["no output", {}, [{}, 0, "believed"]],
+    [
+      "nothing written",
+      undefined,
+      [{}, 0, unread],
+      [{ status: 2 }, 2, "dropped"],
+    ],
+    ["a cut-off text", '{"', [{}, 0, unread], [{ status: 2 }, 2, "dropped"]],
+    ["no object", [], [{}, 0, invalid], [{ status: 2 }, 2, "dropped"]],
+    ["null", null, [{}, 0, invalid]],
+    ["a relative output", { "dist/main.js": [source] }, [{}, 0, invalid]],
+    ["a relative source", { [output]: ["main.ts"] }, [{}, 0, invalid]],
+    ["an owner outside a list", { [output]: source }, [{}, 0, invalid]],
+    ["an owner that is no name", { [output]: [1] }, [{}, 0, invalid]],
+  ] as [string, unknown, ...[answerCommands.IReply, number, Verdict][]][]) {
     const act = (file: string | undefined): void => {
       if (statement !== undefined)
         fs.writeFileSync(
@@ -136,22 +145,17 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
           typeof statement === "string" ? statement : JSON.stringify(statement),
         );
     };
-    for (const [end, status, verdict] of [
-      [{}, 0, passed],
-      [{ status: 2 }, 2, failed],
-      [{ signal: "SIGKILL" }, 1, undefined],
-    ] as [answerCommands.IReply, number, "believed" | RegExp | undefined][])
+    for (const [end, status, verdict] of ends)
       ledger.row(`${name}, status ${status}`, () => {
-        const expected: Verdict =
-          verdict === "believed"
-            ? (statement as Record<string, string[]>)
-            : verdict;
-        if (expected instanceof RegExp)
-          assert.throws(() => build(act, end), expected);
+        if (verdict instanceof RegExp)
+          assert.throws(() => build(act, end), verdict);
         else {
           const result = build(act, end);
           assert.equal(result.status, status);
-          assert.deepEqual(result.emittedSources, expected);
+          assert.deepEqual(
+            result.emittedSources,
+            verdict === "believed" ? statement : undefined,
+          );
         }
         assert.equal(fs.existsSync(folder!), false, "the folder leaves");
       });
