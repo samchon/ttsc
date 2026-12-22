@@ -1,8 +1,10 @@
 package main
 
 import (
+  "errors"
   "os"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -14,8 +16,9 @@ import (
 // 1. Publish index.ts and OtherBefore in a committed shard generation.
 // 2. Change the first file, force a relative-root projection error, repair the root and change the second file.
 // 3. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
+// 4. Change a return type, let the compiler take the edit, and refuse the read that records it. The next request compares the edited shape with itself, so only a full projection can still reach the unchanged consumer.
 //
-// @evidence contracts/testing.md#behavioral-verification Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
+// @evidence contracts/testing.md#behavioral-verification An accepted edit that could not be recorded reports the read error, keeps the committed store and is rebuilt in full by the next request. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // @evidence contracts/testing.md#independent-expectations The expectations are literal states over index.ts and other.ts: a first edit that fails projection with a relative root must leave pending set and the committed generation/sequence unchanged. Recovery after the second edit must be incremental and changed, clear pending, advance the original base once, and contain FirstAfter and OtherAfter without BeforeEdit or OtherBefore. Committed shards also equal a full projection over the same compiler and extraction helpers; that differential comparison cannot independently detect a shared checker or extraction defect.
 // @evidence contracts/testing.md#distinguishing-cases Publish index.ts and OtherBefore in a committed shard generation. Change the first file, force a relative-root projection error, repair the root and change the second file. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // @evidence contracts/testing.md#execution-ownership TestServeShardsMergePendingAndNewEdits is a Go source-unit entry. snapshotGraphShardState calls the actual prepareShardSnapshot transaction and completes each prepared projection, including fallback, with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
@@ -78,6 +81,38 @@ func TestServeShardsMergePendingAndNewEdits(t *testing.T) {
   }
   if !foundFirst || !foundOther {
     t.Errorf("recovered store missed literal edits: FirstAfter=%v OtherAfter=%v", foundFirst, foundOther)
+  }
+  assertServeShardFactsMatchFullDump(t, session)
+
+  pick := func(name string) string {
+    return "export class One { mark = 1; }\nexport class Two { mark = 2; }\nexport function pick(): " + name + " { return new " + name + "(); }\n"
+  }
+  writeGraphFile(t, other, pick("One"))
+  writeGraphFile(t, first, "import { pick } from './other';\nexport const mark = pick().mark;\n")
+  if snapshot, _, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil {
+    t.Fatalf("consumer snapshot = snapshot:%v error:%v", snapshot != nil, err)
+  }
+  committed := session.graphStore
+  // The disk refuses the edited file from the moment the compiler holds it.
+  session.disk.metadata = func(path string) diskMetadata {
+    if filepath.Base(path) == "other.ts" {
+      return diskMetadata{}
+    }
+    return readDiskMetadata(path)
+  }
+  session.disk.read = func(path string) ([]byte, error) {
+    if filepath.Base(path) == "other.ts" && strings.Contains(session.compiler.Program().SourceFile(other).Text(), "new Two") {
+      return nil, os.ErrPermission
+    }
+    return os.ReadFile(path)
+  }
+  writeGraphFile(t, other, pick("Two"))
+  if snapshot, _, changed, err := snapshotGraphShardState(session); !errors.Is(err, os.ErrPermission) || snapshot != nil || changed || session.graphStore != committed {
+    t.Fatalf("unreadable accepted edit = snapshot:%v changed:%v error:%v", snapshot != nil, changed, err)
+  }
+  session.disk.metadata, session.disk.read = readDiskMetadata, os.ReadFile
+  if snapshot, mode, _, err := snapshotGraphShardState(session); err != nil || snapshot == nil || mode != serveModeRebuild || session.pending != nil {
+    t.Fatalf("recovered accepted edit = snapshot:%v mode:%q pending:%v error:%v", snapshot != nil, mode, session.pending != nil, err)
   }
   assertServeShardFactsMatchFullDump(t, session)
 }
