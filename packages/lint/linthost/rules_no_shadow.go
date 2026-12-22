@@ -10,7 +10,8 @@
 // is not hidden by it, while an outer function is, because it is hoisted.
 //
 // Type parameters, type-only imports, ambient bodies and the parameters of a
-// signature without a body bind nothing here.
+// signature without a body bind nothing here. The scopes hold the name of a
+// namespace for other rules, while this rule passes over it.
 package linthost
 
 import (
@@ -32,10 +33,13 @@ func (noShadow) Check(ctx *Context, node *shimast.Node) {
     return collector.bindings[left].name.Pos() < collector.bindings[right].name.Pos()
   })
   for _, binding := range collector.bindings {
+    if binding.declaration.Kind == shimast.KindModuleDeclaration {
+      continue
+    }
     name := identifierText(binding.name)
     for scope := binding.scope.parent; scope != nil; scope = scope.parent {
       outer := scope.names[name]
-      if outer == nil {
+      if outer == nil || outer.declaration.Kind == shimast.KindModuleDeclaration {
         continue
       }
       if !binding.namesInitializerOf(outer) && !binding.precedes(outer) {
@@ -207,9 +211,14 @@ func (collector *shadowCollector) within(node *shimast.Node, hoists bool, visit 
   collector.scope = outer
 }
 
+// declare records the first declaration of a name in scope. A namespace merges
+// into a class, function or enum of its name, so it gives way to them.
 func (collector *shadowCollector) declare(scope *shadowScope, name, declaration *shimast.Node) {
   text := identifierText(name)
-  if text == "" || text == "this" || scope.names[text] != nil {
+  if text == "" || text == "this" {
+    return
+  }
+  if first := scope.names[text]; first != nil && first.declaration.Kind != shimast.KindModuleDeclaration {
     return
   }
   binding := &shadowBinding{name: name, declaration: declaration, scope: scope}
@@ -291,6 +300,10 @@ func (collector *shadowCollector) walk(node *shimast.Node) {
   case shimast.KindModuleDeclaration:
     if node.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
       return
+    }
+    // The B of `namespace A.B {}` is a member of A.
+    if node.Parent.Kind != shimast.KindModuleDeclaration {
+      collector.declare(collector.scope, node.Name(), node)
     }
   case shimast.KindModuleBlock, shimast.KindClassStaticBlockDeclaration:
     collector.within(node, true, children)

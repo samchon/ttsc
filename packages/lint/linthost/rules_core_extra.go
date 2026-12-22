@@ -434,7 +434,7 @@ func (noNewSymbol) Check(ctx *Context, node *shimast.Node) {
   if ne == nil {
     return
   }
-  if identifierText(stripParens(ne.Expression)) == "Symbol" && !codeBindsName(node, "Symbol") {
+  if callee := stripParens(ne.Expression); identifierText(callee) == "Symbol" && namesGlobal(ctx, callee) {
     ctx.Report(node, "`Symbol` cannot be called with `new`.")
   }
 }
