@@ -10,10 +10,10 @@
 // `VariableDeclaration` inside that lacks an `Initializer`. `const` and
 // `using` declarations are skipped — the grammar already requires `const x =
 // ...`, so a `const` without an initializer is a syntax error, not a
-// rule violation. An ambient declaration cannot hold an initializer, and the
-// loop itself fills the variable of a `for...in` or `for...of`. The corpus
-// runner enables the rule via its `expect:` annotation; the rule has no
-// options.
+// rule violation. An ambient declaration cannot hold an initializer. The head
+// of a `for`, `for...in` or `for...of` is skipped as in ESLint: the loop itself
+// gives its variables their values. The corpus runner enables the rule via its
+// `expect:` annotation; the rule has no options.
 package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -35,7 +35,7 @@ func (initDeclarations) Check(ctx *Context, node *shimast.Node) {
     return
   }
   switch node.Parent.Kind {
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
+  case shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement:
     return
   }
   for _, decl := range list.Declarations.Nodes {

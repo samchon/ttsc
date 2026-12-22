@@ -122,7 +122,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"prefer-exponentiation-operator", "Math.pow(a, b);", []string{"Math.pow(a, b)"}},
     {"prefer-exponentiation-operator", "Math.max(a, b); a.pow(b); pow(a, b); a ** b; Math.pow;", nil},
 
-    {"init-declarations", "let a, b = 1, c: string; var d; for (let i, j = 0; ; ) {} function f() { let e; }", []string{"a", "c: string", "d", "i", "e"}},
+    {"init-declarations", "let a, b = 1, c: string; var d; for (let i, j = 0; ; ) { let k; } function f() { let e; }", []string{"a", "c: string", "d", "k", "e"}},
     {"init-declarations", "declare let a: string; declare namespace N { let b: string; } declare global { var c: string; } for (const d of e) {} for (let f in g) {} for (var h of i) {} let j = 1;", nil},
 
     {"grouped-accessor-pairs", "class A { get #a() { return 1; } b; set #a(v) {} get ['c']() { return 1; } d; set c(v) {} }", []string{"set #a(v) {}", "set c(v) {}"}},
