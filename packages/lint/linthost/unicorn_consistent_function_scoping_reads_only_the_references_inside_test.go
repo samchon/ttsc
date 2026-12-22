@@ -84,11 +84,11 @@ export const c = [a, a, a];
       fileMemo: &fileMemo{values: map[any]any{fileNodesKey{}: nodes}},
     }, file.AsNode())
     want := 1
-    if len(nodes.lists) == 0 {
+    if len(nodes.nodes) == 0 {
       want = 0
     }
     if reports != want {
-      t.Errorf("%d reports from %d kinds of nodes, want %d", reports, len(nodes.lists), want)
+      t.Errorf("%d reports from %d nodes, want %d", reports, len(nodes.nodes), want)
     }
   }
 }

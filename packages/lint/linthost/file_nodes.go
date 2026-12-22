@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -8,30 +9,39 @@ import (
 
 type fileNodesKey struct{}
 
-// fileNodes holds every node of one file by kind, each list in preorder.
+// fileNodes holds every node of one file in preorder and joins the ones of each
+// kind.
 //
 // The rules that search a whole file want a few kinds each, so a file was once
-// walked for every one of them.
+// walked for every one of them. A place is one more than the index of a node, so
+// that zero stands for none.
 type fileNodes struct {
-  // slots holds one more than the index of each kind in lists. A file has nodes
-  // of a small part of all kinds.
-  slots [shimast.KindCount]uint16
-  lists []kindNodes
-
-  // chains holds the dotted name of each call, once a rule asks.
-  chains     [][]string
-  chainsOnce sync.Once
-}
-
-// kindNodes is the nodes of one kind with the position of each in the preorder
-// of the file.
-type kindNodes struct {
   nodes []*shimast.Node
-  order []int32
+  // next holds for each node the place of the next one of its kind.
+  next []int32
+  // first holds the place of the first node of each kind.
+  first [shimast.KindCount]int32
+
+  // calls holds the calls of the file with the dotted name of each in chains,
+  // once a rule asks.
+  calls     []*shimast.Node
+  chains    [][]string
+  callsOnce sync.Once
 }
 
-// sharedFileNodes is the list both walks of a file read. They can overlap, so
-// the first that asks builds it and the other waits.
+// sharedFile is what both walks of a file read. They can overlap, so the first
+// that asks for a part builds it and the other waits. No rule changes a part.
+type sharedFile struct {
+  nodes    sharedFileNodes
+  comments sharedFileComments
+  scopes   sharedFileScopes
+}
+
+// release drops the parts when the last walk has ended.
+func (s *sharedFile) release() {
+  s.nodes.nodes, s.comments.tokens, s.scopes.scopes = nil, nil, nil
+}
+
 type sharedFileNodes struct {
   once  sync.Once
   nodes *fileNodes
@@ -63,35 +73,36 @@ var functionLikeKinds = []shimast.Kind{
 }
 
 func newFileNodes(file *shimast.SourceFile) *fileNodes {
-  nodes := &fileNodes{}
-  position := int32(0)
+  // The parser counted what it made, so the two lists do not grow.
+  nodes := &fileNodes{
+    nodes: make([]*shimast.Node, 0, file.NodeCount),
+    next:  make([]int32, 0, file.NodeCount),
+  }
+  var last [shimast.KindCount]int32
   walkDescendants(file.AsNode(), func(node *shimast.Node) {
-    if kind := int(node.Kind); kind >= 0 && kind < len(nodes.slots) {
-      slot := nodes.slots[kind]
-      if slot == 0 {
-        nodes.lists = append(nodes.lists, kindNodes{})
-        slot = uint16(len(nodes.lists))
-        nodes.slots[kind] = slot
-      }
-      list := &nodes.lists[slot-1]
-      list.nodes = append(list.nodes, node)
-      list.order = append(list.order, position)
+    nodes.nodes = append(nodes.nodes, node)
+    nodes.next = append(nodes.next, 0)
+    kind, place := int(node.Kind), int32(len(nodes.nodes))
+    if kind < 0 || kind >= len(last) {
+      return
     }
-    position++
+    if previous := last[kind]; previous != 0 {
+      nodes.next[previous-1] = place
+    } else {
+      nodes.first[kind] = place
+    }
+    last[kind] = place
   })
   return nodes
 }
 
-// ofKind returns the nodes of one kind. The caller must not change the list.
+// ofKind returns a new list of the nodes of one kind.
 func (n *fileNodes) ofKind(kind shimast.Kind) []*shimast.Node {
-  return n.list(kind).nodes
-}
-
-func (n *fileNodes) list(kind shimast.Kind) kindNodes {
-  if slot := n.slots[kind]; slot != 0 {
-    return n.lists[slot-1]
+  var list []*shimast.Node
+  for place := n.first[kind]; place != 0; place = n.next[place-1] {
+    list = append(list, n.nodes[place-1])
   }
-  return kindNodes{}
+  return list
 }
 
 // fileNodesOf returns the nodes of the file of ctx, which must have one.
@@ -100,8 +111,8 @@ func fileNodesOf(ctx *Context) *fileNodes {
     return cached.(*fileNodes)
   }
   var nodes *fileNodes
-  if ctx.sharedNodes != nil {
-    nodes = ctx.sharedNodes.get(ctx.File)
+  if ctx.shared != nil {
+    nodes = ctx.shared.nodes.get(ctx.File)
   } else {
     nodes = newFileNodes(ctx.File)
   }
@@ -115,8 +126,9 @@ func forEachFileNode(ctx *Context, kind shimast.Kind, visit func(*shimast.Node))
   if ctx == nil || ctx.File == nil {
     return
   }
-  for _, node := range fileNodesOf(ctx).ofKind(kind) {
-    visit(node)
+  nodes := fileNodesOf(ctx)
+  for place := nodes.first[kind]; place != 0; place = nodes.next[place-1] {
+    visit(nodes.nodes[place-1])
   }
 }
 
@@ -127,26 +139,26 @@ func forEachFileNodeOf(ctx *Context, kinds []shimast.Kind, visit func(*shimast.N
     return
   }
   nodes := fileNodesOf(ctx)
-  heads := make([]kindNodes, 0, len(kinds))
+  heads := make([]int32, 0, len(kinds))
   for _, kind := range kinds {
-    if list := nodes.list(kind); len(list.nodes) != 0 {
-      heads = append(heads, list)
+    if place := nodes.first[kind]; place != 0 {
+      heads = append(heads, place)
     }
   }
   for len(heads) != 0 {
-    next := 0
-    for i := 1; i < len(heads); i++ {
-      if heads[i].order[0] < heads[next].order[0] {
-        next = i
+    earliest := 0
+    for i, place := range heads {
+      if place < heads[earliest] {
+        earliest = i
       }
     }
-    head := &heads[next]
-    node := head.nodes[0]
-    head.nodes, head.order = head.nodes[1:], head.order[1:]
-    if len(head.nodes) == 0 {
-      heads = append(heads[:next], heads[next+1:]...)
+    place := heads[earliest]
+    if next := nodes.next[place-1]; next != 0 {
+      heads[earliest] = next
+    } else {
+      heads = slices.Delete(heads, earliest, earliest+1)
     }
-    visit(node)
+    visit(nodes.nodes[place-1])
   }
 }
 
@@ -156,12 +168,7 @@ func fileHasNodeOf(ctx *Context, kinds ...shimast.Kind) bool {
     return false
   }
   nodes := fileNodesOf(ctx)
-  for _, kind := range kinds {
-    if nodes.slots[kind] != 0 {
-      return true
-    }
-  }
-  return false
+  return slices.ContainsFunc(kinds, func(kind shimast.Kind) bool { return nodes.first[kind] != 0 })
 }
 
 // forEachFileCall visits the calls of the file of ctx with the chain of each, as
@@ -171,14 +178,14 @@ func forEachFileCall(ctx *Context, visit func(node *shimast.Node, call *shimast.
     return
   }
   nodes := fileNodesOf(ctx)
-  calls := nodes.ofKind(shimast.KindCallExpression)
-  nodes.chainsOnce.Do(func() {
-    nodes.chains = make([][]string, len(calls))
-    for i, node := range calls {
+  nodes.callsOnce.Do(func() {
+    nodes.calls = nodes.ofKind(shimast.KindCallExpression)
+    nodes.chains = make([][]string, len(nodes.calls))
+    for i, node := range nodes.calls {
       nodes.chains[i] = callChain(node.AsCallExpression().Expression)
     }
   })
-  for i, node := range calls {
+  for i, node := range nodes.calls {
     visit(node, node.AsCallExpression(), nodes.chains[i])
   }
 }

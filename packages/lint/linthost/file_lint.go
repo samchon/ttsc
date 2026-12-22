@@ -157,9 +157,8 @@ type fileLint struct {
   pending atomic.Int32
 
   syntax, typed filePass
-  // nodes and comments last until the last pass ends.
-  nodes    sharedFileNodes
-  comments sharedFileComments
+  // shared lasts until the last pass ends.
+  shared   sharedFile
   findings []*Finding
 }
 
@@ -204,7 +203,7 @@ func (f *fileLint) prepare() {
           f.entry.astCache = &fileASTCache{}
         }
         if f.entry.directives == nil || f.entry.directives.summaryOnly {
-          f.entry.directives = parseLintInlineDirectives(f.file, &f.comments)
+          f.entry.directives = parseLintInlineDirectives(f.file, &f.shared.comments)
         }
       }
       f.complete(0)
@@ -292,7 +291,7 @@ func (f *fileLint) run(passes rulePasses) {
     pass = &f.typed
   }
   if passes&syntaxPass != 0 && !f.cached {
-    f.entry.directives = parseLintInlineDirectives(f.file, &f.comments)
+    f.entry.directives = parseLintInlineDirectives(f.file, &f.shared.comments)
     f.lint.engine.collectUnknownDirectiveRules(f.entry.directives)
   }
   binding := f.lint.engine.bindFileRules(f, pass, passes)
@@ -317,7 +316,7 @@ func (f *fileLint) complete(ended int32) {
   if f.pending.Add(-ended) != 0 || (ended == 0 && f.passes != 0) {
     return
   }
-  f.nodes.nodes, f.comments.tokens = nil, nil
+  f.shared.release()
   found := mergePassFindings(f.syntax.found, f.typed.found)
   failed := f.syntax.failed || f.typed.failed
   cache, directives := f.lint.cache, f.entry.directives

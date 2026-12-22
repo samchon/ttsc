@@ -26,8 +26,7 @@ type sourceSpan struct {
 }
 
 // sharedFileComments is the comments of one file for its inline directives and
-// both of its walks. They can overlap, so the first that asks scans the file and
-// the others wait.
+// both of its walks.
 type sharedFileComments struct {
   once   sync.Once
   tokens []commentToken
@@ -45,11 +44,11 @@ func (s *sharedFileComments) get(file *shimast.SourceFile) []commentToken {
 // forEachFileComment visits the comments of the file of ctx as
 // forEachCommentToken does, and scans a file once for all its rules.
 func forEachFileComment(ctx *Context, visit func(kind shimast.Kind, pos, end int)) {
-  if ctx.sharedComments == nil {
+  if ctx.shared == nil {
     forEachCommentToken(ctx.File, visit)
     return
   }
-  for _, comment := range ctx.sharedComments.get(ctx.File) {
+  for _, comment := range ctx.shared.comments.get(ctx.File) {
     visit(comment.kind, comment.pos, comment.end)
   }
 }

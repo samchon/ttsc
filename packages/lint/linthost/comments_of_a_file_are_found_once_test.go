@@ -39,7 +39,7 @@ func TestCommentsOfAFileAreFoundOnce(t *testing.T) {
         t.Errorf("%s reads the comments %q, want %q", name, texts, want)
         return
       }
-      lists[name] = &ctx.sharedComments.tokens[0]
+      lists[name] = &ctx.shared.comments.tokens[0]
     }}
   }
   f := newLint(newPassRuleEngine(t, record("test/comments-syntax", false), record("test/comments-typed", true)), file)
@@ -50,7 +50,7 @@ func TestCommentsOfAFileAreFoundOnce(t *testing.T) {
   if lists["test/comments-syntax"] == nil || lists["test/comments-syntax"] != lists["test/comments-typed"] {
     t.Error("the two walks of a file scanned it twice")
   }
-  if f.comments.tokens != nil {
+  if f.shared.comments.tokens != nil {
     t.Error("the comments outlive the file's last walk")
   }
 
@@ -69,7 +69,7 @@ func TestCommentsOfAFileAreFoundOnce(t *testing.T) {
     count := func(settled bool) int {
       f := newLint(engine, parseTSFile(t, "/virtual/comment.ts", scenario.source))
       if settled {
-        f.comments.once.Do(func() {})
+        f.shared.comments.once.Do(func() {})
       }
       f.prepare()
       f.pending.Store(1)

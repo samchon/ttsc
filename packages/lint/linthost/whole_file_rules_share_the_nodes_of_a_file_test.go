@@ -15,8 +15,9 @@ import (
 // they held its checker, and no-var walked it once more for every `var`
 // (#2507, #2509).
 //
-//  1. Run the two walks of a file. Require one list in both, the source order
-//     over several kinds, and no list after the last walk.
+//  1. Run the two walks of a file. Require one list and one collection of the
+//     scopes in both, the source order over several kinds, no growth beyond the
+//     nodes the parser counted, and nothing left after the last walk.
 //  2. Give each binding rule an empty list and a checker that cannot answer.
 //     Require silence, because a rule that walks for itself asks the checker.
 //  3. Build the tables of the security, React, solid and prefer-readonly rules
@@ -30,11 +31,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Interleaved kinds expose a merge by kind, the second walk a list of its own, and the emptied tables a rule that still walks.
 // @evidence contracts/testing.md#execution-ownership Virtual files and direct calls need no Program or process.
 func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
-  seen := map[string]*fileNodes{}
+  seen, scopes := map[string]*fileNodes{}, map[string]*shadowCollector{}
   var order []shimast.Kind
   record := func(name string, typed bool) *passRule {
-    return &passRule{name: name, typed: typed, check: func(ctx *Context, _ *shimast.Node) {
-      seen[name] = fileNodesOf(ctx)
+    return &passRule{name: name, typed: typed, check: func(ctx *Context, node *shimast.Node) {
+      seen[name], scopes[name] = fileNodesOf(ctx), lexicalScopesOf(ctx, node)
       order = nil
       forEachFileNodeOf(ctx, []shimast.Kind{
         shimast.KindIfStatement,
@@ -50,15 +51,21 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
   f.prepare()
   f.pending.Store(2)
   f.run(syntaxPass)
-  if f.nodes.nodes == nil {
-    t.Fatal("the list ended before the second walk")
+  if f.shared.nodes.nodes == nil || f.shared.scopes.scopes == nil {
+    t.Fatal("the list or the scopes ended before the second walk")
   }
   f.run(typedPass)
   if seen["test/nodes-syntax"] == nil || seen["test/nodes-syntax"] != seen["test/nodes-typed"] {
     t.Error("the two walks of a file built two lists")
   }
-  if f.nodes.nodes != nil {
-    t.Error("the list outlives the file's last walk")
+  if scopes["test/nodes-syntax"] == nil || scopes["test/nodes-syntax"] != scopes["test/nodes-typed"] {
+    t.Error("the two walks of a file collected its scopes twice")
+  }
+  if f.shared.nodes.nodes != nil || f.shared.scopes.scopes != nil {
+    t.Error("the list or the scopes outlive the file's last walk")
+  }
+  if list := seen["test/nodes-syntax"]; list != nil && (cap(list.nodes) != file.NodeCount || cap(list.next) != file.NodeCount) {
+    t.Errorf("the list grew to %d and %d places for the %d nodes of the parser", cap(list.nodes), cap(list.next), file.NodeCount)
   }
   want := []shimast.Kind{
     shimast.KindDebuggerStatement,
@@ -114,7 +121,7 @@ func TestWholeFileRulesShareTheNodesOfAFile(t *testing.T) {
       fileMemo: &fileMemo{values: map[any]any{fileNodesKey{}: nodes}},
     }
     writes := 0
-    if len(nodes.lists) == 0 {
+    if len(nodes.nodes) == 0 {
       writes = len(preferReadonlyWrittenFields(ctx))
     }
     return [4]int{len(securityWrittenBindings(ctx)), len(ctx.reactDeclaredNames()), len(collectSolidState(&Context{File: file, fileMemo: ctx.fileMemo}).jsxAttrs), writes}

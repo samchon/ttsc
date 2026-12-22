@@ -127,11 +127,11 @@ func TestASTSelectorTriesOnlyTheKindsItCanMatch(t *testing.T) {
         fileMemo: &fileMemo{values: map[any]any{fileNodesKey{}: nodes}},
       }, file.AsNode())
       want := rule.listed
-      if len(nodes.lists) == 0 {
+      if len(nodes.nodes) == 0 {
         want = rule.empty
       }
       if reports != want {
-        t.Errorf("%s: %d reports from %d kinds of nodes, want %d", rule.name, reports, len(nodes.lists), want)
+        t.Errorf("%s: %d reports from %d nodes, want %d", rule.name, reports, len(nodes.nodes), want)
       }
     }
   }

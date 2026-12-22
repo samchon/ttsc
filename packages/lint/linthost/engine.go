@@ -248,8 +248,7 @@ type Context struct {
   collect        func(*Finding)
   projectResults publicrule.ProjectResultReader
   fileMemo       *fileMemo
-  sharedNodes    *sharedFileNodes
-  sharedComments *sharedFileComments
+  shared         *sharedFile
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
   external       *externalReads
