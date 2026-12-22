@@ -13,10 +13,10 @@ import (
  *  2. Attach the deferred acknowledgement to the model outside that carrier.
  *  3. Require the exact rooted repair and retain the deferred obligation.
  *
- * @evidence contracts/testing.md#behavioral-verification The native graph rule over the parser-backed ancestor schema reports the misplaced exclusion, the configured carrier path and the owed target.
+ * @evidence contracts/testing.md#behavioral-verification The native graph rule over an ancestor schema reports the misplaced exclusion, the configured carrier path and the owed target.
  * @evidence contracts/testing.md#independent-expectations The configured carrier is schema/exclude.schema from the claim root. The model is in schema/main.prisma, so its exclusion provides no coverage.
  * @evidence contracts/testing.md#distinguishing-cases The model's ordinary citation covers the stored heading. The neighboring exclusion is refused and the deferred heading remains owed.
- * @evidence contracts/testing.md#execution-ownership The Go unit uses actual graph and Prisma loader operations from a workspace-local fixture. No installed consumer or compiler host starts.
+ * @evidence contracts/testing.md#execution-ownership The Go unit runs the graph rule and the Prisma loader over a temporary fixture whose parsed models are authored. No Node parser, installed consumer or compiler host starts.
  */
 func TestGraphNamesTheRootedPrismaExclusionCarrier(t *testing.T) {
   schema := `/// A persisted sale.
@@ -27,11 +27,20 @@ model sales {
   id String @id
 }
 `
-  root := prismaBridgeRoot(t, nil)
-  requireColdPrismaSchemaFixture(t, root, "schema/main.prisma", schema)
-  messages := runIndexRuleAtRoot(t, filepath.Join(root, "project"), map[string]string{
+  root := t.TempDir()
+  project := filepath.Join(root, "project")
+  const carrier = "/// Lint-only carrier for schema exclusions.\n"
+  rememberDecodedPrismaSchema(t, project, map[string]string{
+    "../schema/exclude.schema": carrier,
+    "../schema/main.prisma":    schema,
+  }, prismaModel{
+    Name:          "sales",
+    Documentation: "A persisted sale.\n\n@evidence docs/spec.md#stored Stores the required sale.\n@evidenceExclude docs/spec.md#deferred The frontend owns this deferred section.",
+    Fields:        []prismaField{{Name: "id", Symbol: "column"}},
+  })
+  messages := runIndexRuleAtRoot(t, project, map[string]string{
     "src/placeholder.ts":       "export const placeholder = true;\n",
-    "../schema/exclude.schema": "/// Lint-only carrier for schema exclusions.\n",
+    "../schema/exclude.schema": carrier,
     "../docs/spec.md":          "## Stored {#stored}\n\n## Deferred {#deferred}\n",
   }, `{"claims":[{
     "name":"models","type":"prisma","root":"..",

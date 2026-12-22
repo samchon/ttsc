@@ -9,19 +9,19 @@ import (
  * Verifies Prisma graph findings distinguish a present unacknowledged relation
  * from a citation to an absent model.
  *
- *  1. Cover the Sale model and Seller.id against the actual schema bridge.
+ *  1. Cover the Sale model and Seller.id against the decoded schema.
  *  2. Require exactly the uncited Seller model and Seller.sales relation.
  *  3. Add a Discount citation and require its distinct unresolved finding
  *     beside the same two obligations.
  *
- * @evidence contracts/testing.md#behavioral-verification The graph rule produces the named relation obligation, then the named unresolved target. The real Prisma bridge supplies the model, column and relation inventory.
+ * @evidence contracts/testing.md#behavioral-verification The graph rule produces the named relation obligation, then the named unresolved target. The decoded schema supplies the model, column and relation inventory.
  * @evidence contracts/testing.md#independent-expectations The authored Sale hierarchy discharges its members, so no Sale obligation may appear. Seller.id is cited, while the Seller model and its Seller.sales relation are declared and uncited. Discount is absent from the schema.
  * @evidence contracts/testing.md#distinguishing-cases A missing acknowledgement has a live declared target. The later invalid citation names an undeclared target without satisfying the live obligation.
- * @evidence contracts/testing.md#execution-ownership The Go unit executes the graph rule in process over prepared TypeScript and a real parser bridge. No consumer package installation or compiler host starts.
+ * @evidence contracts/testing.md#execution-ownership The Go unit executes the graph rule in process over prepared TypeScript and authored parsed models. No Node parser, consumer installation or compiler host starts.
  */
 func TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets(t *testing.T) {
-  root := prismaBridgeRoot(t, nil)
-  requireColdPrismaSchemaFixture(t, root, "prisma/schema.prisma", prismaBridgeSchema)
+  root := t.TempDir()
+  rememberDecodedPrismaSchema(t, root, map[string]string{"prisma/schema.prisma": prismaBridgeSchema}, decodedPrismaBridgeModels()...)
   files := map[string]string{
     "prisma/schema.prisma": prismaBridgeSchema,
     "src/sale.ts": `/**

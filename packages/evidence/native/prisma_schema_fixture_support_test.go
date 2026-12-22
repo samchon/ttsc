@@ -3,6 +3,7 @@ package evidence
 import (
   "os"
   "path/filepath"
+  "sort"
   "testing"
 )
 
@@ -42,5 +43,36 @@ func requireColdPrismaSchemaFixture(t *testing.T, root string, sourcePath string
       prismaSchemas.order = append(prismaSchemas.order[:index], prismaSchemas.order[index+1:]...)
       break
     }
+  }
+}
+
+// rememberDecodedPrismaSchema writes one schema set and stores the models it
+// parses to, so a graph case reaches the loader's answer without a Node start.
+//
+// The files are named as the rule names them, relative to its root. The root
+// holds no `node_modules`, so a set the rule composes differently misses the
+// cache and fails on its loader instead of passing on other models. Cases that
+// prove the parser's own answer keep requireColdPrismaSchemaFixture.
+func rememberDecodedPrismaSchema(t *testing.T, root string, files map[string]string, models ...prismaModel) {
+  t.Helper()
+  sources := []string{}
+  for source, content := range files {
+    sources = append(sources, source)
+    requireColdPrismaSchemaFixture(t, root, source, content)
+  }
+  sort.Strings(sources)
+  digest := prismaContentDigest(root, sources)
+  prismaSchemas.store(digest, prismaSetOutcome{Models: models, digest: digest})
+}
+
+// decodedPrismaBridgeModels is what prismaBridgeSchema parses to, as
+// TestPrismaLoaderMaterializesALocatedPopulation proves with the real parser.
+func decodedPrismaBridgeModels() []prismaModel {
+  return []prismaModel{
+    {Name: "Sale", Documentation: "A sale.", Fields: []prismaField{
+      {Name: "id", Symbol: "column"}, {Name: "price", Symbol: "column"},
+      {Name: "seller_id", Symbol: "column"}, {Name: "seller", Symbol: "relation"},
+    }},
+    {Name: "Seller", Fields: []prismaField{{Name: "id", Symbol: "column"}, {Name: "sales", Symbol: "relation"}}},
   }
 }
