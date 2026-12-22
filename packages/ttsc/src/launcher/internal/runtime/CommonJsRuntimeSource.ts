@@ -124,11 +124,13 @@ export namespace CommonJsRuntimeSource {
    * The owned require differs from Node's own in two answers: `resolve`, and
    * the module API that `require("module")` gives. A call with any other
    * literal specifier, and the `main`, `cache` and `extensions` members, are
-   * the same on both, and `typeof` and the word in prose reach neither. Every
-   * other appearance of the name can carry the function to a place that asks
-   * for one of the two, and so can a direct `eval` or the wrapper's second
-   * argument. The text is not lexed: a name inside a comment or a string only
-   * prepares a module that did not need it.
+   * the same on both, and `typeof` of the name itself and the word in prose
+   * reach neither. Every other appearance of the name can carry the function to
+   * a place that asks for one of the two, and so can a direct `eval`. So can
+   * the wrapper's `arguments`, handed on or indexed, unless the module starts
+   * in strict mode: there they keep Node's require whatever the binding holds.
+   * The text is not lexed: a name inside a comment or a string only prepares a
+   * module that did not need it.
    *
    * WARNING (samchon/ttsc#2496): every CommonJS module of a program, installed
    * packages included, was parsed and given a rebuilt source map on each run.
@@ -139,7 +141,7 @@ export namespace CommonJsRuntimeSource {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No package name or location exempts a module.
    * @evidence contracts/common.md#meaningful-documentation The prose names the two differences, the uses that reach neither, and the cost this removes.
    * @evidence contracts/portability.md#os-neutral-implementation Only JavaScript text is read.
-   * @evidence contracts/performance.md#efficient-algorithms Three scans of the text stop at the first appearance that needs preparation, without tokens or a tree.
+   * @evidence contracts/performance.md#efficient-algorithms At most four scans of the text stop at the first appearance that needs preparation, without tokens or a tree.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Node loads a module once in a process, so its text is asked about once.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate keeps nothing.
    */
@@ -147,7 +149,7 @@ export namespace CommonJsRuntimeSource {
     return (
       OBSERVING_REQUIRE.test(source) ||
       /\beval\s*\(/.test(source) ||
-      /\barguments\s*\[\s*1\s*\]/.test(source)
+      (OBSERVING_ARGUMENTS.test(source) && !STRICT_START.test(source))
     );
   }
 
@@ -172,7 +174,7 @@ export namespace CommonJsRuntimeSource {
   export function prepare(source: string, filename: string): string {
     const facts = promptFacts(source) ?? parsedFacts(source);
     if (facts === undefined || facts.userRequire) return source;
-    const { strict, comments } = facts;
+    const { strict, directive } = facts;
     const firstBreak = /\r\n|[\r\n\u2028\u2029]/.exec(source);
     if (source.startsWith("#!") && firstBreak === null) return source;
     const offset = source.startsWith("#!")
@@ -182,19 +184,14 @@ export namespace CommonJsRuntimeSource {
     factories[FACTORY_KEY] ??= create;
     const factoryExpression = `globalThis[Symbol.for(${JSON.stringify(FACTORY_NAME)})]`;
     const header = `${strict ? '"use strict";' : ""}require=require("node:vm").runInThisContext(${JSON.stringify(factoryExpression)})(require,${JSON.stringify(filename)});`;
-    const trailing = comments.at(-1);
-    const directive =
-      trailing !== undefined && source.slice(trailing.end).trim() === ""
-        ? /^\s*[#@]\s*sourceMappingURL\s*=\s*(\S+)\s*$/.exec(trailing.text)
-        : null;
-    let map: Record<string, unknown> | undefined;
+    const map =
+      directive === undefined
+        ? undefined
+        : adjustedInlineMap(directive.uri, line, header.length);
     let body = source;
-    const uri = directive?.[1];
-    if (uri !== undefined) {
-      map = adjustedInlineMap(uri, line, header.length);
-    }
+    let shifted = map;
     if (map !== undefined) {
-      body = source.slice(0, trailing!.start);
+      body = source.slice(0, directive!.start) + source.slice(directive!.end);
     } else {
       const rows = Array(source.split(/\r\n|[\r\n\u2028\u2029]/).length).fill(
         "A",
@@ -208,7 +205,7 @@ export namespace CommonJsRuntimeSource {
         encodeColumn(line) +
         "A" +
         ",CAAC".repeat(first.length);
-      map = {
+      shifted = {
         version: 3,
         names: [],
         sources: [pathToFileURL(filename).href],
@@ -221,7 +218,7 @@ export namespace CommonJsRuntimeSource {
       header +
       body.slice(offset) +
       "\n//# sourceMappingURL=data:application/json;base64," +
-      Buffer.from(JSON.stringify(map)).toString("base64")
+      Buffer.from(JSON.stringify(shifted)).toString("base64")
     );
   }
 }
@@ -234,8 +231,8 @@ interface IModuleFacts {
   /** Its directive prologue contains `use strict`. */
   strict: boolean;
 
-  /** Comments, of which only the last one is consulted. */
-  comments: Array<{ end: number; start: number; text: string }>;
+  /** The last source-map comment, when only comments stand behind it. */
+  directive: { start: number; end: number; uri: string } | undefined;
 }
 
 /**
@@ -266,8 +263,24 @@ function parsedFacts(source: string): IModuleFacts | undefined {
         node.type === "FunctionDeclaration" && node.id?.name === "require",
     ),
     strict,
-    comments,
+    directive: closingDirective(source, comments),
   };
+}
+
+/** The last source-map comment of `comments` with only comments behind it. */
+function closingDirective(
+  source: string,
+  comments: ReadonlyArray<{ end: number; start: number; text: string }>,
+): IModuleFacts["directive"] {
+  let rest = source.length;
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const { start, end, text } = comments[index]!;
+    if (source.slice(end, rest).trim() !== "") return undefined;
+    const uri = /^\s*[#@]\s*sourceMappingURL\s*=\s*(\S+)\s*$/.exec(text)?.[1];
+    if (uri !== undefined) return { start, end, uri };
+    rest = start;
+  }
+  return undefined;
 }
 
 /**
@@ -277,7 +290,8 @@ function parsedFacts(source: string): IModuleFacts | undefined {
  * A module that declares its own `require` function has the two words side by
  * side, or a comment behind the first. The prologue is read token by token
  * until its first other statement. A source-map comment on a line of its own is
- * the last comment by its shape.
+ * the last comment by its shape. One with comments behind it, such as the
+ * footer of a bundler, needs the parse.
  */
 function promptFacts(source: string): IModuleFacts | undefined {
   if (/\bfunction\b\s*\*?\s*(?:require\b|\/[/*])/.test(source))
@@ -309,32 +323,51 @@ function promptFacts(source: string): IModuleFacts | undefined {
   }
   const directive =
     /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)[ \t\r\n]*$/.exec(source);
-  if (directive !== null && !isClosingLineComment(source, directive.index))
+  if (
+    directive === null
+      ? COMMENTED_DIRECTIVE.test(
+          source.slice(source.lastIndexOf("sourceMappingURL")),
+        )
+      : !isClosingLineComment(source, directive.index)
+  )
     return undefined;
   return {
     userRequire: false,
     strict,
-    comments:
+    directive:
       directive === null
-        ? []
-        : [
+        ? undefined
+        : closingDirective(source, [
             {
               start: directive.index,
               end: directive.index + 2 + directive[1]!.length,
               text: directive[1]!,
             },
-          ],
+          ]),
   };
 }
 
+/** The last map comment, from its name on, with nothing but comments behind. */
+const COMMENTED_DIRECTIVE =
+  /^sourceMappingURL\s*=\s*[^\s*]+[ \t]*(?:\*\/)?(?:\s|\/\/[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/;
+
 /**
  * An appearance of `require` that can ask the owned function for what Node's
- * own does not answer alike ({@link CommonJsRuntimeSource.observable}). The
- * last alternative of the exemptions is prose: no operator but `in`,
- * `instanceof` and `of` puts a word behind the name on its line.
+ * own does not answer alike ({@link CommonJsRuntimeSource.observable}). One
+ * exemption is prose: no operator but `in`, `instanceof` and `of` puts a word
+ * behind the name on its line. The last is `typeof require`, unless a member, a
+ * call or a comment that can hide one follows.
  */
 const OBSERVING_REQUIRE =
-  /(?<!\btypeof[ \t]{1,3})\brequire\b(?!\s*\(\s*(?:"(?!(?:node:)?module")[^"\\\r\n]*"|'(?!(?:node:)?module')[^'\\\r\n]*')\s*\)|\s*\.\s*(?:main|cache|extensions)\b|[ \t]+(?!(?:in|instanceof|of)\b)[A-Za-z])/;
+  /\brequire\b(?!\s*\(\s*(?:"(?!(?:node:)?module")[^"\\\r\n]*"|'(?!(?:node:)?module')[^'\\\r\n]*')\s*\)|\s*\.\s*(?:main|cache|extensions)\b|[ \t]+(?!(?:in|instanceof|of)\b)[A-Za-z]|(?<=\btypeof[ \t]{1,3}require)(?!\s*(?:[.([`/]|\?\.)))/;
+
+/** An appearance of `arguments` that is not its length or another literal index. */
+const OBSERVING_ARGUMENTS =
+  /\barguments\b(?!\s*(?:\.\s*length\b|\[\s*(?:0|[2-9]|[1-9]\d+)\s*\]))/;
+
+/** A module whose first token, behind comments, is `use strict`. */
+const STRICT_START =
+  /^(?:#![^\r\n]*)?(?:\s|\/\/[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*(?:"use strict"|'use strict')\s*(?:;|[\r\n]\s*(?!in\b|instanceof\b)[A-Za-z_$])/;
 
 type Resolver = (
   native: NodeJS.RequireResolve,

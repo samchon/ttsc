@@ -112,11 +112,20 @@ const inlineCache = new Map<
 const SOURCE_MAPPING_URL = /\/\/[#@] sourceMappingURL=([^\r\n]*)[ \t\r\n]*$/;
 
 /**
+ * The same comment with nothing but other comments behind it, such as the
+ * footer a bundler appends. The rewrite drops them with the old directive.
+ */
+const COMMENTED_SOURCE_MAPPING_URL =
+  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?:\s|\/\/(?![#@] sourceMappingURL=)[^\r\n]*|\/\*(?:[^*]|\*(?!\/))*\*\/)*$/;
+
+/**
  * Locate a real trailing line comment without treating string/regex text as
  * code.
  */
 function trailingSourceMapComment(source: string): RegExpExecArray | null {
-  const candidate = SOURCE_MAPPING_URL.exec(source);
+  const candidate =
+    SOURCE_MAPPING_URL.exec(source) ??
+    COMMENTED_SOURCE_MAPPING_URL.exec(source);
   if (candidate === null) return null;
   if (isClosingLineComment(source, candidate.index)) return candidate;
   let recognized = false;

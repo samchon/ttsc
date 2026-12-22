@@ -146,6 +146,19 @@ export function test_commonjs_runtime_source_preserves_bindings_and_locations():
     [true, "with (require) resolve(id)"],
     [true, "eval (text)"],
     [true, "arguments [ 1 ].resolve(id)"],
+    [true, "(function (e, r) {}).apply(this, arguments)"],
+    [true, "arguments[index]"],
+    [true, '"use strict"\n+arguments[1]'],
+    [false, "arguments.length; arguments[2]; arguments[ 10 ]"],
+    [false, '/* own */\n"use strict";\nf(arguments)'],
+    [false, "#!/usr/bin/env node\n'use strict'\nf(arguments)"],
+    [false, "typeof require === 'function'; f(typeof require)"],
+    [true, 'typeof require.resolve("./x")'],
+    [true, 'typeof require\n["resolve"]("./x")'],
+    [true, 'typeof require/**/.resolve("./x")'],
+    [true, 'typeof require?.resolve("./x")'],
+    [true, "typeof require(name)"],
+    [false, 'typeof require("./x")'],
   ] as const)
     assert.equal(CommonJsRuntimeSource.observable(text), observes, text);
 

@@ -18,7 +18,8 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * 1. Inline served maps given as base64, charset base64 and percent-encoded data
  *    URIs, prepare them, and require the original sources content, a file URL
- *    source and the shifted mapped positions.
+ *    source and the shifted mapped positions. Comments behind the map, and a map
+ *    in a block comment, change nothing.
  * 2. Repeat with a hashbang line and with an indexed section map.
  * 3. Feed malformed and unsupported map payloads and require the program to still
  *    execute and return its value.
@@ -77,8 +78,23 @@ export function test_commonjs_runtime_source_preserves_served_maps(): void {
     "data:application/json;charset=utf-8;base64," + encode(original),
     "data:application/json;charset=utf-8," +
       encodeURIComponent(JSON.stringify(original)),
+    "data:application/json;base64," + encode(original) + "\n/* footer */\n",
   ])
     check(uri);
+  // Node's own lanes prepare a text that no rewrite touched.
+  const authored = `data:application/json;base64,${encode(original)}`;
+  for (const directive of [
+    `//# sourceMappingURL=${authored}\n/* footer */\n// end`,
+    `/*# sourceMappingURL=${authored} */`,
+    `/*# sourceMappingURL=${authored} */\n/* footer */`,
+  ]) {
+    const prepared = CommonJsRuntimeSource.prepare(
+      `module.exports=42;\n${directive}`,
+      filename,
+    );
+    assert.equal(prepared.split("sourceMappingURL=").length, 2, directive);
+    assert.deepEqual(payload(prepared).sources, original.sources, directive);
+  }
 
   const hashbangMap = { ...original, mappings: ";AAEA,CAAC;AACA" };
   const hashbangSource =

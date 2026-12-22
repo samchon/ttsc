@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { Session } from "node:inspector/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -27,14 +28,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    unchanged map to its referenced subdirectory and check both URLs.
  * 5. Replace that map under the same text with ones whose sources are URLs.
  * 6. Assert a template that ends like a trailer is returned unchanged.
+ * 7. Put comments behind the trailer: it is rewritten all the same.
+ * 8. Rewrite 129 files and count which of them are rewritten again.
  *
  * @evidence contracts/testing.md#behavioral-verification inlineServedSourceMap preserves plain code, removes a dangling external trailer, and absolutizes inline or multi-source maps without altering executable body or map payload.
  * @evidence contracts/testing.md#independent-expectations Base64-decoded JSON is compared to literal names/mappings and independently constructed file URLs; unchanged code and a single trailer constrain the rewrite.
- * @evidence contracts/testing.md#distinguishing-cases Absent, missing, already-inline and two-source external maps distinguish passthrough, dangling cleanup and both source-anchor branches. Moving the multi-source map without changing its bytes checks that reusing a rewrite still depends on its directory, and changing its bytes in place checks that it depends on them. A template with the trailer's text is told from a trailer.
+ * @evidence contracts/testing.md#distinguishing-cases Absent, missing, already-inline and two-source external maps distinguish passthrough, dangling cleanup and both source-anchor branches. Moving the multi-source map without changing its bytes checks that reusing a rewrite still depends on its directory, and changing its bytes in place checks that it depends on them. A template with the trailer's text is told from a trailer. The file used last and the one used least recently tell the kept rewrites from the dropped one.
  * @evidence contracts/testing.md#execution-ownership The source unit invokes the authored inliner against private fixture map files; it does not emit a native program or start Node under the ttsx loader.
  */
 export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps =
-  () => {
+  async (): Promise<void> => {
     const dir = TestProject.tmpdir("ttsx-inline-map-edges-");
     const sourceFile = path.join(dir, "src", "lib.ts");
 
@@ -211,6 +214,56 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       literal,
       "a directive inside a template must not be stripped",
     );
+
+    // 7. A bundler's footer behind the directive leaves it the directive.
+    for (const footer of ["\n/* footer */\n", "\n// one\n/* two\n */ // three"])
+      assert.equal(
+        inlineServedSourceMap(
+          alreadyInline + footer,
+          path.join(dir, "footer.js"),
+          sourceFile,
+        ),
+        reinlined,
+        footer,
+      );
+
+    // 8. The last 128 rewrites are kept, by use.
+    const session = new Session();
+    session.connect();
+    try {
+      await session.post("Profiler.enable");
+      await session.post("Profiler.startPreciseCoverage", {
+        callCount: true,
+        detailed: false,
+      });
+      const kept = Array.from({ length: 129 }, (_, index) =>
+        path.join(dir, `kept${index}.js`),
+      );
+      for (const [name, files, expected] of [
+        ["as many as are kept", kept.slice(0, 128), 128],
+        ["the oldest, used again", [kept[0]!], 0],
+        ["one more", [kept[128]!], 1],
+        ["those still kept", [kept[0]!, kept[2]!], 0],
+        ["the one that left", [kept[1]!], 1],
+      ] as const) {
+        await session.post("Profiler.takePreciseCoverage");
+        for (const file of files)
+          inlineServedSourceMap(alreadyInline, file, sourceFile);
+        const { result } = await session.post("Profiler.takePreciseCoverage");
+        assert.equal(
+          result
+            .filter(({ url }) => url.endsWith("/inlineServedSourceMap.ts"))
+            .flatMap(({ functions }) => functions)
+            .filter(({ functionName }) => functionName === "rewrite")
+            .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
+          expected,
+          name,
+        );
+      }
+      await session.post("Profiler.stopPreciseCoverage");
+    } finally {
+      session.disconnect();
+    }
   };
 
 function decodeInlineMap(text: string): Record<string, unknown> {
