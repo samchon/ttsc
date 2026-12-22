@@ -30,11 +30,11 @@ export class AuthoredDescriptorEvaluator {
   ) => answerCommands.IReply | undefined = () => undefined;
 
   /**
-   * @param describe The descriptor a request evaluates to now.
+   * @param describe The descriptor a requested file evaluates to now.
    * @param inputs The files a request loads now, beside itself.
    */
   public constructor(
-    private readonly describe: () => unknown,
+    private readonly describe: (request: string) => unknown,
     private readonly inputs: () => readonly string[] = () => [],
   ) {}
 
@@ -43,19 +43,24 @@ export class AuthoredDescriptorEvaluator {
     this.printed += output.toString();
   };
 
+  /** Answer one evaluation, for a load that also starts other commands. */
+  public readonly answer = (
+    command: answerCommands.ICommand,
+  ): answerCommands.IReply => {
+    const evaluation = this.evaluate(command);
+    this.evaluations.push(evaluation);
+    const replied = this.reply(evaluation);
+    if (evaluation.report !== undefined)
+      fs.writeFileSync(evaluation.out, JSON.stringify(evaluation.report));
+    if (evaluation.rows !== undefined)
+      fs.writeFileSync(evaluation.rowsOut, evaluation.rows);
+    return replied ?? {};
+  };
+
   /** Run one synchronous load whose evaluations are answered here. */
   public run<T>(task: () => T): T {
     return answerCommands(
-      (command) => {
-        const evaluation = this.evaluate(command);
-        this.evaluations.push(evaluation);
-        const replied = this.reply(evaluation);
-        if (evaluation.report !== undefined)
-          fs.writeFileSync(evaluation.out, JSON.stringify(evaluation.report));
-        if (evaluation.rows !== undefined)
-          fs.writeFileSync(evaluation.rowsOut, evaluation.rows);
-        return replied ?? {};
-      },
+      this.answer,
       task,
       (command) => {
         return (
@@ -94,7 +99,7 @@ export class AuthoredDescriptorEvaluator {
       .map((input) => `${JSON.stringify(input)}\n`);
     const typed = command.args.includes("--no-plugins");
     const observation = { complete: finished.complete, lines };
-    const descriptor = this.describe();
+    const descriptor = this.describe(request);
     return {
       command,
       out: command.env.TTSC_PLUGIN_DESCRIPTOR_OUT!,
