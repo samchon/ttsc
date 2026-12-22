@@ -301,9 +301,16 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
 
   t.Run("forgotten and kept", func(t *testing.T) {
     proxy, output, send := session(t, &stateSource{})
+    computing, _ := proxy.nextDiagnosticsGenerations(stateDocument)
     send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"workspace/didChangeWatchedFiles","params":{"changes":[{"uri":%q,"type":%d}]}}`, stateDocument, fileChangeTypeDeleted))
     if output.Len() != 0 {
       t.Errorf("a deleted document without findings was published: %s", output)
+    }
+    if err := proxy.writePublishDiagnosticsIfCurrent(stateDocument, nil, nil, computing); err != nil {
+      t.Fatal(err)
+    }
+    if output.Len() != 0 {
+      t.Errorf("findings computed before the document was deleted were written: %s", output)
     }
     proxy.rememberPluginDiagnostics(stateDocument, nil, []LSPDiagnostic{{Message: "found"}})
     send(stateClose)
