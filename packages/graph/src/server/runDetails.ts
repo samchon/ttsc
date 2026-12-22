@@ -6,7 +6,8 @@ import { ITtscGraphDocTag } from "../structures/ITtscGraphDocTag";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
-import { isExternalNode, isTestPath } from "./pathPolicy";
+import { isExternalNode } from "./pathPolicy";
+import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 
@@ -297,8 +298,7 @@ function refs(
   limit: number,
   includeExternal: boolean,
 ): ITtscGraphDetails.IReference[] {
-  const ranked: RankedReference[] = [];
-  let order = 0;
+  const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of edges) {
     if (STRUCTURAL_KINDS.has(edge.kind)) continue;
     const other = graph.node(end === "to" ? edge.to : edge.from);
@@ -314,13 +314,9 @@ function refs(
     if (other.evidence?.startLine) ref.line = other.evidence.startLine;
     const evidence = edgeEvidenceOf(edge);
     if (evidence !== undefined) ref.evidence = evidence;
-    retainRanked(
-      ranked,
-      { ref, rank: refRank(ref, edge), order: order++ },
-      limit,
-    );
+    retainRanked(ranked, ref, limit);
   }
-  return ranked.map((item) => item.ref);
+  return ranked;
 }
 
 const executionKinds = new Set([
@@ -339,8 +335,7 @@ function dependencyRefs(
   limit: number,
   includeExternal: boolean,
 ): ITtscGraphDetails.IReference[] {
-  const ranked: RankedReference[] = [];
-  let order = 0;
+  const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.outgoing(node.id)) {
     if (!kinds.has(edge.kind)) continue;
     const other = graph.node(edge.to);
@@ -357,14 +352,9 @@ function dependencyRefs(
     if (other.evidence?.startLine) ref.line = other.evidence.startLine;
     const evidence = edgeEvidenceOf(edge);
     if (evidence !== undefined) ref.evidence = evidence;
-    retainRanked(
-      ranked,
-      { ref, rank: refRank(ref, edge), order: order++ },
-      limit,
-      true,
-    );
+    retainRanked(ranked, ref, limit, true);
   }
-  return ranked.map((item) => item.ref);
+  return ranked;
 }
 
 function incomingDependencyRefs(
@@ -374,8 +364,7 @@ function incomingDependencyRefs(
   limit: number,
   includeExternal: boolean,
 ): ITtscGraphDetails.IReference[] {
-  const ranked: RankedReference[] = [];
-  let order = 0;
+  const ranked: ITtscGraphDetails.IReference[] = [];
   for (const edge of graph.incoming(node.id)) {
     if (!kinds.has(edge.kind)) continue;
     const other = graph.node(edge.from);
@@ -391,44 +380,30 @@ function incomingDependencyRefs(
     if (other.evidence?.startLine) ref.line = other.evidence.startLine;
     const evidence = edgeEvidenceOf(edge);
     if (evidence !== undefined) ref.evidence = evidence;
-    retainRanked(
-      ranked,
-      { ref, rank: refRank(ref, edge), order: order++ },
-      limit,
-      true,
-    );
+    retainRanked(ranked, ref, limit, true);
   }
-  return ranked.map((item) => item.ref);
+  return ranked;
 }
 
-interface RankedReference {
-  ref: ITtscGraphDetails.IReference;
-  rank: number;
-  order: number;
-}
-
-/** Keep the best capped references in stable score order as edges arrive. */
+/** Keep the best capped references in order as edges arrive; ties keep theirs. */
 function retainRanked(
-  ranked: RankedReference[],
-  candidate: RankedReference,
+  ranked: ITtscGraphDetails.IReference[],
+  candidate: ITtscGraphDetails.IReference,
   limit: number,
   deduplicate = false,
 ): void {
   if (deduplicate) {
     const duplicate = ranked.findIndex(
       (item) =>
-        item.ref.relation === candidate.ref.relation &&
-        item.ref.id === candidate.ref.id,
+        item.relation === candidate.relation && item.id === candidate.id,
     );
     if (duplicate >= 0) {
-      if (ranked[duplicate]!.rank <= candidate.rank) return;
+      if (compareReferences(ranked[duplicate]!, candidate) <= 0) return;
       ranked.splice(duplicate, 1);
     }
   }
   const position = ranked.findIndex(
-    (item) =>
-      candidate.rank < item.rank ||
-      (candidate.rank === item.rank && candidate.order < item.order),
+    (item) => compareReferences(candidate, item) < 0,
   );
   if (position < 0) {
     if (ranked.length < limit) ranked.push(candidate);
@@ -463,57 +438,6 @@ function capOf(
 ): number {
   const n = value === undefined || !Number.isFinite(value) ? fallback : value;
   return Math.max(1, Math.min(max, Math.floor(n)));
-}
-
-/**
- * Which references a capped list keeps.
- *
- * Kind leads: what a symbol calls says more about it than what it names in a
- * type position. Within a kind the source order decides, which is a stable
- * tiebreak and nothing more — so a symbol with two hundred callers used to
- * answer with whichever two happened to be written nearest the top of their
- * file, and for Excalidraw's `mutateElement` those two were a sort test and a
- * duplication test. A test is not who runs the code in production, and the tour
- * already carries the tests it found in a section of their own, so a reference
- * from a test file ranks below every reference from the code under test.
- */
-function refRank(
-  ref: ITtscGraphDetails.IReference,
-  edge: ITtscGraphEdge,
-): number {
-  return (
-    (isTestPath(ref.file) ? 1 : 0) * 10_000_000 +
-    edgeKindRank(edge.kind) * 100_000 +
-    evidenceRank(edge) +
-    (ref.file.startsWith("bundled://") ? 20_000 : 0)
-  );
-}
-
-function evidenceRank(edge: ITtscGraphEdge): number {
-  const line = edge.evidence?.startLine ?? 9_999;
-  const col = edge.evidence?.startCol ?? 999;
-  return line * 100 + col;
-}
-
-function edgeKindRank(kind: string): number {
-  switch (kind) {
-    case "calls":
-      return 0;
-    case "instantiates":
-      return 1;
-    case "accesses":
-    case "renders":
-      return 2;
-    case "overrides":
-      return 3;
-    case "extends":
-    case "implements":
-      return 4;
-    case "type_ref":
-      return 5;
-    default:
-      return 10;
-  }
 }
 
 /**

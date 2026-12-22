@@ -3,6 +3,7 @@ import { TtscGraphReadonly } from "../model/TtscGraphReadonly";
 import { ITtscGraphEdge } from "../structures/ITtscGraphEdge";
 import { ITtscGraphEntrypoints } from "../structures/ITtscGraphEntrypoints";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
+import { compareReferences } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, edgeEvidenceOf, signatureOf } from "./runDetails";
@@ -58,7 +59,7 @@ export function runEntrypoints(
     ...hit,
   }));
 
-  const mentions = directMentions(graph, query).map((handle) => {
+  const mentions = directMentions(query).map((handle) => {
     const resolved = resolveGraphHandle(graph, handle, 6);
     const mention: ITtscGraphEntrypoints.IMention = { handle };
     if (resolved.node !== undefined)
@@ -167,10 +168,8 @@ function refs(
   end: "to" | "from",
   limit: number,
 ): { items: ITtscGraphEntrypoints.IReference[]; truncated: boolean } {
-  const ranked: Array<{ ref: ITtscGraphEntrypoints.IReference; rank: number }> =
-    [];
+  const ranked: ITtscGraphEntrypoints.IReference[] = [];
   const seen = new Set<string>();
-  let available = 0;
   for (const edge of edges) {
     if (STRUCTURAL_KINDS.has(edge.kind)) continue;
     const other = graph.node(end === "to" ? edge.to : edge.from);
@@ -178,75 +177,27 @@ function refs(
     const key = `${edge.kind}:${other.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    available++;
-    const ref = refOf(other, edge);
-    ranked.push({ ref, rank: refRank(ref, edge) });
+    ranked.push(refOf(other, edge));
   }
-  ranked.sort((a, b) => a.rank - b.rank);
-  const items: ITtscGraphEntrypoints.IReference[] = [];
-  for (const item of ranked) {
-    if (items.length < limit) items.push(item.ref);
-  }
-  return { items, truncated: available > items.length };
+  ranked.sort(compareReferences);
+  return { items: ranked.slice(0, limit), truncated: ranked.length > limit };
 }
 
-function refRank(
-  ref: ITtscGraphEntrypoints.IReference,
-  edge: ITtscGraphEdge,
-): number {
-  return (
-    edgeKindRank(edge.kind) * 100_000 +
-    evidenceRank(edge) +
-    (ref.file.startsWith("bundled://") ? 20_000 : 0)
-  );
-}
-
-function evidenceRank(edge: ITtscGraphEdge): number {
-  const line = edge.evidence?.startLine ?? 9_999;
-  const col = edge.evidence?.startCol ?? 999;
-  return line * 100 + col;
-}
-
-function edgeKindRank(kind: string): number {
-  switch (kind) {
-    case "calls":
-      return 0;
-    case "instantiates":
-      return 1;
-    case "accesses":
-    case "renders":
-      return 2;
-    case "overrides":
-      return 3;
-    case "extends":
-    case "implements":
-      return 4;
-    case "type_ref":
-      return 5;
-    default:
-      return 10;
-  }
-}
-
-function directMentions(graph: TtscGraphMemory, query: string): string[] {
+function directMentions(query: string): string[] {
   const handles = new Set<string>();
-  for (const token of query.split(/\s+/)) {
+  // An id holds a file name and often a dotted symbol. It is one mention, also
+  // when its file is out of date, so neither part is read as a name of its own.
+  const rest = query.replace(/[^\s`]+/g, (token) => {
     const handle = normalizeNodeIdToken(token);
-    if (handle !== undefined && graph.node(handle) !== undefined) {
-      handles.add(handle);
-    }
-  }
-  for (const match of query.matchAll(/`([^`]+)`/g)) {
-    const raw = match[1] ?? "";
-    const id = normalizeNodeIdToken(raw);
-    if (id !== undefined && graph.node(id) !== undefined) {
-      handles.add(id);
-      continue;
-    }
-    const handle = normalizeHandle(raw);
+    if (handle === undefined) return token;
+    handles.add(handle);
+    return "#";
+  });
+  for (const match of rest.matchAll(/`([^`]+)`/g)) {
+    const handle = normalizeHandle(match[1] ?? "");
     if (handle !== undefined) handles.add(handle);
   }
-  for (const match of query.matchAll(
+  for (const match of rest.matchAll(
     /\b[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+\b/g,
   )) {
     const handle = normalizeHandle(match[0]);

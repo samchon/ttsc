@@ -271,8 +271,6 @@ function scoreNode(
     }
   }
 
-  if (requestedKinds.has(node.kind)) score += 16;
-
   let covered = 0;
   for (const term of terms) {
     if (nameSubs.includes(term)) {
@@ -293,6 +291,10 @@ function scoreNode(
   if (name.startsWith(terms[0]!)) score += 4;
 
   if (score <= 0) return 0;
+
+  // A kind the query names strengthens a match and is none by itself, or
+  // "Zebra class" would answer with every class of the project.
+  if (requestedKinds.has(node.kind)) score += 16;
 
   // Centrality: a symbol the codebase leans on is a likelier target.
   const fan = degree(graph, node.id);
@@ -368,7 +370,7 @@ function requestedSymbolKinds(query: string): Set<string> {
     kinds.add("method");
     kinds.add("variable");
   }
-  if (/\bclasses?\b/.test(lc)) kinds.add("class");
+  if (/\bclass(?:es)?\b/.test(lc)) kinds.add("class");
   if (/\binterfaces?\b/.test(lc)) kinds.add("interface");
   if (/\btypes?\b/.test(lc)) kinds.add("type");
   if (/\bvariables?\b|\bconst\b|\blet\b/.test(lc)) kinds.add("variable");

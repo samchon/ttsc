@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 
 import { runTour } from "../../../../packages/graph/src/server/runTour";
-import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import type { ITtscGraphTour } from "../../../../packages/graph/src/structures/ITtscGraphTour";
-import {
-  type ResolverGraphNode,
-  createSyntheticGraph,
-} from "../internal/resolverGraph";
+import { type IGraphScene, createSceneGraph } from "../internal/resolverGraph";
 
 /**
  * Verifies what a tour opens on and the order of everything it lists around it.
@@ -154,10 +150,8 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
   }
 }
 
-/** Declarations as node ids, relations as `from kind to` over symbol names. */
-interface IScene {
-  nodes: (string | [id: string, facts: Partial<ResolverGraphNode>])[];
-  edges: string[];
+interface IScene extends IGraphScene {
+  edges: readonly string[];
 }
 
 interface IRanking extends IScene {
@@ -349,47 +343,8 @@ function tour(
   scene: IScene,
   props: Partial<ITtscGraphTour.IRequest> = {},
 ): ITtscGraphTour {
-  const nodes: ResolverGraphNode[] = [];
-  const ids = new Map<string, string>();
-  for (const [index, entry] of scene.nodes.entries()) {
-    const [id, facts] = typeof entry === "string" ? [entry, {}] : entry;
-    const [file, symbol] = id.split("#") as [string, string];
-    const [qualifiedName, kind] = symbol.split(":") as [string, string];
-    ids.set(qualifiedName, id);
-    nodes.push({
-      id,
-      name: qualifiedName.split(".").at(-1)!,
-      qualifiedName,
-      kind: kind as ResolverGraphNode["kind"],
-      file,
-      external: false,
-      evidence: { startLine: index + 1 },
-      ...facts,
-    });
-  }
-  const edges = scene.edges.map((edge, index): ITtscGraphDump.IEdge => {
-    const [source, kind, target] = edge.split(" ") as [string, string, string];
-    let from = ids.get(source);
-    if (from === undefined) {
-      from = `${source}#module:module`;
-      ids.set(source, from);
-      nodes.push({
-        id: from,
-        name: source,
-        kind: "module",
-        file: source,
-        external: false,
-      });
-    }
-    return {
-      from,
-      to: ids.get(target)!,
-      kind: kind as ITtscGraphDump.IEdge["kind"],
-      evidence: { startLine: index + 101 },
-    };
-  });
   return runTour(
-    createSyntheticGraph(nodes, edges),
+    createSceneGraph(scene),
     { type: "tour", reinterpretations: [], ...props },
     "Explain everything",
   ).result;
