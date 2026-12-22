@@ -30,29 +30,44 @@ func GitIgnoredFiles(cwd string, g *Graph) map[string]bool {
   if cwd == "" || g == nil {
     return nil
   }
-  seen := make(map[string]bool)
-  var paths []string
-  for _, node := range g.Nodes {
-    f := node.File
-    if f == "" || strings.HasPrefix(f, "bundled:///") || seen[f] {
-      continue
-    }
-    seen[f] = true
-    paths = append(paths, f)
-  }
-  if len(paths) == 0 {
+  query := gitIgnoreQuery(g)
+  if query == "" {
     return nil
   }
   cmd := exec.Command("git", "-C", cwd, "check-ignore", "--stdin", "-z")
-  cmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+  cmd.Stdin = strings.NewReader(query)
   // check-ignore exits 0 with the ignored paths on stdout, 1 (an error to
   // Output) with no output when none match, and 128 when git cannot run. Only
   // stdout matters: parse it whenever it is non-empty, ignore the exit code.
   observation := e2etrace.BeginCommand(cmd, "Output")
   out, outputErr := cmd.Output()
   observation.Result(outputErr)
+  return gitIgnoredAnswer(string(out))
+}
+
+// gitIgnoreQuery is the check-ignore input that asks about each physical source
+// file of the graph once, every path ended by a NUL byte, or "" when the graph
+// has none.
+func gitIgnoreQuery(g *Graph) string {
+  seen := make(map[string]bool)
+  var query strings.Builder
+  for _, node := range g.Nodes {
+    f := node.File
+    if f == "" || strings.HasPrefix(f, "bundled:///") || seen[f] {
+      continue
+    }
+    seen[f] = true
+    query.WriteString(f)
+    query.WriteByte(0)
+  }
+  return query.String()
+}
+
+// gitIgnoredAnswer is the set of paths a NUL-delimited check-ignore output
+// names, or nil when it names none.
+func gitIgnoredAnswer(out string) map[string]bool {
   ignored := make(map[string]bool)
-  for _, path := range strings.Split(string(out), "\x00") {
+  for _, path := range strings.Split(out, "\x00") {
     if path != "" {
       ignored[path] = true
     }

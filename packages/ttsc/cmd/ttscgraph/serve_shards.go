@@ -107,11 +107,6 @@ type serveGraphIdentity struct {
   caseSensitive bool
 }
 
-func (s *graphSession) SnapshotShards() (*serveGraphSnapshot, string, bool, error) {
-  snapshot, mode, changed, _, _, err := s.snapshotShardsWithTiming()
-  return snapshot, mode, changed, err
-}
-
 func (s *graphSession) snapshotShardsWithTiming() (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
   prepared, mode, changed, semanticDuration, preparationDuration, err := s.prepareShardSnapshot()
   if err != nil || prepared == nil {
