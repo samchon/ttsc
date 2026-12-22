@@ -37,19 +37,20 @@ type serveHost struct {
 }
 
 func nativeServeHost() serveHost {
-  return serveHost{git: graph.RunGit, environment: os.Getenv, producer: serveProducer(), executable: executableIdentity()}
+  return serveHost{git: graph.RunGit, environment: os.Getenv, producer: serveProducer(), executable: executableIdentity(os.Executable())}
 }
 
-// executableIdentity names the running file and what a rebuild of it changes,
-// or is empty when the file cannot be found.
-func executableIdentity() string {
-  executable, err := os.Executable()
+// executableIdentity tells the file of a build from the one that takes its
+// place, or is empty when it cannot. Package managers give every file of every
+// version one modification time, and two versions can have one size, so the
+// place on the disk and the time of its last change belong to it.
+func executableIdentity(path string, err error) string {
   if err != nil {
     return ""
   }
-  file, err := os.Stat(executable)
-  if err != nil {
+  metadata := readDiskMetadata(path)
+  if metadata.status != diskFile {
     return ""
   }
-  return fmt.Sprintf("%s\x00%d\x00%d", executable, file.Size(), file.ModTime().UnixNano())
+  return fmt.Sprintf("%s\x00%v", path, metadata)
 }

@@ -15,6 +15,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
+  "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
 // TestServeRestoresAProvenAnswer verifies that a server of an unchanged project
@@ -28,7 +29,8 @@ import (
 //     the output has the same bytes.
 //  2. Move one input after the other. Nothing is restored until a server has
 //     answered for the new state.
-//  3. Damage the file, and give a server compiler arguments.
+//  3. Damage the file, give a server what no proof names, and put another build in
+//     the place of the executable.
 //  4. Edit a source behind a restored answer: one shard follows on its base.
 //  5. Edit a source of a loaded session many times. The next server restores the
 //     last state, and the file stays in proportion to the answer. A step that
@@ -39,7 +41,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real request loop loads, answers and stores over a project on disk, and the real restore reads it back. Whether a Program was loaded is read from the session.
 // @evidence contracts/testing.md#independent-expectations A build of the same state by a server that stores nothing gives the bytes a restored answer must have. The rows name inputs that change a graph or its proof, so none may restore.
-// @evidence contracts/testing.md#distinguishing-cases A source, a root, a linked folder, a config, a module candidate, the ignore rules, the executable and the artifact set move alone. A damaged shard, a cut file, both forms of naming a generation, and whole and partial steps are separate.
+// @evidence contracts/testing.md#distinguishing-cases A source, a root, a linked folder, a config, an extended config, a module candidate, the ignore rules, the executable and the artifact set move alone. A damaged shard, a cut file, both forms of naming a generation, and whole and partial steps are separate.
 // @evidence contracts/testing.md#execution-ownership Go unit test: compiler sessions run in this process over a temporary project, and the test answers for Git, so no process starts.
 func TestServeRestoresAProvenAnswer(t *testing.T) {
   root := graphSessionFixture(t)
@@ -159,7 +161,11 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
       createAuxiliaryDirectoryLink(t, filepath.Join(root, "two"), linked)
     }},
     {"a config", func() {
-      writeGraphFile(t, config, `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"},"include":["src"]}`)
+      writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs"}}`)
+      writeGraphFile(t, config, `{"extends":"./base.json","include":["src"]}`)
+    }},
+    {"an extended config", func() {
+      writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2021","module":"commonjs"}}`)
     }},
     {"a module candidate", func() {
       writeGraphFile(t, filepath.Join(root, "node_modules", "late", "index.d.ts"), "export declare const late: 1;\n")
@@ -200,15 +206,42 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
   if openStoredAnswers(root, "tsconfig.json", nil, host, driver.LoadProgramOptions{TsgoArgs: []string{}}) != nil {
     t.Error("an answer under compiler arguments has a file")
   }
-  inherited := host
-  inherited.environment = func(name string) string {
-    if name == driver.TsgoArgsEnv {
-      return "[]"
-    }
-    return ""
+  if openStoredAnswers(root, "tsconfig.json", []graph.Artifact{{}}, host, driver.LoadProgramOptions{}) != nil {
+    t.Error("an answer with artifacts of the start has a file")
   }
-  if openStoredAnswers(root, "tsconfig.json", nil, inherited, driver.LoadProgramOptions{}) != nil {
-    t.Error("an answer under inherited compiler arguments has a file")
+  for _, variable := range []string{"TTSC_TSGO_ARGS", "TTSC_LINKED_PLUGINS_JSON", "TTSC_COMPILATION_SNAPSHOT", "TTSC_PRIVATE_CONFIG_OVERLAY", ""} {
+    inherited := host
+    inherited.environment = func(name string) string {
+      if name == variable {
+        return "[]"
+      }
+      return ""
+    }
+    if stores := openStoredAnswers(root, "tsconfig.json", nil, inherited, driver.LoadProgramOptions{}) != nil; stores != (variable == "") {
+      t.Errorf("an answer under the variable %q has a file: %v", variable, stores)
+    }
+  }
+  // Another version in the place of the executable, as an installer leaves it.
+  build, next := filepath.Join(root, "build"), filepath.Join(root, "next")
+  installed := time.Unix(499162500, 0)
+  for _, file := range []string{build, next} {
+    writeGraphFile(t, file, "same size")
+    if err := os.Chtimes(file, installed, installed); err != nil {
+      t.Fatal(err)
+    }
+  }
+  identity := executableIdentity(build, nil)
+  if identity == "" || identity != executableIdentity(build, nil) {
+    t.Errorf("one build has the identities %q and %q", identity, executableIdentity(build, nil))
+  }
+  if err := os.Rename(next, build); err != nil {
+    t.Fatal(err)
+  }
+  if identity == executableIdentity(build, nil) {
+    t.Error("a build is taken for the one it replaced")
+  }
+  if absent := executableIdentity(next, nil); absent != "" {
+    t.Errorf("an absent executable is named %q", absent)
   }
 
   // 4. The first change behind a restored answer. A file nobody used for a month

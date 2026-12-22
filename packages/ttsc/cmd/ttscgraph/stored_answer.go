@@ -129,14 +129,20 @@ type storedAnswer struct {
 }
 
 // openStoredAnswers selects the file of a project, or returns nil when the
-// answer depends on more than its proof names: compiler arguments, plugins, and
-// artifacts given at the start. No proof names the code of a content mapper
-// either, and only a compiler argument permits one to run.
+// answer depends on more than its proof names: compiler arguments, plugins,
+// artifacts given at the start, and files the compiler reads from elsewhere than
+// the disk. No proof names the code of a content mapper either, and only a
+// compiler argument permits one to run.
 func openStoredAnswers(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions) *storedAnswers {
   if host.executable == "" || len(artifacts) != 0 || options.TsgoArgs != nil {
     return nil
   }
-  for _, name := range []string{driver.TsgoArgsEnv, driver.LinkedPluginsEnv} {
+  for _, name := range []string{
+    driver.TsgoArgsEnv,
+    driver.LinkedPluginsEnv,
+    "TTSC_COMPILATION_SNAPSHOT",
+    "TTSC_PRIVATE_CONFIG_OVERLAY",
+  } {
     if host.environment != nil && host.environment(name) != "" {
       return nil
     }
