@@ -5,6 +5,7 @@ import path from "node:path";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -25,10 +26,12 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    the toolchain.
  *    Then share one batch of observations between two selections.
  * 4. Select a directory Go refuses, and select in proposal mode.
+ * 5. Move an input between its identity and Go's answer, then move it back.
+ * 6. Damage the record.
  *
  * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
  * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, and a valid against an erroneous selection.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, and a whole against a damaged record.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
  */
 export function test_native_source_selection_reuses_recorded_answers_until_inputs_change(): void {
@@ -213,4 +216,86 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.equal(proposed.listed, true, "each mode keeps its own answer");
   assert.equal(proposed.value[0]!.observation.Name, "main");
   assert.equal(propose().listed, false);
+
+  // 5. An input that moves around Go's answer, then returns, finds no record
+  // of the answer that was given in between.
+  const local = { ...base, GOTOOLCHAIN: "local" };
+  const main = path.join(tool, "main.go");
+  const rule = path.join(contributor, "rule.go");
+  // A load reads its digests before the selection copies the directories.
+  const digests = () =>
+    new Map(
+      [module, contributor, overlay].map((directory) => [
+        directory,
+        PluginContentIdentities.sourceDirectory(undefined, directory),
+      ]),
+    );
+  const direct = (readings?: NativeSourcePackages.SelectionReadings) =>
+    own(local, tool, readings);
+  for (const [input, file, select, early] of [
+    ["module", main, direct, true],
+    ["contributor", rule, host, true],
+    ["overlay", path.join(overlay, "overlay.go"), host, false],
+    ["settings", settings, direct, false],
+  ] as [
+    string,
+    string,
+    (readings?: NativeSourcePackages.SelectionReadings) => { listed: boolean },
+    boolean,
+  ][]) {
+    const bytes = fs.readFileSync(file, "utf8");
+    const comment = file === settings ? "#" : "//";
+    const start = (text: string) => {
+      fs.writeFileSync(file, text);
+      AuthoredGoTool.settle();
+    };
+    // Every row starts from bytes no earlier row has recorded.
+    const fresh = `${bytes}\n${comment} fresh ${input}\n`;
+    const moved = `${bytes}\n${comment} moved ${input}\n`;
+    start(fresh);
+    const readings = { overlays: [overlay], sources: digests() };
+    if (early) start(moved);
+    else
+      go.reply = ({ args }) => {
+        if (args[0] === "list") {
+          go.reply = () => undefined;
+          start(moved);
+        }
+        return undefined;
+      };
+    assert.equal(select(readings).listed, true, input);
+    start(fresh);
+    const plain = { overlays: [overlay] };
+    assert.equal(select(plain).listed, true, `${input} moved in between`);
+    assert.equal(select(plain).listed, false, `${input} stood still`);
+    start(bytes);
+  }
+
+  // 6. A record of another shape is asked again, not believed.
+  own();
+  const answers = path.join(
+    listed((store) => store.root).value,
+    SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
+  );
+  for (const value of [
+    [],
+    [{ Name: "main" }, { Name: "main" }],
+    [{ Name: 7 }],
+    ["main"],
+    { length: 1 },
+  ]) {
+    assert.equal(own().listed, false);
+    let damaged = 0;
+    for (const name of fs.readdirSync(answers)) {
+      const file = path.join(answers, name);
+      const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (entry.kind !== "go-package-selection") continue;
+      fs.writeFileSync(file, JSON.stringify({ ...entry, value }));
+      ++damaged;
+    }
+    assert.ok(damaged > 0);
+    const asked = own();
+    assert.equal(asked.listed, true, JSON.stringify(value));
+    assert.deepEqual(asked.value.GoFiles, ["main.go", "tagged.go"]);
+  }
 }
