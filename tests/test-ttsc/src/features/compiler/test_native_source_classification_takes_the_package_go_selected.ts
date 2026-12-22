@@ -265,6 +265,8 @@ export function test_native_source_classification_takes_the_package_go_selected(
     );
   const admitted = admit("./contrib/linked");
   assert.equal(admitted.lists[0]!.manifest, "module example.com/first\n");
+  // A name that begins with two dots lies inside the host.
+  assert.equal(admit("./..contrib/linked").value[0]!.Name, "plugin");
   assert.equal(
     NativeSourcePackages.kind(admitted.value[0]!, "linked", "linked"),
     "linked",

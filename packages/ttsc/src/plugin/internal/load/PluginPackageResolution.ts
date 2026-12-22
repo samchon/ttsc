@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
 import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import { realPath } from "../../../internal/pathIdentity/realPath";
+import { isPathWithin } from "../source/isPathWithin";
 import { isRelativePluginSpecifier } from "./isRelativePluginSpecifier";
 import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
 import { pluginResolutionFailure } from "./pluginResolutionFailure";
@@ -624,7 +625,7 @@ export namespace PluginPackageResolution {
         throw invalidPackageTarget(target, packageJson);
       }
       const file = fileURLToPath(new URL(target, pathToFileURL(packageJson)));
-      if (isOutsideDirectory(packageDir, file)) {
+      if (!isPathWithin(file, packageDir)) {
         throw invalidPackageTarget(target, packageJson);
       }
       return file;
@@ -694,15 +695,6 @@ export namespace PluginPackageResolution {
    */
   const INVALID_TARGET_SEGMENT =
     /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;
-
-  function isOutsideDirectory(directory: string, file: string): boolean {
-    const relative = path.relative(directory, file);
-    return (
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
-    );
-  }
 
   function invalidPackageTarget(target: string, packageJson: string): Error {
     return packageResolutionError(

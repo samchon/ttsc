@@ -13,6 +13,7 @@ import { spawnNative } from "../spawnNative";
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import { PassthroughFlags } from "./PassthroughFlags";
 import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import { createPhysicalPathReader } from "./createPhysicalPathReader";
 
 /**
  * Observe emitted-source ownership around the selected external compiler. The
@@ -318,7 +319,12 @@ export function runExternalEmitProvenance(options: {
       const owners = new Map<string, Set<string>>();
       const predictOutputs = createOutputPrediction(probe.config, probe.base);
       const writes = new Set(written);
-      const identity = createSourceIdentity();
+      // A source that no longer resolves has no owner to name, so it fails the
+      // inspection instead of keeping its spelling.
+      const identity = createPhysicalPathReader({
+        list: (directory) => fs.readdirSync(directory, { withFileTypes: true }),
+        resolve: observeSourceIdentity,
+      });
       let predictedSources = 0;
       let sourceExample: string | undefined;
       for (const source of sources) {
@@ -946,37 +952,4 @@ function distinctMarkerFiles(source: string, output: string): boolean {
  */
 function observeSourceIdentity(source: string): string {
   return fs.realpathSync.native(source);
-}
-
-/**
- * Resolve sources to physical paths with one native resolution per directory
- * instead of one per file, which cost hundreds of microseconds each and five
- * seconds for one project on Windows (samchon/ttsc#1859).
- *
- * A file that is not itself a link lives at its directory's physical path under
- * its own name, provided that name is the spelling the directory lists: a
- * case-insensitive volume accepts another case, and only the listed spelling is
- * physical. A link, or a name the listing does not hold verbatim, is resolved
- * by itself. Each directory is listed once.
- */
-function createSourceIdentity(): (source: string) => string {
-  const directories = new Map<
-    string,
-    { physical: string; names: ReadonlySet<string> }
-  >();
-  return (source) => {
-    if (fs.lstatSync(source).isSymbolicLink())
-      return fs.realpathSync.native(source);
-    const parent = path.dirname(source);
-    let directory = directories.get(parent);
-    if (directory === undefined) {
-      const physical = fs.realpathSync.native(parent);
-      directory = { physical, names: new Set(fs.readdirSync(physical)) };
-      directories.set(parent, directory);
-    }
-    const name = path.basename(source);
-    return directory.names.has(name)
-      ? path.join(directory.physical, name)
-      : fs.realpathSync.native(source);
-  };
 }

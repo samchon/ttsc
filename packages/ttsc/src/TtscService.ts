@@ -2,6 +2,7 @@ import path from "node:path";
 
 import type { TtscServiceRequestOptions } from "./TtscServiceRequestOptions";
 import type { ResidentTransformProcess } from "./compiler/internal/ResidentTransformProcess";
+import { isOutsideRelativePath } from "./compiler/internal/isOutsideRelativePath";
 import { startResidentTransform } from "./compiler/internal/startResidentTransform";
 import { CompilerContextSnapshot } from "./internal/CompilerContextSnapshot";
 import { resolvePhysicalPath } from "./internal/pathIdentity/resolvePhysicalPath";
@@ -202,9 +203,7 @@ export class TtscService {
     // Compare both sides physically, then address an in-project file exactly as
     // the resident Program names it. Its source lookup compares names, not
     // filesystem identities, and on Windows it may retain an 8.3 root.
-    return relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
+    return isOutsideRelativePath(relative)
       ? physical
       : path.join(this.projectRoot, relative);
   }

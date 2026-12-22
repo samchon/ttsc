@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import { pathIsWithin } from "../filesystem/pathIsWithin";
 
 /**
  * The directory whose recursive watch can stand for a watch on `directory`: the
@@ -34,15 +35,8 @@ export function coveringWatchRoot(
     (filesystem.platform ?? process.platform) === "win32"
       ? path.win32
       : path.posix;
-  const containsProject = (root: string): boolean => {
-    if (project === undefined) return false;
-    const relative = paths.relative(root, project);
-    return (
-      relative !== ".." &&
-      !relative.startsWith(`..${paths.sep}`) &&
-      !paths.isAbsolute(relative)
-    );
-  };
+  const containsProject = (root: string): boolean =>
+    project !== undefined && pathIsWithin(project, root, filesystem.platform);
   let installed: string | undefined;
   let owner: string | undefined;
   for (

@@ -5,6 +5,7 @@ import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTrans
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { pathIsWithin } from "../filesystem/pathIsWithin";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
 
@@ -86,12 +87,12 @@ export class TtscInputLocations {
     if (answer === undefined) {
       const target = nativeSpelling(recorded);
       const { physical, spelling } = envelopeDerivation(this.cached).project;
-      const below = path.relative(path.resolve(spelling), spelled);
+      const root = path.resolve(spelling);
       answer =
         spelled !== target &&
-        (below.startsWith("..") ||
-          path.isAbsolute(below) ||
-          below !== path.relative(path.resolve(physical), target));
+        (!pathIsWithin(spelled, root) ||
+          path.relative(root, spelled) !==
+            path.relative(path.resolve(physical), target));
       linked.set(spelled, answer);
     }
     return answer;

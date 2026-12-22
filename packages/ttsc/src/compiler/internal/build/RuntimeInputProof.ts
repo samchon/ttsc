@@ -10,6 +10,7 @@ import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
+import { isOutsideRelativePath } from "../isOutsideRelativePath";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { CompilerRootNames } from "./CompilerRootNames";
@@ -96,14 +97,7 @@ export namespace RuntimeInputProof {
         if (compilerReplayed && observed.nativePredicates === undefined)
           continue;
         const file = path.resolve(projectRoot, name);
-        const relative = path.relative(emitDir, file);
-        if (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep))
-        )
-          continue;
+        if (!isOutsideRelativePath(path.relative(emitDir, file))) continue;
         if (
           !observationHolds(
             file,
@@ -304,14 +298,7 @@ export namespace RuntimeInputProof {
       for (const bucket of ordered)
         for (const [file, observed] of bucket) {
           if (++visited % 256 === 0) yield;
-          const relative = path.relative(excluded, file);
-          if (
-            relative === "" ||
-            (!path.isAbsolute(relative) &&
-              relative !== ".." &&
-              !relative.startsWith(".." + path.sep))
-          )
-            continue;
+          if (!isOutsideRelativePath(path.relative(excluded, file))) continue;
           if (observed.nativePredicates !== undefined) return file;
           let kind: "file" | "directory" | "missing" = "missing";
           // The session's witness of a file the compiler read is itself one

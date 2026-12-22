@@ -33,7 +33,6 @@ import type { InputObserverChange } from "./InputObserverChange";
 import type { InputObserverOperations } from "./InputObserverOperations";
 import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
-import { containsPath } from "./containsPath";
 import { createOwnWriteFilter } from "./createOwnWriteFilter";
 import { createPendingInputs } from "./createPendingInputs";
 import { hasMultipleLinks } from "./hasMultipleLinks";
@@ -893,8 +892,8 @@ export function createInputObserver(
     if (
       external &&
       project !== undefined &&
-      (containsPath(root, project.spelling) ||
-        containsPath(root, project.physical))
+      (pathIsWithin(project.spelling, root) ||
+        pathIsWithin(project.physical, root))
     ) {
       return false;
     }
@@ -921,7 +920,7 @@ export function createInputObserver(
     // is a directory, so a file input costs nothing.
     for (
       let directory = path.resolve(file);
-      directory !== scope.root && containsPath(scope.root, directory);
+      directory !== scope.root && pathIsWithin(directory, scope.root);
       directory = path.dirname(directory)
     ) {
       const directoryKey = watchPathKey(directory);

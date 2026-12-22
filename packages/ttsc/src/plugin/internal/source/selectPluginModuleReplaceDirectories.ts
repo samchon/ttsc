@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirectory";
+import { isPathWithin } from "./isPathWithin";
 
 /**
  * Select unversioned local replacement targets outside the observed physical
@@ -45,13 +46,7 @@ export function selectPluginModuleReplaceDirectories(
         ? spelled
         : path.resolve(root, spelled),
     );
-    const relative = path.relative(physicalRoot, directory);
-    if (
-      relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative)
-    )
-      continue;
+    if (isPathWithin(directory, physicalRoot)) continue;
     out.push({
       directory,
       modulePath,

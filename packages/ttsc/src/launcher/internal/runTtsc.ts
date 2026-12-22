@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { TtscCompiler } from "../../TtscCompiler";
 import { runBuild } from "../../compiler/internal/build/runBuild";
+import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveProjectConfig } from "../../compiler/internal/project/resolveProjectConfig";
@@ -369,14 +370,6 @@ function resolveCleanProjectRoot(cwd: string, tsconfig?: string): string {
 function formatProjectPath(cwd: string, target: string): string {
   const relative = relativeToCwd(cwd, target);
   return !relative || isOutsideRelativePath(relative) ? target : relative;
-}
-
-function isOutsideRelativePath(relative: string): boolean {
-  return (
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  );
 }
 
 function parseProjectArgs(argv: readonly string[]) {

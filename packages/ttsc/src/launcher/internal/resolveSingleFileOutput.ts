@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { normalizeCompilerEnumValue } from "../../flags/normalizeCompilerEnumValue";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
@@ -55,7 +56,7 @@ export function resolveSingleFileOutput(
 
   if (options.cliOutDir) {
     const relative = path.relative(options.cwd, options.file);
-    const jsRelative = isOutsideSingleFileLayout(relative)
+    const jsRelative = isOutsideRelativePath(relative)
       ? jsBasename
       : relative.slice(0, relative.length - path.extname(relative).length) +
         extension;
@@ -72,7 +73,7 @@ export function resolveSingleFileOutput(
       resolvePhysicalPath(project.rootDir),
       resolvePhysicalPath(options.file),
     );
-    if (fromRoot !== "" && !isOutsideSingleFileLayout(fromRoot)) {
+    if (fromRoot !== "" && !isOutsideRelativePath(fromRoot)) {
       const jsRelative =
         fromRoot.slice(0, fromRoot.length - path.extname(fromRoot).length) +
         extension;
@@ -117,14 +118,6 @@ function readProjectSettings(
   } catch {
     return null;
   }
-}
-
-function isOutsideSingleFileLayout(relative: string): boolean {
-  return (
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  );
 }
 
 function singleFileJavaScriptExtension(

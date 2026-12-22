@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { TtscProjectSpellings } from "../filesystem/TtscProjectSpellings";
+import { pathIsWithin } from "../filesystem/pathIsWithin";
 
 /**
  * How a host is handed the compiler's inputs for one delivery: spelled under
@@ -32,7 +33,7 @@ import type { TtscProjectSpellings } from "../filesystem/TtscProjectSpellings";
  *   the root the compiler spells.
  * @returns The spelling function for this delivery's inputs.
  * @evidence contracts/common.md#principled-implementation The delivered module selects which captured root spelling the host uses; rewriting only paths contained beneath the opposite root preserves project-relative suffixes and leaves external inputs unchanged.
- * @evidence contracts/common.md#clear-and-simple-design Orientation is chosen once and a returned mapper applies that one native relative-path rule; the within helper shares the same containment predicate without consulting bundler-specific configuration.
+ * @evidence contracts/common.md#clear-and-simple-design Orientation is chosen once and a returned mapper applies that one native relative-path rule; the shared containment predicate decides the orientation without consulting bundler-specific configuration.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The mapping follows two actual project root spellings and delivery context, not a named-consumer exception or patched resolver; paths outside the selected root are not coerced into the project.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain physical/configured roots, delivery selection, external paths and compiler use, and parameter/return comments document the mapper's inputs with separated acknowledgments under the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation path.relative, path.sep, path.isAbsolute and path.join handle native containment, parent escape and cross-volume paths; the function uses captured physical roots without hardcoding a platform's symlink or temporary-directory layout.
@@ -55,7 +56,8 @@ export function hostSpelling(
 ): (input: string) => string {
   if (project.physical === project.spelling) return (input) => input;
   const host =
-    !within(delivered, project.spelling) && within(delivered, project.physical)
+    !pathIsWithin(delivered, project.spelling) &&
+    pathIsWithin(delivered, project.physical)
       ? { from: project.spelling, to: project.physical }
       : { from: project.physical, to: project.spelling };
   return (input) => {
@@ -66,19 +68,4 @@ export function hostSpelling(
       ? input
       : path.join(host.to, relative);
   };
-}
-
-/**
- * Test native lexical containment, including the root itself.
- *
- * Parent-relative escapes and cross-volume absolute relatives are outside; this
- * check does not resolve symlinks or establish physical file identity.
- */
-function within(file: string, root: string): boolean {
-  const relative = path.relative(root, file);
-  return (
-    relative !== ".." &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  );
 }

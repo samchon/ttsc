@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { realpath } from "../observer/realpath";
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
 import { OUTPUT_DIRECTORY_OPTIONS } from "./OUTPUT_DIRECTORY_OPTIONS";
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
@@ -10,7 +11,6 @@ import { flattenDirectoryExclusionOrigins } from "./flattenDirectoryExclusionOri
 import { normalizeTypeScriptPathSeparators } from "./normalizeTypeScriptPathSeparators";
 import { resolveConfigDirTemplatePath } from "./resolveConfigDirTemplatePath";
 import { resolveMembershipInputExtensions } from "./resolveMembershipInputExtensions";
-import { resolveNativeRootPath } from "./resolveNativeRootPath";
 import { resolveRealPath } from "./resolveRealPath";
 
 /** TypeScript-Go's `defaultIncludeSpec`, used when neither list is declared. */
@@ -116,7 +116,7 @@ export function readProjectMembershipPolicy(
           root: {
             path: configDir,
             realpath: resolveRealPath(configDir),
-            nativepath: resolveNativeRootPath(configDir),
+            nativepath: realpath(configDir) ?? configDir,
           },
         };
   const option = (key: string): unknown =>

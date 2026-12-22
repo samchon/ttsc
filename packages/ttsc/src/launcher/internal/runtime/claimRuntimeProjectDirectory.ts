@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
@@ -103,9 +104,7 @@ function pinRuntimeProjectIndex(
   const relative = path.relative(runtimeRoot, target);
   if (
     relative === "" ||
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative) ||
+    isOutsideRelativePath(relative) ||
     !fs.lstatSync(target).isDirectory()
   )
     throw new Error(

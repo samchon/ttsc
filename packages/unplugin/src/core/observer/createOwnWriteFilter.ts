@@ -1,5 +1,5 @@
+import { pathIsWithin } from "../transform/filesystem/pathIsWithin";
 import type { InputEntry } from "./InputEntry";
-import { containsPath } from "./containsPath";
 
 /**
  * Decides whether an event names one of ttsc's own writes: a path inside a
@@ -27,8 +27,8 @@ export function createOwnWriteFilter(inputs: () => Iterable<InputEntry>) {
   const holds = (directory: string): boolean => {
     for (const { file, physical } of inputs())
       if (
-        containsPath(directory, file) ||
-        (physical !== undefined && containsPath(directory, physical))
+        pathIsWithin(file, directory) ||
+        (physical !== undefined && pathIsWithin(physical, directory))
       )
         return true;
     return false;
@@ -41,7 +41,7 @@ export function createOwnWriteFilter(inputs: () => Iterable<InputEntry>) {
 
     /** Whether `file` lies in one of `directories` and that one holds no input. */
     passesOver(directories: readonly string[], file: string): boolean {
-      const directory = directories.find((own) => containsPath(own, file));
+      const directory = directories.find((own) => pathIsWithin(file, own));
       if (directory === undefined) return false;
       let answer = holding.get(directory);
       if (answer === undefined) {

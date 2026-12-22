@@ -18,6 +18,7 @@ import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
 import { goCommandFailure } from "./goCommandFailure";
 import { goToolchainVariables } from "./goToolchainVariables";
+import { isPathWithin } from "./isPathWithin";
 import { readPluginBuildEnvironment } from "./readPluginBuildEnvironment";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 import { resolvePluginGoModule } from "./resolvePluginGoModule";
@@ -361,10 +362,7 @@ export namespace NativeSourcePackages {
           contributor,
         );
         const target = path.resolve(scratch, input.entry);
-        if (
-          path.relative(scratch, target).startsWith("..") ||
-          target === scratch
-        )
+        if (!isPathWithin(target, scratch) || target === scratch)
           throw new Error("ttsc: invalid package selection target");
         if (fs.existsSync(target))
           throw new Error(
