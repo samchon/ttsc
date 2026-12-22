@@ -446,7 +446,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     // Nobody but the compiler can say what a manifest decides.
     note, manifest := "/project/note.txt", "/project/package.json"
     project.disk.write(note, "text\n")
-    project.disk.write(manifest, `{"name":"project","type":"module"}`)
+    project.disk.write(manifest, `{"name":"project"}`)
     for _, c := range []struct {
       name, file string
       external   []string
