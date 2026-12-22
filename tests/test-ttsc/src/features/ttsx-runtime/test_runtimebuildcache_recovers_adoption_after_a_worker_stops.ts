@@ -20,11 +20,11 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  * 2. Clean the stopped run up as its launcher does, and request the build again
  *    with compilation forbidden.
  * 3. Do the same for a system cache, whose next claim recovers the run, and
- *    refuse a receipt whose recorded output identity is another one's.
+ *    refuse a receipt with one part that is another build's.
  *
  * @evidence contracts/testing.md#behavioral-verification The production adoption makes the receipt and the moves, and the production cleanup, claim and request recover them. A fresh request reads the original output with compilation forbidden.
  * @evidence contracts/testing.md#independent-expectations An authored JavaScript string is the expected output, and the two renames alone order the states a stopped process can leave.
- * @evidence contracts/testing.md#distinguishing-cases A worker stopped before taking the build leaves it in the store. A competing move keeps the winner's bytes and the departing run's own unrelated outputs untouched. Both recovery layouts are exercised for worker and system entry adoption. A mismatched native output identity refuses replay until the original receipt is restored.
+ * @evidence contracts/testing.md#distinguishing-cases A worker stopped before taking the build leaves it in the store. A competing move keeps the winner's bytes and the departing run's own unrelated outputs untouched. Both recovery layouts are exercised for worker and system entry adoption. Each forged part of a receipt refuses replay alone, until the original receipt is restored.
  * @evidence contracts/testing.md#execution-ownership This unit owns an external temporary tree and uses the maintained store with authored inputs. It starts no process: a stopped owner is a record of a process id that never exists.
  */
 export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops(): void {
@@ -95,21 +95,48 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
         const receipt = fs.readFileSync(file, "utf8");
         const plan: RuntimeBuildCache.ParkRequest = JSON.parse(receipt);
         assert.ok(plan.launcherAdoption);
-        fs.writeFileSync(
-          file,
-          JSON.stringify({
-            ...plan,
-            launcherAdoption: {
-              ...plan.launcherAdoption,
-              outputIdentity: "0:0",
+        const adoption = (
+          change: Partial<typeof plan.launcherAdoption>,
+        ): Partial<RuntimeBuildCache.ParkRequest> => ({
+          launcherAdoption: { ...plan.launcherAdoption!, ...change },
+        });
+        const foreign = "b".repeat(64);
+        const renamed = `${plan.outputs}.taken`;
+        for (const [name, change] of [
+          ["another output", adoption({ outputIdentity: "0:0" })],
+          ["another directory", adoption({ carriedIdentity: "0:0" })],
+          ["another build", adoption({ key: foreign })],
+          ["no adoption", { launcherAdoption: undefined }],
+          [
+            "the address of another build",
+            {
+              parked: path.join(
+                store,
+                `${foreign}.pending`,
+                path.basename(plan.parked),
+              ),
             },
-          }),
-        );
-        RuntimeBuildCache.parkRequested(abandoned, store, (directory) =>
-          systemRuntimeRunCanChange(directory, system, []),
-        );
-        assert.equal(fs.existsSync(plan.parked), false);
-        assert.ok(fs.existsSync(plan.outputs));
+          ],
+          [
+            "a job of another output",
+            { job: { ...(plan.job as object), emitDir: root } },
+          ],
+          [
+            "a job of other inputs",
+            { job: { ...(plan.job as object), snapshot: "other" } },
+          ],
+          ["a directory no adoption names", { carried: renamed }],
+        ] as [string, Partial<RuntimeBuildCache.ParkRequest>][]) {
+          const forged = { ...plan, ...change };
+          if (forged.carried === renamed) fs.renameSync(plan.carried!, renamed);
+          fs.writeFileSync(file, JSON.stringify(forged));
+          RuntimeBuildCache.parkRequested(abandoned, store, (directory) =>
+            systemRuntimeRunCanChange(directory, system, []),
+          );
+          assert.equal(fs.existsSync(forged.parked), false, name);
+          assert.ok(fs.existsSync(plan.outputs), name);
+          if (forged.carried === renamed) fs.renameSync(renamed, plan.carried!);
+        }
         fs.writeFileSync(file, receipt);
       }
 
