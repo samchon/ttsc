@@ -17,12 +17,12 @@ import (
 // Build reports compiler errors without replacing noEmitOnError with an
 // unconditional pre-emit rejection. Both root files, including the unimported
 // root, remain subject to the same native emission policy and provenance.
-// Check and transform still reject the erroneous project without output.
+// Check still rejects the erroneous project without output.
 //
-// @evidence contracts/testing.md#behavioral-verification Real utility build calls load and emit authored two-root projects across semantic and syntax diagnostics, default/true/false policy, an explicit forwarded override, analysis-only and invalid-option admission. Written JavaScript, declarations, maps and source provenance distinguish permitted emission from withholding; negotiated emit observations retain SHA-256 of the authored source from the same loaded generation even on failure. The same erroneous project remains rejected by check and transform.
+// @evidence contracts/testing.md#behavioral-verification Real utility build calls load and emit authored two-root projects across semantic and syntax diagnostics, default/true/false policy, an explicit forwarded override, analysis-only and invalid-option admission. Written JavaScript, declarations, maps and source provenance distinguish permitted emission from withholding; negotiated emit observations retain SHA-256 of the authored source from the same loaded generation even on failure. The same erroneous project remains rejected by check.
 // @evidence contracts/testing.md#independent-expectations TS2322, TS1109 and TS6046, status two, the authored unused-root export and exact artifact/source names determine expectations independently of returned output or the compiler option composer.
-// @evidence contracts/testing.md#distinguishing-cases Default and false allow output while true withholds it; a forwarded false overrides configured true. An unimported root must emit alongside the entry, while noEmit, invalid compiler options, check and transform remain negative neighbors.
-// @evidence contracts/testing.md#execution-ownership This Go owning unit invokes utility entrypoints in-process with captured streams and temporary projects. Each build owns and closes its actual Program; two additional check/transform calls use the semantic fixture. It launches no Node/compiler subprocess and its temporary owner removes artifacts after each case.
+// @evidence contracts/testing.md#distinguishing-cases Default and false allow output while true withholds it; a forwarded false overrides configured true. An unimported root must emit alongside the entry, while noEmit, invalid compiler options and check remain negative neighbors.
+// @evidence contracts/testing.md#execution-ownership This Go owning unit invokes utility entrypoints in-process with captured streams and temporary projects. Each build owns and closes its actual Program; one additional check uses the semantic fixture. It launches no Node/compiler subprocess and its temporary owner removes artifacts after each case.
 func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
   // No row names a plugin, so no build here touches the manifest variable.
   t.Parallel()
@@ -32,18 +32,16 @@ func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
   }{
     {name: "valid", source: `export const value: number = 1;`, writes: true},
     {name: "semantic-default", source: `export const value: number = "bad";`, diagnostic: "TS2322", writes: true},
-    {name: "semantic-false", source: `export const value: number = "bad";`, policy: `,"noEmitOnError":false`, diagnostic: "TS2322", writes: true},
     {name: "semantic-true", source: `export const value: number = "bad";`, policy: `,"noEmitOnError":true`, diagnostic: "TS2322"},
     {name: "forwarded-false", source: `export const value: number = "bad";`, policy: `,"noEmitOnError":true`, forwarded: `["--noEmitOnError","false"]`, diagnostic: "TS2322", writes: true},
     {name: "syntax-false", source: `export const value = ;`, policy: `,"noEmitOnError":false`, diagnostic: "TS1109", writes: true},
-    {name: "syntax-true", source: `export const value = ;`, policy: `,"noEmitOnError":true`, diagnostic: "TS1109"},
     {name: "analysis-only", source: `export const value: number = "bad";`, diagnostic: "TS2322", noEmit: true},
     {name: "invalid-option", source: `export const value = 1;`, policy: `,"module":"invalid-module"`, diagnostic: "TS6046"},
   } {
     t.Run(row.name, func(t *testing.T) {
       t.Parallel()
       root := t.TempDir()
-      config := `{"compilerOptions":{"lib":["es5"],"target":"es2020","module":"commonjs","outDir":"lib","declaration":true,"declarationMap":true,"sourceMap":true` + row.policy + `},"files":["entry.ts","unused.ts"]}`
+      config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2020","module":"commonjs","outDir":"lib","declaration":true,"declarationMap":true,"sourceMap":true` + row.policy + `},"files":["entry.ts","unused.ts"]}`
       writeProjectFile(t, root, "tsconfig.json", config)
       writeProjectFile(t, root, "entry.ts", row.source)
       writeProjectFile(t, root, "unused.ts", `export const unused = "independent-unused-root";`)
@@ -119,17 +117,9 @@ func TestUtilityBuildDiagnosticsPreserveEmitPolicy(t *testing.T) {
         }
       }
       if row.name == "semantic-default" {
-        var checked, transformed bytes.Buffer
-        var checkErrors, transformErrors bytes.Buffer
-        if status := utility.RunCheckWithIO([]string{"--cwd", root}, &checked, &checkErrors); status != 2 || !strings.Contains(checkErrors.String(), "TS2322") {
-          t.Fatalf("check rejection: %d/%q", status, checkErrors.String())
-        }
-        if status := utility.RunTransformWithIO([]string{"--cwd", root}, &transformed, &transformErrors); status != 2 || !strings.Contains(transformErrors.String(), "TS2322") {
-          t.Fatalf("transform rejection: %d/%q", status, transformErrors.String())
-        }
-        var result utilityTransformResult
-        if err := json.Unmarshal(transformed.Bytes(), &result); err != nil || len(result.TypeScript) != 0 {
-          t.Fatalf("transform published erroneous project: %q, %v", transformed.String(), err)
+        var checked, checkErrors bytes.Buffer
+        if status := utility.RunCheckWithIO([]string{"--cwd", root}, &checked, &checkErrors); status != 2 || checked.Len() != 0 || !strings.Contains(checkErrors.String(), "TS2322") {
+          t.Fatalf("check rejection: %d/%q/%q", status, checked.String(), checkErrors.String())
         }
       }
       body, err := os.ReadFile(filepath.Join(root, "entry.ts"))

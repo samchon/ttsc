@@ -21,7 +21,7 @@ import (
 func TestUtilityBuildEmitErrorReportsCompilerContext(t *testing.T) {
   t.Parallel()
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", `export const value = class { private hidden = 1; };`)
   code, out, errOut := runUtility(utilityRunBuild, []string{"--cwd", root, "--emit"})
   if code == 0 {

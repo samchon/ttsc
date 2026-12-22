@@ -12,8 +12,8 @@ import (
 )
 
 // TestUtilityBuildVerboseNamesEnvironmentInputs verifies a verbose utility
-// build names the environment variables its plugins read, after the
-// emitted-file summary, and publishes their values only in the private
+// build prints the plugin and emitted-file summaries that a quiet build leaves
+// out, then the environment variables its plugins read, and publishes their values only in the private
 // observation sidecar.
 //
 // A developer needs to see which variables a build depended on, but values can
@@ -75,10 +75,11 @@ func TestUtilityBuildVerboseNamesEnvironmentInputs(t *testing.T) {
   })
   lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
   want := `// ttsc utility: environment inputs=["` + environmentModeName + `","` + environmentUnsetName + `"]`
-  if len(lines) < 2 ||
+  if len(lines) != 3 ||
+    lines[0] != "// ttsc utility: plugins=1 emit=true" ||
     lines[len(lines)-2] != "// ttsc utility: emitted=1 files" ||
     lines[len(lines)-1] != want {
-    t.Fatalf("verbose summary must end with the emitted count and then %q:\n%s", want, out)
+    t.Fatalf("verbose summary must name the plugins, the emitted count and then %q:\n%s", want, out)
   }
   if strings.Contains(out, "secret-mode-value") {
     t.Fatalf("the summary must not print values:\n%s", out)
@@ -98,8 +99,7 @@ func TestUtilityBuildVerboseNamesEnvironmentInputs(t *testing.T) {
   }
 
   silentOut, silentSidecar := build(environmentReadingPlugin{})
-  if strings.Contains(silentOut, "environment inputs") ||
-    !strings.HasSuffix(silentOut, "// ttsc utility: emitted=1 files\n") {
+  if silentOut != "// ttsc utility: plugins=1 emit=true\n// ttsc utility: emitted=1 files\n" {
     t.Fatalf("a plugin that reads no environment keeps the summary unchanged:\n%s", silentOut)
   }
   if strings.Contains(silentSidecar, "environmentInputs") {
