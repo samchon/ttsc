@@ -126,21 +126,33 @@ export async function test_ttscservice_asks_its_one_host_for_exactly_what_it_was
     },
   ]);
 
-  // 3. What is no answer is a failure, never an absent file or a refusal, and
-  // the failed host is not asked again.
-  for (const [reply, ask, message] of [
-    ["{", (held) => held.transformFile(main), /malformed reply: \{/],
-    [{ updated: true }, (held) => held.transformFile(main), /reply/],
-    [{ found: true }, (held) => held.updateFile(main, ""), /reply/],
-    [{ updated: "yes" }, (held) => held.updateFiles(batch), /reply/],
-    ["end", (held) => held.updateFile(main, ""), /^Error: panic: out of/],
-  ] as [string | object, (held: TtscService) => Promise<unknown>, RegExp][]) {
+  // 3. What is no answer is a failure, never an absent file or a refusal. An
+  // answer of the wrong shape costs its own request; after a line that is no
+  // object, or the end of the host, nothing is asked again.
+  for (const [reply, ask, message, survives] of [
+    ["{", (held) => held.transformFile(main), /malformed reply: \{/, false],
+    [{ updated: true }, (held) => held.transformFile(main), /reply/, true],
+    [{ found: true }, (held) => held.updateFile(main, ""), /reply/, true],
+    [{ updated: "yes" }, (held) => held.updateFiles(batch), /reply/, true],
+    ["end", (held) => held.updateFile(main, ""), /^Error: panic: out/, false],
+  ] as [
+    string | object,
+    (held: TtscService) => Promise<unknown>,
+    RegExp,
+    boolean,
+  ][]) {
     const failing = open();
     const label = JSON.stringify(reply);
     await assert.rejects(() => said(reply, () => ask(failing)), message, label);
     lines.length = 0;
-    await assert.rejects(() => failing.transformFile(main), message, label);
-    assert.deepEqual(lines, [], label);
+    const next = () =>
+      said({ found: true, typescript: "next" }, () =>
+        failing.transformFile(main),
+      );
+    if (survives) assert.equal(await next(), "next", label);
+    else await assert.rejects(next, message, label);
+    assert.equal(lines.length, survives ? 1 : 0, label);
+    failing.dispose();
   }
 
   // 4. A request cancelled beforehand leaves the host to the others.

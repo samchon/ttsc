@@ -300,9 +300,19 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
       assert.equal(sent[0]!.binary, file);
     }
   assert.deepEqual(records(), before);
+  // With options the runtime must also say that it started without a module.
   const inert = { NODE_OPTIONS: "--no-warnings" };
-  assert.equal(probe(runtime, inert).sent.length, 1, "options have a key");
-  assert.equal(probe(runtime, inert).sent.length, 0);
+  for (const [preloadGraph, kept] of [
+    [undefined, false],
+    [[other], false],
+    [[], true],
+  ] as const) {
+    reply = ({ binary }) => json({ ...node, executable: binary, preloadGraph });
+    const { proved, sent } = probe(runtime, inert);
+    assert.deepEqual([proved, sent.length], [kept, 1], String(preloadGraph));
+  }
+  reply = healthy;
+  assert.equal(probe(runtime, inert).sent.length, 0, "options have a key");
   // Inside a ttsx run the user's options count, not the preloads ttsx added.
   const nested = TtsxNodeOptions.give(inert, "--require=/ttsx/preload.js");
   assert.equal(probe(runtime, nested).sent.length, 0);

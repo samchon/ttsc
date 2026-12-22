@@ -86,7 +86,7 @@ export function test_analysis_transform_keeps_one_copy_of_a_shared_diagnostic():
   });
   assert.ok(shared.result);
   assert.equal(shared.commands[0]!.binary, host);
-  assert.equal(shared.commands[0]!.args[0], "build");
+  assert.equal(shared.commands[0]!.args[0], "check", "nothing is emitted");
   assert.equal(shared.commands[0]!.cwd, root);
   assert.equal(shared.result.status, 3);
   assert.deepEqual(
