@@ -73,6 +73,56 @@ type unicornTemplateIndentLine struct {
   terminator string
 }
 
+// unicornTemplateIndentSource holds what the templates of one file ask of its
+// whole text. Each answer is read once, for the first template that needs it.
+type unicornTemplateIndentSource struct {
+  text      string
+  templates []*shimast.Node
+  starts    []int
+  indent    string
+  detected  bool
+  // passes counts the walks over the whole text.
+  passes int
+}
+
+func (s *unicornTemplateIndentSource) lineStarts() []int {
+  if s.starts == nil {
+    s.passes++
+    s.starts = unicornTemplateIndentSourceLineStarts(s.text)
+  }
+  return s.starts
+}
+
+// detectedIndent returns the indentation of the code around the templates, or
+// an empty string when the code shows none.
+func (s *unicornTemplateIndentSource) detectedIndent() string {
+  if !s.detected {
+    ignored := unicornTemplateIndentIgnoredLines(s.text, s.lineStarts(), s.templates)
+    s.passes++
+    s.indent = unicornTemplateIndentDetect(unicornTemplateIndentSourceForDetection(s.text, ignored))
+    s.detected = true
+  }
+  return s.indent
+}
+
+// parentMargin returns the whitespace in front of the code on the line of pos.
+func (s *unicornTemplateIndentSource) parentMargin(pos int) string {
+  starts := s.lineStarts()
+  start := starts[unicornTemplateIndentLineAt(starts, pos)]
+  if start == 0 && strings.HasPrefix(s.text, "\uFEFF") {
+    start = len("\uFEFF")
+  }
+  end := start
+  for end < pos {
+    character, size := utf8.DecodeRuneInString(s.text[end:])
+    if !unicornTemplateIndentIsECMAScriptWhitespace(character) {
+      break
+    }
+    end += size
+  }
+  return s.text[start:end]
+}
+
 func (unicornTemplateIndent) Name() string { return "unicorn/template-indent" }
 func (unicornTemplateIndent) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
@@ -110,13 +160,13 @@ func (unicornTemplateIndent) Check(ctx *Context, root *shimast.Node) {
       }
     }
   }
-  ignoredLines := unicornTemplateIndentIgnoredLines(source, templates)
+  layout := &unicornTemplateIndentSource{text: source, templates: templates}
 
   for _, template := range templates {
     if !unicornTemplateIndentShouldCheck(ctx.File, commentFactory, source, template, options, selected) {
       continue
     }
-    edits, changed := unicornTemplateIndentEdits(source, template, options, ignoredLines)
+    edits, changed := unicornTemplateIndentEdits(layout, template, options)
     if !changed {
       continue
     }
@@ -443,12 +493,11 @@ func unicornTemplateIndentCommentMatches(
 }
 
 func unicornTemplateIndentEdits(
-  source string,
+  source *unicornTemplateIndentSource,
   template *shimast.Node,
   options unicornTemplateIndentOptions,
-  ignoredLines map[int]struct{},
 ) ([]TextEdit, bool) {
-  quasis, ok := unicornTemplateIndentQuasis(source, template)
+  quasis, ok := unicornTemplateIndentQuasis(source.text, template)
   if !ok || len(quasis) == 0 {
     return nil, false
   }
@@ -466,15 +515,11 @@ func unicornTemplateIndentEdits(
     return nil, false
   }
 
-  templateStart := shimscanner.SkipTrivia(source, template.Pos())
-  parentMargin := unicornTemplateIndentParentMargin(source, templateStart)
+  parentMargin := source.parentMargin(shimscanner.SkipTrivia(source.text, template.Pos()))
   indent := options.indent
   if !options.indentSet {
     if parentMargin == "" {
-      indent = unicornTemplateIndentDetect(
-        unicornTemplateIndentSourceForDetection(source, ignoredLines),
-      )
-      if indent == "" {
+      if indent = source.detectedIndent(); indent == "" {
         templateText := unicornTemplateIndentTextForDetection(joined)
         indent = unicornTemplateIndentDetect(unicornTemplateIndentStrip(templateText))
         if indent == "" {
@@ -604,48 +649,6 @@ func unicornTemplateIndentFirstEOL(text string) string {
   return "\n"
 }
 
-func unicornTemplateIndentParentMargin(source string, pos int) string {
-  if pos < 0 || pos > len(source) {
-    return ""
-  }
-  lineStart := 0
-  for index := 0; index < pos; {
-    if width := unicornTemplateIndentLineBreakWidth(source, index); width > 0 {
-      lineStart = index + width
-      index += width
-      continue
-    }
-    _, width := utf8.DecodeRuneInString(source[index:])
-    index += width
-  }
-  lineEnd := len(source)
-  for index := pos; index < len(source); {
-    if width := unicornTemplateIndentLineBreakWidth(source, index); width > 0 {
-      lineEnd = index
-      break
-    }
-    _, width := utf8.DecodeRuneInString(source[index:])
-    index += width
-  }
-  line := source[lineStart:lineEnd]
-  index := 0
-  if lineStart == 0 && strings.HasPrefix(line, "\uFEFF") {
-    index = len("\uFEFF")
-  }
-  marginStart := index
-  for index < len(line) {
-    character, size := utf8.DecodeRuneInString(line[index:])
-    if !unicornTemplateIndentIsECMAScriptWhitespace(character) {
-      break
-    }
-    index += size
-  }
-  if index == len(line) {
-    return ""
-  }
-  return line[marginStart:index]
-}
-
 func unicornTemplateIndentStrip(text string) string {
   lines := unicornTemplateIndentSplitLines(text)
   minimum := -1
@@ -724,8 +727,7 @@ func unicornTemplateIndentOnlyHorizontalSpace(text string) bool {
   return true
 }
 
-func unicornTemplateIndentIgnoredLines(source string, templates []*shimast.Node) map[int]struct{} {
-  starts := unicornTemplateIndentSourceLineStarts(source)
+func unicornTemplateIndentIgnoredLines(source string, starts []int, templates []*shimast.Node) map[int]struct{} {
   ignored := make(map[int]struct{})
   for _, template := range templates {
     start := shimscanner.SkipTrivia(source, template.Pos())
