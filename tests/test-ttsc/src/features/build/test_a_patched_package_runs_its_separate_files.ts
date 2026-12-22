@@ -23,8 +23,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
  * 3. Count what the check reads: every file once, then none, then the changed one.
- * 4. Ask while the files are fresh, without a cache, below a linked cache and
- *    with a broken record: nothing is kept or trusted, and every answer holds.
+ * 4. Ask while the files are fresh, without a change time or a cache, below a
+ *    linked cache and with a broken record: nothing is kept or trusted, and
+ *    every answer holds.
+ * 5. Add files beside an edited one: the label follows the text of each that
+ *    code can load.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.
  * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and a comment that only separate files keep tells the copy of the other modules.
@@ -85,6 +88,44 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(packageBuildLabel(edited), "1.2.3");
 
   const settled = (): number => Date.now() + 60_000;
+
+  // An added file runs once an edited one loads it, so its text counts too.
+  const extended = path.join(parent, "extended", "node_modules", "ttsc");
+  author(extended);
+  const place = (file: string, text: string): string | undefined => {
+    const location = path.join(extended, file);
+    fs.mkdirSync(path.dirname(location), { recursive: true });
+    fs.writeFileSync(location, text);
+    return ask(extended, settled).label();
+  };
+  assert.equal(place("lib/added.js", "1"), undefined, "nothing loads it");
+  const labels = [
+    place("lib/inner.js", inner("edited by hand")),
+    place("lib/added.js", "2"),
+    place("lib/deep/added.json", "1"),
+    place("internal/added.cjs", "1"),
+    place("driver/added.mjs", "1"),
+  ];
+  assert.equal(new Set(labels).size, labels.length);
+  assert.equal(place("lib/added.d.ts", "1"), labels.at(-1), "no code");
+  assert.equal(place("lib/pack.js", "1"), labels.at(-1), "no separate file");
+  fs.rmSync(path.join(extended, "driver"), { recursive: true });
+  assert.equal(ask(extended, settled).label(), labels.at(-2));
+
+  // Without a change time, an edit could restore all that a stamp holds.
+  const timeless = path.join(parent, "timeless", "node_modules", "ttsc");
+  author(timeless);
+  for (const changed of [0, -11_644_473_600_000]) {
+    const asked = ask(timeless, settled, undefined, changed);
+    assert.equal(asked.label(), undefined);
+    assert.equal(asked.read().length, 4);
+    assert.equal(
+      fs.existsSync(path.join(timeless, "..", ".cache")),
+      false,
+      "a content without a change time is not kept",
+    );
+  }
+
   const project = path.join(parent, "counted");
   const root = path.join(project, "node_modules", "ttsc");
   author(root);
@@ -240,11 +281,15 @@ function author(root: string): string {
   return entry;
 }
 
-/** The check of one new process, with the files it reads and its stats. */
+/**
+ * The check of one new process, with the files it reads and its stats. `changed`
+ * is the change time that its file system reports for every file.
+ */
 function ask(
   root: string,
   now: () => number,
   configured?: string,
+  changed?: number,
 ): IContents & { read(): string[]; stats(): number } {
   const read = new Set<string>();
   let stats = 0;
@@ -257,7 +302,10 @@ function ask(
     },
     statSync: (file: string, options: fs.StatSyncOptions) => {
       ++stats;
-      return fs.statSync(file, options);
+      const stat = fs.statSync(file, options);
+      return stat !== undefined && changed !== undefined
+        ? { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: changed }
+        : stat;
     },
   };
   const filename = path.join(root, "lib", "contents.js");

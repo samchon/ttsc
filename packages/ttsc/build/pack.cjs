@@ -258,14 +258,18 @@ function load(native, owner, sources) {
  * the pack saves. A content is therefore kept with the size, the modification
  * time and the change time of its file, and an unchanged file costs one `stat`.
  * A program cannot set the change time. A file changed within the last two
- * seconds could change again without moving it, so its content is not kept.
+ * seconds could change again without moving it, so its content is not kept. FAT
+ * and exFAT have no change time, which reads there as zero or less, so nothing
+ * on them is kept either.
  *
  * The contents are kept in the `identities` part of the ttsc cache, whose
  * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`, or
  * the default cache of the outermost `node_modules` that holds the package.
  * Where nothing can be written, each process reads the files it asks about.
  *
- * `label` names every edit together, for whoever stores what this code made.
+ * `label` names every edit together, for whoever stores what this code made. An
+ * added file runs only when an edited one loads it, so an unedited package never
+ * looks for one, and the label of an edited package covers each.
  */
 function contents(native, owner, digests, now, configured) {
   const fs = native("node:fs");
@@ -349,7 +353,7 @@ function contents(native, owner, digests, now, configured) {
       if (kept[key]?.[0] === stamp) digest = kept[key][1];
       else {
         digest = hash().update(fs.readFileSync(file)).digest("base64");
-        if (now() - stat.ctimeMs > 2_000) {
+        if (stat.ctimeMs > 0 && now() - stat.ctimeMs > 2_000) {
           kept[key] = [stamp, digest];
           unkept = true;
         }
@@ -364,6 +368,22 @@ function contents(native, owner, digests, now, configured) {
     keep();
     return keys;
   };
+  /** Files that a module can load and that did not exist when it was packed. */
+  const additions = () =>
+    ["driver", "internal", "lib"]
+      .filter((folder) => fs.existsSync(path.join(root, folder)))
+      .flatMap((folder) =>
+        fs
+          .readdirSync(path.join(root, folder), { recursive: true })
+          .map((file) => `${folder}/${file.split(path.sep).join("/")}`),
+      )
+      .filter(
+        (key) =>
+          /\.(?:[cm]?js|json)$/.test(key) &&
+          !["lib/contents.js", "lib/pack.js"].includes(key) &&
+          !Object.hasOwn(digests, key),
+      )
+      .sort();
 
   return {
     /** Whether the separate file of a module no longer holds the packed text. */
@@ -378,7 +398,9 @@ function contents(native, owner, digests, now, configured) {
       const keys = edits();
       if (keys.length === 0) return undefined;
       const all = hash();
-      for (const key of keys) all.update(`${key}\0${digestOf(key)}\0`);
+      for (const key of [...keys, ...additions()])
+        all.update(`${key}\0${digestOf(key)}\0`);
+      keep();
       return all.digest("hex");
     },
   };

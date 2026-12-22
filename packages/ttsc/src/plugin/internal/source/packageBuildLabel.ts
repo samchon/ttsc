@@ -7,7 +7,7 @@ import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 /**
  * What names the code of an installed ttsc package in every stored record: its
  * manifest version, and after an edit of its JavaScript also a digest of every
- * edited file.
+ * edited file and of every file that was added for one to load.
  *
  * A patch keeps the version, so the version alone let a patched ttsc serve what
  * the unpatched one had stored (samchon/ttsc#2625). An edit by hand leaves no
@@ -30,7 +30,7 @@ import { ConfigJsonText } from "../../../internal/ConfigJsonText";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Contents decide, not the marks of known patch tools, and an unreadable file is an error rather than a plain label.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the label, the defects it prevents, its source and the lookup it avoids.
  * @evidence contracts/portability.md#os-neutral-implementation Node path APIs name the file, and the digests use the package's own forward-slash names.
- * @evidence contracts/performance.md#efficient-algorithms One manifest read, one existence check and one stat for each module that the process has not asked about; a file is read only when no kept content covers its stamp.
+ * @evidence contracts/performance.md#efficient-algorithms One manifest read, one existence check and one stat for each module that the process has not asked about; a file is read only when no kept content covers its stamp. Only an edited package lists its code folders.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The process-wide owner of the label (`ttscBuildLabel`) keeps it, and `lib/contents.js` keeps the contents.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained here.
  */
