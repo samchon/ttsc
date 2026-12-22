@@ -10,7 +10,8 @@ import "testing"
 //
 //  1. Write re-export runs, named lists, overloads with merged namespaces and
 //     nested declaration files.
-//  2. Add programs that would observe the move.
+//  2. Add programs that would observe the move, and each kind of declaration
+//     and initializer behind a type.
 //  3. Run the rule alone and require the ordered text, or no finding, and
 //     check a directive comment's target in both sorting rules.
 //
@@ -77,7 +78,68 @@ func TestFormatSortExportsOrdersWhatCannotBeObserved(t *testing.T) {
       src: "function Model() {}\nObject.defineProperty(Model, \"read\", { set(read) { read(); } });\n" +
         "namespace Model {\n  const local = 1;\n  export function read() { return local; }\n}\n",
     },
+
+    // The text around a moved statement.
+    {name: "gaps keep their place", src: "type A = 1;\n\nexport const b = 1;\ntype C = 2;\n", want: "export const b = 1;\n\ntype A = 1;\ntype C = 2;\n"},
+    {name: "one line", src: "type A = 1; export const b = 1;\n", want: "export const b = 1;\ntype A = 1;\n"},
+    {name: "one line under crlf", options: `{"endOfLine":"crlf"}`, src: "type A = 1; export const b = 1;\r\n", want: "export const b = 1;\r\ntype A = 1;\r\n"},
+    {name: "detached comment", src: "type A = 1;\n// Section.\n\nexport const b = 1;\n"},
+    {name: "comment before a neighbor", src: "type A = 1; // note\nexport const b = 1; run();\n"},
+    {name: "open end before a parenthesis", src: "type A = string\nexport function b() {}\n(run)();\n"},
+    {name: "open end before a name", src: "type A = string\nexport function b() {}\nrun();\n", want: "export function b() {}\ntype A = string\nrun();\n"},
+    {name: "closed end before a parenthesis", src: "type A = string;\nexport function b() {}\n(run)();\n", want: "export function b() {}\ntype A = string;\n(run)();\n"},
+    {name: "body before a parenthesis", src: "interface A {}\nexport function b() {}\n(run)();\n", want: "export function b() {}\ninterface A {}\n(run)();\n"},
+    {name: "re-exports over a blank line", src: "export * from \"./a\";\n\nexport * from \"./b\";\n", want: "export * from \"./a\";\nexport * from \"./b\";\n"},
+    {name: "re-exports before a neighbor", src: "export * from \"./b\"; export * from \"./a\"; run();\n", want: "export * from \"./a\";\nexport * from \"./b\"; run();\n"},
+    {name: "commented re-export before a neighbor", src: "export * from \"./b\"; // note\nexport * from \"./a\"; run();\n"},
+    {name: "one re-export", src: "export * from \"./b\";\nrun();\nexport * from \"./a\";\n"},
+
+    // What a list exports, and which declarations share a name.
+    {name: "exported constant", src: "type Local = 1;\nconst value = 1;\nexport { value };\n", want: "const value = 1;\ntype Local = 1;\nexport { value };\n"},
+    {name: "two constants", src: "const local = 1;\nexport const value = 2;\n"},
+    {name: "module and interface", src: "declare module \"x\" {}\nexport interface x {}\n", want: "export interface x {}\ndeclare module \"x\" {}\n"},
+    {name: "modules apart", src: "declare module \"x\" { type A = 1; }\n" + public + "declare module \"x\" { type B = 1; }\n"},
+    {name: "empty namespace", src: "namespace A {}\n" + public, want: public + "namespace A {}\n"},
+    {name: "dotted namespace of types", src: "namespace A.B { type C = 1; }\n" + public, want: public + "namespace A.B { type C = 1; }\n"},
+    {name: "namespace that runs inside", src: "namespace A { namespace B { run(); } }\n" + public},
+    {name: "namespace with an alias", src: "namespace A { import B = C; }\n" + public},
   })
+
+  // An exported declaration moves above a type exactly when evaluating it
+  // there runs nothing.
+  moves := []formatRuleCase{}
+  declare := func(pure bool, declarations ...string) {
+    for _, declaration := range declarations {
+      c := formatRuleCase{name: declaration, src: "type Local = string;\n" + declaration + "\n"}
+      if pure {
+        c.want = declaration + "\ntype Local = string;\n"
+      }
+      moves = append(moves, c)
+    }
+  }
+  for _, initializer := range []string{
+    "() => run()", "function () { run(); }", "\"a\"", "`a`", "1", "-1", "+1", "1n", "-1n", "/a/", "true", "false", "null",
+    "(1)", "1 as const", "\"a\" satisfies string", "(-1 as number)",
+  } {
+    declare(true, "export const value = "+initializer+";")
+  }
+  for _, initializer := range []string{
+    "run()", "other", "`${other}`", "-other", "-(1)", "!0", "+1n", "{}", "[]", "new Map()", "run() as string", "(run())",
+  } {
+    declare(false, "export const value = "+initializer+";")
+  }
+  declare(true,
+    "export function run() {}", "export default function run() {}", "export default function () {}",
+    "export interface A {}", "export default interface A {}", "export declare function run(): void;",
+    "export declare let value: string;", "export declare const a: 1, b: 2;", "export declare class A {}",
+    "export declare enum A {}", "export declare namespace A { let b: string; }",
+  )
+  declare(false,
+    "export let value = 1;", "export var value = 1;", "export const a = 1, b = 2;", "export const { a } = other;",
+    "export class A {}", "export default class {}", "export enum A {}", "export const enum A {}",
+    "export namespace A { export let b = 1; }", "export import A = B.C;",
+  )
+  assertFormatRuleCases(t, "format/sort-exports", moves)
 
   // A directive reaches over a detached comment, so its target may not change.
   const directive = "// @ts-expect-error\n// External declaration.\n\n"
