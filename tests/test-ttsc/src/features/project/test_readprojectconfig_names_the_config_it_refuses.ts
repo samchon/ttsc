@@ -25,6 +25,9 @@ interface IRow {
 
   /** What the message must not name. */
   silent?: string[];
+
+  /** A text of the file at fault that the next read must accept. */
+  repair?: string;
 }
 
 /**
@@ -38,6 +41,7 @@ interface IRow {
  * 2. Read the selected config.
  * 3. Require an ordinary error with the row's words and file, and without the
  *    innocent ones.
+ * 4. Repair a refused ancestor and require its value from the next read.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads real files and must throw. The class, words and named file of its error are asserted.
  * @evidence contracts/testing.md#independent-expectations The broken text, its line and the missing file are authored in each row. TypeScript reports TS5092 for a root that is no object and accepts neither a directory nor a doubled suffix.
@@ -74,6 +78,13 @@ export const test_readprojectconfig_names_the_config_it_refuses =
             return true;
           },
         );
+        if (row.repair === undefined) return;
+        fs.writeFileSync(at(row.fault), row.repair);
+        const { compilerOptions, configPaths } = readProjectConfig({
+          tsconfig: at("tsconfig.json"),
+        });
+        assert.equal(compilerOptions.strict, false);
+        assert.deepEqual(configPaths, Object.keys(row.files).map(at));
       });
     // A directory of the config's name is selected, and the native error of its
     // read is no verdict about a text.
@@ -138,6 +149,7 @@ const rows: IRow[] = [
     fault: "broken.json",
     message: /^ttsc: failed to parse /,
     silent: ["base.json"],
+    repair: '{"compilerOptions":{"strict":false}}',
   },
   {
     title: "a text that ends on line 6, behind comments",
