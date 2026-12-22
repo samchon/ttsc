@@ -41,6 +41,10 @@ export namespace RuntimeBuildExplanation {
   /**
    * Record one owner-computed decision, retaining ordinary quiet execution.
    *
+   * @param decision What was decided and why.
+   * @param env The environment that asks for explanations.
+   * @param descriptor Where they are written.
+   *
    * @evidence contracts/common.md#principled-implementation Structured fields preserve project, plugin and reason identity; opt-in output writes the existing stderr descriptor synchronously so a closed reader fails inside this owner's catch instead of emitting an unhandled asynchronous stream error.
    * @evidence contracts/common.md#clear-and-simple-design Trace and presentation consume the same immutable call-local decision.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Reporting catches its own sink failures without adding error listeners to the process stream, retrying or overriding a build.
@@ -50,30 +54,36 @@ export namespace RuntimeBuildExplanation {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A decision event is not reusable proof.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The call borrows descriptor 2 without closing it, retaining a stream listener or queueing an asynchronous write; the caller owns its supplied metadata.
    */
-  export function report(decision: {
-    /** Actual eligibility, lookup, reuse or publication outcome. */
-    outcome: string;
-    /** Stable owner-computed reason code, when reuse is unavailable. */
-    reason?: string;
-    /** Concrete refusal detail, including recoverable native IO errors. */
-    detail?: string;
-    /** Selected project configuration, when available. */
-    project?: string;
-    /** Selected plugin whose producer support withheld reuse. */
-    plugin?: string;
-    /** Selected check or transform stage. */
-    stage?: string;
-    /** Completed-document content key, when computed. */
-    key?: string;
-    /** Actual work counters for a completed reuse or publication. */
-    outputs?: number;
-    /** Outputs individually materialized by this decision. */
-    materialized?: number;
-  }): void {
+  export function report(
+    decision: {
+      /** Actual eligibility, lookup, reuse or publication outcome. */
+      outcome: string;
+      /** Stable owner-computed reason code, when reuse is unavailable. */
+      reason?: string;
+      /** Concrete refusal detail, including recoverable native IO errors. */
+      detail?: string;
+      /** Selected project configuration, when available. */
+      project?: string;
+      /** Selected plugin whose producer support withheld reuse. */
+      plugin?: string;
+      /** Selected check or transform stage. */
+      stage?: string;
+      /** Completed-document content key, when computed. */
+      key?: string;
+      /** Actual work counters for a completed reuse or publication. */
+      outputs?: number;
+      /** Outputs individually materialized by this decision. */
+      materialized?: number;
+    },
+    env: NodeJS.ProcessEnv = process.env,
+    descriptor: number = 2,
+  ): void {
     E2ETrace.capabilityResolution(phase, decision);
-    if (process.env.TTSC_EXPLAIN_CACHE !== "1") return;
+    if (env.TTSC_EXPLAIN_CACHE !== "1") return;
     try {
-      fs.writeFileSync(2, `ttsx cache: ${JSON.stringify(decision)}\n`);
+      // A synchronous write reports a closed reader here, where it is dropped. A
+      // stream would report it later as an unhandled error that ends the program.
+      fs.writeFileSync(descriptor, `ttsx cache: ${JSON.stringify(decision)}\n`);
     } catch {
       /* Explanation cannot change execution. */
     }

@@ -1774,6 +1774,7 @@ export namespace RuntimeBuildCache {
    * @param marker The marker path inside the build's store.
    * @param canChange Current project and path ownership for a system cache.
    * @param project The selected project configuration, for the explanation.
+   * @returns Why the marker could not be left, or undefined.
    * @evidence contracts/common.md#principled-implementation The store is prepared under the same guard publication uses, and an exclusive create never writes through an existing entry.
    * @evidence contracts/common.md#clear-and-simple-design One writer serves every unreferenced trace proof.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused, aliased or failing location is reported, never silently lost.
@@ -1787,7 +1788,7 @@ export namespace RuntimeBuildCache {
     marker: string,
     canChange: ((directory: string) => boolean) | undefined,
     project: string,
-  ): void {
+  ): string | undefined {
     let reason: string | undefined;
     let detail: string | undefined;
     try {
@@ -1814,6 +1815,7 @@ export namespace RuntimeBuildCache {
         ...(detail === undefined ? {} : { detail }),
         project,
       });
+    return reason;
   }
 
   /**

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+
+import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a capture reads the bytes of only the files whose own proof moved.
+ * Verifies a capture reads the bytes of only the files whose own proof moved,
+ * and of every file written since its clock reference.
  *
  * One aggregate proof over the selected population was discarded by any single
  * change in it, so one edited source made every capture read and hash every
@@ -14,49 +17,81 @@ import { fileURLToPath } from "node:url";
  *
  * 1. Capture three sources twice, each time under a newly opened store.
  * 2. Edit one source, add a fourth, then stop selecting one.
- * 3. Assert the hashes and the number of files each capture actually read.
+ * 3. Write a source after the store's reference, give it an old modification
+ *    time, and capture it twice.
  *
- * @evidence contracts/testing.md#behavioral-verification A source actor runs the production capture over real files under independently opened identity stores and reports the product's own content-read counts, so reading an unchanged file is observed as a count, not inferred from a hash.
+ * @evidence contracts/testing.md#behavioral-verification The production capture runs over real files under independently opened stores, and its codec counts the bytes it is handed.
  * @evidence contracts/testing.md#independent-expectations The authored sequence fixes the expected reads: three files never seen, none unchanged, the one edited, the one added, and none when a file merely leaves the population. Hashes are Node's SHA-256 of the authored text.
- * @evidence contracts/testing.md#distinguishing-cases First sight, full reuse, one edit among unchanged files, one addition and one removal from the selection distinguish a per-file proof from one shared by the whole population; existing units own restored stamps, absence and inode replacement.
- * @evidence contracts/testing.md#execution-ownership The named unit starts one ordinary Node source actor with a call-local trace directory; maintained owners run directly without a compiler, installation or product host, and the owned temporary root is removed after the synchronous child ends.
+ * @evidence contracts/testing.md#distinguishing-cases First sight, full reuse, one edit among unchanged files, one addition, one removal and a file no clock can order distinguish a per-file proof from a shared or a premature one.
+ * @evidence contracts/testing.md#execution-ownership The case owns one temporary project and starts no process.
  */
 export function test_runtimeinputcontents_reads_only_the_files_that_changed(): void {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsx-content-rows-"));
-  try {
-    const trace = path.join(root, "trace");
-    const project = path.join(root, "project");
-    fs.mkdirSync(trace);
-    fs.mkdirSync(project);
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        new URL(
-          "../../../../../config/register-unit-loader.mjs",
-          import.meta.url,
-        ).href,
-        fileURLToPath(
-          new URL(
-            "../../internal/runtime-input-contents-actor.ts",
-            import.meta.url,
-          ),
-        ),
-        project,
-      ],
-      {
-        encoding: "utf8",
-        windowsHide: true,
-        env: { ...process.env, NODE_OPTIONS: undefined, TTSC_E2E_TRACE: trace },
-      },
-    );
-    assert.ifError(result.error);
-    assert.equal(result.signal, null);
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.deepEqual(JSON.parse(result.stdout.trim().split("\n").at(-1)!), {
-      reads: [3, 0, 1, 1, 0],
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsx-content-rows-"),
+  );
+  const file = (name: string): string => path.join(root, name);
+  const digest = (text: string | Buffer): string =>
+    crypto.createHash("sha256").update(text).digest("hex");
+  const subject = file("tsconfig.json");
+  const open = (): PluginContentIdentities.Store => {
+    const store = PluginContentIdentities.open({
+      projectRoot: root,
+      cacheDir: file("cache"),
+      env: process.env,
     });
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
+    assert.ok(store);
+    return store;
+  };
+  let reads = 0;
+  const capture = (
+    names: string[],
+    store: PluginContentIdentities.Store,
+  ): Record<string, string | null> => {
+    reads = 0;
+    const session = RuntimeInputContents.open(subject, store, {
+      name: "counted",
+      digest: (bytes) => {
+        ++reads;
+        return digest(bytes);
+      },
+    });
+    const rows = session.observe(names.map(file));
+    session.close(true);
+    return Object.fromEntries(
+      rows.map(([name, , hash]) => [path.basename(name), hash]),
+    );
+  };
+  const texts: Record<string, string> = {};
+  const write = (name: string, text: string): void => {
+    texts[name] = text;
+    fs.writeFileSync(file(name), text);
+  };
+  fs.writeFileSync(subject, "{}");
+  for (const name of ["a.ts", "b.ts", "c.ts"]) write(name, `// ${name}`);
+  for (const [edited, names, expected] of [
+    ["c.ts", ["a.ts", "b.ts", "c.ts"], 3],
+    [undefined, ["a.ts", "b.ts", "c.ts"], 0],
+    ["b.ts", ["a.ts", "b.ts", "c.ts"], 1],
+    ["d.ts", ["a.ts", "b.ts", "c.ts", "d.ts"], 1],
+    [undefined, ["a.ts", "b.ts", "d.ts"], 0],
+  ] as const) {
+    if (edited !== undefined) {
+      write(edited, `// ${edited}, edited before ${names.length} reads`);
+      assert.ok(PluginContentIdentities.settle(file(edited), root));
+    }
+    assert.deepEqual(
+      capture([...names], open()),
+      Object.fromEntries(names.map((name) => [name, digest(texts[name]!)])),
+    );
+    assert.equal(reads, expected, `${edited} of ${names.join(" ")}`);
+  }
+
+  // Its change stamp, which nobody can set back, still lies after the reference.
+  const store = open();
+  write("fresh.ts", "// fresh");
+  fs.utimesSync(file("fresh.ts"), new Date(1000), new Date(1000));
+  for (let turn = 0; turn < 2; turn++) {
+    capture(["fresh.ts"], store);
+    assert.equal(reads, 1, "a fresh file is read every time");
   }
 }

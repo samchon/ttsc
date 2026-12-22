@@ -1,23 +1,31 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
+import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
-import { requestRuntimeEmit } from "../../internal/runtime-adoption-actor";
 
 /**
  * Verifies that stopped dependency workers and system-cache launchers leave
  * their already proven build available to another run (samchon/ttsc#1922).
  *
- * @evidence contracts/testing.md#behavioral-verification Each child stops at a real rename boundary. The launcher-side cleanup parks the child's outputs before deleting its run, then a fresh request reads the original output with compilation forbidden. System entry adoption uses deferred publication and recovery through the next-run claim.
- * @evidence contracts/testing.md#independent-expectations An authored JavaScript string is the expected output and the actual child termination and stderr identify the exact boundary reached.
+ * An adoption writes its receipt, takes the parked directory by one rename and
+ * its outputs by another. A process can end before, between or after them, and
+ * nothing of it runs afterwards.
+ *
+ * 1. Adopt a parked build completely, then put the renames after each stop back.
+ * 2. Clean the stopped run up as its launcher does, and request the build again
+ *    with compilation forbidden.
+ * 3. Do the same for a system cache, whose next claim recovers the run, and
+ *    refuse a receipt whose recorded output identity is another one's.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production adoption makes the receipt and the moves, and the production cleanup, claim and request recover them. A fresh request reads the original output with compilation forbidden.
+ * @evidence contracts/testing.md#independent-expectations An authored JavaScript string is the expected output, and the two renames alone order the states a stopped process can leave.
  * @evidence contracts/testing.md#distinguishing-cases A worker stopped before taking the build leaves it in the store. A competing move keeps the winner's bytes and the departing run's own unrelated outputs untouched. Both recovery layouts are exercised for worker and system entry adoption. A mismatched native output identity refuses replay until the original receipt is restored.
- * @evidence contracts/testing.md#execution-ownership This unit owns an external temporary tree and joins ordinary Node children before cleaning their run directories. It uses the maintained store with authored inputs and does not start a compiler.
+ * @evidence contracts/testing.md#execution-ownership This unit owns an external temporary tree and uses the maintained store with authored inputs. It starts no process: a stopped owner is a record of a process id that never exists.
  */
 export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops(): void {
   const root = fs.realpathSync.native(
@@ -29,7 +37,7 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
       "lost-claim",
       "after-take",
       "after-outputs",
-    ]) {
+    ] as const) {
       const directory = path.join(root, stopAt);
       const store = path.join(directory, "store");
       const seed = path.join(directory, "seed");
@@ -39,22 +47,22 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
         "exports.value = 47;",
       );
       RuntimeBuildCache.parkRequested(seed);
-      const stopped = stopAdoption(stopAt, store, abandoned);
+      const parked = stopAdoption(stopAt, store, abandoned);
+      const winner = path.join(directory, "winner");
       const unrelated = path.join(abandoned, "emit", "unrelated.js");
       if (stopAt === "lost-claim") {
-        assert.ok(stopped.startsWith(store + path.sep), stopped);
+        fs.renameSync(parked, winner);
         fs.mkdirSync(path.dirname(unrelated), { recursive: true });
         fs.writeFileSync(unrelated, "unrelated");
-      } else assert.equal(stopped, stopAt);
+      }
       RuntimeBuildCache.parkRequested(abandoned);
       if (stopAt === "lost-claim") {
         assert.equal(fs.readFileSync(unrelated, "utf8"), "unrelated");
-        const winner = path.join(directory, "winner");
         assert.equal(
           fs.readFileSync(path.join(winner, "outputs", "main.js"), "utf8"),
           "exports.value = 47;",
         );
-        fs.renameSync(winner, stopped);
+        fs.renameSync(winner, parked);
       }
       fs.rmSync(abandoned, { recursive: true });
       assert.equal(
@@ -63,7 +71,11 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
         stopAt,
       );
     }
-    for (const stopAt of ["before-take", "after-take", "after-outputs"]) {
+    for (const stopAt of [
+      "before-take",
+      "after-take",
+      "after-outputs",
+    ] as const) {
       const system = path.join(root, "system-" + stopAt);
       const store = path.join(system, "runtime-builds");
       const seed = path.join(system, "project", "seed");
@@ -73,7 +85,7 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
         requestRuntimeEmit(store, seed, true, system),
         "exports.value = 47;",
       );
-      assert.equal(stopAdoption(stopAt, store, abandoned, system), stopAt);
+      stopAdoption(stopAt, store, abandoned, system);
       const parks = path.join(abandoned, "parks");
       const [name, ...other] = fs.readdirSync(parks);
       assert.ok(name);
@@ -119,35 +131,83 @@ export function test_runtimebuildcache_recovers_adoption_after_a_worker_stops():
   }
 }
 
-/** Join an interrupted cache adopter and return its named native boundary. */
+/** A process id no system assigns, so its owner has ended. */
+const ABSENT_PID = 2_147_483_646;
+
+/** Leave an adoption where a process stopped, and return the parked address. */
 function stopAdoption(
-  stopAt: string,
+  stopAt: "before-take" | "lost-claim" | "after-take" | "after-outputs",
   store: string,
   run: string,
   system?: string,
 ): string {
-  const stopped = spawnSync(
-    process.execPath,
-    [
-      "--import",
-      new URL("../../../../../config/register-unit-loader.mjs", import.meta.url)
-        .href,
-      fileURLToPath(
-        new URL("../../internal/runtime-adoption-actor.ts", import.meta.url),
-      ),
-      stopAt,
-      store,
-      run,
-      ...(system === undefined ? [] : [system]),
-    ],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-      env: { ...process.env, NODE_OPTIONS: undefined },
+  const [parked, ...others] = fs
+    .readdirSync(store, { recursive: true, encoding: "utf8" })
+    .filter((name) => path.basename(name) === "job.json")
+    .map((name) => path.join(store, path.dirname(name)));
+  assert.ok(parked);
+  assert.deepEqual(others, []);
+  requestRuntimeEmit(store, run, false, system);
+  if (system !== undefined) ProcessOwnedDirectory.admit(run, ABSENT_PID);
+  assert.equal(fs.existsSync(parked), false, "the adoption took the build");
+  if (stopAt === "after-outputs") return parked;
+  const outputs =
+    system === undefined
+      ? path.join(run, "emit")
+      : path.join(run, "fs", "entry");
+  const [taken] = fs
+    .readdirSync(path.dirname(outputs))
+    .filter((name) => name.includes(".parked-"));
+  const moved = path.join(path.dirname(outputs), taken!);
+  fs.renameSync(outputs, path.join(moved, "outputs"));
+  if (stopAt !== "after-take") fs.renameSync(moved, parked);
+  return parked;
+}
+
+/** Request one build as a worker or, with a system cache, as a launcher does. */
+function requestRuntimeEmit(
+  store: string,
+  run: string,
+  build: boolean,
+  systemRoot?: string,
+): string {
+  const emitDir =
+    systemRoot === undefined
+      ? path.join(run, "emit")
+      : path.join(run, "fs", "entry");
+  let publication: RuntimeBuildCache.Publication | undefined;
+  const output = path.join(emitDir, "main.js");
+  fs.mkdirSync(emitDir, { recursive: true });
+  const result = RuntimeBuildCache.run({
+    directory: store,
+    emitDir,
+    ...(systemRoot === undefined
+      ? { parkIn: run }
+      : {
+          runDir: run,
+          canChange: (directory: string) =>
+            systemRuntimeRunCanChange(directory, systemRoot, []),
+          defer: (pending: RuntimeBuildCache.Publication) => {
+            publication = pending;
+          },
+        }),
+    capture: () => "fixed source snapshot",
+    admit: (candidate) => candidate.status === 0,
+    recordParked: (candidate) => candidate,
+    build: () => {
+      if (!build) throw new Error("unexpected dependency compile");
+      fs.writeFileSync(output, "exports.value = 47;");
+      return {
+        status: 0,
+        diagnostics: [],
+        stdout: "",
+        stderr: "",
+        emittedSources: { [output]: [] },
+      };
     },
-  );
-  assert.ifError(stopped.error);
-  if (process.platform === "win32") assert.equal(stopped.status, 1);
-  else assert.equal(stopped.signal, "SIGKILL");
-  return stopped.stderr;
+  });
+  if (result.status !== 0) throw new Error("dependency emit failed");
+  const content = fs.readFileSync(output, "utf8");
+  if (build) publication?.park();
+  return content;
 }

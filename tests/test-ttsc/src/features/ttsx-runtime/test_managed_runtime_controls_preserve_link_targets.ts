@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
+import { claimInheritedRuntimeRun } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimInheritedRuntimeRun";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import { writeRuntimeManifest } from "../../../../../packages/ttsc/src/launcher/internal/runtime/writeRuntimeManifest";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
@@ -18,14 +17,15 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  *    store.
  * 2. Preserve outside bytes behind both hard-linked and symbolic manifest names.
  * 3. Refresh an owner record without changing another hard link to the old inode.
- * 4. Load the owner preload in a child while the runtime directory lock is held and
- *    its parent owns the run, then again without any other owner: only the
- *    second claim may use the lock (samchon/ttsc#2207).
+ * 4. Claim an inherited run beside its running owner, beside one that ended and
+ *    alone: only the last two may use the lock (samchon/ttsc#2207).
+ * 5. Refuse every channel that does not name one qualified run, and claim nothing
+ *    without a manifest.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual prebuild entry reads its own remembered hint and calls the shared writer; the required manifest and owner writer use the same managed directory qualification.
  * @evidence contracts/testing.md#independent-expectations A separate external file supplies the exact bytes that each operation must preserve; the environment callback counts whether prebuild could reach launch.
- * @evidence contracts/testing.md#distinguishing-cases The linked store, hard-linked control file, ordinary manifest, and repeated ordinary owner refresh each exercise a separate decision; POSIX adds a symbolic leaf case. A preload claim beside a running owner, made while the lock is held, contrasts with one without another owner.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary coordinates and removes junctions before recursive cleanup. Inspector selection prevents prebuild worker creation; one bounded Node child executes the authored owner preload twice from inside the run.
+ * @evidence contracts/testing.md#distinguishing-cases The linked store, hard-linked control file, ordinary manifest, and repeated ordinary owner refresh each exercise a separate decision; POSIX adds a symbolic leaf case. A claim beside a running owner contrasts with one beside an ended owner and one alone, and each inconsistent channel is its own row.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary coordinates and removes junctions before recursive cleanup. Inspector selection prevents prebuild worker creation; the parent of this process stands for a running owner, and a process id that never exists for an ended one.
  */
 export async function test_managed_runtime_controls_preserve_link_targets(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -141,75 +141,7 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     assert.equal(ProcessOwnedDirectory.ownership(run), "unknown");
     fs.rmdirSync(ownerFile);
 
-    const launcherSource = (name: string): string =>
-      fileURLToPath(
-        new URL(
-          `../../../../../packages/ttsc/src/launcher/internal/${name}`,
-          import.meta.url,
-        ),
-      );
-    const unitLoader = new URL(
-      "../../../../../config/register-unit-loader.mjs",
-      import.meta.url,
-    ).href;
-    // The child holds the runtime directory lock during its first claim, so a
-    // claim that asks for the lock cannot return. Then nobody else owns the
-    // run, and the second claim has to take the lock, now free.
-    ProcessOwnedDirectory.admit(run, process.pid, canChange);
-    const child = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        unitLoader,
-        "-e",
-        [
-          'const assert = require("node:assert/strict");',
-          'const fs = require("node:fs");',
-          "const [, lock, preload, parent] = process.argv;",
-          "const { withRuntimeDirectoryLock } = require(lock);",
-          "const own = `owner-${process.pid}.json`;",
-          "withRuntimeDirectoryLock(",
-          "  process.env.TTSX_RUNTIME_CACHE_DIR,",
-          "  () => require(preload),",
-          "  JSON.parse(process.env.TTSX_RUNTIME_SYSTEM_PROJECTS),",
-          ");",
-          'assert.ok(fs.existsSync(own), "claimed beside a running owner");',
-          "fs.rmSync(own);",
-          "fs.rmSync(parent);",
-          "delete require.cache[require.resolve(preload)];",
-          "require(preload);",
-          "process.stdout.write(String(process.pid));",
-        ].join("\n"),
-        launcherSource("runtime/withRuntimeDirectoryLock.ts"),
-        launcherSource("runtimeOwnerPreload.ts"),
-        ownerFile,
-      ],
-      {
-        cwd: run,
-        encoding: "utf8",
-        // Only a claim that waits for the lock its own process holds gets here.
-        timeout: 60_000,
-        env: {
-          ...process.env,
-          NODE_OPTIONS: undefined,
-          TTSX_RUNTIME_MANIFEST: manifest,
-          TTSX_RUNTIME_CACHE_DIR: system,
-          TTSX_RUNTIME_RUN_DIR: run,
-          TTSX_RUNTIME_RUNS_DIR: path.dirname(run),
-          TTSX_RUNTIME_SYSTEM_PROJECTS: JSON.stringify([project]),
-        },
-      },
-    );
-    assert.ifError(child.error);
-    assert.equal(child.status, 0, child.stderr);
-    const recordedPid = Number(child.stdout);
-    assert.ok(recordedPid > 0);
-    assert.equal(
-      JSON.parse(
-        fs.readFileSync(path.join(run, `owner-${recordedPid}.json`), "utf8"),
-      ).pid,
-      recordedPid,
-    );
+    assertInheritedClaims({ canChange, manifest, project, run, system });
 
     const foreignRun = path.join(root, "foreign-run");
     fs.renameSync(run, foreignRun);
@@ -235,4 +167,105 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
   } finally {
     fs.rmSync(root, { recursive: true });
   }
+}
+
+/** What the first preload of every process of a run decides. */
+function assertInheritedClaims(props: {
+  canChange: (directory: string) => boolean;
+  manifest: string;
+  project: string;
+  run: string;
+  system: string;
+}): void {
+  const { canChange, manifest, project, run, system } = props;
+  const own = path.join(run, `owner-${process.pid}.json`);
+  const env = {
+    TTSX_RUNTIME_MANIFEST: manifest,
+    TTSX_RUNTIME_CACHE_DIR: system,
+    TTSX_RUNTIME_RUN_DIR: run,
+    TTSX_RUNTIME_RUNS_DIR: path.dirname(run),
+    TTSX_RUNTIME_SYSTEM_PROJECTS: JSON.stringify([project]),
+  };
+  const locks: [string, readonly string[] | undefined][] = [];
+  let claimed = false;
+  /** The locks one claim took. Its record is read and removed again. */
+  const claim = (
+    change: NodeJS.ProcessEnv = {},
+    before?: () => void,
+  ): typeof locks => {
+    locks.length = 0;
+    try {
+      claimInheritedRuntimeRun(
+        { ...env, ...change },
+        process.ppid,
+        (directory, work, roots) => {
+          locks.push([directory, roots]);
+          before?.();
+          return work(() => undefined);
+        },
+      );
+      claimed = fs.existsSync(own);
+      if (claimed)
+        assert.equal(JSON.parse(fs.readFileSync(own, "utf8")).pid, process.pid);
+      return [...locks];
+    } finally {
+      fs.rmSync(own, { force: true });
+    }
+  };
+  // A process id no system assigns.
+  const absent = 2_147_483_646;
+  const record = (pid: number): string => path.join(run, `owner-${pid}.json`);
+
+  ProcessOwnedDirectory.admit(run, process.ppid, canChange);
+  assert.deepEqual(claim(), [], "a running owner holds the run");
+  assert.ok(claimed);
+  fs.rmSync(record(process.ppid));
+  assert.deepEqual(claim(), [[system, [project]]]);
+  assert.ok(claimed);
+  fs.writeFileSync(record(process.ppid), JSON.stringify({ pid: absent }));
+  assert.deepEqual(claim(), [[system, [project]]], "an ended owner");
+  assert.ok(claimed);
+  fs.rmSync(record(process.ppid));
+
+  for (const missing of [
+    { TTSX_RUNTIME_RUN_DIR: undefined },
+    { TTSX_RUNTIME_MANIFEST: undefined },
+    { TTSX_RUNTIME_MANIFEST: "" },
+  ]) {
+    assert.deepEqual(claim(missing), []);
+    assert.equal(claimed, false, "no manifest means no part of the run");
+  }
+  const elsewhere = path.join(path.dirname(system), "elsewhere");
+  for (const [change, message] of [
+    [{ TTSX_RUNTIME_RUN_DIR: "relative" }, /invalid runtime run/],
+    [{ TTSX_RUNTIME_CACHE_DIR: undefined }, /invalid runtime run/],
+    [{ TTSX_RUNTIME_CACHE_DIR: "relative" }, /invalid runtime run/],
+    [{ TTSX_RUNTIME_RUNS_DIR: undefined }, /invalid runtime run/],
+    [{ TTSX_RUNTIME_RUNS_DIR: system }, /invalid runtime run/],
+    [{ TTSX_RUNTIME_SYSTEM_PROJECTS: "[]" }, /invalid system runtime run/],
+    [{ TTSX_RUNTIME_SYSTEM_PROJECTS: '["x"]' }, /invalid system runtime run/],
+    [{ TTSX_RUNTIME_SYSTEM_PROJECTS: "{" }, /JSON/],
+    [{ TTSX_RUNTIME_CACHE_DIR: elsewhere }, /invalid system runtime run/],
+    [
+      { TTSX_RUNTIME_MANIFEST: path.join(run, "other.json") },
+      /invalid system runtime run/,
+    ],
+    [
+      { TTSX_RUNTIME_MANIFEST: path.join(run, "prebuild-manifest.json") },
+      undefined,
+    ],
+  ] as const)
+    if (message === undefined) assert.equal(claim(change).length, 1);
+    else {
+      assert.throws(() => claim(change), message);
+      assert.deepEqual(locks, []);
+    }
+  // Clean removed the run while this process waited for the lock.
+  const parked = `${run}-removed`;
+  assert.throws(
+    () => claim({}, () => fs.renameSync(run, parked)),
+    /unsafe runtime run directory|ENOENT/,
+  );
+  assert.equal(fs.existsSync(run), false, "a removed run is not made again");
+  fs.renameSync(parked, run);
 }

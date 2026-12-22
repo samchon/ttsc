@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
 import path from "node:path";
 
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { javascriptRuntimeCapabilities } from "../../../../../packages/ttsc/src/internal/javascriptRuntimeCapabilities";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
  * Verifies ttsc's helper processes run with the `NODE_OPTIONS` a ttsx run
@@ -21,15 +21,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Assert the projections: the received value is restored while the given value
  *    holds, a nested run records the outermost received value, a descendant's
  *    own value is kept, and an environment without a record is unchanged.
- * 2. Probe Node with a recording preload given by a ttsx-like record over an empty
- *    received value: the preload must not run.
- * 3. Probe with that preload as the user's own received value: it runs on every
- *    probe, so the cache stays refused for a user preload.
+ * 2. Probe Node with a preload given by a ttsx-like record over an empty received
+ *    value: the probe must not receive it.
+ * 3. Probe with that preload as the user's own received value: every probe gets it,
+ *    so the cache stays refused for a user preload.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual projections and the actual capability probe run a real Node child whose preload writes a file when it executes.
- * @evidence contracts/testing.md#independent-expectations Literal option strings and the presence and count of the preload's writes set every expectation.
+ * @evidence contracts/testing.md#behavioral-verification The production projections and capability probe run, and the environment of each probe command is read.
+ * @evidence contracts/testing.md#independent-expectations Literal option strings and the number of probes set every expectation.
  * @evidence contracts/testing.md#distinguishing-cases A record in force, a nested record, a descendant's own value, no record, ttsx-like preloads and a user's own preload are separate rows.
- * @evidence contracts/testing.md#execution-ownership Unit test: the projections and probe run in this process and spawn only the probe's own Node child; no ttsx run, plugin or compiler starts.
+ * @evidence contracts/testing.md#execution-ownership The probe is answered in this process, so nothing starts.
  */
 export function test_ttsc_helpers_run_with_the_node_options_ttsx_received(): void {
   const given = TtsxNodeOptions.give(
@@ -64,33 +64,44 @@ export function test_ttsc_helpers_run_with_the_node_options_ttsx_received(): voi
   );
 
   const root = TestProject.tmpdir("ttsc-helper-node-options-");
-  const marks = path.join(root, "marks");
-  fs.mkdirSync(marks);
-  const preload = path.join(root, "preload.cjs");
-  fs.writeFileSync(
-    preload,
-    `require("node:fs").writeFileSync(require("node:path").join(${JSON.stringify(marks)}, String(process.pid)), "");\n`,
+  const received = (env: NodeJS.ProcessEnv): (string | undefined)[] => {
+    const options: (string | undefined)[] = [];
+    for (let probe = 0; probe < 2; probe++)
+      answerCommands(
+        () => assert.fail("only Node is probed"),
+        () => {
+          const found = javascriptRuntimeCapabilities(
+            process.execPath,
+            env,
+            root,
+          );
+          assert.equal(found.executable, path.resolve(process.execPath));
+        },
+        (command) => {
+          options.push(command.env.NODE_OPTIONS);
+          return {
+            stdout: JSON.stringify({
+              bun: false,
+              executable: process.execPath,
+              registerHooks: true,
+            }),
+          };
+        },
+      );
+    return options;
+  };
+  const option = `--require ${JSON.stringify(path.join(root, "preload.cjs"))}`;
+  // An earlier case of this process may have probed the same Node.
+  assert.deepEqual(
+    received(TtsxNodeOptions.give({}, option)).filter(
+      (value) => value !== undefined,
+    ),
+    [],
+    "ttsx's preloads do not run in the probe",
   );
-  const option = `--require ${JSON.stringify(preload)}`;
-  const runs = () => fs.readdirSync(marks).length;
-
-  const ttsxLike = javascriptRuntimeCapabilities(
-    process.execPath,
-    TtsxNodeOptions.give({}, option),
-    root,
-  );
-  assert.equal(ttsxLike.executable, path.resolve(process.execPath));
-  assert.equal(runs(), 0, "ttsx's preloads do not run in the probe");
-
-  for (let probe = 0; probe < 2; probe++)
-    javascriptRuntimeCapabilities(
-      process.execPath,
-      TtsxNodeOptions.give({ NODE_OPTIONS: option }, option),
-      root,
-    );
-  assert.equal(
-    runs(),
-    2,
+  assert.deepEqual(
+    received(TtsxNodeOptions.give({ NODE_OPTIONS: option }, option)),
+    [option, option],
     "a user's own preload reaches every probe, so it is never cached",
   );
 }

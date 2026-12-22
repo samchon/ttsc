@@ -8,6 +8,7 @@ import { runtimeCompileEnvironment } from "../../../../../packages/ttsc/src/comp
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
  * Verifies a project is keyed by the variables its processes read only when
@@ -73,7 +74,13 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
     env: NodeJS.ProcessEnv,
     unchecked = false,
   ): string => {
-    const proof = RuntimeBuildInputs.create(
+    // The Node binary stands for a host, so its probe is answered here too.
+    const text = answerCommands(
+      (command) => {
+        throw new Error(`An unexpected command: ${command.binary}`);
+      },
+      () =>
+        RuntimeBuildInputs.create(
       {
         emit: true,
         env: {
@@ -88,8 +95,8 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
         runtimeCacheDir: path.join(root, "cache/runtime-builds"),
       },
       { ...selected, nativePlugins: plugins },
+    )?.identity?.(),
     );
-    const text = proof?.identity?.();
     assert.equal(typeof text, "string", "the build has a replayable identity");
     return text!;
   };
@@ -139,7 +146,6 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
         [host(declared)],
         runtimeCompileEnvironment({
           ...program,
-          // Naming the Node binary starts it, so the option must be valid.
           NODE_OPTIONS: "--no-deprecation",
         })!,
       ),

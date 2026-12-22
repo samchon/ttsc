@@ -1,5 +1,4 @@
-import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import fs from "node:fs";
 
 import { assert, path, workspaceRoot } from "../../internal/script-unit";
 
@@ -13,62 +12,68 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  * (about 250 modules, 0.3 s on a 6000-module project) before its first module
  * ran.
  *
- * 1. In a fresh Node child, load the serving barrel and list the repository
- *    modules it loaded.
+ * 1. Follow every import that remains at run time from the serving barrel.
  * 2. Require the barrel's own serving modules among them, and none of the build
  *    chain's modules.
- * 3. Load the build barrel in another child and observe the same build modules
- *    there, so the probe can see them.
+ * 3. Follow the build barrel the same way and find the same build modules there,
+ *    so the walk can see them.
  *
- * @evidence contracts/testing.md#behavioral-verification A Node child loads the maintained barrels through the unit loader and reports the module cache Node itself populated.
+ * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
  * @evidence contracts/testing.md#independent-expectations The expected and forbidden module files are named literally from the source tree, independent of the barrel's export list.
- * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is observed to load, so a probe that never sees them cannot pass.
- * @evidence contracts/testing.md#execution-ownership A unit test that spawns two bounded Node children running repository source through the unit loader, with no fixture and no environment change.
+ * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is seen to reach, so a walk that never sees them cannot pass.
+ * @evidence contracts/testing.md#execution-ownership The case only reads repository sources.
  */
 export function test_runtime_serve_path_loads_no_build_chain(): void {
-  const runtime = path.join(
-    workspaceRoot,
-    "packages/ttsc/src/launcher/internal/runtime",
-  );
-  const loaded = (barrel: string): string[] => {
-    const script = `
-      require(${JSON.stringify(path.join(runtime, barrel))});
-      process.stdout.write(JSON.stringify(Object.keys(require.cache)));
-    `;
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        pathToFileURL(
-          path.join(workspaceRoot, "config/register-unit-loader.mjs"),
-        ).href,
-        "-e",
-        script,
-      ],
-      { cwd: workspaceRoot, encoding: "utf8", timeout: 60_000 },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return (JSON.parse(result.stdout) as string[]).map((file) =>
-      path.relative(workspaceRoot, file).split(path.sep).join("/"),
-    );
+  const source = path.join(workspaceRoot, "packages/ttsc/src");
+  const loaded = (barrel: string): Set<string> => {
+    const found = new Set<string>();
+    const pending = [path.join(source, "launcher/internal/runtime", barrel)];
+    for (let file = pending.pop(); file; file = pending.pop()) {
+      const name = path.relative(source, file).split(path.sep).join("/");
+      if (found.has(name)) continue;
+      found.add(name);
+      // Statements start a line; a type-only one leaves no import behind.
+      for (const [, clause, specifier] of fs
+        .readFileSync(file, "utf8")
+        .matchAll(
+          /^(?:import|export)\s+(?!type\b)(?:([\w*{},\s]*?)\sfrom\s+)?"(\.[^"]+)";/gm,
+        )) {
+        const names = /^\{([^}]*)\}\s*$/.exec(clause ?? "")?.[1];
+        if (
+          names !== undefined &&
+          names
+            .split(",")
+            .filter((entry) => entry.trim() !== "")
+            .every((entry) => /^\s*type\s/.test(entry))
+        )
+          continue;
+        const target = path.resolve(path.dirname(file), specifier!);
+        const module = [`${target}.ts`, path.join(target, "index.ts")].find(
+          (candidate) => fs.existsSync(candidate),
+        );
+        assert.ok(module, `${name} imports ${specifier}`);
+        pending.push(module);
+      }
+    }
+    return found;
   };
   const buildChain = [
-    "packages/ttsc/src/compiler/internal/build/runBuild.ts",
-    "packages/ttsc/src/compiler/internal/spawnNative.ts",
-    "packages/ttsc/src/launcher/internal/buildSingleRootProject.ts",
-    "packages/ttsc/src/plugin/internal/load/loadProjectPlugins.ts",
+    "compiler/internal/build/runBuild.ts",
+    "compiler/internal/spawnNative.ts",
+    "launcher/internal/buildSingleRootProject.ts",
+    "plugin/internal/load/loadProjectPlugins.ts",
   ];
 
   const serve = loaded("RuntimeServePath.ts");
   for (const module of [
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeEntrySources.ts",
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeManifestRegistry.ts",
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeModuleFormat.ts",
+    "launcher/internal/runtime/RuntimeEntrySources.ts",
+    "launcher/internal/runtime/RuntimeManifestRegistry.ts",
+    "launcher/internal/runtime/RuntimeModuleFormat.ts",
   ])
-    assert.ok(serve.includes(module), module);
+    assert.ok(serve.has(module), module);
   for (const module of buildChain)
-    assert.equal(serve.includes(module), false, module);
+    assert.equal(serve.has(module), false, module);
 
   const build = loaded("RuntimeBuildPath.ts");
-  for (const module of buildChain) assert.ok(build.includes(module), module);
+  for (const module of buildChain) assert.ok(build.has(module), module);
 }
