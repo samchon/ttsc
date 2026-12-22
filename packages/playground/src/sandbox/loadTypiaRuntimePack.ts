@@ -6,6 +6,7 @@
 // `@typia/utils/lib/*`, etc. -- so a bundle's
 // `require("typia/lib/internal/X")` resolves to the matching pack entry.
 import type { ILoadTypiaRuntimePackOptions } from "../structures/ILoadTypiaRuntimePackOptions";
+import type { PlaygroundFetch } from "../structures/IPlaygroundDependencyInstallOptions";
 
 interface RuntimePackEntry {
   controller: AbortController;
@@ -22,10 +23,13 @@ interface RuntimePackCancellation {
   dispose: () => void;
 }
 
-const packCache = new Map<string, RuntimePackEntry>();
+const packCaches = new WeakMap<
+  PlaygroundFetch,
+  Map<string, RuntimePackEntry>
+>();
 
 /**
- * Fetches the prebuilt runtime pack once per URL.
+ * Fetches the prebuilt runtime pack once per URL and transport.
  *
  * Concurrent callers share one load. A caller abort cancels that shared
  * attempt; rejection removes it from the cache so the next call retries from
@@ -58,6 +62,14 @@ export function loadTypiaRuntimePack(
   url: string,
   options: ILoadTypiaRuntimePackOptions = {},
 ): Promise<Record<string, string>> {
+  const transport = options.fetch ?? globalThis.fetch;
+  let packCache = packCaches.get(transport);
+  if (!packCache) {
+    packCache = new Map();
+    packCaches.set(transport, packCache);
+  }
+  // The browser refuses its fetch without the global as receiver.
+  const fetchPack = options.fetch ?? transport.bind(globalThis);
   const cached = packCache.get(url);
   if (cached) {
     attachRuntimePackCancellation(cached, options.signal);
@@ -73,7 +85,7 @@ export function loadTypiaRuntimePack(
   let entry!: RuntimePackEntry;
   const promise = (async () => {
     const response = await raceRuntimePackCancellation(
-      fetch(url, { signal: controller.signal }),
+      fetchPack(url, { signal: controller.signal }),
       cancellation.promise,
       controller.signal,
       () => phase,

@@ -21,16 +21,18 @@ import { loadTypiaRuntimePack } from "../../../../packages/playground/src/sandbo
  * @evidence contracts/testing.md#behavioral-verification loadTypiaRuntimePack aborts stalled JSON/fetch, forwards cancellation, evicts failures and shares healthy pending and fulfilled promise/record identity. Repeated calls at the failed URL recover actual authored module-text records.
  * @evidence contracts/testing.md#independent-expectations Controlled fetch counters and authored module-text records fix retry2 and healthy cache reuse. Exact phase diagnostics and cause identity distinguish cancellation; HTTP404, array, nonstring record and authored fetch/JSON errors independently distinguish rejected attempts.
  * @evidence contracts/testing.md#distinguishing-cases Stalled JSON/shared fetch abort and retry contrast with healthy pending/fulfilled sharing. HTTP404, array, nonstring record, fetch rejection and JSON rejection each evict before a successful retry.
- * @evidence contracts/testing.md#execution-ownership This exported source unit calls the authored runtime loader with a case-local replacement fetch and restores global fetch in finally. It owns all five URL scenarios, gates and cache assertions; responses are doubles and no network or host runs.
+ * @evidence contracts/testing.md#execution-ownership This exported source unit calls the authored runtime loader with its own fetcher and leaves the global one alone. It owns all five URL scenarios, gates and cache assertions; responses are doubles and no network or host runs.
  */
 export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
   async (): Promise<void> => {
-    const originalFetch = globalThis.fetch;
-    try {
+    let transport: typeof fetch;
+    const route: typeof fetch = (...request) => transport(...request);
+    const load = (url: string, options: { signal?: AbortSignal } = {}) =>
+      loadTypiaRuntimePack(url, { ...options, fetch: route });
       const jsonUrl = "https://pack.invalid/stalled-json.json";
       let jsonCalls = 0;
       let jsonSignal: AbortSignal | undefined;
-      globalThis.fetch = (async (_input, init) => {
+      transport = (async (_input, init) => {
         jsonSignal = init?.signal ?? undefined;
         if (jsonCalls++ === 0)
           return {
@@ -44,18 +46,18 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
       }) as typeof fetch;
 
       const stalledController = new AbortController();
-      const stalled = loadTypiaRuntimePack(jsonUrl, {
+      const stalled = load(jsonUrl, {
         signal: stalledController.signal,
       });
       stalledController.abort(new Error("reader gave up"));
       await assert.rejects(stalled, /aborted while reading JSON/);
       assert.equal(jsonSignal?.aborted, true);
-      assert.deepEqual(await loadTypiaRuntimePack(jsonUrl), {
+      assert.deepEqual(await load(jsonUrl), {
         "typia/index.js": "module.exports = {};",
       });
       assert.equal(jsonCalls, 2);
-      const recovered = loadTypiaRuntimePack(jsonUrl);
-      const recoveredAgain = loadTypiaRuntimePack(jsonUrl);
+      const recovered = load(jsonUrl);
+      const recoveredAgain = load(jsonUrl);
       assert.equal(recoveredAgain, recovered);
       assert.equal(await recoveredAgain, await recovered);
       assert.equal(
@@ -67,7 +69,7 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
       const sharedUrl = "https://pack.invalid/shared-fetch.json";
       let sharedCalls = 0;
       let sharedSignal: AbortSignal | undefined;
-      globalThis.fetch = (async (_input, init) => {
+      transport = (async (_input, init) => {
         sharedSignal = init?.signal ?? undefined;
         if (sharedCalls++ === 0) return new Promise(() => undefined);
         return {
@@ -76,9 +78,9 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
         } as Response;
       }) as typeof fetch;
 
-      const first = loadTypiaRuntimePack(sharedUrl);
+      const first = load(sharedUrl);
       const controller = new AbortController();
-      const second = loadTypiaRuntimePack(sharedUrl, {
+      const second = load(sharedUrl, {
         signal: controller.signal,
       });
       assert.equal(first, second);
@@ -95,7 +97,7 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
       await assert.rejects(second);
       assert.equal(sharedSignal?.aborted, true);
 
-      assert.deepEqual(await loadTypiaRuntimePack(sharedUrl), {
+      assert.deepEqual(await load(sharedUrl), {
         "typia/lib/index.js": "exports.ok = true;",
       });
       assert.equal(sharedCalls, 2);
@@ -106,18 +108,18 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
       const healthyResponse = new Promise<Response>((resolve) => {
         resolveHealthy = resolve;
       });
-      globalThis.fetch = (async () => {
+      transport = (async () => {
         healthyCalls++;
         return healthyResponse;
       }) as typeof fetch;
-      const healthy = loadTypiaRuntimePack(healthyUrl);
-      const joined = loadTypiaRuntimePack(healthyUrl);
+      const healthy = load(healthyUrl);
+      const joined = load(healthyUrl);
       assert.strictEqual(joined, healthy);
       assert.equal(healthyCalls, 1);
       resolveHealthy(Response.json({ "typia/index.js": "HEALTHY" }));
       assert.deepEqual(await healthy, { "typia/index.js": "HEALTHY" });
       assert.strictEqual(await joined, await healthy);
-      assert.strictEqual(loadTypiaRuntimePack(healthyUrl), healthy);
+      assert.strictEqual(load(healthyUrl), healthy);
       assert.equal(healthyCalls, 1);
 
       const malformedUrl = "https://pack.invalid/runtime-malformed.json";
@@ -128,21 +130,21 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
         Response.json({ "typia/index.js": "RECOVERED" }),
       ];
       let malformedCalls = 0;
-      globalThis.fetch = (async () =>
+      transport = (async () =>
         malformedResponses[malformedCalls++]!) as typeof fetch;
       await assert.rejects(
-        loadTypiaRuntimePack(malformedUrl),
+        load(malformedUrl),
         /failed to fetch .*: 404/,
       );
       await assert.rejects(
-        loadTypiaRuntimePack(malformedUrl),
+        load(malformedUrl),
         /expected a source-text record map/,
       );
       await assert.rejects(
-        loadTypiaRuntimePack(malformedUrl),
+        load(malformedUrl),
         /expected a source-text record map/,
       );
-      assert.deepEqual(await loadTypiaRuntimePack(malformedUrl), {
+      assert.deepEqual(await load(malformedUrl), {
         "typia/index.js": "RECOVERED",
       });
       assert.equal(malformedCalls, 4);
@@ -151,7 +153,7 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
       const fetchError = new Error("authored fetch rejection");
       const jsonError = new Error("authored JSON rejection");
       let rejectedCalls = 0;
-      globalThis.fetch = (async () => {
+      transport = (async () => {
         if (++rejectedCalls === 1) throw fetchError;
         if (rejectedCalls === 2)
           return {
@@ -163,18 +165,15 @@ export const test_load_typia_runtime_pack_bounds_and_recovers_cache =
         return Response.json({ "typia/index.js": "RETRIED" });
       }) as typeof fetch;
       await assert.rejects(
-        loadTypiaRuntimePack(rejectedUrl),
+        load(rejectedUrl),
         (error) => error === fetchError,
       );
       await assert.rejects(
-        loadTypiaRuntimePack(rejectedUrl),
+        load(rejectedUrl),
         (error) => error === jsonError,
       );
-      assert.deepEqual(await loadTypiaRuntimePack(rejectedUrl), {
+      assert.deepEqual(await load(rejectedUrl), {
         "typia/index.js": "RETRIED",
       });
       assert.equal(rejectedCalls, 3);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
   };
