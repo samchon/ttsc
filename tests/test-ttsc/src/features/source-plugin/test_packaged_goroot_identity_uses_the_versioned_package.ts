@@ -13,7 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * unrelated Go root must use its own content identity.
  *
  * 1. Describe two installs of one platform package with the same SDK version.
- * 2. Compare their identities and verify the reader only touches two files.
+ * 2. Compare their identities, also through a directory link, and verify the reader
+ *    only touches two files.
  * 3. Change the version inputs and offer a foreign or unreadable root.
  * 4. Take away each part of the identity, one at a time, and require a witness of
  *    the refusal.
@@ -22,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the packaged SDK identity reader over real package manifests and SDK paths. The file reader records and delegates each byte read to Node, and the real witness detects a written version file or manifest.
  * @evidence contracts/testing.md#independent-expectations A published package version and its SDK VERSION identify a shipped SDK independently of installation path. The sibling source file must not be read for an installed SDK, and a foreign root has no package identity.
- * @evidence contracts/testing.md#distinguishing-cases Equivalent paths share an identity, changed package and SDK versions do not, and a wrong root or incomplete manifest yields no package identity. A directory or a device in place of a file declines package identity before any byte read. Mutable SDK content hashing has its own tests.
+ * @evidence contracts/testing.md#distinguishing-cases Equivalent paths share an identity, an aliased manifest with a physical root as well as with its own; changed package and SDK versions do not, and a wrong root or incomplete manifest yields no package identity. A directory or a device in place of a file declines package identity before any byte read. Mutable SDK content hashing has its own tests.
  * @evidence contracts/testing.md#execution-ownership A direct TypeScript unit uses only task-owned directories and the hasher's file-read adapter. It starts no process.
  */
 export function test_packaged_goroot_identity_uses_the_versioned_package(): void {
@@ -74,10 +75,26 @@ export function test_packaged_goroot_identity_uses_the_versioned_package(): void
     [left.sdk, left.manifest, left.version, path.join(left.sdk, "go.env")],
   );
   assert.equal(read(right), first);
-  assert.equal(
-    packagedGoRootIdentity(left.manifest, right.sdk, filesystem, undefined),
-    undefined,
+  // Go reports the physical root also of a package that was resolved through a
+  // Windows 8.3 short name or a linked directory.
+  const alias = path.join(root, "alias");
+  fs.symlinkSync(
+    path.dirname(left.manifest),
+    alias,
+    process.platform === "win32" ? "junction" : "dir",
   );
+  const aliased = path.join(alias, "package.json");
+  for (const [label, manifest, sdk, expected] of [
+    ["an aliased manifest", aliased, left.sdk, first],
+    ["an aliased root", aliased, path.join(alias, "bin", "go"), first],
+    ["another root of the alias", aliased, right.sdk, undefined],
+    ["another root", left.manifest, right.sdk, undefined],
+  ] as const)
+    assert.equal(
+      packagedGoRootIdentity(manifest, sdk, filesystem, undefined),
+      expected,
+      label,
+    );
   right.setPackageVersion("1.2.4");
   assert.notEqual(read(right), first);
   right.setPackageVersion("1.2.3");

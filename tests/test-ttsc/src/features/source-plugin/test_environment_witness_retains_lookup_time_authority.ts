@@ -13,8 +13,11 @@ import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/
  * 2. Record a conflicting value and then the first one again; no environment may
  *    satisfy the reading any more.
  * 3. Observe without a witness and check a record that holds nothing.
+ * 4. Check two records that expect different values in one batch: one observation,
+ *    two verdicts. Change the variable: the batch keeps its observation, while a
+ *    fresh one, and a check without any, reverse the verdicts.
  *
- * @evidence contracts/testing.md#behavioral-verification addEnvironment and holds keep the observed value through a later change and permanently refuse conflicting repeated observations.
+ * @evidence contracts/testing.md#behavioral-verification addEnvironment and holds keep the observed value through a later change and permanently refuse conflicting repeated observations. A batch lends its observation to a second record, never its verdict.
  * @evidence contracts/testing.md#independent-expectations The table states each verdict from the variable naming rule of the system and the authored values; none is calculated from witness internals.
  * @evidence contracts/testing.md#distinguishing-cases Equal, changed, empty, absent and differently cased variables meet both naming rules, and stable readings contrast with conflicting and unwitnessed ones.
  * @evidence contracts/testing.md#execution-ownership A unit test calling the witness operations with passed environments and platforms; no process state changes and nothing starts.
@@ -72,4 +75,28 @@ export function test_environment_witness_retains_lookup_time_authority(): void {
 
   PluginBuildEnvironmentWitness.addEnvironment(undefined, name, "A");
   assert.equal(holds(new Map(), "linux", {}), true);
+
+  const env: NodeJS.ProcessEnv = { [name]: "A" };
+  const conflicting = [recorded("A"), recorded("B")];
+  /** Both verdicts, and how many observations they took. */
+  const check = (batch?: Map<string, string>): [boolean[], number] => {
+    const before = PluginBuildEnvironmentWitness.observations();
+    const verdicts = conflicting.map((witness) =>
+      PluginBuildEnvironmentWitness.holds(
+        witness,
+        undefined,
+        batch,
+        undefined,
+        { env, platform: "linux" },
+      ),
+    );
+    return [verdicts, PluginBuildEnvironmentWitness.observations() - before];
+  };
+  const batch = new Map<string, string>();
+  assert.deepEqual(check(batch), [[true, false], 1]);
+  assert.equal(batch.size, 1);
+  env[name] = "B";
+  assert.deepEqual(check(batch), [[true, false], 0], "a batch observes once");
+  assert.deepEqual(check(new Map()), [[false, true], 1]);
+  assert.deepEqual(check(), [[false, true], 2]);
 }
