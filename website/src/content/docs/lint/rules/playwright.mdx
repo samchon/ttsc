@@ -105,7 +105,7 @@ test("has many assertions", async () => {
 
 ### `playwright/no-conditional-expect`
 
-Reject `expect(...)` calls in a branch of a Playwright test: `if`, `switch`, a conditional expression, `catch`, or the right side of `&&`, `||` and `??`.
+Reject `expect(...)` calls in a branch of a Playwright test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, or the right side of `&&`, `||` and `??`.
 
 A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
 
@@ -631,7 +631,9 @@ test("throws", async () => {
 
 Validate the shape of Playwright `test.describe` callbacks.
 
-The callback must be synchronous and take no arguments, Playwright ignores returned Promises and stray parameters at the describe level, silently swallowing setup errors.
+The callback must be synchronous, take no parameters and return no value. Playwright passes no fixtures to a suite.
+
+A concise arrow body that is a call returns the result of that call, so the rule reports it too.
 
 Example:
 

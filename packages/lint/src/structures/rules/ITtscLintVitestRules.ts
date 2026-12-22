@@ -25,9 +25,9 @@ export interface ITtscLintVitestRules {
   "vitest/expect-expect"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized `expect(...)` calls in conditional or loop syntax inside
-   * test callbacks. The native conditional-kind set does not include
-   * try/catch.
+   * Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a
+   * conditional expression, `catch`, the callback of `.catch(...)`, a loop, or
+   * the right side of `&&`, `||` and `??`.
    *
    * A branch that never runs turns the assertion into a silent no-op rather
    * than a failure.
@@ -57,8 +57,9 @@ export interface ITtscLintVitestRules {
   "vitest/no-disabled-tests"?: TtscLintRuleSetting;
 
   /**
-   * Reject any first callback parameter in recognized Vitest tests and hooks,
-   * regardless of whether its name is `done`.
+   * Reject `done` callback parameters in Vitest tests and lifecycle hooks: a
+   * first parameter named `done`, or one that the callback calls as a function.
+   * The parameters of `.each` and `.for` are ignored.
    *
    * The callback style predates async/await and makes failure propagation easy
    * to miss; return a Promise or mark the body `async` instead.
@@ -123,8 +124,9 @@ export interface ITtscLintVitestRules {
   /**
    * Validate the shape of Vitest `describe` callbacks.
    *
-   * The native check requires a function callback without an async modifier. It
-   * does not validate parameter count or infer returned Promise types.
+   * The callback must be synchronous, take no parameters and return no value.
+   * The callbacks of `describe.each` and `describe.for` may take the row of
+   * their table.
    *
    * @reference https://github.com/vitest-dev/eslint-plugin-vitest/blob/main/docs/rules/valid-describe-callback.md
    */
@@ -132,8 +134,9 @@ export interface ITtscLintVitestRules {
 
   /**
    * Require at least one `expect(...)` argument and a terminating matcher call,
-   * permitting `not`, `resolves`, and `rejects` property links. The native
-   * check does not impose a maximum arity or validate asynchronous handling.
+   * past `not`, `resolves` and `rejects`. A matcher after `resolves` or
+   * `rejects` and every matcher of `expect.poll(...)` must be awaited or
+   * returned.
    *
    * Malformed expects either throw at runtime or pass without asserting
    * anything.

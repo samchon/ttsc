@@ -98,13 +98,119 @@ func runsConditionally(node *shimast.Node, blockOf testBlockOf, kinds ...shimast
       }
     }
     if isFunctionLikeKind(parent) {
-      if _, taker := outsideWrappers(parent); taker != nil && taker.Kind == shimast.KindCallExpression &&
-        blockOf(taker.AsCallExpression()) == testBlockTest {
-        return false
+      if _, taker := outsideWrappers(parent); taker != nil && taker.Kind == shimast.KindCallExpression {
+        if blockOf(taker.AsCallExpression()) == testBlockTest {
+          return false
+        }
+        if callee := stripParens(taker.AsCallExpression().Expression); callee != nil &&
+          callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "catch" {
+          // The promise may never reject.
+          return true
+        }
       }
     }
   }
   return false
+}
+
+// reportDescribeCallback reports what a runner ignores in the callback of a
+// suite: its promise, its parameters and what it returns. A table gives the
+// callback its row.
+func reportDescribeCallback(ctx *Context, callback *shimast.Node, takesRow bool, runner string) {
+  if hasAsyncModifier(callback) {
+    ctx.Report(callback, runner+" describe callback must not be async.")
+  }
+  if !takesRow {
+    for _, parameter := range callback.Parameters() {
+      // `this` only types the function.
+      if jestParameterName(parameter) != "this" {
+        ctx.Report(parameter, runner+" describe callback must not take parameters.")
+        break
+      }
+    }
+  }
+  body := callback.Body()
+  if body == nil {
+    return
+  }
+  if body.Kind != shimast.KindBlock {
+    if unwrapReferenceExpression(body).Kind == shimast.KindCallExpression {
+      ctx.Report(callback, runner+" describe callback must not return a value.")
+    }
+    return
+  }
+  for _, statement := range parentStatements(body) {
+    if statement.Kind == shimast.KindReturnStatement && statement.AsReturnStatement().Expression != nil {
+      ctx.Report(statement, runner+" describe callback must not return a value.")
+    }
+  }
+}
+
+// expectUse is what the source reads from the result of one call of `expect`.
+type expectUse struct {
+  // last is the last member read, or the call of `expect`.
+  last *shimast.Node
+  // matcher is the name of that member unless it only leads to a matcher.
+  matcher string
+  // call calls the matcher.
+  call *shimast.Node
+  // promised reports whether `resolves` or `rejects` makes it a promise.
+  promised bool
+}
+
+func expectUseOf(expect *shimast.Node) expectUse {
+  use := expectUse{last: expect}
+  child, parent := outsideWrappers(expect)
+  for parent != nil {
+    name := ""
+    switch parent.Kind {
+    case shimast.KindPropertyAccessExpression:
+      name = identifierText(parent.Name())
+    case shimast.KindElementAccessExpression:
+      access := parent.AsElementAccessExpression()
+      if access.Expression != child {
+        return use
+      }
+      if name = stringLiteralText(stripParens(access.ArgumentExpression)); name == "" {
+        name = "[]"
+      }
+    case shimast.KindCallExpression:
+      if use.matcher != "" && parent.AsCallExpression().Expression == child {
+        use.call = parent
+      }
+      return use
+    default:
+      return use
+    }
+    switch name {
+    case "not":
+      use.matcher = ""
+    case "resolves", "rejects":
+      use.matcher, use.promised = "", true
+    default:
+      use.matcher = name
+    }
+    use.last = parent
+    child, parent = outsideWrappers(parent)
+  }
+  return use
+}
+
+// isAssertionHandled reports whether the test waits for the promise of a
+// matcher, past the callbacks chained to it.
+func isAssertionHandled(ctx *Context, call *shimast.Node) bool {
+  for {
+    _, parent := outsideWrappers(call)
+    if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression || !isCalleeOfCall(parent) {
+      return isPromiseHandled(ctx, call)
+    }
+    switch identifierText(parent.Name()) {
+    case "then", "catch", "finally":
+      _, call = outsideWrappers(parent)
+    default:
+      return isPromiseHandled(ctx, call)
+    }
+  }
 }
 
 // matchedExpectCall returns the call of `expect` whose result the matcher is

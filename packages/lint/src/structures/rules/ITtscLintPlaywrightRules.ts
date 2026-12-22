@@ -39,9 +39,9 @@ export interface ITtscLintPlaywrightRules {
   "playwright/max-expects"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized expect calls under if, switch, or ternary syntax before
-   * the nearest function boundary inside test/describe calls. Try/catch and
-   * loop kinds are not included in this native conditional check.
+   * Reject `expect(...)` calls in a branch of a Playwright test: `if`,
+   * `switch`, a conditional expression, `catch`, the callback of `.catch(...)`,
+   * or the right side of `&&`, `||` and `??`.
    *
    * A branch that never executes turns the assertion into a silent no-op, so
    * the test passes without verifying anything.
@@ -63,8 +63,7 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Reject duplicate Playwright setup/teardown hook calls
-   * (`test.beforeEach`/`test.afterEach`/etc.) by hook name across the whole
-   * file, including different test.describe blocks.
+   * (`test.beforeEach`/`test.afterEach`/etc.) in the same `test.describe`.
    *
    * Playwright runs both copies in declaration order, almost always a
    * copy-paste mistake.
@@ -212,8 +211,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/no-slowed-test"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized expect calls with no enclosing test or test.describe
-   * call. The native check does not separately permit lifecycle hooks.
+   * Reject `expect(...)` calls outside the body of a Playwright test or
+   * lifecycle hook. A helper function is skipped, since a test may call it.
    *
    * Top-level assertions execute at module load before any test starts, so
    * failures never attach to a named case in the runner's report.
@@ -323,19 +322,18 @@ export interface ITtscLintPlaywrightRules {
   /**
    * Validate the shape of Playwright `test.describe` callbacks.
    *
-   * The native check requires a function callback without an async modifier. It
-   * does not validate parameter count or infer returned Promise types.
+   * The callback must be synchronous, take no parameters and return no value.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-describe-callback.md
    */
   "playwright/valid-describe-callback"?: TtscLintRuleSetting;
 
   /**
-   * Validate exactly one argument for calls recognized as expect. The native
-   * check does not validate matcher chaining or asynchronous handling.
+   * Validate the arguments of `expect(...)`, `expect.soft(...)` and
+   * `expect.poll(...)`: a value, then an optional message or options. The
+   * matcher and the handling of its Promise are not checked.
    *
-   * Malformed expects either throw at runtime or pass without asserting
-   * anything.
+   * An `expect` without a value checks nothing.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-expect.md
    */

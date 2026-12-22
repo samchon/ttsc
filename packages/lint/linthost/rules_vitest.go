@@ -198,9 +198,8 @@ func (vitestValidDescribeCallback) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Describe must receive a callback function.")
     return
   }
-  if hasAsyncModifier(fn) {
-    ctx.Report(fn, "Describe callbacks must not be async.")
-  }
+  info := vitestCallInfoOf(call)
+  reportDescribeCallback(ctx, fn, info.has("each") || info.has("for"), "Vitest")
 }
 
 func (vitestValidExpect) Name() string { return "vitest/valid-expect" }
@@ -216,8 +215,17 @@ func (vitestValidExpect) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Expect requires an argument.")
     return
   }
-  if !vitestExpectCallHasMatcher(node) {
+  use := expectUseOf(node)
+  if use.call == nil {
     ctx.Report(node, "Expect must be followed by a matcher call.")
+    return
+  }
+  // `expect.poll` retries, so each of its matchers returns a promise.
+  if _, mods := vitestCalleeRootAndMods(call.Expression); len(mods) == 1 && mods[0] == "poll" {
+    use.promised = true
+  }
+  if use.promised && !isAssertionHandled(ctx, use.call) {
+    ctx.Report(use.call, "Await or return the promise of this Vitest assertion.")
   }
 }
 
@@ -449,22 +457,6 @@ func vitestIsConditionalNode(node *shimast.Node) bool {
     return true
   }
   return false
-}
-
-// vitestExpectCallHasMatcher reports whether a member read from the result of
-// expect is called. `not`, `resolves` and `rejects` only lead to a matcher.
-func vitestExpectCallHasMatcher(expectNode *shimast.Node) bool {
-  child, parent := outsideWrappers(expectNode)
-  matcher := ""
-  for parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-    matcher = identifierText(parent.Name())
-    child, parent = outsideWrappers(parent)
-  }
-  switch matcher {
-  case "", "not", "resolves", "rejects":
-    return false
-  }
-  return parent != nil && parent.Kind == shimast.KindCallExpression && parent.AsCallExpression().Expression == child
 }
 
 func vitestExpectCallFromMatcherReceiver(node *shimast.Node) *shimast.CallExpression {

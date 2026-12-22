@@ -348,17 +348,14 @@ func runJestValidExpect(ctx *Context, root *shimast.Node) {
       ctx.Report(node, "Expect must have exactly one argument.")
       return
     }
-    parent := node.Parent
-    if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression {
-      ctx.Report(node, "Expect must call a matcher.")
-      return
-    }
-    cur := parent
-    for cur.Parent != nil && cur.Parent.Kind == shimast.KindPropertyAccessExpression {
-      cur = cur.Parent
-    }
-    if cur.Parent == nil || cur.Parent.Kind != shimast.KindCallExpression {
-      ctx.Report(cur, "Expect matcher must be called.")
+    use := expectUseOf(node)
+    switch {
+    case use.matcher == "":
+      ctx.Report(use.last, "Expect must call a matcher.")
+    case use.call == nil:
+      ctx.Report(use.last, "Expect matcher must be called.")
+    case (use.promised || use.matcher == "toResolve" || use.matcher == "toReject") && !isAssertionHandled(ctx, use.call):
+      ctx.Report(use.call, "Await or return the promise of this Jest assertion.")
     }
   })
 }
@@ -383,15 +380,13 @@ func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
 }
 
 func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
-  forEachJestCall(ctx, isJestDescribeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestDescribeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     callback := jestCallbackArg(call)
     if callback == nil {
       ctx.Report(node, "Jest describe must have a callback.")
       return
     }
-    if hasAsyncModifier(callback) {
-      ctx.Report(callback, "Jest describe callback must not be async.")
-    }
+    reportDescribeCallback(ctx, callback, jestChainHas(chain, "each"), "Jest")
   })
 }
 

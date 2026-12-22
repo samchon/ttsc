@@ -559,9 +559,7 @@ func runPlaywrightValidDescribeCallback(ctx *Context, root *shimast.Node) {
       ctx.Report(node, "Playwright describe must have a callback.")
       return
     }
-    if hasAsyncModifier(callback) {
-      ctx.Report(callback, "Playwright describe callback must not be async.")
-    }
+    reportDescribeCallback(ctx, callback, false, "Playwright")
   })
 }
 
