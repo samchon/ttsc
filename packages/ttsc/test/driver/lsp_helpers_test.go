@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-  "bytes"
   "context"
   "encoding/json"
   "fmt"
@@ -31,16 +30,6 @@ func buildFrame(t *testing.T, body any) []byte {
     raw = encoded
   }
   return append([]byte(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(raw))), raw...)
-}
-
-// chainFrames concatenates many wire frames into a single byte stream
-// for FrameReader tests that exercise multi-frame consumption.
-func chainFrames(frames ...[]byte) []byte {
-  var out bytes.Buffer
-  for _, frame := range frames {
-    out.Write(frame)
-  }
-  return out.Bytes()
 }
 
 // flakyWriter fails the configured byte boundary so write-error paths
