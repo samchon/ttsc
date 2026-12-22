@@ -5,7 +5,6 @@
 package paths_test
 
 import (
-  "path/filepath"
   _ "unsafe"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -61,7 +60,7 @@ func pathsRewrite(r *pathsRewriter, fromSource string, specifier string) (string
   if fromOut == "" {
     return specifier, false
   }
-  return pathsRewriteFromDir(r, filepath.Dir(fromOut), specifier, nil)
+  return pathsRewriteFromDir(r, shimtspath.GetDirectoryPath(fromOut), specifier, nil)
 }
 
 //go:linkname pathsResolveSourceFrom github.com/samchon/ttsc/packages/paths/driver.(*rewriter).resolveSource

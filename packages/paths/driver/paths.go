@@ -1,7 +1,7 @@
 package paths
 
 import (
-  "path/filepath"
+  "path"
   "sort"
   "strings"
 
@@ -76,11 +76,10 @@ type plugin struct{}
 //
 // OS-neutral implementation:
 //
-//  Native paths use filepath operations, while normalized keys use the
-//  Program filesystem's actual case policy. Root containment compares those
-//  keys and keeps the original suffix spelling. Common-root inference uses
-//  TypeScript-Go path components and rejects disjoint volumes; only the
-//  final relative module specifier uses protocol forward slashes.
+//  Every path follows TypeScript-Go's path rules instead of those of the
+//  operating system, and normalized keys use the Program filesystem's actual
+//  case policy. Root containment compares those keys and keeps the original
+//  suffix spelling. Common-root inference rejects disjoint volumes.
 //
 // Efficient algorithms:
 //
@@ -267,7 +266,7 @@ func newRewriter(prog *driver.Program) *rewriter {
   }
   options := prog.ParsedConfig.ParsedConfig.CompilerOptions
   cwd := prog.TSProgram.GetCurrentDirectory()
-  out.basePath = filepath.Clean(string(options.GetPathsBasePath(cwd)))
+  out.basePath = normalizePath(string(options.GetPathsBasePath(cwd)))
   out.jsxPreserve = options.Jsx == shimcore.JsxEmitPreserve
   out.outDir = optionalPath(string(options.OutDir), string(cwd))
   out.rootDir = optionalPath(string(options.RootDir), string(cwd))
@@ -338,7 +337,7 @@ func (r *rewriter) project(file *shimast.SourceFile) *shimast.SourceFile {
   if fromOut == "" {
     return file
   }
-  fromDir := filepath.Dir(fromOut)
+  fromDir := shimtspath.GetDirectoryPath(fromOut)
   replacements := map[*shimast.Node]string{}
   visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
     if !isStringLiteralLike(lit) {
@@ -381,7 +380,7 @@ func (r *rewriter) apply(file *shimast.SourceFile) {
   if fromOut == "" {
     return
   }
-  fromDir := filepath.Dir(fromOut)
+  fromDir := shimtspath.GetDirectoryPath(fromOut)
   visitModuleSpecifiers(file, r.checker, func(lit *shimast.Node) {
     if !isStringLiteralLike(lit) {
       return
@@ -507,8 +506,7 @@ func (r *rewriter) rewriteFromDir(fromDir string, specifier string, importer *sh
   if targetOut == "" {
     return specifier, false
   }
-  rel, _ := filepath.Rel(fromDir, targetOut)
-  rel = filepath.ToSlash(rel)
+  rel := shimtspath.GetRelativePathFromDirectory(fromDir, targetOut, shimtspath.CaseSensitive)
   // A name such as ".generated/client.js" starts with a dot and is not relative.
   if !strings.HasPrefix(rel, "../") {
     rel = "./" + rel
@@ -619,7 +617,7 @@ func (r *rewriter) lookupFile(candidate string) (string, bool) {
   }
   stem := stripKnownSourceExtension(normalized)
   extensions := sourceLookupExtensions
-  switch strings.ToLower(filepath.Ext(normalized)) {
+  switch strings.ToLower(path.Ext(normalized)) {
   case ".mjs", ".mts":
     extensions = mjsLookupExtensions
   case ".cjs", ".cts":
@@ -684,7 +682,7 @@ func (r *rewriter) outputPathForSource(source string) string {
     }
     return ""
   }
-  out := normalizePath(filepath.Join(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
+  out := normalizePath(shimtspath.CombinePaths(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
   if r.resolvedOutputs != nil {
     r.resolvedOutputs[source] = out
   }
@@ -720,7 +718,7 @@ func (r *rewriter) pathBelowRootDir(source string) (string, bool) {
 // specifier names the file the compiler actually emits instead of an invented
 // `.js` sibling that never exists on disk.
 func emittedExtension(source string, jsxPreserve bool) string {
-  ext := filepath.Ext(source)
+  ext := path.Ext(source)
   switch strings.ToLower(ext) {
   case ".ts", ".js":
     return ".js"
@@ -798,10 +796,7 @@ func optionalPath(value string, cwd string) string {
   if value == "" {
     return ""
   }
-  if filepath.IsAbs(value) {
-    return normalizePath(value)
-  }
-  return normalizePath(filepath.Join(cwd, value))
+  return normalizePath(shimtspath.CombinePaths(cwd, value))
 }
 
 // inferredRootDir mirrors TypeScript-Go's GetCommonSourceDirectory fallback
@@ -817,7 +812,7 @@ func optionalPath(value string, cwd string) string {
 // declaration files; the caller passes the Program's full source list.
 func inferredRootDir(configFilePath string, fileNames []string, currentDirectory string, caseSensitivity shimtspath.CaseSensitivity) string {
   if configFilePath != "" {
-    return normalizePath(filepath.Dir(configFilePath))
+    return normalizePath(shimtspath.GetDirectoryPath(configFilePath))
   }
   return commonSourceDir(fileNames, currentDirectory, caseSensitivity)
 }
@@ -860,17 +855,24 @@ func commonSourceDir(fileNames []string, currentDirectory string, caseSensitivit
   return shimtspath.GetPathFromPathComponents(common)
 }
 
-// normalizePath cleans and converts a file path to forward-slash form.
+// normalizePath resolves the dots of a path and spells it as TypeScript-Go does:
+// with forward slashes, and with a trailing one only on a root. The driver uses
+// the path rules of TypeScript-Go alone, so a path of one platform means the same
+// on every other.
 func normalizePath(value string) string {
   if value == "" {
     return ""
   }
-  return filepath.ToSlash(filepath.Clean(value))
+  normalized := shimtspath.NormalizePath(value)
+  if shimtspath.GetRootLength(normalized) == len(normalized) {
+    return normalized
+  }
+  return shimtspath.RemoveTrailingDirectorySeparator(normalized)
 }
 
 // stripKnownSourceExtension removes a recognized TypeScript or JavaScript file
 // extension from value. Declaration extensions (.d.ts, .d.mts, .d.cts) are
-// tried first. Falls back to stripping any extension via filepath.Ext.
+// tried first. Falls back to stripping any extension via path.Ext.
 func stripKnownSourceExtension(value string) string {
   lower := strings.ToLower(value)
   for _, ext := range knownSourceExtensions {
@@ -878,11 +880,11 @@ func stripKnownSourceExtension(value string) string {
       return value[:len(value)-len(ext)]
     }
   }
-  return strings.TrimSuffix(value, filepath.Ext(value))
+  return strings.TrimSuffix(value, path.Ext(value))
 }
 
 // replaceSourceExtension strips the known source extension from value and
 // appends ext, producing the output file name.
 func replaceSourceExtension(value string, ext string) string {
-  return stripKnownSourceExtension(filepath.ToSlash(value)) + ext
+  return stripKnownSourceExtension(value) + ext
 }
