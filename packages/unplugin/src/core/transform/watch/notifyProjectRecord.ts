@@ -5,7 +5,6 @@ import type { TtscProjectRecord } from "../../bridge/TtscProjectRecord";
 import { membershipRecordDigest } from "../../bridge/membershipRecordDigest";
 import { privateProjectRecordAvailable } from "../../bridge/privateProjectRecordAvailable";
 import { projectRecordFile } from "../../bridge/projectRecordFile";
-import { projectSignals } from "../../bridge/projectSignals";
 import { readProjectRecordFile } from "../../bridge/readProjectRecordFile";
 import { restoredModules } from "../../bridge/restoredModules";
 import { warnUnwritableProjectRecord } from "../../bridge/warnUnwritableProjectRecord";
@@ -108,8 +107,7 @@ const HANDED = new WeakMap<
  * A write over another state first moves the signals of the modules the
  * difference reaches (`restoredModules`), since no later proof can find that
  * state again. The bridge of a watching host that depends on them does so
- * itself, for it knows which modules its host is running. A delivery ahead of a
- * build (`compileMovedProjects`) dates the signals before that build.
+ * itself, for it knows which modules its host is running.
  *
  * A record lives below the host's tool directory, or, when that cannot be
  * written, below the fallback the host accepts (`fallbackToolDirectory`,
@@ -231,11 +229,8 @@ export function notifyProjectRecord(
         ...(privateStorage ? { privateStorage: true as const } : {}),
         ...(routed.size === 0 ? {} : { routed: [...routed.keys()].sort() }),
       });
-      const tell = (): void =>
+      if (project.signalsModules !== true)
         restoredModules.tell(file, previous, next, affected);
-      if (project.buildStart !== undefined)
-        projectSignals.beforeBuild(project.buildStart, tell);
-      else if (project.signalsModules !== true) tell();
       handed.written.set(file, {
         digest: writeProjectRecordFile(file, next),
         privateStorage,

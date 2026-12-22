@@ -457,13 +457,12 @@ async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
     for (const watchMode of [true, false]) {
       const session = createSession(framework);
       try {
-        const hooks: Record<string, (value?: unknown) => unknown> = {};
-        const tap = (name: string) => {
-          const register = (_plugin: string, callback: () => unknown) => {
+        const hooks: Record<string, (value?: unknown) => void> = {};
+        const tap = (name: string) => ({
+          tap: (_plugin: string, callback: () => void) => {
             hooks[name] = callback;
-          };
-          return { tap: register, tapPromise: register };
-        };
+          },
+        });
         const rules: { use(data: { resource?: unknown }): unknown[] }[] = [];
         const compiler = {
           hooks: {
@@ -524,7 +523,7 @@ async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
         const text = () => fs.readFileSync(orphan, "utf8");
         projectSignals.ensure(orphan, "");
         const before = text();
-        await hooks[watchMode ? "watchRun" : "run"]!();
+        hooks[watchMode ? "watchRun" : "run"]!();
         const moved = text();
         assert.notEqual(moved, before, `${framework}: proven before make`);
         const early = compiler.watching.startTime - fs.statSync(orphan).mtimeMs;
@@ -597,7 +596,9 @@ async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
 
 /**
  * A record nothing can prove stops every start, and one proof serves the later
- * passes of a session.
+ * passes of a session. Only the pass that opens the session dates its signals
+ * before the build. From then on the host's watcher has to hear them, and it
+ * takes no file older than the build.
  */
 async function assertRefusedRecords(): Promise<void> {
   const session = createSession("webpack");
@@ -608,16 +609,23 @@ async function assertRefusedRecords(): Promise<void> {
     prepareProjectRecordDirectory(records, true);
     const blocked = path.join(records, "blocked.json");
     fs.mkdirSync(blocked);
+    const fsStartTime = Date.now() - 2_000;
     const context = {
       getNativeBuildContext: () => ({
-        compiler: { watchMode: true },
+        compiler: { fsStartTime, watchMode: true },
         framework: "webpack",
       }),
     };
+    // Every proof moves a signal whose record is gone.
+    const [orphan] = session.signals("a.ts");
+    projectSignals.ensure(orphan, "");
+    const heard = () => fs.statSync(orphan).mtimeMs > fsStartTime;
     const start = () => run(session.raw.buildStart, context);
     const refused = /unsafe private project records/;
     assert.throws(start, refused);
+    assert.equal(heard(), false, "the host decides after the first pass");
     assert.throws(start, refused, "the next start proves them again");
+    assert.equal(heard(), true, "a later pass is left to the watcher");
     assert.deepEqual(session.calls(), [
       "bridge open",
       "bridge begin 1",

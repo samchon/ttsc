@@ -172,13 +172,12 @@ function openWebpack(
   { openBridge, project, ran }: Session,
 ): Build {
   const raw = createPlugin(framework, project, openBridge);
-  const hooks: Record<string, (value?: unknown) => unknown> = {};
-  const tap = (name: string) => {
-    const register = (_plugin: string, callback: () => unknown) => {
+  const hooks: Record<string, (value?: unknown) => void> = {};
+  const tap = (name: string) => ({
+    tap: (_plugin: string, callback: () => void) => {
       hooks[name] = callback;
-    };
-    return { tap: register, tapPromise: register };
-  };
+    },
+  });
   const watching: {
     startTime: number;
     watchOptions: { ignored?: RegExp };
@@ -233,7 +232,7 @@ function openWebpack(
     const modified = framework === "rspack" && started ? report() : undefined;
     started = true;
     watching.startTime = Date.now();
-    await hooks.watchRun!();
+    hooks.watchRun!();
 
     const names = project.modules();
     for (const name of [...snapshots.keys()])

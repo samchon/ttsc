@@ -43,7 +43,7 @@ export function createGraphProject() {
     "types.ts": "export type T = 1;\n",
   }))
     project.write(name, text);
-  const compile: typeof project.answer = async () => {
+  project.answer = async () => {
     const compiled = project.compiled();
     const names = list();
     return {
@@ -63,13 +63,8 @@ export function createGraphProject() {
       ),
     };
   };
-  project.answer = compile;
   return {
     ...project,
-    /** Let the compiler answer otherwise, or, without one, as before. */
-    answerWith: (answer = compile): void => {
-      project.answer = answer;
-    },
     /** The modules a bundler loads now. */
     modules: (): string[] =>
       list().filter(

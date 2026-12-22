@@ -190,13 +190,6 @@ export interface TtscTransformHooks {
      * moves them (`restoredModules`).
      */
     signalsModules?: boolean;
-
-    /**
-     * When the build began that this delivery precedes, in milliseconds since
-     * the epoch. The signals it moves are then dated before that build
-     * (`projectSignals.beforeBuild`). Left unset, they keep their own time.
-     */
-    buildStart?: number;
   };
 
   /**
