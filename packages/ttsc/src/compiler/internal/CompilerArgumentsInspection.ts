@@ -106,40 +106,65 @@ export namespace CompilerArgumentsInspection {
    * Executable cross-command observations omit ctime; source observations keep
    * it. A change restored between observations can remain invisible.
    *
-   * @evidence contracts/common.md#principled-implementation Real paths, object metadata and SHA256 bytes describe the actual observed file; before/after equality rejects an unstable read, with executable ctime omitted only from the returned cross-command signature.
+   * An executable is observed before and after every emission, and its bytes
+   * are tens of megabytes. Its digest is therefore kept while its full metadata
+   * holds, ctime included (samchon/ttsc#2325). The digest is kept only when the
+   * change time was already old at the read, because a later write in the same
+   * clock tick would leave no trace in the metadata.
+   *
+   * @param source File to observe.
+   * @param kind Whether the observation spans commands that may move ctime.
+   * @param read Reads the bytes; a test supplies it to count the reads.
+   * @evidence contracts/common.md#principled-implementation Real paths, object metadata and SHA256 bytes describe the actual observed file; before/after equality rejects an unstable read, with executable ctime omitted only from the returned cross-command signature. A kept digest needs equal physical path, device, inode, size, mtime and ctime.
    * @evidence contracts/common.md#clear-and-simple-design One serialized signature is shared by source, executable and response observation consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No path spelling, same-stem output or version label substitutes for observed physical identity and bytes; the documented gap is not claimed atomic.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains metadata bracketing, executable ctime and the observation gap.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and bigint stat values represent physical objects without assuming platform case policy or inode precision in JavaScript numbers.
    * @evidence contracts/performance.md#efficient-algorithms One file read and SHA256 hash scan the file bytes; two native realpath resolutions and two bigint stats also contribute filesystem cost. Signature construction, comparisons and JSON serialization follow path and metadata text, with a transient file-sized buffer and returned signature.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A current observation cannot reuse earlier bytes without validating the same current identity and contents; no history is cached here.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous readFile and stat operations retain no open handle; the signature transfers to its caller.
+   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged settled metadata of the last executable answers with its digest, so the observations around one emission and those of later builds share one read. Small source and response files are read each time.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One digest with its metadata text is kept per process, that of the last settled executable. Synchronous readFile and stat operations retain no open handle; the signature transfers to its caller.
    */
   export function observeInputFile(
     source: string,
     kind: "source" | "executable" = "source",
+    read: (file: string) => Uint8Array = fs.readFileSync,
   ): string {
     const physical = fs.realpathSync.native(source);
     const before = fs.statSync(source, { bigint: true });
     if (!before.isFile())
       throw new Error("Observed compiler input is not a regular file.");
-    const hash = createHash("sha256")
-      .update(fs.readFileSync(source))
-      .digest("hex");
-    const after = fs.statSync(source, { bigint: true });
     const fullSignature = (stat: fs.BigIntStats) =>
       [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
+    const identity = JSON.stringify([physical, fullSignature(before)]);
+    const settled =
+      kind === "executable" &&
+      before.ctimeNs > 0n &&
+      Number(before.ctimeMs) + EXECUTABLE_SETTLE_MS < Date.now();
+    const kept =
+      settled && settledExecutable?.identity === identity
+        ? settledExecutable.hash
+        : undefined;
+    const hash =
+      kept ?? createHash("sha256").update(read(source)).digest("hex");
+    const after = fs.statSync(source, { bigint: true });
     if (
       fullSignature(before) !== fullSignature(after) ||
       fs.realpathSync.native(source) !== physical
     )
       throw new Error("Compiler input changed during observation.");
+    if (settled) settledExecutable = { hash, identity };
     const signature =
       kind === "source"
         ? fullSignature(after)
         : [after.dev, after.ino, after.size, after.mtimeNs].join(":");
     return JSON.stringify([physical, signature, hash]);
   }
+
+  /** Digest of the last observed executable whose metadata had settled. */
+  let settledExecutable: { hash: string; identity: string } | undefined;
+
+  /** Age of a change time that no later write can share, on any filesystem. */
+  const EXECUTABLE_SETTLE_MS = 10_000;
 }
 
 /** Native filesystem decoding strips UTF-8/UTF-16 BOMs before tokenization. */
