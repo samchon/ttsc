@@ -24,7 +24,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * @evidence contracts/testing.md#behavioral-verification The production resolver, loader and record store work on a real project; the result's own freshness query is asked after each edit.
  * @evidence contracts/testing.md#independent-expectations The number of loads follows from what moved between two resolutions.
- * @evidence contracts/testing.md#distinguishing-cases An unchanged, an edited and a restored configuration, a replaced runtime, an untrusted option, a relative runtime, a wrapper, Bun, a Node without hooks, a runtime that fails, a missing helper and an unreadable configuration.
+ * @evidence contracts/testing.md#distinguishing-cases An unchanged, an edited and a restored configuration, a replaced runtime, a heap size against an untrusted option, a relative runtime, a wrapper, Bun, a Node without hooks, a runtime that fails, a missing helper and an unreadable configuration.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project and cache; runtime probes are answered here, and a project without plugins evaluates no descriptor.
  */
 export function test_capability_resolution_is_served_only_while_its_runtime_and_inputs_hold(): void {
@@ -82,6 +82,9 @@ export function test_capability_resolution_is_served_only_while_its_runtime_and_
   assert.equal(second.result.status, "resolved");
   assert.equal(second.current(), true);
   assert.equal(resolve({ TTSC_UNIT_VALUE: "1" }).loads, 1);
+  // A heap size loads no code, so it only selects a record of its own (#2290).
+  const heap = { NODE_OPTIONS: "--max-old-space-size=4096" };
+  assert.deepEqual([resolve(heap).loads, resolve(heap).loads], [1, 0]);
 
   const text = fs.readFileSync(tsconfig);
   fs.writeFileSync(tsconfig, '{"files":[],"include":[]}');
