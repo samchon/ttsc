@@ -1,0 +1,101 @@
+package driver_test
+
+import (
+  "fmt"
+  "path/filepath"
+  "slices"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimprinter "github.com/microsoft/typescript-go/shim/printer"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver"
+)
+
+// TestDriverWithheldFindingsStopNoEmit verifies that a finding the driver
+// withholds from its report neither stops an emit nor returns in the emit's own
+// report.
+//
+// TypeScript-Go reports the unused type parameters of an overload and tsc does
+// not. Its noEmitOnError gate counts them too, so an emit that trusts the gate
+// writes nothing for a project whose check is clean (samchon/ttsc#2462).
+//
+//  1. Load a project under noEmitOnError and noUnusedParameters whose only
+//     finding is on an overload, and the same project with an unused type
+//     parameter on an implementation.
+//  2. Emit each through every entry, with and without build information.
+//  3. Require every output and no finding from the first, and from the second no
+//     output but build information and exactly the real finding.
+//  4. Require that the option still holds afterwards.
+//
+// @evidence contracts/testing.md#behavioral-verification EmitAllRaw, EmitAll, EmitIncremental and EmitWithPluginTransformers with and without a transform run over real Programs; written names and returned findings are compared.
+// @evidence contracts/testing.md#independent-expectations tsc accepts the first project and rejects the second with one finding; the authored source and options determine the output names.
+// @evidence contracts/testing.md#distinguishing-cases Each entry meets a withheld finding alone and beside a real one, on the plain and on the build-information lane, so an open gate and a closed one both fail.
+// @evidence contracts/testing.md#execution-ownership Go test/driver calls the compiler library in process over a temporary project and writes no output.
+func TestDriverWithheldFindingsStopNoEmit(t *testing.T) {
+  const overload = "export function one<T>(input: unknown): string;\nexport function one(input: unknown): string { return String(input); }\n"
+  keep := func(_ *shimprinter.EmitContext, file *shimast.SourceFile) *shimast.SourceFile { return file }
+  for _, state := range []string{"", `"incremental":true,"tsBuildInfoFile":"dist/state.tsbuildinfo",`} {
+    for _, rejected := range []bool{false, true} {
+      root := t.TempDir()
+      writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{`+state+`"lib":["es5"],"skipDefaultLibCheck":true,"types":[],"strict":true,"module":"commonjs","target":"es2020","outDir":"dist","declaration":true,"noUnusedParameters":true,"noEmitOnError":true},"files":["index.ts"]}`)
+      source := overload
+      if rejected {
+        source += "export function two<T>(): void {}\n"
+      }
+      writeProjectFile(t, root, "index.ts", source)
+      for _, entry := range []struct {
+        name string
+        emit func(*driver.Program, shimcompiler.WriteFile) ([]driver.Diagnostic, error)
+      }{
+        {"EmitAllRaw", func(prog *driver.Program, write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+          _, diagnostics, err := prog.EmitAllRaw(write)
+          return diagnostics, err
+        }},
+        {"EmitAll", func(prog *driver.Program, write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+          _, diagnostics, err := prog.EmitAll(nil, write)
+          return diagnostics, err
+        }},
+        {"EmitIncremental", func(prog *driver.Program, write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+          _, diagnostics, _, err := prog.EmitIncremental(nil, write)
+          return diagnostics, err
+        }},
+        {"without a transform", func(prog *driver.Program, write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+          return prog.EmitWithPluginTransformers(nil, write)
+        }},
+        {"with a transform", func(prog *driver.Program, write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+          return prog.EmitWithPluginTransformer(keep, write)
+        }},
+      } {
+        name := fmt.Sprintf("%s, build information %v, real finding %v", entry.name, state != "", rejected)
+        prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
+        if err != nil || len(diags) != 0 {
+          t.Fatalf("%s: load: %v %#v", name, err, diags)
+        }
+        var written []string
+        diagnostics, err := entry.emit(prog, func(file shimtspath.RootedFilePath, _ string, _ *shimcompiler.WriteFileData) error {
+          if base := filepath.Base(string(file)); base != "state.tsbuildinfo" {
+            written = append(written, base)
+          }
+          return nil
+        })
+        slices.Sort(written)
+        if rejected {
+          if len(written) != 0 || len(diagnostics) != 1 || diagnostics[0].Code != 6196 || diagnostics[0].Line != 3 {
+            t.Errorf("%s: wrote %v and reported %v", name, written, diagnostics)
+          }
+        } else if err != nil || len(diagnostics) != 0 || !slices.Equal(written, []string{"index.d.ts", "index.js"}) {
+          t.Errorf("%s: wrote %v and reported %v, %v", name, written, diagnostics, err)
+        }
+        if !prog.TSProgram.Options().NoEmitOnError.IsTrue() {
+          t.Errorf("%s: the emit left noEmitOnError off", name)
+        }
+        if err := prog.Close(); err != nil {
+          t.Fatal(err)
+        }
+      }
+    }
+  }
+}

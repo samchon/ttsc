@@ -50,9 +50,19 @@ func (h *pluginEmitHost) NewEmitResolver(emitContext *shimprinter.EmitContext) s
 }
 
 // handleNoEmit applies noEmitOnError's whole-program diagnostic gate. A nil
-// result means emit may proceed.
+// result means emit may proceed. A finding this driver withholds from reports
+// closes no gate.
 func handleNoEmit(ctx context.Context, program *shimcompiler.Program) *shimcompiler.EmitResult {
-  return shimcompiler.HandleNoEmitOptions(ctx, program, nil, nil)
+  result := shimcompiler.HandleNoEmitOptions(ctx, program, nil, nil)
+  if result != nil && onlyWithheld(result.Diagnostics) {
+    return nil
+  }
+  return result
+}
+
+// onlyWithheld reports findings that are all withheld from reports.
+func onlyWithheld(diagnostics []*ast.Diagnostic) bool {
+  return len(diagnostics) != 0 && len(filterDiagnostics(diagnostics)) == 0
 }
 
 // applyScriptTransformers runs the compiler's script transformers for source

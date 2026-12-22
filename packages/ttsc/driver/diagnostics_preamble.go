@@ -264,7 +264,11 @@ func unanchoredPreambleDiagnostic(d *ast.Diagnostic) Diagnostic {
 // cannot be forgotten by a new caller. Diagnostics that never pass through a
 // Program — a tsconfig parse failure, a bad CLI flag — keep using
 // convertDiagnostics directly, because no preamble is ever injected into them.
+//
+// The withheld findings leave first: that filter finds a node from the position
+// tsgo recorded, which only makes sense against the tree tsgo parsed.
 func (p *Program) convertProgramDiagnostics(in []*ast.Diagnostic) []Diagnostic {
+  in = filterDiagnostics(in)
   mapper := p.newPreambleMapper()
   if mapper == nil {
     return convertDiagnostics(in)

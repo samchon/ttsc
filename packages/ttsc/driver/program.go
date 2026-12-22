@@ -1863,11 +1863,6 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
       p.incremental = shimcompiler.ResidentDiagnostics{}
     }
   }
-  raw = filterDiagnostics(raw)
-  // filterDiagnostics runs first because it resolves a node from the position
-  // tsgo recorded, which only makes sense against the tree tsgo parsed. The
-  // preamble correction happens inside convertProgramDiagnostics, once the
-  // positions are no longer used to look anything up.
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
   if files == nil && !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
@@ -1880,18 +1875,17 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   return out
 }
 
-// filterDiagnostics removes diagnostics that are false positives in ttsc's
-// compilation model. Currently it suppresses unused type-parameter warnings
-// on overload signatures that have no body (see isUnusedOverloadSignatureTypeParameterDiagnostic).
+// filterDiagnostics returns in without the findings this driver withholds: the
+// unused type parameters of overload signatures (see
+// isUnusedOverloadSignatureTypeParameterDiagnostic). It leaves in as it is. A
+// withheld finding belongs in no report and stops no emit, so every conversion
+// of compiler findings and every noEmitOnError gate asks here
+// (samchon/ttsc#2462).
 func filterDiagnostics(in []*ast.Diagnostic) []*ast.Diagnostic {
-  out := in[:0]
-  for _, d := range in {
-    if isUnusedOverloadSignatureTypeParameterDiagnostic(d) {
-      continue
-    }
-    out = append(out, d)
+  if !slices.ContainsFunc(in, isUnusedOverloadSignatureTypeParameterDiagnostic) {
+    return in
   }
-  return out
+  return slices.DeleteFunc(slices.Clone(in), isUnusedOverloadSignatureTypeParameterDiagnostic)
 }
 
 // isUnusedOverloadSignatureTypeParameterDiagnostic reports true when the
