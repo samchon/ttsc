@@ -168,7 +168,11 @@ export function refreshProjectRecordFile(
   if (moved === undefined) return;
   // A module deleted while nothing ran moved the project too, so an unchanged
   // project is not listed.
-  projectSignals.list(file, new Map());
+  const signals = new Map<string, string | undefined>();
+  projectSignals.list(file, signals, Object.keys(record.inputs));
+  for (const [signal, module] of signals)
+    if (module !== undefined && !fs.existsSync(module))
+      projectSignals.discard(signal);
   if (signalProjectRecordFile(file, privateStorage, required))
     restoredModules.toldAll(file);
 }

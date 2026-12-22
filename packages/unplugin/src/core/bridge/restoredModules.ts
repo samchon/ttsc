@@ -28,7 +28,7 @@ import { projectSignals } from "./projectSignals";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Whatever the newer generation cannot answer for, an unreadable record, a vanished input or a file that left the global scope, reaches every module.
  * @evidence contracts/common.md#meaningful-documentation The prose names the two sequences that lose the evidence and what an unneeded signal costs.
  * @evidence contracts/portability.md#os-neutral-implementation Records and signals keep native paths; comparison uses recorded states instead of file times.
- * @evidence contracts/performance.md#efficient-algorithms A project without module signals costs one directory listing. Otherwise a write reads each short signal, compares two records' inputs once, and moves only what the difference reaches.
+ * @evidence contracts/performance.md#efficient-algorithms A project without module signals costs one directory listing. Otherwise a write names the signals by the record's inputs, compares two records' inputs once, and moves only what the difference reaches.
  * @evidence contracts/performance.md#reuse-equivalent-work A start that told every module spares its first writer the comparison.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One digest per record remains from a start's proof until the record's next delivery.
  */
@@ -139,7 +139,13 @@ export namespace restoredModules {
     affected: TtscProjectRegistration["affected"],
   ): void {
     const signals = new Map<string, string | undefined>();
-    projectSignals.list(record, signals);
+    projectSignals.list(
+      record,
+      signals,
+      Object.entries(next.inputs)
+        .filter(([, evidence]) => evidence.missing === false)
+        .map(([file]) => file),
+    );
     if (signals.size === 0 || stillTold(record)) return;
     const changed = difference(previous, next);
     if (changed?.size === 0) return;

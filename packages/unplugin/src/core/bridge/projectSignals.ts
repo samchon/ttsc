@@ -30,14 +30,15 @@ import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
  *
  * Worker processes of one host each hear a change, while only one of them runs
  * the module. The one that ran it leaves the text it answered in
- * `<signal>.ack`, and the others stop asking.
+ * `<signal>.ack`, with the text of the project's signal, and the others stop
+ * asking.
  *
  * @evidence contracts/common.md#principled-implementation A dependency file moves only when its modules must run, and delivery never writes one that exists.
  * @evidence contracts/common.md#clear-and-simple-design One owner names, creates, moves, lists and removes the files; which of them to move is the bridge's decision.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A link or directory in place of a signal is refused, and a failed write is reported to the caller instead of counted as a move.
  * @evidence contracts/common.md#meaningful-documentation The prose gives the reason for separate files, their content, their date and the acknowledgement.
  * @evidence contracts/portability.md#os-neutral-implementation Native paths, exclusive creation and in-place writes behave alike on Windows and POSIX. Module spellings are hashed as the host gave them, without a case policy.
- * @evidence contracts/performance.md#efficient-algorithms A move writes 36 bytes. Listing reads one directory, and each short file once per session.
+ * @evidence contracts/performance.md#efficient-algorithms A move writes 36 bytes. Listing reads one directory, and only the files whose module the caller cannot name.
  * @evidence contracts/performance.md#reuse-equivalent-work A delivery that finds its files pays one metadata read for each, and a listing reads only the files its caller has not seen.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Every descriptor closes in a finally block. One signal remains per delivered module that still exists; listing drops the others, and removal follows the record.
  */
@@ -89,7 +90,7 @@ export namespace projectSignals {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a file another process created meanwhile is accepted after a failed creation; every other failure reaches the caller.
    * @evidence contracts/common.md#meaningful-documentation Parameter and failures are stated, and the namespace explains the date.
    * @evidence contracts/portability.md#os-neutral-implementation The exclusive open flag and descriptor times behave alike on Windows and POSIX.
-   * @evidence contracts/performance.md#efficient-algorithms A present signal costs one metadata read after its directory was prepared.
+   * @evidence contracts/performance.md#efficient-algorithms A present signal costs one metadata read. Its directory is prepared only for a file to create.
    * @evidence contracts/performance.md#reuse-equivalent-work Every later delivery uses the file the first one created.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in a finally block.
    */
@@ -98,6 +99,11 @@ export namespace projectSignals {
     module: string,
     privateStorage = false,
   ): void {
+    if (
+      fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() === true &&
+      (!privateStorage || privateProjectRecordAvailable(file))
+    )
+      return;
     const target = path.join(
       prepareProjectRecordDirectory(path.dirname(file), privateStorage),
       path.basename(file),
@@ -156,21 +162,26 @@ export namespace projectSignals {
    * module it runs. One whose module no longer exists is removed instead. One
    * that cannot be read is added without a module.
    *
-   * @evidence contracts/common.md#principled-implementation The path inside each signal names its module, which also finds those that only a host's cache still knows.
+   * @param files Paths the caller knows to exist, usually a generation's inputs.
+   *   The signal of such a module is known by its name and is not opened
+   *   (samchon/ttsc#2831).
+   * @evidence contracts/common.md#principled-implementation The name of a signal is the digest of its module's path, and the path inside names a module that is not among the given files.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the directory adds to the caller's table.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A signal without a readable module stays listed without one, so its caller moves it instead of losing it.
    * @evidence contracts/common.md#meaningful-documentation The prose states what is added, what is removed and what an unreadable signal means.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths join the listed names, and a file another process holds is left for the next listing.
-   * @evidence contracts/performance.md#efficient-algorithms One directory listing, then one read and one existence check for each unknown signal.
-   * @evidence contracts/performance.md#reuse-equivalent-work A signal in `known` is not read again.
+   * @evidence contracts/performance.md#efficient-algorithms One directory listing. An unknown signal costs one read and one existence check only when no given file has its name; the given files are digested once, and only when a signal is unknown.
+   * @evidence contracts/performance.md#reuse-equivalent-work A signal in `known` is neither read nor looked up again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the table, and signals of deleted modules leave the disk.
    */
   export function list(
     record: string,
     known: Map<string, string | undefined>,
+    files: Iterable<string> = [],
   ): void {
     const directory = path.dirname(record);
     const prefix = `${path.basename(stem(record))}.`;
+    let modules: Map<string, string> | undefined;
     let names: string[];
     try {
       names = fs.readdirSync(directory);
@@ -186,6 +197,17 @@ export namespace projectSignals {
         continue;
       const file = path.join(directory, name);
       if (known.has(file)) continue;
+      modules ??= new Map(
+        [...files].map((input) => [
+          path.basename(ofModule(record, input)),
+          path.resolve(input),
+        ]),
+      );
+      const given = modules.get(name);
+      if (given !== undefined) {
+        known.set(file, given);
+        continue;
+      }
       const module = text(file)?.slice(TOKEN_LENGTH + 1);
       if (module === undefined || module.length === 0)
         known.set(file, undefined);
@@ -220,17 +242,17 @@ export namespace projectSignals {
    *
    * @param generation The digest of the generation the module was delivered
    *   from.
-   * @evidence contracts/common.md#principled-implementation The copied text names the exact move that was answered, so a later move asks again.
+   * @evidence contracts/common.md#principled-implementation The copied texts name the exact moves that were answered, the module's and the project's, so a later move of either asks again.
    * @evidence contracts/common.md#clear-and-simple-design One short file beside the signal carries the answer between processes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed write leaves the signal unanswered, which costs a run and never hides one.
    * @evidence contracts/common.md#meaningful-documentation The summary states who is told, and the comment what a failure costs.
    * @evidence contracts/portability.md#os-neutral-implementation Plain file contents need no native lock or signal.
-   * @evidence contracts/performance.md#efficient-algorithms Two short reads, and one short write when the answer is new.
+   * @evidence contracts/performance.md#efficient-algorithms At most three short reads, and one short write when the answer is new.
    * @evidence contracts/performance.md#reuse-equivalent-work An answer that already stands is not written again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One file per signal, removed with it.
    */
   export function acknowledge(file: string, generation = ""): void {
-    const token = text(file)?.slice(0, TOKEN_LENGTH);
+    const token = tokens(file);
     if (token === undefined) return;
     const answer = `${token}${generation}`;
     if (text(`${file}${ACKNOWLEDGED}`) === answer) return;
@@ -242,7 +264,8 @@ export namespace projectSignals {
   }
 
   /**
-   * Whether some process delivered after the signal last moved.
+   * Whether some process delivered after the signal last moved, and, for a
+   * module's, after the project's did.
    *
    * @param generation Accept only a delivery from this generation. A worker
    *   that registers one asks so, because another worker of the pool may have
@@ -252,12 +275,12 @@ export namespace projectSignals {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or unreadable file is no answer.
    * @evidence contracts/common.md#meaningful-documentation The summary states what a true answer means.
    * @evidence contracts/portability.md#os-neutral-implementation File contents read alike on every system.
-   * @evidence contracts/performance.md#efficient-algorithms Two short reads.
+   * @evidence contracts/performance.md#efficient-algorithms At most three short reads.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Another process may answer at any time, so each question reads anew.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
   export function acknowledged(file: string, generation?: string): boolean {
-    const token = text(file)?.slice(0, TOKEN_LENGTH);
+    const token = tokens(file);
     const answer = text(`${file}${ACKNOWLEDGED}`);
     return (
       token !== undefined &&
@@ -335,6 +358,18 @@ function text(file: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The random text of a signal, followed by the project's for a module's signal,
+ * since a move of either runs the module. `undefined` if one cannot be read.
+ */
+function tokens(file: string): string | undefined {
+  const own = text(file)?.slice(0, TOKEN_LENGTH);
+  const project = file.replace(/\.[0-9a-f]{32}(?=\.signal$)/, "");
+  if (own === undefined || project === file) return own;
+  const shared = text(project)?.slice(0, TOKEN_LENGTH);
+  return shared === undefined ? undefined : `${own}${shared}`;
 }
 
 /** Replace the first bytes in place, which keeps the watched file's identity. */

@@ -30,7 +30,7 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * twice.
  *
  * The project has the modules `a`, `b` and `c`. `c` imports `a`, `b` reads
- * `types.d.ts`, and nothing reads `loose.d.ts`.
+ * `types.d.ts`, all read `global.d.ts`, and nothing reads `loose.d.ts`.
  *
  * 1. Host with one signal per module: edit each input, and assert which signals
  *    move, that no delivery moves one, and that none moves inside a build
@@ -43,6 +43,11 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    whole project once and later ones the modules they reach.
  * 5. Assert what stands in for a signal that cannot be created, and that a
  *    vanished module's signal is removed.
+ * 6. Change what all modules read, with one host and with two workers: assert that
+ *    one file moves, and that an answer from before that move ends no request.
+ *    Take the module paths out of the signals of a restored session: assert that
+ *    a change still finds its reader, so none of them was opened
+ *    (samchon/ttsc#2831).
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge, registration and signal files run over a temporary project. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations above, and each moment from when a host takes its baseline.
@@ -54,6 +59,8 @@ export async function test_watch_bridge_runs_only_the_modules_a_change_reaches()
   await assertProjectSignal();
   await assertPooledWorkers();
   await assertRestoredSession();
+  await assertProjectWideChange();
+  await assertUnopenedSignals();
   assertRefusedSignals();
   assertDifferingInputs();
 }
@@ -68,7 +75,7 @@ function createProject() {
     TestProject.tmpdir("ttsc-unplugin-module-signals-"),
   );
   const source = (name: string): string => path.join(root, "src", name);
-  const names = [...MODULES, "types.d.ts", "loose.d.ts"];
+  const names = [...MODULES, "types.d.ts", "loose.d.ts", "global.d.ts"];
   TestProject.writeFiles(
     root,
     Object.fromEntries(names.map((name) => [`src/${name}`, `// ${name} 0\n`])),
@@ -93,6 +100,7 @@ function createProject() {
   const reached = new Map<string, readonly string[]>([
     [source("a.ts"), [source("c.ts")]],
     [source("types.d.ts"), [source("b.ts")]],
+    [source("global.d.ts"), MODULES.map(source)],
   ]);
   /** What a compile of the current files hands over. */
   const compile = () => {
@@ -482,6 +490,70 @@ async function assertRestoredSession(): Promise<void> {
     assert.deepEqual(fs.readdirSync(path.dirname(project.record)), [
       path.basename(project.record),
     ]);
+  } finally {
+    await host.bridge.close();
+  }
+}
+
+/** A change that reaches all modules costs one write, not one per module. */
+async function assertProjectWideChange(): Promise<void> {
+  const project = createProject();
+  const host = openHost(project, { modules: true, passes: true });
+  try {
+    host.build(...MODULES);
+    project.moved();
+    assert.deepEqual(host.hear("global.d.ts"), ["project"]);
+    assert.deepEqual(host.advance(50), ["project"], "nor does a retry");
+    host.build(...MODULES);
+    assert.deepEqual(host.advance(LONG), []);
+
+    // A module this build has still to run needs no second run.
+    host.begin();
+    for (const name of MODULES) host.deliver(name);
+    assert.deepEqual(host.hear("global.d.ts"), [...MODULES]);
+  } finally {
+    await host.bridge.close();
+  }
+
+  const shared = createProject();
+  const [one, other] = [0, 1].map(() =>
+    openHost(shared, { modules: true, pooled: true }),
+  ) as [ReturnType<typeof openHost>, ReturnType<typeof openHost>];
+  try {
+    one.begin();
+    one.deliver("a.ts");
+    other.begin();
+    other.deliver("b.ts");
+    shared.moved();
+    assert.deepEqual(one.hear("global.d.ts"), ["project"]);
+    other.bridge.changed(shared.source("global.d.ts"));
+    assert.deepEqual(shared.moved(), ["project"]);
+    one.begin();
+    one.deliver("a.ts");
+    assert.deepEqual(other.advance(50), ["b.ts"], "its answer is older");
+    one.deliver("b.ts");
+    assert.deepEqual(other.advance(LONG), []);
+  } finally {
+    for (const worker of [one, other]) await worker.bridge.close();
+  }
+}
+
+/** The inputs of a generation name its modules' signals. */
+async function assertUnopenedSignals(): Promise<void> {
+  const project = createProject();
+  const last = openHost(project, { modules: true, passes: true });
+  last.build(...MODULES);
+  await last.bridge.close();
+  for (const name of MODULES)
+    fs.truncateSync(
+      project.watched.get(name)!,
+      "00000000-0000-0000-0000-000000000000".length,
+    );
+  project.moved();
+  const host = openHost(project, { modules: true, passes: true });
+  try {
+    host.build("a.ts");
+    assert.deepEqual(host.hear("types.d.ts"), ["b.ts"]);
   } finally {
     await host.bridge.close();
   }

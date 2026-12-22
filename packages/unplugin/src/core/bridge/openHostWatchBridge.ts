@@ -124,7 +124,8 @@ import { writeProjectRecordFile } from "./writeProjectRecordFile";
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   A change asks the matcher once per delivered module, after one pass over
- *   the generation's graph, and writes one short file per module it reaches. A
+ *   the generation's graph, lists the signals once, and writes one short file
+ *   per module it reaches, or a single one if it reaches them all. A
  *   delivery of a registered generation costs a few lookups. A vanished file
  *   that reaches nothing costs a project walk instead of a compile. Delays grow
  *   fourfold, which lowers the frequency of retries, not their total.
@@ -167,6 +168,7 @@ export function openHostWatchBridge(
       project = {
         anonymous: false,
         changed: NOTHING,
+        listed: false,
         modules: new Map(),
         owed: new Map(),
         privateStorage: false,
@@ -215,13 +217,33 @@ export function openHostWatchBridge(
       // The run stays owed.
     }
   };
-  /** Move what makes the host run the modules `keys` name. */
+  /** Learn of the signals that other sessions and workers created meanwhile. */
+  const list = (record: string, project: BridgeProject): void => {
+    projectSignals.list(
+      record,
+      project.signals,
+      (project.inputs ?? [])
+        .filter((input) => input.evidence?.missing === false)
+        .map((input) => input.file),
+    );
+    project.listed = true;
+  };
+  /**
+   * Move what makes the host run the modules `keys` name, and those of the
+   * `restored` signals.
+   *
+   * If these are all the project's modules, its own signal runs the same ones
+   * with one write (samchon/ttsc#2831). Inside a build it would also run the
+   * modules this build has still to reach once more.
+   */
   const move = (
     record: string,
     project: BridgeProject,
     keys: readonly string[],
+    restored: readonly string[] = [],
   ): void => {
-    if (keys.length === 0) return;
+    const count = keys.length + restored.length;
+    if (count === 0) return;
     if (keys.includes(EVERY)) {
       const owed = (): boolean => project.owed.has(EVERY);
       if (
@@ -235,19 +257,28 @@ export function openHostWatchBridge(
         announce?.(projectSignals.ofProject(record), owed);
       } else if ([...project.modules.keys()].some((key) => fs.existsSync(key)))
         moveSignal(project, projectSignals.ofProject(record), "", owed);
-    } else if (host.modules !== true)
+    } else if (
+      host.modules !== true ||
+      (!building &&
+        project.listed &&
+        count > 1 &&
+        count === project.signals.size)
+    )
       moveSignal(
         project,
         projectSignals.ofProject(record),
         "",
-        () => project.owed.size !== 0,
+        () => restored.length !== 0 || project.owed.size !== 0,
       );
-    else
+    else {
       for (const key of keys) {
         const module = project.modules.get(key);
         if (module !== undefined)
           moveSignal(project, module.signal, key, () => project.owed.has(key));
       }
+      for (const file of restored)
+        moveSignal(project, file, undefined, () => true);
+    }
   };
   const schedule = (
     record: string,
@@ -327,11 +358,7 @@ export function openHostWatchBridge(
     // changed module it watches is about to start.
     const waits =
       host.modules !== true && (building ? !settled : changed.length !== 0);
-    if (!waits) {
-      move(record, project, fresh);
-      for (const file of restored)
-        moveSignal(project, file, undefined, () => true);
-    }
+    if (!waits) move(record, project, fresh, restored);
     if (!project.watched) {
       // No watcher of this host observes the project. A compile that comes to
       // depend on it reads the move through its cache's snapshot.
@@ -357,7 +384,7 @@ export function openHostWatchBridge(
         else forget(project, key);
     const files: string[] = [];
     if (reachesRestored !== undefined && host.modules === true) {
-      projectSignals.list(record, project.signals);
+      list(record, project);
       for (const [file, module] of project.signals)
         if (
           module === undefined ||
@@ -391,7 +418,7 @@ export function openHostWatchBridge(
       project.anonymous ||
       requiredSignalRecord === record
     ) {
-      if (host.modules === true) projectSignals.list(record, project.signals);
+      if (host.modules === true) list(record, project);
       project.changed = undefined;
       owe(record, project, [EVERY, ...project.modules.keys()], changed);
       return;
@@ -744,6 +771,9 @@ interface BridgeProject {
   /** What the observer was last given, and the pass token it was given with. */
   inputs?: readonly TtscWatchInput[];
   startedAt?: number | undefined;
+
+  /** Whether `signals` has held those that this session did not create. */
+  listed: boolean;
 
   modules: Map<string, BridgeModule>;
 
