@@ -1,7 +1,8 @@
 /**
  * Timers that run only when a case advances them, for the `later` operation of
- * a watch bridge. `advance` runs every callback due within the span in order of
- * its time, those scheduled by an earlier callback included.
+ * a watch bridge or a broker drain. `advance` runs every callback due within
+ * the span in order of its time, those scheduled by an earlier callback
+ * included.
  */
 export function createScriptedTimers(): {
   advance(milliseconds: number): void;

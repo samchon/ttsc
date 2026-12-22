@@ -38,6 +38,7 @@ import { WatchBrokerTransport } from "./WatchBrokerTransport";
  *   is given plus the same again, and a test of the wait itself passes less.
  * @param registration The registration asking, when one is; it shares the
  *   in-flight drain only when that drain covers it.
+ * @param later Ends the wait after a delay; a Node timer if omitted.
  * @evidence contracts/common.md#principled-implementation
  *   Id-bound replies establish ordering only for the snapshot of registrations
  *   held before submission; timeout withdraws proof rather than certifying silence.
@@ -78,6 +79,7 @@ export function drainWatchBroker(
   broker: WatchBroker,
   timeout: number = 2 * WATCH_PROBE_TIMEOUT_MS,
   registration?: number,
+  later: (callback: () => void, delay: number) => { cancel(): void } = schedule,
 ): Promise<boolean> {
   // A covering registration shares the current round-trip. A later uncovered
   // registration needs its own request rather than inheriting that proof.
@@ -97,6 +99,7 @@ export function drainWatchBroker(
     broker,
     timeout,
     scope,
+    later,
   ).finally(() => {
     if (broker.draining === draining) {
       broker.draining = undefined;
@@ -112,6 +115,7 @@ function startWatchBrokerDrain(
   broker: WatchBroker,
   timeout: number,
   scope: ReadonlySet<number>,
+  later: typeof schedule,
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const id = broker.nextId++;
@@ -119,7 +123,7 @@ function startWatchBrokerDrain(
     const release = (answered: boolean): void => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
+      timer.cancel();
       broker.drains.delete(id);
       broker.drainScopes?.delete(id);
       broker.pendingDrains -= 1;
@@ -135,11 +139,16 @@ function startWatchBrokerDrain(
     // process exits mid-build with nothing to report.
     broker.pendingDrains += 1;
     WatchBrokerTransport.reference(broker, true);
-    const timer = setTimeout(() => release(false), timeout);
+    const timer = later(() => release(false), timeout);
     broker.drains.set(id, release);
     (broker.drainScopes ??= new Map()).set(id, scope);
     if (WatchBrokerTransport.send(broker, { id, op: "drain" }) !== true) {
       release(false);
     }
   });
+}
+
+function schedule(callback: () => void, delay: number): { cancel(): void } {
+  const timer = setTimeout(callback, delay);
+  return { cancel: () => clearTimeout(timer) };
 }

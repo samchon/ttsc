@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { mock } from "node:test";
 
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import type { WatchBroker } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/WatchBroker";
 import { drainWatchBroker } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/drainWatchBroker";
 import { routeWatchBrokerMessage } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/routeWatchBrokerMessage";
 import { settleMutationTrackers } from "../../../../../packages/unplugin/src/core/transform/tracker/settleMutationTrackers";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies a drain the watch broker never answered proves nothing, and leaves
@@ -27,7 +27,7 @@ import { settleMutationTrackers } from "../../../../../packages/unplugin/src/cor
  * @evidence contracts/testing.md#behavioral-verification Calls drainWatchBroker, routeWatchBrokerMessage and settleMutationTrackers with scripted children; asserts answered drain true, send failure/timeout false, elapsed timeout, empty pending state and unverified only for unheld trackers.
  * @evidence contracts/testing.md#independent-expectations A drain certifies delivery only when the child actually acknowledges. Literal booleans and tracker authority follow this protocol contract; one millisecond before the given wait ends the drain is still pending, which distinguishes waiting for a busy child from immediate abandonment.
  * @evidence contracts/testing.md#distinguishing-cases Owns answered, unsent and silent requests, undefined tracker input, held/unheld tracker settlement and timeout cleanup. Child methods are local stand-ins, so native IPC ordering is outside this unit case.
- * @evidence contracts/testing.md#execution-ownership Unit test: calls the real drainWatchBroker, routeWatchBrokerMessage and settleMutationTrackers against WatchBroker objects whose child is a stub with a scripted send (answers through a microtask, refuses, or stays silent) and trackers with a scripted drain. The silent case moves its own clock past the 100 ms timeout. No child process or IPC channel is involved.
+ * @evidence contracts/testing.md#execution-ownership Unit test: calls the real drainWatchBroker, routeWatchBrokerMessage and settleMutationTrackers against WatchBroker objects whose child is a stub with a scripted send (answers through a microtask, refuses, or stays silent) and trackers with a scripted drain. The silent case passes a timer of its own and advances it to the 100 ms timeout. No child process or IPC channel is involved.
  */
 export async function test_watch_broker_unanswered_drain_proves_nothing(): Promise<void> {
   const openBroker = (send: (message: { id: number }) => boolean) => {
@@ -62,20 +62,12 @@ export async function test_watch_broker_unanswered_drain_proves_nothing(): Promi
   );
 
   const silent = openBroker(() => true);
-  mock.timers.enable({ apis: ["setTimeout"] });
-  try {
-    let gaveUp = false;
-    const drained = drainWatchBroker(silent, 100).finally(() => {
-      gaveUp = true;
-    });
-    mock.timers.tick(99);
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(gaveUp, false, "it waits for a busy child first");
-    mock.timers.tick(1);
-    assert.equal(await drained, false, "an unanswered drain");
-  } finally {
-    mock.timers.reset();
-  }
+  const timers = createScriptedTimers();
+  const drained = drainWatchBroker(silent, 100, undefined, timers.later);
+  timers.advance(99);
+  assert.equal(silent.pendingDrains, 1, "it waits for a busy child first");
+  timers.advance(1);
+  assert.equal(await drained, false, "an unanswered drain");
   assert.equal(silent.drains.size, 0);
   assert.equal(silent.pendingDrains, 0);
 
