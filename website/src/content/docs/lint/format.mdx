@@ -18,6 +18,10 @@ JSDoc comments keep their types as you wrote them. In JavaScript files the compi
 
 `ttsc format` leaves a file with a syntax error unchanged, prints the error and exits with code 2. It still formats the other files. `ttsc fix` and the editor's fix and format commands leave such a file unchanged too.
 
+## When a rule fails
+
+A format rule that panics is skipped for the rest of that file. `ttsc format` still writes the edits of the other rules, names the file and the rule, and exits with code 2.
+
 ## When formatting fails to converge
 
 If the tenth pass still writes files, `ttsc format` exits with code 2 and leaves the edits on disk.

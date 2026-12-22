@@ -133,7 +133,9 @@ func formatCascade(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
       writes = make(map[string]formatWrite)
     }
     state.prepareLintCycle(prog, engine, nil)
-    findings := parsedFormatFindings(filterFormatFindings(prog.runWriteScopedCycle(engine)))
+    found := prog.runWriteScopedCycle(engine)
+    outcome.failures = formatRuleFailures(found)
+    findings := parsedFormatFindings(filterFormatFindings(found))
     state.finishLintCycle(prog)
     fixed, written, err := applyFindingFixesWithTrace(opts.cwd, findings, writes)
     if err != nil {

@@ -26,6 +26,8 @@ type formatOutcome struct {
   unparsed []*shimast.Diagnostic
   // corrupted lists the files whose own formatted text did not parse, by path.
   corrupted []corruptedFormat
+  // failures holds the reports of the format rules that panicked.
+  failures []*Finding
   // failed is the write that ended the command, whose other counts are partial.
   failed error
 }
@@ -70,6 +72,10 @@ func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) in
     fmt.Fprintf(stderr, "@ttsc/lint: formatting %s with [%s] gave it a syntax error; the file was left as it was\n",
       file.path, strings.Join(file.rules, ", "))
   }
+  if len(o.failures) > 0 {
+    code = 2
+    fmt.Fprint(stderr, ruleFailureReport(o.failures))
+  }
   if len(o.unparsed) > 0 {
     code = 2
     shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, o.unparsed, opts.cwd)
@@ -78,6 +84,27 @@ func (o formatOutcome) report(opts *subcommandOpts, stdout, stderr io.Writer) in
     fmt.Fprintf(stdout, "@ttsc/lint: formatted=%d edits\n", o.edits)
   }
   return code
+}
+
+// formatRuleFailures returns the reports of format rules that panicked. They
+// carry no edit, so filterFormatFindings drops them.
+func formatRuleFailures(findings []*Finding) []*Finding {
+  var failures []*Finding
+  for _, finding := range findings {
+    if finding != nil && finding.engineFailure && isRegisteredFormatRule(finding.Rule) {
+      failures = append(failures, finding)
+    }
+  }
+  return failures
+}
+
+// ruleFailureReport writes one line for each failure.
+func ruleFailureReport(failures []*Finding) string {
+  var report strings.Builder
+  for _, failure := range failures {
+    fmt.Fprintf(&report, "@ttsc/lint: %s: %s\n", failure.File.FileName(), failure.Message)
+  }
+  return report.String()
 }
 
 // formatsAlone reports whether every rule of a format engine decides a file
@@ -113,6 +140,8 @@ type formattedSource struct {
   walks, parsed int
   unsettled     *unsettledFormat
   corrupted     *corruptedFormat
+  // failures holds the panics of the last walk. The other rules still count.
+  failures []*Finding
 }
 
 // formatProject formats every file of the project for an engine whose rules
@@ -180,7 +209,7 @@ func (f fileFormatter) formatText(name shimtspath.RootedFilePath, text string) f
   file, parses := parseToFormat(name, text)
   result := f.format(file)
   result.parsed += parses - 1
-  if len(file.Diagnostics()) != 0 || result.unsettled != nil || result.corrupted != nil {
+  if len(file.Diagnostics()) != 0 || result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
     return result
   }
   if f.settled != nil {
@@ -265,6 +294,7 @@ func (f fileFormatter) publish(sources sourceStore, results []formattedSource) (
       outcome.edits += result.edits
     }
     outcome.unparsed = append(outcome.unparsed, result.file.Diagnostics()...)
+    outcome.failures = append(outcome.failures, result.failures...)
     if result.unsettled != nil {
       result.unsettled.path = path
       outcome.unsettled = append(outcome.unsettled, *result.unsettled)
@@ -290,7 +320,9 @@ func (f fileFormatter) format(file *shimast.SourceFile) formattedSource {
   var before string
   var prior []string
   for current := file; ; {
-    findings := filterFormatFindings(f.walk(current))
+    found := f.walk(current)
+    result.failures = formatRuleFailures(found)
+    findings := filterFormatFindings(found)
     result.walks++
     if len(findings) == 0 {
       return result

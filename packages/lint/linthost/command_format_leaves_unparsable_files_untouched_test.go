@@ -12,7 +12,7 @@ import (
 )
 
 // breakingFormatRule gives a file a syntax error once another rule has
-// terminated its statement, so in the second pass.
+// terminated its statement, so in the second pass. In another file it panics.
 type breakingFormatRule struct{}
 
 func init() { publicrule.Register(breakingFormatRule{}) }
@@ -24,7 +24,11 @@ func (breakingFormatRule) Visits() []shimast.Kind {
 }
 
 func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
-  if text := ctx.File.Text(); strings.HasPrefix(text, "const broken") && strings.HasSuffix(text, ";\n") {
+  text := ctx.File.Text()
+  if strings.HasPrefix(text, "const panics") {
+    panic("no such node")
+  }
+  if strings.HasPrefix(text, "const broken") && strings.HasSuffix(text, ";\n") {
     ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
   }
 }
@@ -38,7 +42,8 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
 //  2. Where that leaves an error, require the same text without a walk. Where it
 //     leaves other valid syntax, require every remaining token.
 //  3. Let a rule's own edit make the error, and require the original text.
-//  4. Require exit code 2 and a report that names each of those files.
+//  4. Let a rule panic, and require the edits of the other rules.
+//  5. Require exit code 2 and a report that names each of those files.
 //
 // @evidence contracts/testing.md#behavioral-verification The command's per-file formatter decides the text, and its outcome gives the exit code and the report.
 // @evidence contracts/testing.md#independent-expectations The source is the expectation. The compiler's own parser decides which texts hold an error.
@@ -74,9 +79,9 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
               continue
             }
             valid++
-            if result.unsettled != nil || result.corrupted != nil {
-              t.Errorf("unsettled=%+v corrupted=%+v\nsource %q\ngot    %q",
-                result.unsettled, result.corrupted, text, result.text)
+            if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
+              t.Errorf("unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
+                result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
               continue
             }
             after := parseSourceText(t, path, result.text)
@@ -131,8 +136,15 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   result.corrupted.path = "/project/broken.ts"
   outcome.corrupted = append(outcome.corrupted, *result.corrupted)
 
-  // Either kind of file alone fails the command.
-  for _, alone := range []formatOutcome{{unparsed: outcome.unparsed}, {corrupted: outcome.corrupted}} {
+  // A rule that panics takes no other rule's edits with it.
+  result = breaking.format(parseSourceText(t, "/project/panics.ts", "const panics = 1\n"))
+  if result.text != "const panics = 1;\n" || len(result.failures) != 1 {
+    t.Fatalf("a rule that panics: %+v, want the edits of the others and one failure", result)
+  }
+  outcome.failures = result.failures
+
+  // Each kind of file alone fails the command.
+  for _, alone := range []formatOutcome{{unparsed: outcome.unparsed}, {corrupted: outcome.corrupted}, {failures: outcome.failures}} {
     if code := alone.report(&subcommandOpts{cwd: "/project"}, io.Discard, io.Discard); code != 2 {
       t.Errorf("code=%d, want 2 for %+v", code, alone)
     }
@@ -144,6 +156,7 @@ func TestCommandFormatLeavesUnparsableFilesUntouched(t *testing.T) {
   for _, text := range []string{
     "conflict.ts",
     "@ttsc/lint: formatting /project/broken.ts with [" + name + "] gave it a syntax error; the file was left as it was\n",
+    "@ttsc/lint: /project/panics.ts: Rule \"" + name + "\" panicked while checking this node: no such node.",
   } {
     if !strings.Contains(stderr.String(), text) {
       t.Errorf("the report lacks %q: %q", text, stderr.String())

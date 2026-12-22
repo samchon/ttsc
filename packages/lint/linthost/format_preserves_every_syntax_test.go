@@ -66,9 +66,9 @@ func TestFormatPreservesEverySyntax(t *testing.T) {
             t.Fatalf("a variant has a syntax error: %q", text)
           }
           result := formatter.format(before)
-          if result.unsettled != nil || result.corrupted != nil {
-            t.Errorf("%s: unsettled=%+v corrupted=%+v\nsource %q\ngot    %q",
-              option.name, result.unsettled, result.corrupted, text, result.text)
+          if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
+            t.Errorf("%s: unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
+              option.name, result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
             continue
           }
           after := parseSourceText(t, path, result.text)

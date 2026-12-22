@@ -117,6 +117,11 @@ func TestCommandFormatLaysOutCallArguments(t *testing.T) {
   return acc;
 }, [] as string[]);
 `},
+    {
+      name: "first_arg_function_before_empty_array_hugs",
+      src:  "const all = names.reduce(function (all, name) { all.push(name); return all; }, []);\n",
+      want: "const all = names.reduce(function (all, name) {\n  all.push(name);\n  return all;\n}, []);\n",
+    },
     {name: "first_arg_short_trailing_call_hugs", src: `const a = array.reduce((r, t) => {
   r[t] = t;
   return r;

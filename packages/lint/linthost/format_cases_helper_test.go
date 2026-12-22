@@ -75,9 +75,9 @@ func formatInMemory(t *testing.T, formatter fileFormatter, path, text string) fo
     t.Fatalf("the source has a syntax error: %q", text)
   }
   result := formatter.format(file)
-  if result.unsettled != nil || result.corrupted != nil {
-    t.Fatalf("format did not settle: unsettled=%+v corrupted=%+v text=%q",
-      result.unsettled, result.corrupted, result.text)
+  if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
+    t.Fatalf("format did not settle: unsettled=%+v corrupted=%+v failures=%s text=%q",
+      result.unsettled, result.corrupted, ruleFailureReport(result.failures), result.text)
   }
   return result
 }

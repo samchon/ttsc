@@ -59,9 +59,9 @@ func TestFormatSettlesUnderEveryPairOfOptions(t *testing.T) {
         for _, text := range texts {
           before := parseSourceText(t, path, text)
           result := formatter.format(before)
-          if result.unsettled != nil || result.corrupted != nil {
-            t.Errorf("%v: unsettled=%+v corrupted=%+v\nsource %q\ngot    %q",
-              set, result.unsettled, result.corrupted, text, result.text)
+          if result.unsettled != nil || result.corrupted != nil || len(result.failures) != 0 {
+            t.Errorf("%v: unsettled=%+v corrupted=%+v failures=%s\nsource %q\ngot    %q",
+              set, result.unsettled, result.corrupted, ruleFailureReport(result.failures), text, result.text)
             continue
           }
           after := parseSourceText(t, path, result.text)

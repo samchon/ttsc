@@ -1312,6 +1312,7 @@ func lspFormatText(opts *lspCommandOptions, target string, content string, engin
   if result.file == nil {
     return nil, 0 // already formatted
   }
+  fmt.Fprint(stderr, ruleFailureReport(result.failures))
   if result.unsettled != nil {
     fmt.Fprintf(stderr,
       "@ttsc/lint: LSP %s cascade did not converge after %d passes\n",

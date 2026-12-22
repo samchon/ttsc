@@ -512,12 +512,8 @@ func isReactHookDepsCall(args []*shimast.Node) bool {
   if len(args) != 2 || args[0] == nil || args[1] == nil {
     return false
   }
-  if args[1].Kind != shimast.KindArrayLiteralExpression {
-    return false
-  }
-  arrow := args[0].AsArrowFunction()
-  return arrow != nil && arrow.Body != nil &&
-    arrow.Body.Kind == shimast.KindBlock &&
+  return args[1].Kind == shimast.KindArrayLiteralExpression &&
+    args[0].Kind == shimast.KindArrowFunction && isBlockBodiedCallback(args[0]) &&
     len(args[0].Parameters()) == 0
 }
 

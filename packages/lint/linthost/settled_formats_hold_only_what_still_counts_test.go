@@ -15,8 +15,9 @@ import (
 //
 //  1. Identify one text under another name, text, rule and option. Each differs.
 //     A rule that formats nothing and a format rule that is off change nothing.
-//  2. Format a text that settles, one that never does, one whose rule breaks it
-//     and one with a syntax error. Only the first is remembered.
+//  2. Format a text that settles, one that never does, one whose rule breaks it,
+//     one whose rule panics and one with a syntax error. Only the first is
+//     remembered.
 //  3. Fill the editor's store to its limit and add one more text. A command's
 //     store, whose texts are the files of one project, has no limit.
 //  4. Save. The file holds what the command met, not what it only read. An
@@ -76,6 +77,7 @@ func TestSettledFormatsHoldOnlyWhatStillCounts(t *testing.T) {
     {"const a = 1\n", 1},
     {"const x = 0\n", 0},
     {"const broken = 1\n", 0},
+    {"const panics = 1;\n", 0},
     {"const = ;\n", 0},
   } {
     formatter := fileFormatter{engine: engine, currentDirectory: "/project", cycle: &cycleMemo{}, settled: newSettledFormats()}

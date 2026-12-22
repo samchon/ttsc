@@ -50,7 +50,8 @@ func (r alternatingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node
 //  1. Take two rules that oppose each other in one file, one of which grows
 //     another file.
 //  2. Run it through the passes over one file and through the project cascade.
-//  3. Require the last permitted text and a failure that names each writer.
+//  3. Require the last permitted text and a failure that names each writer. A
+//     rule that panics in a third file is reported once by the cascade.
 //
 // @evidence contracts/testing.md#behavioral-verification Both pass loops of the format command run a public contributor, and the outcome's own report gives the status and the message.
 // @evidence contracts/testing.md#independent-expectations Ten toggles restore zero and ten insertions yield eleven ones. Only the toggle repeats, and its last two passes belong to different rules. The failure must identify each pass's rule, excluding the semicolon rule that settles earlier.
@@ -61,7 +62,7 @@ func TestCommandFormatPassLimit(t *testing.T) {
   forth, back := alternatingForth.name, alternatingBack.name
   rules, err := collectConfigStore(map[string]any{
     "format": map[string]any{},
-    "rules":  map[string]any{forth: "error", back: "error"},
+    "rules":  map[string]any{forth: "error", back: "error", breakingFormatRule{}.Name(): "error"},
   }, root, "")
   if err != nil {
     t.Fatal(err)
@@ -123,12 +124,17 @@ func TestCommandFormatPassLimit(t *testing.T) {
   for _, file := range files {
     writeFile(t, file.path, file.src)
   }
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["growing.ts","main.ts"]}`)
+  writeFile(t, filepath.Join(root, "panics.ts"), "const panics = 1;\n")
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["growing.ts","main.ts","panics.ts"]}`)
   var stderr bytes.Buffer
   outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json"}, engine, &stderr)
   if code != 0 {
     t.Fatalf("format cascade: code=%d stderr=%q", code, stderr.String())
   }
+  if len(outcome.failures) != 1 || outcome.failures[0].Rule != (breakingFormatRule{}).Name() {
+    t.Errorf("the cascade reports the failures %q, want the one of the rule that panics", ruleFailureReport(outcome.failures))
+  }
+  outcome.failures = nil
   report(outcome)
   for _, file := range files {
     assertFileText(t, file.path, file.want)
