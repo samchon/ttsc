@@ -557,10 +557,17 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     // Comparing the declaration raises the report before the check does, so
     // checkers of their own check the file, and the emit has to know its result.
     project.disk.write(walk, "// Moved.\n"+text)
-    if moved := project.compile("moved", ResidentChange{Complete: true, Paths: []string{walk}}); !strings.Contains(moved.Output, "TS2318") {
+    moved := project.compile("moved", ResidentChange{Complete: true, Paths: []string{walk}})
+    if !strings.Contains(moved.Output, "TS2318") {
       t.Fatalf("the library must lack a global type: %q", moved.Output)
     }
-    project.compile("settled", ResidentChange{Complete: true})
+    // A new tsc process checks no file here, so it meets no such report and
+    // takes the word that there are errors out of the build information, which
+    // holds the report itself. A watch leaves the file alone.
+    project.disk.asked = nil
+    if settled := project.host.Compile(ResidentChange{Complete: true}); settled.Output != moved.Output || settled.Status != moved.Status {
+      t.Errorf("nothing changed, but the answer: %d %q", settled.Status, settled.Output)
+    }
     if index := slices.IndexFunc(project.disk.asked, func(act string) bool { return strings.HasPrefix(act, "write ") }); index >= 0 {
       t.Errorf("nothing changed, but %s", project.disk.asked[index])
     }

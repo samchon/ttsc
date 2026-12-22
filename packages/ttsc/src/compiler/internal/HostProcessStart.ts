@@ -20,10 +20,11 @@ import type { StartHostProcess } from "./StartHostProcess";
  * (`spawnSyncPiped`), since a synchronous call does not tell when its start is
  * over. The threads of a watch share the lock through {@link handOn}.
  *
- * The compiler and the build of a plugin write to files, so no host can keep
- * their thread waiting. They can receive a host's pipes and hold them until
- * they end. They take no part all the same: a check host would wait for the
- * compiler listing that a watch runs beside it.
+ * The compiler and the build of a plugin can run long, so they do not take the
+ * lock: a check host would wait for the compiler listing that a watch runs
+ * beside it. Where another thread can start a host ({@link shared}) they write
+ * to files, and no host can keep their thread waiting. They can still receive a
+ * host's pipes and hold them until they end.
  *
  * @evidence contracts/common.md#principled-implementation Creating the inheritable pipe ends, the process and closing the ends all happen inside one synchronous call, so excluding the other calls leaves no moment in which a host can receive foreign pipe ends.
  * @evidence contracts/common.md#clear-and-simple-design One lock for every start that a host must not meet; every client keeps its own protocol.
@@ -32,23 +33,25 @@ import type { StartHostProcess } from "./StartHostProcess";
  * @evidence contracts/portability.md#os-neutral-implementation Every system takes the same way; where a start leaks no handle the lock only orders the starts.
  * @evidence contracts/performance.md#efficient-algorithms A free lock costs one atomic exchange. A taken one is waited for as long as one host start or one short command lasts.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every start creates its own process.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is four shared bytes, and a start that throws releases it too.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is eight shared bytes, a start that throws releases it too, and a command that holds it has a deadline.
  */
 export namespace HostProcessStart {
   /**
-   * The lock of this thread: the one its creator handed on, or its own.
+   * The lock of this thread: the one its creator handed on, or its own. The
+   * first cell is one while the lock is taken. The second is one from the first
+   * {@link handOn} on.
    *
    * @evidence contracts/common.md#principled-implementation Shared memory is the one state that every thread of the process sees at once.
-   * @evidence contracts/common.md#clear-and-simple-design One 32-bit integer: zero is free, one is taken.
+   * @evidence contracts/common.md#clear-and-simple-design Two 32-bit integers, each zero or one, stand in one shared memory.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The lock belongs to the starting code and replaces no global operation.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states where the lock comes from.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states where the lock comes from and what each cell means.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Shared memory behaves the same on every platform.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A value runs no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A value computes nothing.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Four bytes live as long as the threads that share them.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Eight bytes live as long as the threads that share them.
    */
   export const lock: Int32Array =
-    received(workerData) ?? new Int32Array(new SharedArrayBuffer(4));
+    received(workerData) ?? new Int32Array(new SharedArrayBuffer(8));
 
   /**
    * The data of a new thread with this thread's lock in it. Only a thread that
@@ -56,7 +59,8 @@ export namespace HostProcessStart {
    * keep the lock.
    *
    * @param data What the thread is started with.
-   * @evidence contracts/common.md#principled-implementation Worker data keeps shared memory shared, so both threads see one lock.
+   * @param held The lock.
+   * @evidence contracts/common.md#principled-implementation Worker data keeps shared memory shared, so both threads see one lock, and the lock is marked before the thread exists.
    * @evidence contracts/common.md#clear-and-simple-design One property beside the thread's own data.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No process-wide registry is written, so threads of other code receive nothing.
    * @evidence contracts/common.md#meaningful-documentation The precondition and its reason are stated.
@@ -67,8 +71,29 @@ export namespace HostProcessStart {
    */
   export function handOn<T extends object>(
     data: T,
+    held: Int32Array = lock,
   ): T & { hostStartLock: Int32Array } {
-    return { ...data, hostStartLock: lock };
+    Atomics.store(held, 1, 1);
+    return { ...data, hostStartLock: held };
+  }
+
+  /**
+   * Whether another thread may start a host while this one waits for a command.
+   * Without one, no host starts then, since the starts of one thread never
+   * overlap.
+   *
+   * @param held The lock.
+   * @evidence contracts/common.md#principled-implementation Only a thread with the lock starts hosts beside another one, and handing it on is what marks it.
+   * @evidence contracts/common.md#clear-and-simple-design The fact stands with the lock, so every thread that has the lock reads it.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither the kind of command nor the system stands in for the fact.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the question and why its negative answer holds.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Shared memory behaves the same on every platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One cell is read.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Reading the cell computes nothing reusable.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
+   */
+  export function shared(held: Int32Array = lock): boolean {
+    return Atomics.load(held, 1) !== 0;
   }
 
   /**

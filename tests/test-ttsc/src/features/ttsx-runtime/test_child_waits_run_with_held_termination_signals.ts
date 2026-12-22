@@ -45,7 +45,7 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
   };
   try {
     for (const [name, wait, command] of [
-      ["spawn", () => spawnSyncResilient("tool", [], {}), "tool"],
+      ["spawn", () => spawnSyncResilient("tool", [], {}, output), "tool"],
       [
         "low-descriptor broker",
         () => spawnSyncWithLowDescriptors("tool", [], {}, output),

@@ -28,11 +28,11 @@ interface ITargetResult {
  *    and compare what the target receives.
  * 2. Pass every way a target ends through the report file and back.
  * 3. Name a broker that failed itself, and never leave a report behind.
- * 4. Retry only for that error, with files for the output, and not on Windows.
+ * 4. Retry only for that error, and not on Windows.
  *
  * @evidence contracts/testing.md#behavioral-verification The production launch runs whole and the broker's emitted program is executed, with only its own `child_process` supplied.
  * @evidence contracts/testing.md#independent-expectations Requests and results are literals of Node's spawn contract; the errors carry the fields Node gives them.
- * @evidence contracts/testing.md#distinguishing-cases Success, a nonzero status, a signal, a missing program, a timeout, a spawn that throws, one file for both streams, a broker that cannot start, fails, is killed, or writes no or a cut report, and errors, outputs and systems without a retry.
+ * @evidence contracts/testing.md#distinguishing-cases Success, a nonzero status, a signal, a missing program, a timeout, a spawn that throws, one file for both streams, a broker that cannot start, fails, is killed, or writes no or a cut report, and errors and systems without a retry.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder; both launches are answered here, so no process starts.
  */
 export function test_low_descriptor_broker_passes_every_result_through(): void {
@@ -79,10 +79,7 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
   const launch = (
     answer: (command: answerCommands.ICommand) => answerCommands.IReply,
     options: Parameters<typeof spawnSyncResilient>[2] = {},
-    output: Parameters<typeof spawnSyncResilient>[3] | null = {
-      stderr,
-      stdout,
-    },
+    output: Parameters<typeof spawnSyncResilient>[3] = { stderr, stdout },
     platform: NodeJS.Platform = "darwin",
     first: Error = exhausted,
   ) => {
@@ -95,7 +92,7 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
           "/tool",
           ["build", literal],
           { cwd: root, env: { TTSC_UNIT_VALUE: "kept" }, ...options },
-          output ?? undefined,
+          output,
           platform,
         ),
       (command) => {
@@ -244,13 +241,12 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
   // 4. When there is a retry.
   const never = (): answerCommands.IReply => assert.fail("no broker");
   const files = { stderr, stdout };
-  for (const [name, output, platform, error] of [
-    ["Windows", files, "win32", exhausted],
-    ["output through pipes", null, "darwin", exhausted],
-    ["another error", files, "linux", missing],
+  for (const [name, platform, error] of [
+    ["Windows", "win32", exhausted],
+    ["another error", "linux", missing],
   ] as const)
     ledger.row(`no retry for ${name}`, () => {
-      const { result } = launch(never, {}, output, platform, error);
+      const { result } = launch(never, {}, files, platform, error);
       assert.equal(result.error, error);
     });
   const wordless = new Error("posix_spawn: EBADF");

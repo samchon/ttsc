@@ -19,15 +19,18 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * descriptor pressure but does not prove a numeric descriptor ceiling or
  * successful recovery.
  *
- * Broker callers supply file-backed output and no stdin input or shell mode. It
- * does not reconstruct arbitrary spawn stdio contracts. Opt-in private tracing
+ * Callers supply file-backed output and no stdin input or shell mode. A command
+ * read through pipes belongs to `spawnSyncPiped`, which keeps them from the
+ * hosts of other threads. The broker does not reconstruct arbitrary spawn stdio
+ * contracts. Opt-in private tracing
  * observes this actual attempt and any broker/target separately; it adds
  * metadata/output-byte sink work without changing results.
  *
  * @param command The program.
  * @param args Its arguments.
  * @param options Native spawn options and the consumer roots around them.
- * @param output Files of the output, which allow the retry.
+ * @param output Files of the output, which `options.stdio` has open and a retry
+ *   opens again.
  * @param platform Running system; Windows has no descriptor retry.
  *
  * @evidence contracts/common.md#principled-implementation Ordinary spawning is retained; only POSIX EBADF with explicit capture paths selects one isolated broker retry. That error class permits the retry but does not prove descriptor height was the original cause or guarantee retry success.
@@ -45,7 +48,7 @@ export function spawnSyncResilient(
   command: string,
   args: readonly string[],
   options: OwnedSynchronousProcess.CommandOptions,
-  output?: SpawnSyncOutputFiles,
+  output: SpawnSyncOutputFiles,
   platform: NodeJS.Platform = process.platform,
 ): ReturnType<typeof spawnSync> {
   const nativeArgs = [...args];
@@ -63,12 +66,7 @@ export function spawnSyncResilient(
       spawnSync(command, nativeArgs, options),
   );
   E2ETrace.result(trace, result);
-  if (
-    output === undefined ||
-    platform === "win32" ||
-    !isSpawnSyncFdExhaustion(result.error)
-  ) {
+  if (platform === "win32" || !isSpawnSyncFdExhaustion(result.error))
     return result;
-  }
   return spawnSyncWithLowDescriptors(command, args, options, output);
 }
