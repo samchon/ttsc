@@ -607,24 +607,13 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             retain,
           });
           await run("unplugin.bun-content-mappers", async () => {
-            const { enterScenarioTemporaryParent } =
-              await import("../internal/enterScenarioTemporaryParent");
+            assert.ok(sdk);
             const { test_bun_content_mapper_permissions_and_dependencies } =
               await import("../features/unplugin/native-plugins/adapters/test_bun_content_mapper_permissions_and_dependencies");
-            const restore = enterScenarioTemporaryParent();
-            try {
-              await BatchWorkspace.reopen(compiler71Version!);
-              if (
-                (await test_bun_content_mapper_permissions_and_dependencies()) ===
-                false
-              )
-                return {
-                  skip: "Content mappers require TypeScript 7.1",
-                };
-              return undefined;
-            } finally {
-              restore();
-            }
+            test_bun_content_mapper_permissions_and_dependencies({
+              root: sdk.root,
+              retain,
+            });
           });
         });
       }
