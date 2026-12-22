@@ -29,6 +29,12 @@ export class AuthoredEditor {
   /** What a client answers to `workspace/executeCommand`. */
   public answer: () => Promise<unknown> = async () => null;
 
+  /** Tasks that wait for time to pass, with their delays. */
+  public readonly timers = new Map<() => void, number>();
+
+  /** The project folder of every discovery that read the disk, in order. */
+  public readonly discoveries: string[] = [];
+
   private readonly commands = new Map<
     string,
     (argument?: unknown) => Promise<void>
@@ -43,6 +49,10 @@ export class AuthoredEditor {
         const client = new AuthoredEditor.Client(this, name, server, options);
         this.clients.push(client);
         return client as unknown as EditorClient;
+      },
+      schedule: (task, delay) => {
+        this.timers.set(task, delay);
+        return () => this.timers.delete(task);
       },
     });
   }
@@ -67,6 +77,15 @@ export class AuthoredEditor {
   /** Fire an event of `workspace` or `window` and let its work finish. */
   public async fire(name: string, event: unknown): Promise<void> {
     this.events.get(name)!(event);
+    await this.settle();
+  }
+
+  /** Let the time of every waiting task pass and its work finish. */
+  public async expire(): Promise<void> {
+    for (const task of [...this.timers.keys()]) {
+      this.timers.delete(task);
+      task();
+    }
     await this.settle();
   }
 
@@ -141,10 +160,14 @@ export class AuthoredEditor {
           this.folders
             .map(folderOf)
             .find((folder) => uri.fsPath.startsWith(folder.uri.fsPath + path.sep)),
-        getConfiguration: (_section: string, uri: AuthoredEditor.Uri) => ({
-          get: (_name: string, otherwise: string) =>
-            this.serverPaths.get(uri.fsPath) ?? otherwise,
-        }),
+        // Every discovery asks for the server path of the project it found.
+        getConfiguration: (_section: string, uri: AuthoredEditor.Uri) => {
+          this.discoveries.push(path.basename(uri.fsPath));
+          return {
+            get: (_name: string, otherwise: string) =>
+              this.serverPaths.get(uri.fsPath) ?? otherwise,
+          };
+        },
         createFileSystemWatcher: (
           pattern: AuthoredEditor.RelativePattern,
         ) => ({

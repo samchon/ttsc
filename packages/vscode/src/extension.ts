@@ -114,16 +114,17 @@ const extension = createExtension({
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The registry and each entry's ready promise share existing and in-flight
- *   clients by physical root identity. Within one reconciliation, documents in
- *   the same directory share one discovery result, and the active launch spec
- *   serves both the candidate set and the preferred-root decision. Server
- *   launch options are built only when a client starts. Later events rediscover
- *   configuration instead of caching stale disk state.
+ *   clients by physical root identity. Documents in the same directory share
+ *   one discovery result, and the active launch spec serves both the candidate
+ *   set and the preferred-root decision. Server launch options are built only
+ *   when a client starts. A later event rediscovers the active document's
+ *   project, and the others only when that answer changed.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The context owns subscriptions and the trace channel. Client entries own
- *   transports and config watchers for planned roots; superseded roots stop
- *   before replacements, failed starts release watchers, and deactivation
+ *   transports and config watchers. One root without documents stays for five
+ *   minutes; superseded roots stop before replacements, failed starts release
+ *   watchers, and deactivation
  *   attempts every retained client's stop and releases its watcher.
  *   Serialized event tasks remain queued until processed; there is no hard
  *   backlog cap, and stop failures are reported rather than certified as release.

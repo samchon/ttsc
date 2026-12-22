@@ -16,6 +16,10 @@ import { rootKey } from "./serverResolution";
  * events arrive with every opened file, and each would repeat the same
  * failure.
  *
+ * A client that no document needs can stay for a while, because a look into
+ * another project closes and reopens the same files, and each new server loads
+ * its Program again. Their number and their time are limited.
+ *
  * @evidence contracts/common.md#principled-implementation
  *   A promise chain orders plans, each entry's first start settles on its own,
  *   and a client is current only while its entry is registered.
@@ -42,16 +46,19 @@ import { rootKey } from "./serverResolution";
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   One client serves every request of its root, including those that arrive
- *   while it starts.
+ *   while it starts and those after a short absence of its documents.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Entries end with their root and release their resources. A failure record
+ *   At most `idleLimit` unused clients stay, each for `idleTimeout`. An entry
+ *   that ends cancels its timer and releases its resources. A failure record
  *   is two strings per root and is dropped by a successful start.
  */
 export class ClientRegistry<C extends ManagedClient> {
   private readonly entries = new Map<string, ClientEntry<C>>();
   /** Launcher that failed, by root identity. */
   private readonly failures = new Map<string, string>();
+  /** Cancels the end of each unused entry, the longest unused one first. */
+  private readonly unused = new Map<ClientEntry<C>, () => void>();
   private readonly options: ClientRegistryOptions;
   private closed = false;
   private queue: Promise<void> = Promise.resolve();
@@ -152,6 +159,7 @@ export class ClientRegistry<C extends ManagedClient> {
       (error: unknown) => {
         if (this.entries.get(id) !== entry) return;
         this.entries.delete(id);
+        this.use(entry);
         this.failures.set(id, launcher);
         release();
         this.options.onStartFailure(root, error);
@@ -265,6 +273,7 @@ export class ClientRegistry<C extends ManagedClient> {
         .filter((entry) => this.entries.get(entry.id) === entry)
         .map(async (entry) => {
           this.entries.delete(entry.id);
+          this.use(entry);
           entry.client.retire();
           try {
             await this.end(entry.client);
@@ -275,6 +284,56 @@ export class ClientRegistry<C extends ManagedClient> {
           }
         }),
     );
+  }
+
+  /**
+   * State which open entries no document needs. Every other entry is in use.
+   *
+   * An unused entry ends after `idleTimeout`, counted from the plan that first
+   * left it unused. Beyond `idleLimit`, the longest unused ones end at once.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   The end runs as a queued plan and looks again, so an entry that came back
+   *   into use after its time expired stays open.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   The caller passes the whole set of its plan, so nothing marks entries as
+   *   used one by one.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Unused entries end through the ordinary stop, which reports failures.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   JSDoc states where the time starts and which entries end first.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   It compares in-memory records and touches no path or process.
+   *
+   * @evidence contracts/performance.md#efficient-algorithms
+   *   One pass over the unused entries with constant-time lookups.
+   *
+   * @evidence contracts/performance.md#reuse-equivalent-work
+   *   A project that is opened again in time keeps its loaded server.
+   *
+   * @evidence contracts/performance.md#bound-retention-and-release-resources
+   *   Count and time limit the unused servers, and each keeps one timer.
+   */
+  public async idle(entries: Iterable<ClientEntry<C>>): Promise<void> {
+    const unused = new Set(entries);
+    for (const entry of [...this.unused.keys()])
+      if (!unused.has(entry)) this.use(entry);
+    for (const entry of unused) {
+      if (this.unused.has(entry) || this.entries.get(entry.id) !== entry)
+        continue;
+      const cancel = this.options.schedule(() => {
+        void this.enqueue(async () => {
+          if (this.unused.get(entry) === cancel) await this.stop([entry]);
+        });
+      }, this.options.idleTimeout);
+      this.unused.set(entry, cancel);
+    }
+    const excess = Math.max(0, this.unused.size - this.options.idleLimit);
+    await this.stop([...this.unused.keys()].slice(0, excess));
   }
 
   /**
@@ -309,6 +368,12 @@ export class ClientRegistry<C extends ManagedClient> {
     await this.queue;
     await this.stop(this.list());
     this.failures.clear();
+  }
+
+  /** Cancel the end of an unused entry, which is needed again or gone. */
+  private use(entry: ClientEntry<C>): void {
+    this.unused.get(entry)?.();
+    this.unused.delete(entry);
   }
 
   /** End one client, also one whose server is not ready yet. */

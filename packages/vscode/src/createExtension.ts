@@ -7,6 +7,7 @@ import type {
 
 import type { ClientEntry } from "./ClientEntry";
 import { ClientRegistry } from "./ClientRegistry";
+import type { ClientRegistryOptions } from "./ClientRegistryOptions";
 import type { EditorClient } from "./EditorClient";
 import type { ResolutionCandidate } from "./ResolutionCandidate";
 import {
@@ -55,6 +56,13 @@ const METHOD_PLUGIN_SELECTION_CHANGED = "ttsc/pluginSelectionChanged";
 const STOP_TIMEOUT = 5_000;
 
 /**
+ * One server covers a look into another project and back. Each holds a loaded
+ * Program, which can take gigabytes, so no second one is kept.
+ */
+const IDLE_LIMIT = 1;
+const IDLE_TIMEOUT = 5 * 60_000;
+
+/**
  * Create the extension over an editor and a language client.
  *
  * The extension's entry passes the `vscode` module, which exists only inside
@@ -64,9 +72,16 @@ const STOP_TIMEOUT = 5_000;
  * servers to become ready, so one stuck start blocks neither the other roots
  * nor the restart command.
  *
+ * A project whose last document closed keeps its server for a while, unless its
+ * root overlaps a project in use, whose documents both servers would answer.
+ *
+ * An editor event reads the project of the active document from disk and keeps
+ * the known projects of the other open directories. A different answer for the
+ * active one shows that the disk changed, so then all are read again.
+ *
  * @evidence contracts/common.md#principled-implementation
- *   The editor and the client are parameters with the types of their
- *   libraries, so no module or global is replaced to observe a decision.
+ *   The editor, the client and the clock are parameters, so no module or
+ *   global is replaced to observe a decision.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   One closure owns the registry, the trace channel and the warning history
@@ -78,12 +93,14 @@ const STOP_TIMEOUT = 5_000;
  *   r squared) local work beyond project discovery.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Documents of one directory share one discovery result within a
- *   reconciliation, and one client serves every document of its root.
+ *   Documents of one directory share one discovery result, which later events
+ *   reuse while the active document's own discovery repeats its answer. One
+ *   client serves every document of its root and outlives a short absence.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The context owns subscriptions and the trace channel; the registry owns
- *   clients and their watchers; deactivation closes it and clears the state.
+ *   clients and their watchers; known projects are those of open documents;
+ *   deactivation closes the registry and clears the state.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Disk-backed commands reject unsaved targets before sending and before
@@ -113,6 +130,7 @@ export function createExtension<C extends EditorClient>(props: {
     serverOptions: ServerOptions,
     clientOptions: LanguageClientOptions,
   ) => C;
+  schedule?: ClientRegistryOptions["schedule"];
 }): {
   activate: (context: vscode.ExtensionContext) => Promise<void>;
   deactivate: () => Promise<void>;
@@ -129,6 +147,8 @@ export function createExtension<C extends EditorClient>(props: {
   let registry: ClientRegistry<C> | undefined;
   let sharedTraceChannel: LogOutputChannel | undefined;
   const warnedRelativeServerPaths = new Set<string>();
+  /** Projects of the open documents by directory, from the latest plan. */
+  let discovered = new Map<string, ServerLaunchSpec | undefined>();
 
   /**
    * Resolve the ttscserver launcher the extension should spawn. The extension
@@ -213,28 +233,28 @@ export function createExtension<C extends EditorClient>(props: {
    * Resolve the launch spec that serves one file, reusing an earlier answer for
    * the same module-resolution directory and workspace root.
    *
-   * The memo belongs to one reconciliation, so a later event rediscovers the
-   * project from disk instead of trusting a stale answer.
+   * The memo belongs to one reconciliation. `known` holds the answers of the
+   * previous one that still stand; what neither has is read from disk.
    */
   function resolveServerLaunchSpecForUri(
     uri: Uri,
     memo: Map<string, ServerLaunchSpec | undefined> = new Map(),
+    known: ReadonlyMap<string, ServerLaunchSpec | undefined> = new Map(),
   ): ServerLaunchSpec | undefined {
     if (uri.scheme !== "file") return undefined;
     const folder = workspace.getWorkspaceFolder(uri);
     const activeWorkspaceRoot =
       folder?.uri.scheme === "file" ? folder.uri.fsPath : undefined;
     const memoKey = `${path.dirname(uri.fsPath)}\0${activeWorkspaceRoot ?? ""}`;
-    return resolveWithDirectoryMemo(
-      memoKey,
-      memo,
-      () =>
-        createServerLaunchSpecs(
-          createResolutionCandidates({
-            activeFile: uri.fsPath,
-            activeWorkspaceRoot,
-          }),
-        )[0],
+    return resolveWithDirectoryMemo(memoKey, memo, () =>
+      known.has(memoKey)
+        ? known.get(memoKey)
+        : createServerLaunchSpecs(
+            createResolutionCandidates({
+              activeFile: uri.fsPath,
+              activeWorkspaceRoot,
+            }),
+          )[0],
     );
   }
 
@@ -529,9 +549,9 @@ export function createExtension<C extends EditorClient>(props: {
   }
 
   /**
-   * Open the clients that the documents need and stop the others. `retry` also
-   * starts servers that failed before, after an action of the user that can have
-   * repaired them.
+   * Open the clients that the documents need and let the others end. `retry`
+   * follows an action of the user that can have repaired a project, so it reads
+   * every project again and also starts servers that failed before.
    */
   async function reconcileClientsForDocuments(
     documents: readonly { languageId: string; uri: Uri }[],
@@ -563,9 +583,17 @@ export function createExtension<C extends EditorClient>(props: {
       ? resolveServerLaunchSpecForUri(activeUri, memo)
       : undefined;
     pushSpec(activeSpec);
+    const stands =
+      !retry &&
+      [...memo].every(
+        ([key, spec]) =>
+          !discovered.has(key) || isSameLaunch(discovered.get(key), spec),
+      );
+    const known = stands ? discovered : undefined;
     for (const document of orderedDocuments) {
-      pushSpec(resolveServerLaunchSpecForUri(document.uri, memo));
+      pushSpec(resolveServerLaunchSpecForUri(document.uri, memo, known));
     }
+    discovered = memo;
     for (const spec of fallbackSpecs) {
       pushSpec(spec);
     }
@@ -576,13 +604,20 @@ export function createExtension<C extends EditorClient>(props: {
       process.platform,
       identities,
     );
-    await stopClientRoots(
-      rootsToStopForPlan(
-        clientRoots(),
-        plannedRoots,
-        process.platform,
-        identities,
+    const unplanned = rootsToStopForPlan(
+      clientRoots(),
+      plannedRoots,
+      process.platform,
+      identities,
+    );
+    const conflicting = new Set(
+      plannedRoots.flatMap((root) =>
+        rootsToStopForTarget(unplanned, root, process.platform, identities),
       ),
+    );
+    await stopClientRoots([...conflicting]);
+    await registry?.idle(
+      clientEntries(unplanned.filter((root) => !conflicting.has(root))),
     );
     for (const root of plannedRoots) {
       const spec = specs.get(rootKey(root, process.platform, identities));
@@ -642,12 +677,14 @@ export function createExtension<C extends EditorClient>(props: {
   }
 
   async function stopClientRoots(roots: readonly string[]): Promise<void> {
-    await registry?.stop(
-      roots.flatMap((root) => {
-        const entry = registry?.find(root);
-        return entry ? [entry] : [];
-      }),
-    );
+    await registry?.stop(clientEntries(roots));
+  }
+
+  function clientEntries(roots: readonly string[]): ClientEntry<C>[] {
+    return roots.flatMap((root) => {
+      const entry = registry?.find(root);
+      return entry ? [entry] : [];
+    });
   }
 
   function isSupportedDocument(document: {
@@ -694,6 +731,9 @@ export function createExtension<C extends EditorClient>(props: {
 
   async function activate(context: vscode.ExtensionContext): Promise<void> {
     registry = new ClientRegistry({
+      idleLimit: IDLE_LIMIT,
+      idleTimeout: IDLE_TIMEOUT,
+      schedule: props.schedule ?? scheduleTimeout,
       onStartFailure: (root, error) =>
         void window.showErrorMessage(
           `ttsc: the language server for ${root} did not start: ${error}. See the ttsc output, then run "ttsc: Restart language server".`,
@@ -825,10 +865,27 @@ export function createExtension<C extends EditorClient>(props: {
       registry = undefined;
       sharedTraceChannel = undefined;
       warnedRelativeServerPaths.clear();
+      discovered = new Map();
     }
   }
 
   return { activate, deactivate };
+}
+
+function isSameLaunch(
+  left: ServerLaunchSpec | undefined,
+  right: ServerLaunchSpec | undefined,
+): boolean {
+  return (
+    left?.id === right?.id &&
+    left?.launcher === right?.launcher &&
+    left?.candidate.tsconfig === right?.candidate.tsconfig
+  );
+}
+
+function scheduleTimeout(task: () => void, delay: number): () => void {
+  const timer = setTimeout(task, delay);
+  return () => clearTimeout(timer);
 }
 
 const SUPPORTED_LANGUAGE_IDS = new Set([

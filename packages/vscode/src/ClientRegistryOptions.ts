@@ -115,6 +115,41 @@ export type ClientRegistryOptions = {
    */
   onTaskFailure: (error: unknown) => void;
 
+  /** Clients that may stay open although no document needs them. */
+  idleLimit: number;
+
+  /** Milliseconds until a client that no document needs is stopped. */
+  idleTimeout: number;
+
+  /**
+   * Run a task after some milliseconds, and return how to cancel it.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   The caller supplies the clock, so a test decides when time passes.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One function covers start and cancellation without a timer handle.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   The clock is a parameter, so no global timer is replaced.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   The comment states the unit and the meaning of the returned function.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   schedule is a function type and opens no file or process.
+   *
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   schedule is a function type with no computation to cost.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+   *   schedule is a function type; its implementation owns any reuse.
+   *
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   schedule is a function type; the registry cancels what it scheduled.
+   */
+  schedule: (task: () => void, delay: number) => () => void;
+
   /**
    * Milliseconds to wait for a starting server to end. The language-client
    * library ends its process after two seconds.

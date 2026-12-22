@@ -15,7 +15,8 @@ import type { ManagedClient } from "../../../../../packages/vscode/src/ManagedCl
  * 2. Replace the stuck client, whose stop is refused until its process ends.
  * 3. Fail a start, open the root again by itself, on request and with another
  *    launcher.
- * 4. Stop clients that become ready late, never end or refuse, then close.
+ * 4. Stop clients that become ready late, never end or refuse.
+ * 5. Fail an unused client, use another again as its time passes, then close.
  *
  * @evidence contracts/testing.md#behavioral-verification ClientRegistry runs plans while a start is pending, ends the old client before the plan opens its successor, reports a failed start once and opens it again only on request, and releases every client's resources once.
  * @evidence contracts/testing.md#independent-expectations The ordered log of launches, stops, releases and reports is written by the authored clients and compared with literals that follow from the documented lifetime.
@@ -26,7 +27,17 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
   async (): Promise<void> => {
     const log: string[] = [];
     const take = (): string[] => log.splice(0);
+    const timers = new Set<() => void>();
+    const clock = {
+      idleLimit: 1,
+      idleTimeout: 1_000_000,
+      schedule: (task: () => void) => {
+        timers.add(task);
+        return () => timers.delete(task);
+      },
+    };
     const registry = new ClientRegistry<ScriptedClient>({
+      ...clock,
       onStartFailure: (root, error) =>
         log.push(`start failed ${root}: ${(error as Error).message}`),
       onStopFailure: (root, error) =>
@@ -127,6 +138,7 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
 
     // One that never ends costs the limit, and is stopped when it appears.
     const limited = new ClientRegistry<ScriptedClient>({
+      ...clock,
       onStartFailure: () => assert.fail("a stopped start is not a failure"),
       onStopFailure: (root) => log.push(`stop failed ${root}`),
       onTaskFailure: (error) => assert.fail(String(error)),
@@ -145,9 +157,31 @@ export const test_vscode_client_registry_survives_stuck_and_failed_starts =
     await settle();
     assert.deepEqual(take(), ["stop e"]);
 
+    // An unused client that fails keeps no timer, and one that is needed again
+    // after its time passed, but before its end ran, stays open.
+    const failing = open(registry, "f");
+    await registry.idle([registry.find("/ttsc-missing/f")!]);
+    assert.equal(timers.size, 1);
+    failing.fail("no compiler");
+    await settle();
+    assert.equal(timers.size, 0);
+    const kept = registry.find("/ttsc-missing/a")!;
+    await registry.idle([kept]);
+    for (const expired of timers) expired();
+    await registry.idle([]);
+    await settle();
+    assert.equal(registry.find("/ttsc-missing/a"), kept);
+    assert.deepEqual(take(), [
+      "launch f",
+      "release f",
+      "start failed /ttsc-missing/f: no compiler",
+    ]);
+
     // A closed registry stops what is open and runs no further plan.
-    registry.find("/ttsc-missing/a")!.client.refuse = true;
+    kept.client.refuse = true;
+    await registry.idle([kept]);
     await registry.close();
+    assert.equal(timers.size, 0);
     await registry.enqueue(async () => assert.fail("closed"));
     assert.deepEqual(registry.list(), []);
     assert.deepEqual(

@@ -24,7 +24,7 @@ const UNSAVED =
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor; its messages, edits, requests, client options and client lifetimes are asserted in order.
  * @evidence contracts/testing.md#independent-expectations The messages and command names are the ones the package documents, the edits are authored protocol answers, and the expected servers follow from which authored projects install ttsc and have open documents.
  * @evidence contracts/testing.md#distinguishing-cases A saved, unsaved, foreign, untitled and unsupported document; an answer that is empty, an edit, an edit of an unsaved file, a refused edit and a rejection; a target given as nothing, a path, a URI and an object; own and foreign server commands; an absolute, relative and missing server path; ready and failed starts.
- * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server. The client library's own crash policy is owned by test_vscode_expected_plugin_restarts_do_not_spend_crash_budget, and slow or stuck servers by test_vscode_client_registry_survives_stuck_and_failed_starts.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no editor and no server. How long an unused server stays is owned by test_vscode_extension_keeps_what_a_short_visit_needs_again, the client library's own crash policy by test_vscode_expected_plugin_restarts_do_not_spend_crash_budget, and slow or stuck servers by test_vscode_client_registry_survives_stuck_and_failed_starts.
  */
 export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
   async (): Promise<void> => {
@@ -103,6 +103,8 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     editor.documents = [inB];
     editor.active = undefined;
     await editor.fire("close", main);
+    assert.deepEqual(editor.take(), []);
+    await editor.expire();
     assert.deepEqual(editor.take(), ["stop ttsc (a)", `unwatch a/${watched}`]);
     for (const ignored of [
       document(at("a", "README.md"), "markdown"),
@@ -118,6 +120,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     editor.documents = [];
     editor.active = main;
     await editor.fire("active", { document: main });
+    await editor.expire();
     assert.deepEqual(editor.running(), ["ttsc (a)"]);
     editor.documents = [main];
     editor.folders = [at("b")];
@@ -129,6 +132,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     editor.folders = [at("a"), at("b")];
     editor.documents = [main, other];
     await editor.fire("open", main);
+    await editor.expire();
     assert.deepEqual(editor.running(), ["ttsc (a)"]);
     editor.take();
 

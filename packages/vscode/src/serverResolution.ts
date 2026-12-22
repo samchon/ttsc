@@ -955,8 +955,8 @@ export function rootsToStopForTarget(
  * Select existing roots whose filesystem identity is absent from the complete
  * planned-root set.
  *
- * An empty plan selects every existing root for teardown. Identity aliases
- * already present in the plan remain active.
+ * An empty plan selects every existing root. Identity aliases already present in
+ * the plan remain active. The caller decides when each selected root ends.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A set of planned physical keys implements exact plan membership. Existing
