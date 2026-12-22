@@ -21,7 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Hold a SIGINT listener. Before each kind of child wait, sleep through the
  *    plugin build lock's wait and require the listener aside.
- * 2. In the place of the child, require the listener installed exactly once.
+ * 2. In the place of the child, require the listener installed exactly once, and
+ *    the one command that wait launches.
  * 3. After the event loop turned, require it still installed exactly once.
  *
  * @evidence contracts/testing.md#behavioral-verification The production spawn, low-descriptor broker, Go tool and package helper run up to the point where the child starts; the task's own command relay stands there and reads Node's listeners.
@@ -43,24 +44,30 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
     stderr: path.join(root, "stderr"),
   };
   try {
-    for (const [name, wait] of [
-      ["spawn", () => spawnSyncResilient("tool", [], {})],
+    for (const [name, wait, command] of [
+      ["spawn", () => spawnSyncResilient("tool", [], {}), "tool"],
       [
         "low-descriptor broker",
         () => spawnSyncWithLowDescriptors("tool", [], {}, output),
+        process.execPath,
       ],
       ...(
         [
-          ["linux", "/go/bin/go"],
-          ["win32", "C:\\go\\bin\\go.exe"],
-          ["win32", wrapper],
+          ["linux", "/go/bin/go", "/go/bin/go"],
+          ["win32", "C:\\go\\bin\\go.exe", "C:\\go\\bin\\go.exe"],
+          ["win32", wrapper, "C:\\cmd.exe"],
         ] as const
       ).map(
-        ([platform, binary]) =>
+        ([platform, binary, command]) =>
           [
             `Go tool ${binary}`,
             () =>
-              spawnGoTool(binary, ["version"], { encoding: "utf8", platform }),
+              spawnGoTool(binary, ["version"], {
+                encoding: "utf8",
+                env: { COMSPEC: "C:\\cmd.exe" },
+                platform,
+              }),
+            command,
           ] as const,
       ),
       [
@@ -72,14 +79,15 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
             outputDir: root,
             sealArgs: ["seal"],
           }),
+        "helper",
       ],
     ] as const) {
-      let children = 0;
+      const launched: string[] = [];
       OwnedSynchronousProcess.run(
         {
           cancel: new SharedArrayBuffer(4),
-          launch: () => {
-            ++children;
+          launch: (started) => {
+            launched.push(started);
             assert.equal(installed(), 1, `${name}: the child wait`);
             const stdout = JSON.stringify({ manifestSHA256: digest });
             return {
@@ -98,7 +106,7 @@ export async function test_child_waits_run_with_held_termination_signals(): Prom
           wait();
         },
       );
-      assert.equal(children, 1, name);
+      assert.deepEqual(launched, [command], name);
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(installed(), 1, `${name}: after the loop turned`);
     }
