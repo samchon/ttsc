@@ -168,6 +168,16 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
     { files: [a, script], places: [] },
     "a script of the Program waits for no declarations",
   );
+  assert.deepEqual(
+    locateUnresolvedImports(project, { compilerArgsCwd: directory }, () => ({
+      files: [a],
+      lines: [
+        "../app/a.ts(1,22): error TS6053: File '../absent/b.ts' not found.",
+      ],
+    })).places,
+    [{ kind: "file", path: path.resolve("workspace", "absent", "b.ts") }],
+    "errors name files from the directory the compiler ran in",
+  );
   assert.throws(
     () =>
       locateUnresolvedImports(project, {}, () => {

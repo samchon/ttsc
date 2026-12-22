@@ -37,6 +37,12 @@ export function locateUnresolvedImports(
   ]);
   return {
     files,
-    places: unresolvedImportPlaces(lines, project.root, since, files),
+    places: unresolvedImportPlaces(
+      lines,
+      project.root,
+      since,
+      files,
+      options.compilerArgsCwd,
+    ),
   };
 }

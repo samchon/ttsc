@@ -1,0 +1,4 @@
+error TS6053: File '/ttsc-trace/shared/listed.ts' not found.
+src/main.ts(1,1): error TS6053: File '../../shared/globals.d.ts' not found.
+src/main.ts(1,1): error TS6231: Could not resolve the path '../../shared/plain' with the extensions: '.ts', '.tsx', '.d.ts', '.cts', '.d.cts', '.mts', '.d.mts', '.json'.
+tsconfig.json(1,1): error TS6053: File '/ttsc-trace/library' not found.

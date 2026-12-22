@@ -35,6 +35,7 @@ export function unresolvedImportsOf(
 
 /**
  * What the compiler reports for an import, a type reference or a JSX runtime it
- * found no file for, and for a JavaScript module it found no declarations for.
+ * found no file for, for a JavaScript module it found no declarations for, and
+ * for a path reference, a `files` entry or a project reference that is missing.
  */
-const UNRESOLVED = new Set([2307, 2688, 2792, 2875, 2882, 7016]);
+const UNRESOLVED = new Set([2307, 2688, 2792, 2875, 2882, 6053, 6231, 7016]);

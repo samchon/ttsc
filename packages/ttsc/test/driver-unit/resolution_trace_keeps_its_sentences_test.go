@@ -31,8 +31,11 @@ import (
 //     missing package, a package without an entry and one without declarations,
 //     in a tree held in memory.
 //  2. Compare every traced sentence with the recorded file.
+//  3. Compare the errors that name a missing path reference, one without an
+//     extension, a missing `files` entry and a missing project reference, which
+//     no trace mentions (samchon/ttsc#2395).
 //
-// @evidence contracts/testing.md#behavioral-verification The pinned compiler resolves the imports of one Program and hands every trace message to the host.
+// @evidence contracts/testing.md#behavioral-verification The pinned compiler resolves the imports of one Program, hands every trace message to the host and reports the references it did not find.
 // @evidence contracts/testing.md#independent-expectations The recorded file is what the TypeScript reader is tested with, so a difference names the sentence that moved.
 // @evidence contracts/testing.md#distinguishing-cases Resolved and unresolved imports, missing files and directories, a manifest found and one found missing.
 // @evidence contracts/testing.md#execution-ownership One in-process Program over an in-memory tree; no program starts and nothing is written.
@@ -40,8 +43,10 @@ func TestResolutionTraceKeepsItsSentences(t *testing.T) {
   const root = "/ttsc-trace/project"
   tree := traceTree{FS: osvfs.FS(), files: fstest.MapFS{}}
   for name, text := range map[string]string{
-    "ttsc-trace/project/tsconfig.json": `{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","noEmit":true,"noLib":true,"traceResolution":true,"types":[]},"files":["src/main.ts"]}`,
+    "ttsc-trace/project/tsconfig.json": `{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","noEmit":true,"noLib":true,"traceResolution":true,"types":[]},"files":["src/main.ts","../shared/listed.ts"],"references":[{"path":"../library"}]}`,
     "ttsc-trace/project/src/main.ts": strings.Join([]string{
+      `/// <reference path="../../shared/globals.d.ts" />`,
+      `/// <reference path="../../shared/plain" />`,
       `import "./present";`,
       `import "../../shared/value";`,
       `import "../../generated/deep/value";`,
@@ -64,16 +69,34 @@ func TestResolutionTraceKeepsItsSentences(t *testing.T) {
   if parsed == nil || len(parsed.Errors) != 0 {
     t.Fatalf("config parse failed: %#v", parsed)
   }
-  if _, err := shimcompiler.NewProgram(context.Background(), shimcompiler.ProgramOptions{Config: parsed, SingleThreaded: core.TSTrue, Host: host}); err != nil {
-    t.Fatal(err)
-  }
-  recorded, err := os.ReadFile(filepath.Join("..", "fixtures", "unit", "compiler-output", "resolution-trace.txt"))
+  program, err := shimcompiler.NewProgram(context.Background(), shimcompiler.ProgramOptions{Config: parsed, SingleThreaded: core.TSTrue, Host: host})
   if err != nil {
     t.Fatal(err)
   }
-  actual := strings.Join(tracedLines, "\n") + "\n"
-  if actual != strings.ReplaceAll(string(recorded), "\r\n", "\n") {
-    t.Fatalf("the compiler's trace differs from the recorded one; it now says:\n%s", actual)
+  missing := []string{}
+  for _, diagnostic := range program.GetProgramDiagnostics() {
+    if diagnostic.Code() != 6053 && diagnostic.Code() != 6231 {
+      continue
+    }
+    line := fmt.Sprintf("error TS%d: %s", diagnostic.Code(), diagnostic.String())
+    if file := diagnostic.File(); file != nil {
+      // Every position is written as the first; the reader takes none of them.
+      line = strings.TrimPrefix(fmt.Sprint(file.FileName()), root+"/") + "(1,1): " + line
+    }
+    missing = append(missing, line)
+  }
+  for name, lines := range map[string][]string{
+    "resolution-trace.txt":   tracedLines,
+    "missing-references.txt": missing,
+  } {
+    recorded, err := os.ReadFile(filepath.Join("..", "fixtures", "unit", "compiler-output", name))
+    if err != nil {
+      t.Fatal(err)
+    }
+    actual := strings.Join(lines, "\n") + "\n"
+    if actual != strings.ReplaceAll(string(recorded), "\r\n", "\n") {
+      t.Errorf("the compiler differs from %s; it now says:\n%s", name, actual)
+    }
   }
 }
 
