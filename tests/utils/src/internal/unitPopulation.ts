@@ -68,7 +68,7 @@ export const unitPopulation: {
     test_register_prebuilds_and_caches_referenced_workspace_packages: 7,
     test_package_selection_is_recorded_and_recalled_with_a_declared_compiler_source: 7,
     test_package_selection_replays_its_workspace_when_a_variable_go_never_reads_changes: 6,
-    test_capabilityresolutioncache_walks_again_whenever_it_cannot_prove_the_answer: 6,
+    test_capabilityresolutioncache_refuses_every_unproved_answer: 6,
     test_snapshot_reader_keeps_inputs_across_concurrent_compaction: 6,
     test_retirelockdirectory_bounds_cancelled_cleanup_without_false_retirement: 6,
     test_child_wait_after_a_wait_keeps_held_termination_signals: 6,
