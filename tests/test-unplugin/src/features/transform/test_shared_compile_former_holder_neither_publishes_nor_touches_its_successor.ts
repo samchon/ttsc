@@ -25,10 +25,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the other waits for it, and takes it only once it is released.
  * 5. Claim over locks another process left: one owned by a process that is gone,
  *    one by a live process, and one without an owner, fresh and aged.
+ * 6. Leave the lock and the partial write of a killed holder to two waiters: one
+ *    finishes the compile and the other adopts it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly; ages real lock directories, publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.
  * @evidence contracts/testing.md#independent-expectations Exclusive ownership requires a displaced token to authorize neither publication nor release. Literal successor scratch path and unequal owner tokens establish fencing independently of takeover computation.
- * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. Fresh locks separate a gone owner from a live one, and an unnamed lock is taken only once aged. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
+ * @evidence contracts/testing.md#distinguishing-cases Owns stale takeover, late publication/release, two simultaneous reclaimers and subsequent acquisition after release. Fresh locks separate a gone owner from a live one, and an unnamed lock is taken only once aged. After a killed holder one waiter compiles and one adopts, and a dead writer's partial file goes while a live writer's stays. Every acquired holder is released even if an assertion fails, including pending reclaimers. Heartbeat modification times are not measured. No native host or cross-process contention is exercised.
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real claimSharedCompile against a temporary store directory in one process, ageing the lock with utimes and awaiting the claims; publications are handwritten payloads. No compile, native host or second process runs.
  */
 export async function test_shared_compile_former_holder_neither_publishes_nor_touches_its_successor(): Promise<void> {
@@ -55,10 +57,13 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
   const holders = new Set<Extract<NonNullable<Claim>, { kind: "compile" }>>();
   const pending: Promise<Claim>[] = [];
   let closing = false;
-  const acquire = (): Promise<Claim> => {
-    const promise = claimSharedCompile(store, identity, state, {
-      adopt: false,
-    }).then((claim) => {
+  const acquire = (adopt = false): Promise<Claim> => {
+    const promise = claimSharedCompile(
+      store,
+      identity,
+      state,
+      adopt ? { adopt, environment: {} } : { adopt },
+    ).then((claim) => {
       if (claim?.kind === "compile") {
         holders.add(claim);
         if (closing) claim.release();
@@ -147,6 +152,34 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
         `${label}: nothing of the lock remains`,
       );
     }
+
+    // A holder was killed while it wrote. One waiter compiles in its place, the
+    // other adopts that result, and only the dead writer's part is removed.
+    fs.rmSync(publicationFile);
+    fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock, "owner"), `${0x7fffffff}:killed`);
+    const partial = `${publicationFile}.${0x7fffffff}.0.tmp`;
+    const writing = `${publicationFile}.${process.pid}.0.tmp`;
+    for (const file of [partial, writing]) fs.writeFileSync(file, "{");
+    const waiters = [acquire(true), acquire(true)];
+    const next = await Promise.race(waiters);
+    assert.ok(next?.kind === "compile", "nothing was published to adopt");
+    await next.publish(publication("/after-the-death"));
+    next.release();
+    const answers = await Promise.all(waiters);
+    assert.deepEqual(answers.map((claim) => claim?.kind).sort(), [
+      "adopt",
+      "compile",
+    ]);
+    for (const claim of answers)
+      if (claim?.kind === "adopt")
+        assert.equal(
+          claim.publication.scratchDirectory,
+          path.resolve("/after-the-death"),
+        );
+    assert.equal(fs.existsSync(lock), false);
+    assert.equal(fs.existsSync(partial), false, "the dead writer's part");
+    assert.equal(fs.existsSync(writing), true, "a live writer's part stays");
   } finally {
     closing = true;
     for (const holder of holders) holder.release();
