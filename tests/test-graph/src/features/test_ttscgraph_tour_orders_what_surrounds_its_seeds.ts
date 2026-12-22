@@ -107,7 +107,9 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
       ...range(count, "check").map((name) => `${name} calls core`),
     ],
   });
-  for (const row of [
+  // Whole tables are compared, so one wrong row hides none of the others.
+  const limits: { label: string; counts: number[]; truncated?: boolean }[] = [];
+  const cuts = [
     { label: "ten nearby", scene: crowd, counts: [10, 0, 14] },
     {
       label: "eleven nearby",
@@ -123,21 +125,25 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
       counts: [3, 8, 12],
       truncated: true,
     },
-  ]) {
-    const result = tour(row.scene);
-    assert.deepEqual(
-      [result.nearby.length, result.tests.length, result.answerAnchors.length],
-      row.counts,
-      row.label,
-    );
-    assert.equal(result.truncated, row.truncated, row.label);
+  ];
+  for (const { label, scene } of cuts) {
+    const { nearby, tests, answerAnchors, truncated } = tour(scene);
+    limits.push({
+      label,
+      counts: [nearby.length, tests.length, answerAnchors.length],
+      truncated,
+    });
   }
+  assert.deepEqual(
+    limits,
+    cuts.map(({ label, counts, truncated }) => ({ label, counts, truncated })),
+  );
 
   const hub = {
     nodes: ["src/hub.ts#hub:function", "src/main.ts#main:function"],
     edges: ["src/hub.ts exports hub", "main calls hub"],
   };
-  for (const row of RANKINGS) {
+  const ranked = RANKINGS.map((row) => {
     const result = tour(
       row.hub === true
         ? {
@@ -147,10 +153,20 @@ export function test_ttscgraph_tour_orders_what_surrounds_its_seeds(): void {
         : row,
       { reinterpretations: row.ask ?? [], limit: row.limit },
     );
-    assert.deepEqual(names(result), row.entrypoints, row.label);
-    if (row.flows !== undefined)
-      assert.deepEqual(flows(result), row.flows, row.label);
-  }
+    return {
+      label: row.label,
+      entrypoints: names(result),
+      flows: row.flows === undefined ? undefined : flows(result),
+    };
+  });
+  assert.deepEqual(
+    ranked,
+    RANKINGS.map(({ label, entrypoints, flows }) => ({
+      label,
+      entrypoints,
+      flows,
+    })),
+  );
 }
 
 interface IScene extends IGraphScene {
