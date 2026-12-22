@@ -277,6 +277,18 @@ export async function test_ttscgraph_line_peer_owns_its_program_to_the_end(): Pr
     assert.equal(child.unreferenced, scene.destroyed === true, scene.name);
   }
 
+  // An owner that never waits for the end must not lose its own process to it.
+  const unheard: unknown[] = [];
+  const hear = (reason: unknown) => unheard.push(reason);
+  process.on("unhandledRejection", hear);
+  try {
+    open().child.close(null, "SIGKILL");
+    await settle();
+  } finally {
+    process.off("unhandledRejection", hear);
+  }
+  assert.deepEqual(unheard, []);
+
   // A program that ended before its shutdown is joined without a signal.
   const { child, peer, supplied } = open();
   child.close(1);

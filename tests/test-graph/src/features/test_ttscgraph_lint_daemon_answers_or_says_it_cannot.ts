@@ -24,8 +24,9 @@ const fixture = (retirement?: Promise<void>) => {
         port.writes.push(JSON.parse(line));
         done();
       },
-      close: () => {
-        port.closed++;
+      close: (terminate) => {
+        // A detached reader alone would leave the process running.
+        if (terminate) port.closed++;
         return retirement;
       },
     };
@@ -55,8 +56,8 @@ const admitted = async (
  *
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
  *    written for each, and the lint argv builder's flags.
- * 2. Decline a verb, or supply exit(2, null) without a reply; require pending and
- *    later asks to wait for release, then return null only after joined
+ * 2. Decline a verb, or end or fail the transport without a reply; require pending
+ *    and later asks to wait for release, then return null only after joined
  *    completion, or preserve an unjoined failure with no new port.
  * 3. Ask two verbs at once and require the second request line to be written only
  *    after the first reply arrives.
@@ -162,7 +163,7 @@ async function verifyRejectedVerb(): Promise<void> {
 
 async function verifyMissingServe(): Promise<void> {
   const failures: Error[] = [];
-  for (const outcome of ["joined", "unjoined"] as const) {
+  for (const outcome of ["joined", "transport", "unjoined"] as const) {
     let release!: () => void;
     let refuse!: (error: Error) => void;
     const retirement = new Promise<void>((resolve, reject) => {
@@ -184,12 +185,14 @@ async function verifyMissingServe(): Promise<void> {
             settlements++;
           },
         );
-      port.events.exit(2, null);
+      if (outcome === "transport")
+        port.events.error(new Error("authored read failure"));
+      else port.events.exit(2, null);
       for (let turn = 0; turn < 20; turn++) await Promise.resolve();
       assert.equal(settlements, 0, "fallback published before release");
       assert.equal(port.writes.length, 1, "queued ask reached failed daemon");
       assert.equal(port.closed, 1);
-      if (outcome === "joined") {
+      if (outcome !== "unjoined") {
         release();
         assert.equal(await first, null);
         assert.equal(await later, null);

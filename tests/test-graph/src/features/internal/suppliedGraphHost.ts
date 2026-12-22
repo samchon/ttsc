@@ -111,6 +111,8 @@ export function suppliedGraphHost(supplied: {
   plugins?: () => readonly ITtscCapabilityPlugin[];
   /** Work a resident discovery waits for, such as a plugin's cold build. */
   building?: (signal: AbortSignal | undefined) => Promise<void>;
+  /** Work the resolver's close waits for. */
+  closing?: () => Promise<void>;
 }) {
   const started: ISuppliedProgram[] = [];
   const ran: ISuppliedProgram[] = [];
@@ -193,6 +195,7 @@ export function suppliedGraphHost(supplied: {
       },
       close: async () => {
         released.resolvers++;
+        await supplied.closing?.();
       },
     }),
     atExit: (task) => {

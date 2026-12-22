@@ -60,6 +60,7 @@ export async function test_ttscgraph_source_reader_enforces_snapshot_identity_on
   const second = stableReader.lines("src/stable.ts");
   assert.deepEqual(first, ["export const stable = 1;", ""]);
   assert.strictEqual(second, first, "the immutable snapshot array is reused");
+  assert.strictEqual(stableReader.lines("src\\stable.ts"), first);
   assert.equal(stableReads, 1, "a successful file is read once per snapshot");
   assert.ok(Object.isFrozen(first), "cached source lines are immutable");
 
@@ -71,7 +72,7 @@ export async function test_ttscgraph_source_reader_enforces_snapshot_identity_on
       capabilities: ["sourceDigests", "diskDigests"],
       sources: [
         {
-          file: "../shared/sibling.ts",
+          file: "..\\shared\\sibling.ts",
           checkerDigest: digest(sibling),
           diskDigest: digest(Buffer.from(sibling, "utf8")),
         },
@@ -181,34 +182,33 @@ export async function test_ttscgraph_source_reader_enforces_snapshot_identity_on
   );
   assert.equal(preambleReads, 1);
 
-  let missingCapabilityReads = 0;
-  const missingCapabilityReader = new Reader(
-    "C:/project",
-    {
-      capabilities: ["sourceDigests"],
-      sources: [
-        {
-          file: "src/missing.ts",
-          checkerDigest: digest("missing"),
-          diskDigest: "",
-        },
-      ],
-    },
-    () => {
-      missingCapabilityReads++;
-      return Buffer.from("missing", "utf8");
-    },
-  );
-  assert.equal(
-    missingCapabilityReader.lines("src/missing.ts"),
-    undefined,
-    "a snapshot without disk digests stays conservative",
-  );
-  assert.equal(
-    missingCapabilityReads,
-    0,
-    "a missing disk-digest capability fails closed before disk I/O",
-  );
+  // Both digests are valid here, so only the missing capability can refuse.
+  for (const capability of ["sourceDigests", "diskDigests"]) {
+    let reads = 0;
+    const reader = new Reader(
+      "C:/project",
+      {
+        capabilities: [capability],
+        sources: [
+          {
+            file: "src/missing.ts",
+            checkerDigest: digest("missing"),
+            diskDigest: digest("missing"),
+          },
+        ],
+      },
+      () => {
+        reads++;
+        return Buffer.from("missing", "utf8");
+      },
+    );
+    assert.equal(
+      reader.lines("src/missing.ts"),
+      undefined,
+      `a snapshot with ${capability} alone stays conservative`,
+    );
+    assert.equal(reads, 0, "a missing capability fails closed before disk I/O");
+  }
 
   let virtualReads = 0;
   const virtualReader = new Reader(

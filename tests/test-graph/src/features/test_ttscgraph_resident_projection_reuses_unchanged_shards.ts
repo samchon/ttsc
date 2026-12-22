@@ -165,6 +165,7 @@ function advancesLikeColdConstruction(): void {
   const store = new TtscGraphShardStore();
   const seen = new Map<string, TtscGraphMemory["nodes"][number]>();
   let model: TtscGraphMemory | undefined;
+  let compared: TtscGraphMemory | undefined;
   let previous: ITtscGraphSnapshot.ITransaction | undefined;
   let roots: ITtscGraphSnapshot.ITransaction["universe"]["roots"] = [];
   const advance = (changed: Shard[], deletes: string[] = []): void => {
@@ -184,20 +185,26 @@ function advancesLikeColdConstruction(): void {
       changed,
       deletes,
     );
-    model = project(store, delta, model);
+    model = store.applyProjection(delta, (dump, changes) => {
+      // The path without a delta compares every fact with its own past.
+      compared = TtscGraphMemory.fromResident(dump, compared);
+      return TtscGraphMemory.fromResident(dump, model, changes);
+    });
     previous = delta;
     const cold = TtscGraphMemory.from(
       new TtscGraphShardStore().apply(build(shards, 1)),
     );
-    equivalent(model, cold);
     for (const node of cold.nodes) seen.set(node.id, node);
-    for (const [id, { name, qualifiedName }] of seen) {
-      const handle = qualifiedName ?? name;
-      assert.deepEqual(model.node(id), cold.node(id));
-      assert.deepEqual(model.named(name), cold.named(name));
-      assert.deepEqual(model.symbols(handle), cold.symbols(handle));
-      assert.deepEqual(model.incoming(id), cold.incoming(id));
-      assert.deepEqual(model.outgoing(id), cold.outgoing(id));
+    for (const advanced of [model, compared!]) {
+      equivalent(advanced, cold);
+      for (const [id, { name, qualifiedName }] of seen) {
+        const handle = qualifiedName ?? name;
+        assert.deepEqual(advanced.node(id), cold.node(id));
+        assert.deepEqual(advanced.named(name), cold.named(name));
+        assert.deepEqual(advanced.symbols(handle), cold.symbols(handle));
+        assert.deepEqual(advanced.incoming(id), cold.incoming(id));
+        assert.deepEqual(advanced.outgoing(id), cold.outgoing(id));
+      }
     }
   };
   const calls = (from: Shard, to: Shard): void => {
@@ -231,6 +238,15 @@ function advancesLikeColdConstruction(): void {
   calls(main, left);
   calls(right, main);
   advance([main, left, right, metadata]);
+  // An exported declaration of a dependency is not one of the project.
+  assert.deepEqual(
+    model!
+      .exported()
+      .map((node) => node.name)
+      .sort(),
+    ["Left", "Main", "Right"],
+  );
+  assert.deepEqual(model!.symbols(model!.node(main.key)!.name), []);
 
   // A renamed declaration, and with it the edge of the shard that names it.
   const renamed = shard(left.key, "Renamed"),
@@ -373,6 +389,7 @@ function external(file: string, name: string): Shard["nodes"][number] {
     kind: "function",
     file,
     external: true,
+    exported: true,
   };
 }
 function transaction(
@@ -448,6 +465,7 @@ function shard(file: string, name: string): Shard {
         kind: "function",
         file,
         external: false,
+        exported: true,
         signature: "(): void",
         docTags: [{ name: "evidence", text: "docs/spec.md#" + name }],
       },

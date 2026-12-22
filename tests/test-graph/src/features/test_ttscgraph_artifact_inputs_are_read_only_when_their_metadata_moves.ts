@@ -119,6 +119,10 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
       [field]: known[field] + step,
     } as fs.BigIntStats);
   }
+  // A file one comparison did not ask about is not kept for the next.
+  ask("first, before it is left out", 1);
+  bounded.begin();
+  ask("left out of one comparison", 1);
   reference = known.ctimeNs;
   ask("changed in the reference's tick", 1);
   ask("changed in the reference's tick, again", 1);
