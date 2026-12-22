@@ -1,17 +1,14 @@
 // unicorn/no-single-promise-in-promise-methods:
-// `Promise.all([single])`, `Promise.allSettled([single])`,
-// `Promise.race([single])`, and `Promise.any([single])` are redundant
-// wrappers — the result is just `single` (or a one-element array
-// wrapping its resolution, which the caller can produce trivially).
-// The wrapper hides the fact that there is only one promise in flight
-// and forces an extra allocation for no behavioral difference.
+// `Promise.all([single])`, `Promise.race([single])`, and
+// `Promise.any([single])` are redundant wrappers — the result is just
+// `single` (or a one-element array wrapping its resolution, which the
+// caller can produce trivially). The wrapper hides the fact that there is
+// only one promise in flight and forces an extra allocation for no
+// behavioral difference. `Promise.allSettled([single])` differs: it never
+// rejects and answers with a status record.
 //
-// AST-only and identifier-text-driven: dispatch on `CallExpression`,
-// match a `Promise.<method>` callee against the four collection
-// methods, and require exactly one argument whose stripped form is an
-// `ArrayLiteralExpression` with exactly one element. Shadowed
-// `Promise` bindings are out of scope; the syntactic shape is the
-// signal.
+// The call must have exactly one argument, an array literal with exactly one
+// element, and `Promise` has to be the global.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-single-promise-in-promise-methods.md
 package linthost
 
@@ -26,33 +23,20 @@ func (unicornNoSinglePromiseInPromiseMethods) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornNoSinglePromiseInPromiseMethods) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  switch unicornPromiseCombinator(ctx, node) {
+  case "", "allSettled":
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Expression) != "Promise" {
+  arguments := node.Arguments()
+  if len(arguments) != 1 {
     return
   }
-  switch identifierText(access.Name()) {
-  case "all", "allSettled", "race", "any":
-  default:
-    return
-  }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-    return
-  }
-  arg := stripParens(call.Arguments.Nodes[0])
-  if arg == nil || arg.Kind != shimast.KindArrayLiteralExpression {
-    return
-  }
-  arr := arg.AsArrayLiteralExpression()
-  if arr == nil || arr.Elements == nil || len(arr.Elements.Nodes) != 1 {
+  members := stripParens(arguments[0])
+  if members.Kind != shimast.KindArrayLiteralExpression || len(members.Elements()) != 1 {
     return
   }
   // `[...promises]` can hold any number, and `[,]` holds none.
-  switch arr.Elements.Nodes[0].Kind {
+  switch members.Elements()[0].Kind {
   case shimast.KindSpreadElement, shimast.KindOmittedExpression:
     return
   }

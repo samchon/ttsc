@@ -459,8 +459,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-process-exit"?: TtscLintRuleSetting;
 
   /**
-   * Reject `Promise.all` / `Promise.race` / etc. called with a single-element
-   * array; the wrapper is redundant.
+   * Reject `Promise.all` / `Promise.race` / `Promise.any` called with a
+   * single-element array; the wrapper is redundant. `Promise.allSettled` never
+   * rejects and is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-single-promise-in-promise-methods.md
    */
@@ -622,9 +623,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-length-check"?: TtscLintRuleSetting;
 
   /**
-   * Report returned source-named `Promise.resolve` / `Promise.reject` calls
-   * inside async functions. The suggestion does not certify scheduling,
-   * overridden Promise methods or rejection-reason equivalence.
+   * Report `Promise.resolve` / `Promise.reject` calls that an async function
+   * returns or an async generator yields, also as the body of an arrow. The
+   * suggestion does not certify scheduling, overridden Promise methods or
+   * rejection-reason equivalence.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-promise-resolve-reject.md
    */
