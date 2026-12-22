@@ -3,7 +3,6 @@ package lspserver
 import (
   "encoding/json"
   "fmt"
-  "strings"
   "unicode/utf16"
 )
 
@@ -164,25 +163,6 @@ func utf16Length(text string) int {
 // and spends the position's UTF-16 budget as it goes.
 func offsetForPosition(text string, line int, character int) (int, bool) {
   return lspPositionToByteOffset(text, lspPositionWire{Line: line, Character: character})
-}
-
-// indexByteFrom returns the offset of the first target byte at or after from, or
-// -1, normalizing a negative start to zero and refusing starts at or past EOF.
-// The remaining substring search delegates to strings.IndexByte. This helper
-// is exercised directly by its unit; offsetForPosition currently delegates to
-// lspPositionToByteOffset instead, so this is not its active line scanner.
-func indexByteFrom(text string, from int, target byte) int {
-  if from < 0 {
-    from = 0
-  }
-  if from >= len(text) {
-    return -1
-  }
-  found := strings.IndexByte(text[from:], target)
-  if found < 0 {
-    return -1
-  }
-  return from + found
 }
 
 // mergeCompletionResponse appends the plugin's items to upstream's answer.

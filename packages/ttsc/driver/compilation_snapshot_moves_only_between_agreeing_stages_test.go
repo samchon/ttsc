@@ -158,6 +158,12 @@ func TestCompilationSnapshotMovesOnlyBetweenAgreeingStages(t *testing.T) {
       edit(disk)
       disk.links[root+"/a.ts"] = root + "/b.ts"
     }, silent, []string{"a.ts"}, false},
+    // The stage knows the file's text through a link and never asked where the
+    // file itself leads.
+    {"the edited file as a link since a stage read it", edit, func(stage *compilationSnapshotFS) {
+      stage.ReadFile(file("link.ts"))
+      stage.FS.(linkedDisk).links[root+"/a.ts"] = root + "/b.ts"
+    }, []string{"a.ts"}, false},
     {"the edited file removed", func(disk linkedDisk) { disk.remove(root + "/a.ts") }, silent, []string{"a.ts"}, false},
   } {
     disk := newLinkedDisk(root)
@@ -187,7 +193,20 @@ func TestCompilationSnapshotMovesOnlyBetweenAgreeingStages(t *testing.T) {
     }
   }
 
-  // The document's text wins over a disk that moved again.
+  // The document's text wins over a disk that moved again, under both names of
+  // the file whichever was edited.
+  for _, name := range []string{"a.ts", "link.ts"} {
+    disk := newLinkedDisk(root)
+    held := hold(disk)
+    edit(disk)
+    stage := emptySnapshot(disk, "next")
+    stage.ReadFile(file(name))
+    next := document(stage)
+    disk.files[root+"/a.ts"], disk.files[root+"/link.ts"] = "later", "later"
+    if _, moved := held.advance(next, []tspath.RootedFilePath{file(name)}, disk); !moved || read(held, "a.ts") != "new" || read(held, "link.ts") != "new" {
+      t.Errorf("%s of the document: moved %v, a.ts reads %q and link.ts %q", name, moved, read(held, "a.ts"), read(held, "link.ts"))
+    }
+  }
   disk := newLinkedDisk(root)
   held := hold(disk)
   edit(disk)
