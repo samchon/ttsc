@@ -1,3 +1,5 @@
+import type { PluginBuildLockLease } from "./PluginBuildLockLease";
+
 /**
  * Internal controls for plugin-binary cache maintenance; the single-file
  * collector uses the same numeric controls without `protectedEntries`.
@@ -18,6 +20,16 @@
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export interface IPluginCachePruneOptions {
+  /**
+   * Takes the key of a coordination root that is about to be removed; `acquire`
+   * is what the collector does itself. A caller that wraps it decides what other
+   * processes do right before and right after.
+   */
+  acquireRoot?: (
+    lockDir: string,
+    acquire: (lockDir: string) => PluginBuildLockLease | null,
+  ) => PluginBuildLockLease | null;
+
   /** Ignore the once-daily marker. */
   force?: boolean;
 

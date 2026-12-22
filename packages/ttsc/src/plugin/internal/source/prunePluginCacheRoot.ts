@@ -101,7 +101,7 @@ export function prunePluginCacheRoot(
         options.protectedAgeMs ?? CachePrunePolicy.PROTECTED_AGE_MS,
       targetBytes: options.targetBytes ?? CachePrunePolicy.TARGET_BYTES,
     });
-    pruneLockRoots(cacheRoot);
+    pruneLockRoots(cacheRoot, options.acquireRoot);
     removeStagingLeftovers(cacheRoot);
     const maxBytes = options.maxBytes ?? CachePrunePolicy.MAX_BYTES;
     const protectedAgeMs =
@@ -391,7 +391,10 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
  * and cannot supply this proof. Unpublished work of killed processes goes with
  * them, and so does a root nobody needs any more ({@link removeUnusedLockRoot}).
  */
-function pruneLockRoots(root: string): void {
+function pruneLockRoots(
+  root: string,
+  acquireRoot: IPluginCachePruneOptions["acquireRoot"],
+): void {
   removeLockLeftovers(root);
   let names: string[];
   try {
@@ -404,7 +407,7 @@ function pruneLockRoots(root: string): void {
     const protocolRoot = path.join(root, name);
     if (!isOrdinaryCacheChild(root, protocolRoot)) continue;
     pruneRetiredLockGenerations(protocolRoot);
-    removeUnusedLockRoot(protocolRoot);
+    removeUnusedLockRoot(protocolRoot, acquireRoot);
   }
 }
 
@@ -480,8 +483,18 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
  * its tombstone then delays the removal to a pass of a later process. What a
  * process killed after the rename leaves has the name of an unpublished
  * candidate and ends as one (`removeLockLeftovers`).
+ *
+ * Two checks follow the acquisition, and neither covers the other. The first
+ * sees a build that took and released the key since the look before it. The
+ * second sees that the key itself was lost. While this process can be proven
+ * alive, its lost generation also stands in the history, but the owner of
+ * another process table is given up after a month and its history removed.
  */
-function removeUnusedLockRoot(protocolRoot: string): void {
+function removeUnusedLockRoot(
+  protocolRoot: string,
+  acquireRoot: IPluginCachePruneOptions["acquireRoot"] = (lockDir, acquire) =>
+    acquire(lockDir),
+): void {
   const lockDir = protocolRoot.slice(0, -".v3".length);
   const entry = lockDir.slice(0, -".lock".length);
   const unused = (): boolean =>
@@ -497,7 +510,7 @@ function removeUnusedLockRoot(protocolRoot: string): void {
   let lease: PluginBuildLockLease | null = null;
   try {
     if (!unused()) return;
-    lease = acquireForRemoval(lockDir);
+    lease = acquireRoot(lockDir, acquireForRemoval);
     if (
       lease === null ||
       !unused() ||

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { pruneGoBuildCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/pruneGoBuildCacheRoot";
 import { prunePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePluginCacheRoot";
@@ -20,7 +21,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    build protects it, or somebody holds the lock, who keeps it.
  * 2. Acquire the removed key again: it starts anew. An acquisition whose directory
  *    is removed under it gets nothing and leaves nothing.
- * 3. Leave unfinished files 29 and 31 days old in the cache, in an entry in use and
+ * 3. Let a build finish right before the collector takes a key, and let another one
+ *    hold the key the collector has lost since: both directories stay.
+ * 4. Leave unfinished files 29 and 31 days old in the cache, in an entry in use and
  *    in the Go cache: only the older ones go, and neither a published file nor a
  *    directory of that name does. Removing one does not renew an unused entry.
  *
@@ -110,7 +113,61 @@ export function test_pruneplugincacheroot_removes_what_superseded_keys_left(): v
   assert.ok(again);
   assert.equal(releasePluginBuildLock(lock("superseded"), again), true);
 
-  // 3. Unfinished files.
+  // 3. Another build around the collector's own acquisition.
+  /** Prune while `step` runs in place of taking the key of `name`. */
+  const pruneAround = (
+    name: string,
+    step: (take: () => PluginBuildLockLease | null) => PluginBuildLockLease,
+  ): PluginBuildLockLease => {
+    let other: PluginBuildLockLease | null = null;
+    prunePluginCacheRoot(root, {
+      acquireRoot: (lockDir, acquire) => {
+        if (lockDir !== lock(name)) return acquire(lockDir);
+        let taken: PluginBuildLockLease | null = null;
+        other = step(() => (taken = acquire(lockDir)));
+        return taken;
+      },
+      force: true,
+      now,
+    });
+    assert.ok(other, `the collector takes the key of ${name}`);
+    return other;
+  };
+  const take = (name: string): PluginBuildLockLease => {
+    const lease = acquirePluginBuildLock(lock(name));
+    assert.ok(lease, `${name} is free`);
+    return lease;
+  };
+  const finished = used("finished");
+  const builder = pruneAround("finished", (acquire) => {
+    // The build ends before the collector has the key; its process lives on.
+    const lease = take("finished");
+    assert.equal(releasePluginBuildLock(lock("finished"), lease), true);
+    assert.ok(acquire());
+    return lease;
+  });
+  assert.ok(
+    fs.existsSync(path.join(finished, "retired", builder.generation)),
+    "the history of a living builder stays",
+  );
+  const lost = used("lost");
+  const successor = pruneAround("lost", (acquire) => {
+    // The collector stands still: its key is given up, its history collected
+    // and the key taken by a build that has published nothing yet.
+    const own = acquire();
+    assert.ok(own);
+    assert.equal(releasePluginBuildLock(lock("lost"), own), true);
+    fs.rmSync(path.join(lost, "retired", own.generation), { recursive: true });
+    return take("lost");
+  });
+  assert.equal(
+    fs.readFileSync(path.join(lost, "current", "generation"), "utf8").trim(),
+    successor.generation,
+    "the build that holds the key keeps its directory",
+  );
+  assert.equal(releasePluginBuildLock(lock("lost"), successor), true);
+
+  // 4. Unfinished files.
   const go = path.join(container, "go-build");
   const name = `.metadata.${ABSENT_PID}-0a.tmp`;
   const files = {

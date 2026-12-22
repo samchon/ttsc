@@ -151,10 +151,13 @@ export namespace PluginBuildLockProtocol {
    *
    * Its nonempty destination must remain while the recorded holder or any
    * registered observer can still act. A pre-rename identity read alone would
-   * not close the replacement race. Ordinary synchronous retirement retains its
-   * existing contention retries. Scoped cancellation instead permits the shared
-   * retirement helper's cleanup grace; a continuing refusal propagates as
-   * cleanup failure rather than certifying that this generation was retired.
+   * not close the replacement race, but it protects a successor once the
+   * tombstone is gone: that of a holder in another process table is given up
+   * after a month, and the holder may only have stood still. Ordinary
+   * synchronous retirement retains its existing contention retries. Scoped
+   * cancellation instead permits the shared retirement helper's cleanup grace; a
+   * continuing refusal propagates as cleanup failure rather than certifying that
+   * this generation was retired.
    *
    * @evidence contracts/common.md#principled-implementation A reserved nonempty tombstone makes the rename fail atomically for a stale generation; observer-aware collection preserves that reservation until all recorded capability holders are gone.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the token and derives one retirement destination, leaving owner proofs to observation and collection.
@@ -173,20 +176,23 @@ export namespace PluginBuildLockProtocol {
   ): boolean {
     if (!isPluginBuildLockGeneration(generation)) return false;
     SourceNativeRetirement.assertReleasable(lockDir, generation);
+    const currentDir = path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR);
     const retiredDir = path.join(lockDir, PLUGIN_BUILD_LOCK_RETIRED_DIR);
-    let present = true;
-    try {
-      fs.mkdirSync(retiredDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        if (!isMissingPathError(error)) throw error;
-        present = false;
+    const held = LockRecord.generation(currentDir);
+    let movable = held === null || held === generation;
+    if (movable)
+      try {
+        fs.mkdirSync(retiredDir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          if (!isMissingPathError(error)) throw error;
+          movable = false;
+        }
       }
-    }
     const retired =
-      present &&
+      movable &&
       retireLockDirectory(
-        path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR),
+        currentDir,
         path.join(retiredDir, generation),
         createLockPause(),
       );

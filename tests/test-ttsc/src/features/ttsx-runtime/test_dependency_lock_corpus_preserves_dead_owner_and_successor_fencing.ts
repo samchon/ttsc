@@ -19,8 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Leave the lock with an owner that ended, and let contenders A and B observe
  *    it before either acts.
  * 2. Let A recover and take the lock: B's recovery and acquisition both fail.
- * 3. Retire A's generation, let B take the lock, and let A release late: B still
- *    holds it, and B's own release succeeds.
+ * 3. Retire A's generation, let B take the lock, and let A release late, with
+ *    its tombstone and after that was given up: B still holds it, and B's own
+ *    release succeeds.
  * 4. Require every spent step to fail on the free lock, with the first
  *    generation's tombstone kept for its live observer and B's collected.
  *
@@ -68,6 +69,14 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.equal(reclaimDependencyBuildLock(lock, first), true);
   const successor = acquireDependencyBuildLock(lock);
   assert.ok(successor !== null);
+  assert.equal(releaseDependencyBuildLock(lock, first), false);
+  assert.equal(holder(), successor.generation);
+  // A holder of another process table is given up after a month, with its
+  // tombstone; it may only have stood still.
+  fs.rmSync(path.join(lock, "retired", first.generation), {
+    force: true,
+    recursive: true,
+  });
   assert.equal(releaseDependencyBuildLock(lock, first), false);
   assert.equal(holder(), successor.generation);
   assert.equal(releaseDependencyBuildLock(lock, successor), true);

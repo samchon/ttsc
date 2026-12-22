@@ -69,18 +69,20 @@ export namespace DependencyBuildLockProtocol {
   /**
    * Retire a caller-acquired or observed `generation` by renaming `current`
    * onto its tombstone. With stable cooperative layout, noncolliding ids and
-   * retained tombstones, an old fence cannot move a successor. The operation
-   * validates spelling but does not reread or authenticate current ownership.
-   * Invalid spelling, missing layout or an occupied destination returns false;
-   * unexpected filesystem errors propagate. Eligible Windows refusals retry
-   * after a sibling probe without an independent retirement deadline. When a
-   * collector removed the emptied retired directory between its creation and
+   * retained tombstones, an old fence cannot move a successor. A `current` that
+   * names another generation is not touched either: the tombstone of a holder in
+   * another process table is given up after a month, and a holder that stood
+   * still for longer must not free the lock of its successor. Invalid spelling,
+   * missing layout, another generation or an occupied destination returns
+   * false; unexpected filesystem errors propagate. Eligible Windows refusals
+   * retry after a sibling probe without an independent retirement deadline. When
+   * a collector removed the emptied retired directory between its creation and
    * the rename while `current` still holds this generation, the directory is
    * created again and the rename retried, at most three times. The generation's
    * signs of life end with an answer, since it is not held any more then; an
    * error keeps them.
    *
-   * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises rather than authenticating a supplied string.
+   * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises, and the generation current names rejects it once that history was given up.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the identifier and prepares retired before delegating one native rename boundary; polling behavior is supplied explicitly to the shared owner.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing layout returns false and unexpected errors propagate; no unconditional deletion bypasses the deterministic destination fence.
    * @evidence contracts/common.md#meaningful-documentation Native prose describes input authority premises, actual false/error branches and sampled Windows retry eligibility instead of certifying current ownership or bounded cleanup.
@@ -349,6 +351,8 @@ function entomb(lockDir: string, generation: string): boolean {
   // A collector removes an emptied retired directory, which can happen
   // between its creation here and the rename; that rename is tried again.
   for (let attempt = 0; ; ++attempt) {
+    const held = LockRecord.generation(currentDir);
+    if (held !== null && held !== generation) return false;
     try {
       fs.mkdirSync(retiredDir);
     } catch (error) {
