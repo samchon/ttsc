@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import type { UpstreamTransformer } from "../../../../../packages/metro/src/core/UpstreamTransformer";
-import { resolveUpstreamTransformer } from "../../../../../packages/metro/src/core/upstream";
+import {
+  locateProjectUpstreamTransformer,
+  resolveUpstreamTransformer,
+} from "../../../../../packages/metro/src/core/upstream";
 
 /**
  * Verifies the upstream transformer is the first installed candidate, and that
@@ -20,11 +23,13 @@ import { resolveUpstreamTransformer } from "../../../../../packages/metro/src/co
  *    throws and one whose dependency is missing.
  * 3. Make the first candidate throw while later ones load, and assert its failure
  *    surfaces.
+ * 4. Locate candidates from a project whose resolver answers, reports each code of
+ *    an absent entry, or fails for another reason.
  *
  * @evidence contracts/testing.md#behavioral-verification The real resolver runs with injected loaders for selection and with its own require loader for configured modules. Each row asserts the selected specifier, or the complete message and the cause.
  * @evidence contracts/testing.md#independent-expectations The three specifiers, both absence messages and the authored module errors are literals; none is read from UPSTREAM_CANDIDATES.
- * @evidence contracts/testing.md#distinguishing-cases Absence by an unknown package and by an unexported subpath carries no cause. A top-level throw and a missing transitive dependency both carry theirs. A throwing first candidate does not fall through, while an absent one does.
- * @evidence contracts/testing.md#execution-ownership Unit layer: resolveUpstreamTransformer runs in-process over two temporary CommonJS files. No compile, install or Metro host is involved.
+ * @evidence contracts/testing.md#distinguishing-cases Absence by an unknown package and by an unexported subpath carries no cause. A top-level throw and a missing transitive dependency both carry theirs. A throwing first candidate does not fall through, while an absent one does. A project lookup passes over three absence codes and rethrows an access failure.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: both lookups run in-process over two temporary CommonJS files. No compile, install or Metro host is involved.
  */
 export async function test_upstream_selects_a_working_transformer_or_reports_why(): Promise<void> {
   const expo = "@expo/metro-config/babel-transformer";
@@ -116,5 +121,46 @@ export async function test_upstream_selects_a_working_transformer_or_reports_why
       );
       return true;
     },
+  );
+  assert.throws(
+    () =>
+      resolveUpstreamTransformer(undefined, () => {
+        throw "a bare string";
+      }),
+    /is installed but failed to initialize: a bare string$/,
+  );
+
+  // 4. The config process only resolves, in the same order. The three codes of
+  // an absent entry pass on, and any other failure is the project's own.
+  const locate = (installed: readonly string[], code?: string) => {
+    const asked: string[] = [];
+    const located = locateProjectUpstreamTransformer((specifier) => {
+      asked.push(specifier);
+      if (installed.includes(specifier)) return `/app/${specifier}`;
+      throw code === undefined
+        ? null
+        : Object.assign(new Error(code), { code });
+    });
+    return { asked, located };
+  };
+  assert.deepEqual(locate([expo, native, legacy]), {
+    asked: [expo],
+    located: `/app/${expo}`,
+  });
+  for (const code of [
+    "MODULE_NOT_FOUND",
+    "ERR_MODULE_NOT_FOUND",
+    "ERR_PACKAGE_PATH_NOT_EXPORTED",
+  ]) {
+    assert.deepEqual(locate([legacy], code), {
+      asked: [expo, native, legacy],
+      located: `/app/${legacy}`,
+    });
+    assert.equal(locate([], code).located, undefined, code);
+  }
+  assert.throws(() => locate([native], "EACCES"), { code: "EACCES" });
+  assert.throws(
+    () => locate([native]),
+    (error) => error === null,
   );
 }

@@ -238,6 +238,60 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
       "",
       "an original worker without getCacheKey contributes no extra key",
     );
+
+    // Without a recorded worker the project's own Metro worker is meant. A
+    // result that is no object still carries evidence, and a key that is no
+    // string contributes nothing.
+    TestProject.writeFiles(root, {
+      "node_modules/metro-transform-worker/index.js": [
+        "exports.transform = async () => 'primitive';",
+        "exports.getCacheKey = () => undefined;",
+        "",
+      ].join("\n"),
+    });
+    for (const unrecorded of [
+      {},
+      { __ttscMetroOriginalTransformerPath: "" },
+      { __ttscMetroOriginalTransformerPath: 1 },
+    ]) {
+      assert.deepEqual(
+        await worker.transform(unrecorded, root, "src/a.ts", contentA, {}),
+        {
+          unstable_ttscMetroEvidence: buildTransformEvidence(
+            undefined,
+            undefined,
+            false,
+          ),
+        },
+      );
+      assert.equal(worker.getCacheKey(unrecorded, { projectRoot: root }), "");
+    }
+
+    // A name the project lacks is looked up from the adapter, whose failure
+    // names it.
+    const absent = "@@ttsc-metro-absent-worker@@";
+    for (const options of [
+      { projectRoot: root },
+      { projectRoot: "" },
+      undefined,
+    ])
+      assert.throws(
+        () =>
+          worker.getCacheKey(
+            { __ttscMetroOriginalTransformerPath: absent },
+            options,
+          ),
+        (error: NodeJS.ErrnoException) =>
+          error.code === "MODULE_NOT_FOUND" && error.message.includes(absent),
+      );
+    assert.equal(
+      worker.getCacheKey(
+        { __ttscMetroOriginalTransformerPath: "ttsc/package.json" },
+        { projectRoot: root },
+      ),
+      "",
+      "the adapter's own packages answer a name the project lacks",
+    );
   } finally {
     delete holder[BRIDGE_KEY];
     if (previousEnv === undefined) delete process.env[ENV_NAME];

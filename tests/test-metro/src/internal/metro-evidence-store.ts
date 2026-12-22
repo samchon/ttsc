@@ -617,6 +617,31 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
 
     wrapped.clear?.();
     assert.equal(await wrapped.get(key), null, "clear forwards to the store");
+    await wrapped.set(key, { payload: 1, unstable_ttscMetroEvidence: valid });
+    assert.notEqual(await wrapped.get(key), null, "facts are written again");
+
+    // Another worker's result is stored as it came, and never served.
+    const foreignKey = Buffer.from("foreign-key");
+    for (const foreign of [
+      { payload: 11 },
+      { payload: 11, unstable_ttscMetroEvidence: null },
+      { payload: 11, unstable_ttscMetroEvidence: "text" },
+      "text",
+      null,
+    ]) {
+      await wrapped.set(foreignKey, foreign);
+      assert.deepEqual(await raw.get(foreignKey), foreign);
+      assert.equal(await wrapped.get(foreignKey), null);
+    }
+
+    // Neither a name nor `clear` is invented, and `undefined` stays a miss.
+    const [bare] = wrapCacheStores(
+      [{ get: () => undefined, set: () => undefined }],
+      root,
+    ) as MemoryStore[];
+    assert.equal("name" in bare!, false);
+    assert.equal(bare!.clear(), undefined);
+    assert.equal(await bare!.get(key), undefined);
 
     const functionRaw = createMemoryStore();
     const factory = wrapCacheStores(() => [functionRaw], root) as (
@@ -653,7 +678,20 @@ export async function assertEvidenceCacheStoresFailClosed(): Promise<void> {
     const defaultStores = defaultFactory({ FileStore: FakeFileStore });
     assert.equal(defaultStores.length, 1);
     assert.equal(fileStoreRoot, path.join(os.tmpdir(), "metro-cache"));
-    assert.notEqual(defaultStores[0], undefined);
+    assert.equal(defaultStores[0]!.name, "file");
+    assert.equal(defaultStores[0] instanceof FakeFileStore, false);
+
+    // Shapes without a store to wrap pass through.
+    const storeless = wrapCacheStores(undefined, root) as (
+      metro: unknown,
+    ) => unknown;
+    for (const metro of [undefined, null, "metro", {}])
+      assert.deepEqual(storeless(metro), []);
+    const unusual = wrapCacheStores((metro: unknown) => metro, root) as (
+      metro: unknown,
+    ) => unknown;
+    assert.equal(unusual("metro"), "metro", "a factory hears Metro's module");
+    assert.equal(wrapCacheStores(null, root), null);
 
     const wrappedAgain = wrapCacheStores([wrapped], root) as MemoryStore[];
     assert.equal(
