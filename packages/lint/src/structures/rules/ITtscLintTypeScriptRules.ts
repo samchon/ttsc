@@ -223,7 +223,8 @@ export interface ITtscLintTypeScriptRules {
    * `Object.prototype.toString` and would print `"[object Object]"`.
    *
    * Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays,
-   * regexes, and any object that overrides `toString` are safe; plain `{}`
+   * regexes, and any object that overrides `toString` or declares
+   * `Symbol.toPrimitive` are safe. So is an own `valueOf` beside `+`. Plain `{}`
    * literals, `Record<...>` shapes, and structural interfaces with no
    * `toString` member are the ones that produce the useless default string.
    *
@@ -507,9 +508,10 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject union and intersection type constituents that the type system
-   * absorbs anyway — `string | any` collapses to `any`, `T & never` collapses
-   * to `never`, `T & unknown` collapses to `T`, and repeated constituents add
-   * nothing.
+   * absorbs anyway — `string | any` and `T & any` collapse to `any`, `T &
+   * never` collapses to `never`, `T & unknown` collapses to `T`, and repeated
+   * constituents add nothing. `never` in the union that a function returns is
+   * accepted, because it documents that the function may throw.
    *
    * AST-only baseline: only the literal `any` / `unknown` / `never` keyword
    * constituents and duplicates matched by textual identity are reported.
@@ -575,7 +577,9 @@ export interface ITtscLintTypeScriptRules {
    * plain `boolean`, plain `string`, plain `number`, unions that mix truthy and
    * falsy outcomes, and any other shape whose runtime truthiness is not
    * statically decidable — only the provably always-truthy / always-falsy
-   * positions are flagged.
+   * positions are flagged. An entry read through an array index or an index
+   * signature may be absent, so it is never called always truthy. The literals
+   * `true` and `false` are accepted.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-condition
    */
@@ -640,6 +644,10 @@ export interface ITtscLintTypeScriptRules {
    * Also rejects `x!` non-null assertions when `x` is already statically
    * non-nullable. The `as const` syntax is excluded because it produces a
    * strictly different type and is handled by the `prefer-as-const` rule.
+   *
+   * An assertion that gives its expression a type is accepted: `let mode = "on"
+   * as "on"`, an object literal, or a call that infers its result from it. So is
+   * `x!` on a variable that may be read before its first assignment.
    *
    * Type-aware via the Checker.
    *
@@ -772,7 +780,8 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * TypeScript-aware extension of `no-useless-constructor` that tolerates a
-   * constructor existing solely to expose parameter properties.
+   * constructor existing solely to expose parameter properties, to restrict or
+   * reopen its accessibility, or to carry parameter decorators.
    *
    * @reference https://typescript-eslint.io/rules/no-useless-constructor
    */
@@ -781,7 +790,9 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject redundant `export {}` declarations in module files.
    *
-   * The file is already a module via its other top-level `import` / `export`.
+   * The file is already a module via its other top-level `import` / `export`. In
+   * an ambient module or namespace, `export {}` hides the declarations that are
+   * not exported, so only another export list or assignment makes it redundant.
    *
    * @reference https://typescript-eslint.io/rules/no-useless-empty-export
    */

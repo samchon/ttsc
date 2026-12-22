@@ -448,7 +448,7 @@ Example:
 
 Reject string-coercion contexts (`${x}`, `x + ""`, `String(x)`) where `x` has a type whose `toString` resolves to the default `Object.prototype.toString` and would print `"[object Object]"`.
 
-Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays, regexes, and any object that overrides `toString` are safe.
+Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays, regexes, and any object that overrides `toString` or declares `Symbol.toPrimitive` are safe. So is an own `valueOf` beside `+`.
 
 Plain `{}` literals, `Record<...>` shapes, and structural interfaces with no `toString` member are the ones that produce the useless default string.
 
@@ -947,7 +947,7 @@ f(1);
 
 Reject union and intersection type constituents that the type system absorbs anyway, `string | any` collapses to `any`.
 
-`T & never` collapses to `never`, `T & unknown` collapses to `T`, and repeated constituents add nothing.
+`T & any` collapses to `any`, `T & never` to `never`, `T & unknown` to `T`, and repeated constituents add nothing. `never` in the union that a function returns is accepted, because it documents that the function may throw.
 
 AST-only baseline: only the literal `any` / `unknown` / `never` keyword constituents and duplicates matched by textual identity are reported.
 
@@ -1056,7 +1056,7 @@ The conditional becomes either dead code (the always-false arm) or unconditional
 
 Type-aware via the Checker. The rule stays silent on `any`, `unknown`, plain `boolean`, plain `string`, plain `number`, unions that mix truthy and falsy outcomes.
 
-And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged.
+And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged. An entry read through an array index or an index signature may be absent, so it is never called always truthy. The literals `true` and `false` are accepted.
 
 Example:
 
@@ -1165,6 +1165,8 @@ const a = withDefault<string>("hello");
 Reject `x as T` and `<T>x` assertions whose target type is the same as `x`'s already-known static type, the assertion adds nothing.
 
 Also rejects `x!` non-null assertions when `x` is already statically non-nullable. The `as const` syntax is excluded because it produces a strictly different type and is handled by the `prefer-as-const` rule.
+
+An assertion that gives its expression a type is accepted: `let mode = "on" as "on"`, an object literal, or a call that infers its result from it. So is `x!` on a variable that may be read before its first assignment.
 
 Type-aware via the Checker.
 
@@ -1377,7 +1379,7 @@ const a = -text;
 
 ### `typescript/no-useless-constructor`
 
-TypeScript-aware extension of `no-useless-constructor` that tolerates a constructor existing solely to expose parameter properties.
+TypeScript-aware extension of `no-useless-constructor` that tolerates a constructor existing solely to expose parameter properties, to restrict or reopen its accessibility, or to carry parameter decorators.
 
 Example:
 
@@ -1394,7 +1396,7 @@ class EmptyNoParams {
 
 Reject redundant `export {}` declarations in module files.
 
-The file is already a module via its other top-level `import` / `export`.
+The file is already a module via its other top-level `import` / `export`. In an ambient module or namespace, `export {}` hides the declarations that are not exported, so only another export list or assignment makes it redundant.
 
 Example:
 

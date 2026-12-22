@@ -14,9 +14,8 @@ import (
 // noForInArray fires on `for (... in <expr>)` when the Checker reports that
 // `<expr>` is an array or tuple type. Type-aware: without a Checker the rule
 // cannot tell an array from a plain record-shaped object, so it bails to
-// avoid false positives. The constituent-recursion shape mirrors
-// `requireArraySortCompareIsArrayLike` — a union like `number[] | string[]`
-// is still array-like because every constituent is.
+// avoid false positives. A union like `number[] | string[]` is still
+// array-like because every constituent is.
 type noForInArray struct{}
 
 func (noForInArray) Name() string { return "typescript/no-for-in-array" }
@@ -45,12 +44,12 @@ func (noForInArray) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noForInArrayIsArrayLike reports whether t is provably an array or tuple.
-// Mirrors `requireArraySortCompareIsArrayLike`: recurse into union /
-// intersection constituents and consider the whole type array-like only when
-// every constituent is. `any` / `unknown` / `never` are intentionally NOT
-// treated as array-like — they leak from generic helpers and would explode
-// the false-positive volume on otherwise legitimate `for...in` over a
-// genuinely-keyed object.
+// A union is array-like when every constituent except `null` and `undefined`
+// is, because `for...in` runs no pass over those two. An intersection is
+// array-like when one part is, and a type parameter when its constraint is.
+// `any` / `unknown` / `never` are intentionally NOT treated as array-like —
+// they leak from generic helpers and would explode the false-positive volume
+// on otherwise legitimate `for...in` over a genuinely-keyed object.
 func noForInArrayIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
   if checker == nil || t == nil {
     return false
@@ -59,16 +58,30 @@ func noForInArrayIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) 
   if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
     return false
   }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
+  if flags&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
+    constraint := checker.GetBaseConstraintOfType(t)
+    return constraint != t && noForInArrayIsArrayLike(checker, constraint)
+  }
+  if flags&shimchecker.TypeFlagsUnion != 0 {
+    found := false
     for _, part := range t.Types() {
-      if part == nil {
+      if part == nil || part.Flags()&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
         continue
       }
       if !noForInArrayIsArrayLike(checker, part) {
         return false
       }
+      found = true
     }
-    return true
+    return found
+  }
+  if flags&shimchecker.TypeFlagsIntersection != 0 {
+    for _, part := range t.Types() {
+      if noForInArrayIsArrayLike(checker, part) {
+        return true
+      }
+    }
+    return false
   }
   if shimchecker.Checker_isArrayType(checker, t) {
     return true

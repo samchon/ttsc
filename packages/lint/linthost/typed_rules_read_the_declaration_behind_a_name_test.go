@@ -45,6 +45,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
     {rule: "no-base-to-string", source: "declare const obj: { id: number };\nconst out = String(obj);", lines: []int{2}},
     {rule: "no-base-to-string", source: "declare const value: string;\nconst out = String(value);"},
+    {rule: "no-base-to-string", source: "declare const o: { id: 1 }; declare class V { valueOf(): number; } declare const v: V; let t = '';\nt += o;\n`${v}`;\nfunction f<T extends { id: 1 }>(a: T) { return `${a}`; }\nglobalThis.String(o);", lines: []int{2, 3, 4, 5}, texts: []string{"o", "v", "a", "o"}},
+    {rule: "no-base-to-string", source: "class E extends Error {} interface R extends RegExp {} class P { [Symbol.toPrimitive]() { return ''; } } class V { valueOf() { return 1; } }\ndeclare const e: E, r: R, x: RegExp, p: P, v: V, u: URL; declare function tag(...a: unknown[]): void; declare function nothing(): void;\nfunction f<T, U extends string>(t: T, w: U) { return `${t}${w}`; }\n`${e}${r}${x}${p}`; '' + v; '' + u; tag`${{}}`; String(nothing());\n{ const String = (a: unknown) => a; String({}); }"},
 
     {rule: "no-deprecated", source: "/** @deprecated Use newFn instead. */\ndeclare function oldFn(): number;\nconst a = oldFn();", lines: []int{3}, texts: []string{"oldFn"}, message: "`oldFn` is deprecated. Use newFn instead."},
     {rule: "no-deprecated", source: "declare function newFn(): number;\nconst a = newFn();"},
@@ -66,13 +68,26 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-floating-promises", source: promise + "async function main(): Promise<void> { await p(); }\nvoid main;"},
     {rule: "no-for-in-array", source: "declare const arr: number[];\nfor (const key in arr) { key; }", lines: []int{2}},
     {rule: "no-for-in-array", source: "declare const record: { value: number };\nfor (const key in record) { key; }"},
+    {rule: "no-for-in-array", source: "declare const a: string[] | undefined, b: string[] & { c: 1 };\nfor (const k in a) {}\nfor (const k in b) {}\nfunction f<T extends string[]>(c: T) { for (const k in c) {} }", lines: []int{2, 3, 4}},
+    {rule: "no-for-in-array", source: "declare const a: string[] | { b: 1 }, c: undefined, d: any;\nfor (const k in a) {} for (const k in c) {} for (const k in d) {}\nfunction f<T>(e: T) { for (const k in e) {} }"},
     {rule: "no-meaningless-void-operator", source: "function fn(): void {}\nvoid fn();", lines: []int{2}},
     {rule: "no-meaningless-void-operator", source: "function fn(): number { return 1; }\nvoid fn();"},
     {rule: "no-unnecessary-boolean-literal-compare", source: "declare const flag: boolean;\nconst yes = flag === true;", lines: []int{2}},
     {rule: "no-unnecessary-boolean-literal-compare", source: "declare const flag: boolean;\nif (flag) { flag; }"},
     {rule: "no-unnecessary-condition", source: "declare const obj: { value: number };\nif (obj) { obj; }", lines: []int{2}},
     {rule: "no-unnecessary-condition", source: "declare const flag: boolean;\nif (flag) { flag; }"},
+    // The value of an enum member decides, not the name its type prints.
+    {rule: "no-unnecessary-condition", source: "enum E { Z, A } enum S { N = '', B = 'b' }\ndeclare const z: E.Z, n: S.N;\nif (z) {}\nif (n) {}", lines: []int{3, 4}, texts: []string{"z", "n"}, message: "Unnecessary conditional, value is always falsy."},
+    {rule: "no-unnecessary-condition", source: "enum E { Z, A } enum S { N = '', B = 'b' }\ndeclare const a: E.A, b: S.B, e: E;\nif (a) {}\nif (b) {}\nif (e) {}", lines: []int{3, 4}, texts: []string{"a", "b"}, message: "Unnecessary conditional, value is always truthy."},
+    // An index signature and an array promise a value they may not hold.
+    {rule: "no-unnecessary-condition", source: "declare const arr: object[], rec: Record<string, object>, k: string, box: { a: object } | undefined;\nif (arr[0]) {} if ((rec[k])) {} if (rec.foo) {} if (arr[0]?.valueOf) {} if (arr[0]?.valueOf()) {} if (box?.a) {}"},
+    {rule: "no-unnecessary-condition", source: "declare const arr: object[], pair: [object], rec: Record<'a', object>;\nif (pair[0]) {}\nif (rec.a) {}\nif (arr.slice) {}\nif (arr[0].valueOf) {}", lines: []int{2, 3, 4, 5}},
+    // Each operand of a compound condition is judged once.
+    {rule: "no-unnecessary-condition", source: "declare const o: object, f: boolean;\nif (o && f) {}\nif (f && o) {}\nif (!o) {}\nif (!(o || f)) {}\nconst x = f && o;", lines: []int{2, 3, 4, 5}, texts: []string{"o", "o", "o", "o"}},
+    {rule: "no-unnecessary-condition", source: "declare const a: {}, b: symbol, c: Object, d: String;\nif (a) {} if (c) {} if (d) {} while (true) { break; } if (!false) {}\nif (b) {}\nif ({}) {}", lines: []int{3, 4}},
     {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = `${label}`;", lines: []int{2}},
+    {rule: "no-unnecessary-template-expression", source: "declare const id: string & { brand: 1 };\nconst s = `${id}`;", lines: []int{2}},
+    {rule: "no-unnecessary-template-expression", source: "const a = `x\\`y`;\nconst b = `x\ny`;"},
     {rule: "no-unnecessary-template-expression", source: "declare const label: string;\nconst s = label;"},
 
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<string>('hello');", lines: []int{2}, texts: []string{"string"}},
@@ -83,6 +98,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
     {rule: "no-unnecessary-type-assertion", source: "declare const text: string;\nconst value = text as string;", lines: []int{2}},
     {rule: "no-unnecessary-type-assertion", source: "declare const input: unknown;\nconst value = input as string;"},
+    {rule: "no-unnecessary-type-assertion", source: "declare const a: any, s: string, o: {}, u: unknown;\ns as any; a as string; o as { a?: 1 }; a!; u!;\nfunction f<T, U extends string | undefined>(t: T, v: U) { t!; v!; }\nlet m = 'on' as 'on'; declare function get<T>(): T;\nget() as string; ({ a: 'x' }) as { a: 'x' }; [1] as number[]; (() => 1) as () => number;\nlet later: string; if (s) { later = s; } later!;"},
+    {rule: "no-unnecessary-type-assertion", source: "enum E { A, B } declare const a: any, b: boolean, s: string, e: E;\na as any;\nb as boolean;\ne as E;\nconst m = 'on' as 'on';\nclass C { readonly k = 1 as 1; }\nfunction f<T extends string, U>(t: T, w: U & {}) { return [t!, w!]; }\nlet x: string = s; x!;\nlet y: string; function g() { y!; }", lines: []int{2, 3, 4, 5, 6, 7, 7, 8, 9}},
     {rule: "no-unsafe-argument", source: "declare const anyValue: any;\ndeclare function takes(value: number): void;\ntakes(anyValue);", lines: []int{3}},
     {rule: "no-unsafe-argument", source: "declare const value: number;\ndeclare function takes(value: number): void;\ntakes(value);"},
     {rule: "no-unsafe-call", source: "declare const anyValue: any;\nanyValue();", lines: []int{2}},

@@ -18,19 +18,20 @@ import (
 //     re-exports the unexported `GetTypeFromTypeNode` and
 //     `IsTypeAssignableTo` methods directly, the same plumbing that the
 //     sibling `non-nullable-type-assertion-style` rule uses.
-//   - Symmetric assignability is used in place of literal type identity
-//     for the same reason as `non-nullable-type-assertion-style`: the
-//     Checker may widen literal types on one side and not the other
-//     (e.g. `"foo" as string` versus the literal `"foo"`), so requiring
-//     both directions of assignability stands in for structural
-//     equivalence without over-firing on widening.
+//   - Two types count as one when they are assignable both ways and print
+//     the same. Assignability alone also joins `any` with everything.
+//   - An expression that reads its type from the assertion, such as an
+//     object literal or a call of `get<T>(): T`, is left alone.
+//   - A literal type is left alone outside a `const` declaration and a
+//     readonly property, because the literal widens without the assertion.
 //   - The `as const` form is intentionally skipped because it produces
 //     a strictly narrower type than the source expression; `as const`
 //     assertions on already-literal expressions are handled by the
 //     companion `typescript/prefer-as-const` rule.
 //   - For `x!` (NonNullExpression) the rule fires when the inner
-//     expression's static type has no `null` or `undefined`
-//     constituent — the `!` strips nothing.
+//     expression's static type cannot hold `null` or `undefined` — the
+//     `!` strips nothing. A variable that may be read before its first
+//     assignment keeps its `!`.
 type noUnnecessaryTypeAssertion struct{}
 
 func (noUnnecessaryTypeAssertion) Name() string {
@@ -78,7 +79,7 @@ func (noUnnecessaryTypeAssertion) Check(ctx *Context, node *shimast.Node) {
     if sourceType == nil {
       return
     }
-    if noUnnecessaryTypeAssertionIsNullable(sourceType) {
+    if noUnnecessaryTypeAssertionIsNullable(ctx.Checker, sourceType) || readsBeforeAssignment(ctx, nn.Expression) {
       return
     }
     ctx.Report(node, "This assertion is unnecessary since it does not change the type of the expression.")
@@ -97,16 +98,120 @@ func noUnnecessaryTypeAssertionCheckAssertion(ctx *Context, node, expr, typeNode
   if assertedType == nil {
     return
   }
-  // Bidirectional assignability stands in for type identity: see the
-  // note on `non-nullable-type-assertion-style`. The assertion is
-  // redundant only when both sides describe the same set of values.
+  // The assertion is redundant only when both sides describe the same set
+  // of values.
   if !ctx.Checker.IsTypeAssignableTo(sourceType, assertedType) {
     return
   }
   if !ctx.Checker.IsTypeAssignableTo(assertedType, sourceType) {
     return
   }
+  // Assignability both ways holds for different types as well: `any` and
+  // everything, `{}` and `{ a?: string }`. The printed type tells them apart.
+  if sourceType != assertedType && ctx.Checker.TypeToString(sourceType) != ctx.Checker.TypeToString(assertedType) {
+    return
+  }
+  if takesTypeFromContext(ctx, expr) || holdsLiteralType(assertedType) && !keepsLiteralType(node) {
+    return
+  }
   ctx.Report(node, "This assertion is unnecessary since it does not change the type of the expression.")
+}
+
+// takesTypeFromContext reports whether expr reads its type from the assertion
+// around it, so that the type the checker gives it is not its own.
+func takesTypeFromContext(ctx *Context, expr *shimast.Node) bool {
+  expr = stripParens(expr)
+  if expr == nil {
+    return false
+  }
+  switch expr.Kind {
+  case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression,
+    shimast.KindArrowFunction, shimast.KindFunctionExpression,
+    shimast.KindTaggedTemplateExpression, shimast.KindYieldExpression:
+    return true
+  case shimast.KindAwaitExpression:
+    return takesTypeFromContext(ctx, expr.Expression())
+  case shimast.KindConditionalExpression:
+    conditional := expr.AsConditionalExpression()
+    return takesTypeFromContext(ctx, conditional.WhenTrue) || takesTypeFromContext(ctx, conditional.WhenFalse)
+  case shimast.KindBinaryExpression:
+    binary := expr.AsBinaryExpression()
+    return takesTypeFromContext(ctx, binary.Left) || takesTypeFromContext(ctx, binary.Right)
+  case shimast.KindCallExpression, shimast.KindNewExpression:
+    // `get<T>(): T` infers its result from the asserted type.
+    if arguments, _ := noUnnecessaryTypeArgumentsExtract(expr); len(arguments) != 0 {
+      return false
+    }
+    return len(noUnnecessaryTypeArgumentsResolveParameters(ctx, expr, expr.Expression())) != 0
+  }
+  return false
+}
+
+// holdsLiteralType reports whether t is a literal type or a union with one.
+// `boolean` and a whole enum are unions of literals that nothing widens.
+func holdsLiteralType(t *shimchecker.Type) bool {
+  if t == nil || t.Flags()&shimchecker.TypeFlagsBoolean != 0 {
+    return false
+  }
+  if t.Flags()&shimchecker.TypeFlagsUnion != 0 {
+    if t.Flags()&(shimchecker.TypeFlagsEnum|shimchecker.TypeFlagsEnumLiteral) != 0 {
+      return false
+    }
+    for _, part := range t.Types() {
+      if part != nil && part.Flags()&shimchecker.TypeFlagsBooleanLiteral == 0 && holdsLiteralType(part) {
+        return true
+      }
+    }
+    return false
+  }
+  return t.Flags()&shimchecker.TypeFlagsLiteral != 0
+}
+
+// keepsLiteralType reports whether assertion initializes a `const` or a
+// readonly property without an annotation. Both keep the literal type of their
+// initializer, while every other place widens it without the assertion.
+func keepsLiteralType(assertion *shimast.Node) bool {
+  child, parent := outsideWrappers(assertion)
+  if parent == nil {
+    return false
+  }
+  switch parent.Kind {
+  case shimast.KindVariableDeclaration:
+    declaration := parent.AsVariableDeclaration()
+    return declaration.Initializer == child && declaration.Type == nil && parent.Parent != nil &&
+      parent.Parent.Flags&shimast.NodeFlagsBlockScoped == shimast.NodeFlagsConst
+  case shimast.KindPropertyDeclaration:
+    declaration := parent.AsPropertyDeclaration()
+    return declaration.Initializer == child && declaration.Type == nil &&
+      parent.ModifierFlags()&shimast.ModifierFlagsReadonly != 0
+  }
+  return false
+}
+
+// readsBeforeAssignment reports whether expr names a variable that was declared
+// without a value in the same function. The checker refuses such a read until
+// it sees an assignment, and `!` is what tells it that one happened.
+func readsBeforeAssignment(ctx *Context, expr *shimast.Node) bool {
+  expr = stripParens(expr)
+  if expr == nil || expr.Kind != shimast.KindIdentifier {
+    return false
+  }
+  symbol := ctx.Checker.GetSymbolAtLocation(expr)
+  if symbol == nil {
+    return false
+  }
+  node := shimast.SymbolValueDeclarationOf(symbol)
+  if node == nil || node.Kind != shimast.KindVariableDeclaration || node.Parent == nil ||
+    node.Parent.Kind != shimast.KindVariableDeclarationList || isAmbientDeclaration(node) {
+    return false
+  }
+  if holder := node.Parent.Parent; holder != nil &&
+    (holder.Kind == shimast.KindForInStatement || holder.Kind == shimast.KindForOfStatement) {
+    return false
+  }
+  declaration := node.AsVariableDeclaration()
+  return declaration.Initializer == nil && declaration.ExclamationToken == nil &&
+    nearestFunctionLike(node) == nearestFunctionLike(expr)
 }
 
 // isConstTypeReference reports whether the type node is the bare
@@ -127,16 +232,29 @@ func isConstTypeReference(typeNode *shimast.Node) bool {
   return identifierText(ref.TypeName) == "const"
 }
 
-// noUnnecessaryTypeAssertionIsNullable reports whether t carries `null`
-// or `undefined` at the top level or inside a union constituent. The
-// shape mirrors `nonNullableTypeAssertionStyleIsNullable` because both
-// rules answer the same question about the source expression.
-func noUnnecessaryTypeAssertionIsNullable(t *shimchecker.Type) bool {
+// noUnnecessaryTypeAssertionIsNullable reports whether t may hold `null` or
+// `undefined`: by itself, in a union constituent, in every part of an
+// intersection, or through the constraint of a type parameter. `any`,
+// `unknown`, `void` and a type parameter without a constraint may.
+func noUnnecessaryTypeAssertionIsNullable(checker *shimchecker.Checker, t *shimchecker.Type) bool {
   if t == nil {
-    return false
+    return true
   }
   flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined) != 0 {
+  if flags&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined|shimchecker.TypeFlagsVoid|
+    shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown) != 0 {
+    return true
+  }
+  if flags&shimchecker.TypeFlagsInstantiableNonPrimitive != 0 {
+    constraint := checker.GetBaseConstraintOfType(t)
+    return constraint == t || noUnnecessaryTypeAssertionIsNullable(checker, constraint)
+  }
+  if flags&shimchecker.TypeFlagsIntersection != 0 {
+    for _, part := range t.Types() {
+      if !noUnnecessaryTypeAssertionIsNullable(checker, part) {
+        return false
+      }
+    }
     return true
   }
   if flags&shimchecker.TypeFlagsUnion != 0 {
@@ -144,7 +262,7 @@ func noUnnecessaryTypeAssertionIsNullable(t *shimchecker.Type) bool {
       if part == nil {
         continue
       }
-      if noUnnecessaryTypeAssertionIsNullable(part) {
+      if noUnnecessaryTypeAssertionIsNullable(checker, part) {
         return true
       }
     }
