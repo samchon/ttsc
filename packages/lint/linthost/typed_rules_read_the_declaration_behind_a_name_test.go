@@ -172,11 +172,11 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [unknown]) => {}); p().catch((...args: [reason: unknown]) => {}); p().then(() => {}, (...args: unknown[]) => {});"},
   }
 
+  // The two ring modules take one name from each other, so it stands for nothing.
   files := map[string]string{
-    "src/lib.ts":   "/** @deprecated Use newFn instead. */\nexport function oldFn(): number { return 1; }\nexport function newFn(): number { return 1; }\nexport const box = { /** @deprecated */ oldField: 1, freshField: 2 };\n",
-    "src/again.ts": "/** @deprecated Import it from lib. */\nexport { newFn as movedFn } from './lib';\nexport { oldFn as passedFn } from './lib';\n",
-    "src/star.ts":  "export * as lib from './lib';\n/** @deprecated */\nexport default function old() {}\n",
-    // Each file takes the name from the other one, so it stands for nothing.
+    "src/lib.ts":    "/** @deprecated Use newFn instead. */\nexport function oldFn(): number { return 1; }\nexport function newFn(): number { return 1; }\nexport const box = { /** @deprecated */ oldField: 1, freshField: 2 };\n",
+    "src/again.ts":  "/** @deprecated Import it from lib. */\nexport { newFn as movedFn } from './lib';\nexport { oldFn as passedFn } from './lib';\n",
+    "src/star.ts":   "export * as lib from './lib';\n/** @deprecated */\nexport default function old() {}\n",
     "src/ring-a.ts": "export { ring } from './ring-b';\n",
     "src/ring-b.ts": "export { ring } from './ring-a';\n",
   }
