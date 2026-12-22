@@ -248,7 +248,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-class-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-class-assign.ts): rejects reassignment of class declarations.
 - [`no-compare-neg-zero`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-compare-neg-zero.ts): rejects comparisons against `-0`.
 - [`no-cond-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-cond-assign.ts): rejects assignments inside conditions.
-- [`no-console`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-console.ts): rejects `console` calls.
+- [`no-console`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-console.ts): rejects every use of a member of the global `console`, called or not.
 - [`no-constant-condition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-constant-condition.ts): rejects constant conditions.
 - [`no-constructor-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-constructor-return.ts): reject `return X;` (with a value) inside a class constructor.
 - [`no-continue`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-continue.ts): rejects `continue` statements.

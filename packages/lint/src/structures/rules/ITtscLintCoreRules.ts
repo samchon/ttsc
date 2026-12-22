@@ -360,7 +360,7 @@ export interface ITtscLintCoreRules {
   "no-cond-assign"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls to `console.*`.
+   * Reject every use of a member of the global `console`, called or not.
    *
    * Typically configured as `"warn"` so leftover logging stays visible without
    * breaking the build.

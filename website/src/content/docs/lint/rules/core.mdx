@@ -30,7 +30,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-class-assign`](#rule-no-class-assign): Reject reassigning a class binding.
 - [`no-compare-neg-zero`](#rule-no-compare-neg-zero): Reject comparisons against `-0`.
 - [`no-cond-assign`](#rule-no-cond-assign): Reject assignment expressions inside conditions.
-- [`no-console`](#rule-no-console): Reject calls to `console.*`.
+- [`no-console`](#rule-no-console): Reject every use of a member of the global `console`.
 - [`no-constant-condition`](#rule-no-constant-condition): Reject conditions whose value can be determined statically.
 - [`no-continue`](#rule-no-continue): Reject `continue` statements.
 - [`no-constructor-return`](#rule-no-constructor-return): Reject `return X;` (with a value) inside a class constructor.
@@ -907,7 +907,7 @@ const c = (a = b) ? "yes" : "no";
 
 ### `no-console`
 
-Reject calls to `console.*`.
+Reject every use of a member of the global `console`, called or not. A `console` that the file declares itself is not reported.
 
 Typically configured as `"warning"` so leftover logging stays visible without breaking the build.
 
