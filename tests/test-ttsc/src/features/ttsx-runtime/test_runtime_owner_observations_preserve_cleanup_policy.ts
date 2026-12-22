@@ -275,6 +275,14 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       assert.deepEqual(renewed(), []);
     }
   });
+  check("a directory whose parent became a file", () => {
+    const parent = path.join(root, "replaced");
+    fs.writeFileSync(parent, "");
+    assert.equal(
+      ProcessOwnedDirectory.ownership(path.join(parent, "run")),
+      "unowned",
+    );
+  });
   // Root reads every directory, and Windows has no such permission.
   if (process.getuid !== undefined && process.getuid() !== 0)
     check("an unreadable directory", () => {

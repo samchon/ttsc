@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { cacheEntryExists } from "../../../../../packages/ttsc/src/internal/cacheEntryExists";
+import { retireLockDirectory } from "../../../../../packages/ttsc/src/internal/retireLockDirectory";
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
@@ -12,7 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquisition publishes the v3 marker, denies a second live acquisition and preserves that root after release/reacquisition. A nonempty foreign protocol directory causes actual native rename failure without a lease or foreign-byte deletion. The destination-occupancy classifier uses actual absent/present paths independently of protocol recognition.
  * @evidence contracts/testing.md#independent-expectations Literal marker bytes, a foreign sentinel, null second acquisition, preserved directory listing and zero abandoned sibling candidates define the expectations. Authored errno objects test classification only and are never substituted for an actual rename result.
- * @evidence contracts/testing.md#distinguishing-cases Absent destination, valid v3 layout and foreign marker distinguish occupancy from recognition. EPERM/EACCES require actual destination presence while EEXIST/ENOTEMPTY alone classify occupancy. Foreign contents remain intact after real native rejection. Native permission denial and simultaneous initialization are not certified by these sequential rows.
+ * @evidence contracts/testing.md#distinguishing-cases Absent destination, valid v3 layout and foreign marker distinguish occupancy from recognition. EPERM/EACCES require actual destination presence while EEXIST/ENOTEMPTY alone classify occupancy. A path below a regular file is absent for the entry check and the retirement, while the file itself exists. Foreign contents remain intact after real native rejection. Native permission denial and simultaneous initialization are not certified by these sequential rows.
  * @evidence contracts/testing.md#execution-ownership Actual source lock owner and native filesystem operate directly in process on two temporary lock identities. No compiler, Node child, fake filesystem, method replacement or OS permission mutation is used. Existing lock owners retain stale-generation/observer/pruning coverage; a separate bounded scratch experiment may observe actual simultaneous initialization.
  */
 export function test_plugin_lock_protocol_initialization_preserves_existing_layouts(): void {
@@ -93,5 +95,21 @@ export function test_plugin_lock_protocol_initialization_preserves_existing_layo
   assert.deepEqual(
     fs.readdirSync(root).filter((name) => name.includes(".candidate-")),
     [],
+  );
+  // A path below a file is as absent as one nothing was written at.
+  assert.deepEqual(
+    ["ENOENT", "ENOTDIR", "EACCES", "EPERM"].map((code) =>
+      PluginBuildLockProtocol.isMissingPathError({ code }),
+    ),
+    [true, true, false, false],
+  );
+  const below = path.join(foreign, "sentinel", "current");
+  assert.equal(cacheEntryExists(path.dirname(below)), true);
+  assert.equal(cacheEntryExists(below), false);
+  assert.equal(
+    retireLockDirectory(below, path.join(root, "retired"), () =>
+      assert.fail("an absent generation is not waited for"),
+    ),
+    false,
   );
 }
