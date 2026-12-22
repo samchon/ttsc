@@ -25,7 +25,7 @@ const overlayEnv = "TTSC_PRIVATE_CONFIG_OVERLAY"
 // @evidence contracts/performance.md#efficient-algorithms An absent channel returns immediately. An active channel parses its two paths and opens one config after fixed existence queries. Work follows the path and config text lengths.
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated reads within one overlay use its captured config text. Each new request observes current paths and config bytes.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned filesystem holds one config string for the compiler invocation. Open acquires no handle and creates no disk entry.
-func Open(fs vfs.FS, cwd, request string) (vfs.FS, string, error) {
+func Open(fs vfs.FS, cwd tspath.RootedDirectoryPath, request string) (vfs.FS, string, error) {
   encoded := os.Getenv(overlayEnv)
   if encoded == "" {
     return fs, request, nil
@@ -40,7 +40,7 @@ func Open(fs vfs.FS, cwd, request string) (vfs.FS, string, error) {
   }
   caseSensitivity := vfs.CaseSensitivityOf(fs)
   config := tspath.RootedFilePathFromAbsolute(physical)
-  requested := tspath.ToRootedFilePath(request, tspath.RootedDirectoryPath(cwd))
+  requested := tspath.ToRootedFilePath(request, cwd)
   if tspath.CompareFilePaths(caseSensitivity, requested, config) != 0 {
     return fs, request, nil
   }

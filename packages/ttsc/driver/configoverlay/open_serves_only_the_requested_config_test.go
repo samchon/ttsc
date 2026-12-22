@@ -43,7 +43,7 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     return string(encoded)
   }
   valid := channel(generated, owner)
-  fs := osvfs.FS()
+  fs, cwd := osvfs.FS(), tspath.RootedDirectoryPathFromAbsolute(store)
 
   for _, untouched := range []struct{ name, channel, request string }{
     {"no channel", "", generated},
@@ -51,7 +51,7 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     {"another config of the store", valid, filepath.Join(store, "other.json")},
   } {
     t.Setenv(overlayEnv, untouched.channel)
-    opened, config, err := Open(fs, store, untouched.request)
+    opened, config, err := Open(fs, cwd, untouched.request)
     if err != nil || config != untouched.request || opened.FileExists(tspath.RootedFilePathFromAbsolute(virtual)) {
       t.Errorf("%s: config=%q err=%v", untouched.name, config, err)
     }
@@ -64,14 +64,14 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     {"an unreadable config", channel(filepath.Join(store, "gone.json"), owner), filepath.Join(store, "gone.json"), "cannot read"},
   } {
     t.Setenv(overlayEnv, refused.channel)
-    if _, _, err := Open(fs, store, refused.request); err == nil || !strings.Contains(err.Error(), refused.want) {
+    if _, _, err := Open(fs, cwd, refused.request); err == nil || !strings.Contains(err.Error(), refused.want) {
       t.Errorf("%s: %v, want %q", refused.name, err, refused.want)
     }
   }
 
   t.Setenv(overlayEnv, valid)
   for _, request := range []string{generated, "generated.json"} {
-    opened, config, err := Open(fs, store, request)
+    opened, config, err := Open(fs, cwd, request)
     if err != nil || filepath.Clean(config) != virtual {
       t.Fatalf("request %q: config=%q err=%v", request, config, err)
     }
@@ -97,7 +97,7 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     if err := occupy(); err != nil {
       t.Fatal(err)
     }
-    if _, _, err := Open(fs, store, generated); err == nil || !strings.Contains(err.Error(), "occupied") {
+    if _, _, err := Open(fs, cwd, generated); err == nil || !strings.Contains(err.Error(), "occupied") {
       t.Errorf("a %s was hidden: %v", name, err)
     }
     if err := os.Remove(virtual); err != nil {
