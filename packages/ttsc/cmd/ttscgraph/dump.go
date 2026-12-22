@@ -34,7 +34,7 @@ func runDump(args []string, git graph.GitCommand) int {
     return code
   }
   defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(graph.GitIgnoredFiles(prepared.built, git))
+  return prepared.encode(graph.GitIgnoredFiles(prepared.cwd, prepared.built, git))
 }
 
 // prepareDumpCommand owns the shipped grammar and producer claims. It releases

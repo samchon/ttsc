@@ -15,6 +15,10 @@ import (
 // files, so without them an unchanged request would keep the flags of an older
 // .gitignore (samchon/ttsc#2352) or Git configuration (samchon/ttsc#2409).
 type ignoredMembership struct {
+  // project is the folder whose own place marks none of its sources. The rules
+  // that judge it are among those of the sources below it.
+  project string
+
   // files holds each source asked about and whether Git ignores it.
   files map[string]bool
 
@@ -57,8 +61,8 @@ type ignoreRule struct {
   hashed bool
 }
 
-func newIgnoredMembership() ignoredMembership {
-  return ignoredMembership{git: graph.RunGit, environment: os.Getenv, read: os.ReadFile}
+func newIgnoredMembership(project string) ignoredMembership {
+  return ignoredMembership{project: project, git: graph.RunGit, environment: os.Getenv, read: os.ReadFile}
 }
 
 // answer asks Git about the sources of a graph being published. A full
@@ -129,7 +133,7 @@ func (m *ignoredMembership) judge(sources []string) map[string]bool {
     }
   }
   m.observe(paths, false)
-  return graph.GitIgnoredPaths(sources, m.git)
+  return graph.GitIgnoredPaths(m.project, sources, m.git)
 }
 
 // configure learns the configuration of a worktree. Git names files the

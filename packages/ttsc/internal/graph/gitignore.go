@@ -77,8 +77,8 @@ func gitProcess(arguments []string, input string, environment []string) *exec.Cm
 // @evidence contracts/performance.md#efficient-algorithms One scan of the nodes collects each file once.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A one-shot dump asks once; the resident session owns reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The file list is local to the call.
-func GitIgnoredFiles(g *Graph, git GitCommand) map[string]bool {
-  return GitIgnoredPaths(PhysicalSources(g), git)
+func GitIgnoredFiles(project string, g *Graph, git GitCommand) map[string]bool {
+  return GitIgnoredPaths(project, PhysicalSources(g), git)
 }
 
 // PhysicalSources lists each file of the disk that declares a node of the
@@ -117,26 +117,49 @@ func PhysicalSources(g *Graph) []string {
 // file is asked about at its physical place, where Git tracks it
 // (samchon/ttsc#2500).
 //
-// @evidence contracts/common.md#principled-implementation Git check-ignore decides membership by the ignore rules and index of the repository that holds each file, over its NUL-delimited protocol. A failed query contributes no ignored path, because this optional result has no error lane.
+// A repository around the project can ignore the project's folder. That tells
+// where the project was put, not which of its files are generated, so nothing
+// below the folder is returned then (samchon/ttsc#2769). Git does not look at
+// rules inside an ignored folder, so those select nothing either. An empty
+// project asks about no folder.
+//
+// @evidence contracts/common.md#principled-implementation Git check-ignore decides membership by the ignore rules and index of the repository that holds each file, over its NUL-delimited protocol, and answers for the project's folder in the same way. A failed query contributes no ignored path, because this optional result has no error lane.
 // @evidence contracts/common.md#clear-and-simple-design The files are grouped, asked and read by one function each, and the command that runs Git is the caller's.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed for a file Git did not name.
-// @evidence contracts/common.md#meaningful-documentation The comment states every empty result and why repositories are asked apart.
+// @evidence contracts/common.md#meaningful-documentation The comment states every empty result, why repositories are asked apart and what an ignored project folder means.
 // @evidence contracts/portability.md#os-neutral-implementation Answers return to the compiler's own spelling whichever physical path was asked about, and the -z protocol carries filenames without quoting.
 // @evidence contracts/performance.md#efficient-algorithms One command per repository evaluates all of its files, so a project inside one repository starts one process.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A caller that keeps the answer observes GitIgnoreInputs and ReadGitConfiguration to know when to ask again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The command owns its process until it returns. The returned substrings can retain the complete output.
-func GitIgnoredPaths(files []string, git GitCommand) map[string]bool {
+func GitIgnoredPaths(project string, files []string, git GitCommand) map[string]bool {
   ignored := map[string]bool{}
-  groups, spellings := newGitRepositories().group(files)
+  repositories := newGitRepositories()
+  groups, spellings := repositories.group(files)
+  folder, below := "", func(string) bool { return false }
+  if project != "" {
+    folder = filepath.Dir(repositories.locate(filepath.Join(project, "tsconfig.json")))
+    below = func(path string) bool {
+      return strings.HasPrefix(filepath.Clean(path), strings.TrimSuffix(folder, string(filepath.Separator))+string(filepath.Separator))
+    }
+  }
   for top, owned := range groups {
     if top == "" {
       continue
+    }
+    // No rule can ignore the root of its own worktree.
+    asksFolder := top != folder && slices.ContainsFunc(owned, below)
+    if asksFolder {
+      owned = append(owned, folder)
     }
     // check-ignore exits 0 with the ignored paths on stdout, 1 with no output
     // when none match, and 128 when it cannot go on. Only stdout matters: read
     // whatever it holds.
     out, _ := git([]string{"-C", top, "check-ignore", "--stdin", "-z"}, gitIgnoreQuery(owned))
-    for _, path := range gitIgnoredAnswer(string(out)) {
+    answer := gitIgnoredAnswer(string(out))
+    if asksFolder && slices.Contains(answer, folder) {
+      answer = slices.DeleteFunc(answer, below)
+    }
+    for _, path := range answer {
       for _, file := range spellings[path] {
         ignored[file] = true
       }

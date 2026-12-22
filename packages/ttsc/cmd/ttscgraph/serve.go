@@ -302,7 +302,7 @@ func unloadedGraphSession(cwd, tsconfig string, options driver.LoadProgramOption
     cwd:         cwd,
     tsconfig:    tsconfig,
     loadOptions: options,
-    ignored:     newIgnoredMembership(),
+    ignored:     newIgnoredMembership(cwd),
     producer:    serveProducer(),
   }
 }

@@ -34,7 +34,9 @@ import (
 //     and create a repository below the first (samchon/ttsc#2409).
 //  6. Edit an included configuration file between Git's answer that first names it
 //     and its observation, then write the ignore file it names now.
-//  7. Replace a folder above a source by a link to a folder with the same text
+//  7. Ignore the project's own folder, and then a source in it instead
+//     (samchon/ttsc#2769).
+//  8. Replace a folder above a source by a link to a folder with the same text
 //     and no rules, which Git judges elsewhere (samchon/ttsc#2500).
 //
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
@@ -358,6 +360,49 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     membership := ignoredMembership{rules: map[string]ignoreRule{"unknown": {metadata: unknown}, "missing": {metadata: missing}}}
     if membership.stands("unknown", unknown, nil) || !membership.stands("missing", missing, nil) {
       t.Error("an unreadable rule file stands, or an absent one does not")
+    }
+  })
+
+  t.Run("project in an ignored folder", func(t *testing.T) {
+    owner, err := filepath.EvalSymlinks(t.TempDir())
+    if err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Mkdir(filepath.Join(owner, ".git"), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    project, rules := filepath.Join(owner, "scratch"), filepath.Join(owner, ".gitignore")
+    source := filepath.Join(project, "index.ts")
+    writeGraphFile(t, source, "export {};\n")
+    writeGraphFile(t, rules, "scratch\n")
+    membership := newIgnoredMembership(project)
+    membership.environment = nil
+    membership.git = func(arguments []string, input string) ([]byte, error) {
+      if !slices.Contains(arguments, "check-ignore") {
+        return nil, errors.New("exit status 1")
+      }
+      content, err := os.ReadFile(rules)
+      if err != nil {
+        t.Fatal(err)
+      }
+      if string(content) == "scratch\n" {
+        return []byte(input), nil
+      }
+      return []byte(source + "\x00"), nil
+    }
+    built := &graph.Graph{Nodes: map[string]*graph.Node{"source": {File: source}}}
+    if ignored := membership.answer(built, true); ignored[source] {
+      t.Error("the place of a project marks its sources (samchon/ttsc#2769)")
+    }
+    if membership.moved(nil) {
+      t.Error("an unmoved rule on the project's folder was judged differently")
+    }
+    writeGraphFile(t, rules, "scratch/index.ts\n")
+    if !membership.moved(nil) {
+      t.Error("a source stayed unmarked after a rule selected it instead of the folder")
+    }
+    if ignored := membership.answer(built, true); !ignored[source] {
+      t.Error("a rule inside the project marks nothing")
     }
   })
 

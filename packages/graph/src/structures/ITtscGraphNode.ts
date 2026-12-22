@@ -61,7 +61,7 @@ export interface ITtscGraphNode {
   /**
    * True when `file` is git-ignored generated code (Prisma client, codegen
    * output); projections desurface these so generated nodes do not bury the
-   * authored graph.
+   * authored graph. A rule that ignores the project's own folder marks nothing.
    */
   ignored?: boolean;
 
