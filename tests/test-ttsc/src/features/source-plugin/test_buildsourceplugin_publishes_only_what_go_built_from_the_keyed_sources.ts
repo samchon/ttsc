@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { CachePrunePolicy } from "../../../../../packages/ttsc/src/plugin/internal/source/CachePrunePolicy";
+import type { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/src/plugin/internal/source/buildSourcePlugin";
@@ -297,6 +298,41 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
   build(failed);
   assert.equal(builds().length, 1);
   assert.equal(published(failed).length, 1);
+
+  // A selection of the load is taken for the content it was made from, and for
+  // no other module, contributor or environment (samchon/ttsc#2779).
+  const wanted: string[] = [];
+  class Asked extends Map<string, NativeSourcePackages.Package> {
+    public override get(key: string): undefined {
+      wanted.push(key);
+      return undefined;
+    }
+  }
+  const lists = (name: string, options: Parameters<typeof build>[1]) => {
+    build(`selected-${name}`, options);
+    return commands.filter(({ args }) => args[0] === "list").length;
+  };
+  assert.equal(lists("asked", { selections: new Asked() }), 1);
+  assert.equal(wanted.length, 2);
+  const selections = new Map(
+    wanted.map((key, index) => [
+      key,
+      { GoFiles: ["any.go"], Name: ["main", "rule"][index]! },
+    ]),
+  );
+  assert.equal(lists("same", { selections }), 0);
+  for (const changed of [
+    path.join(source, "main.go"),
+    path.join(rule, "rule.go"),
+  ]) {
+    const bytes = fs.readFileSync(changed);
+    fs.appendFileSync(changed, "// other\n");
+    const name = path.basename(changed, ".go");
+    assert.equal(lists(name, { selections }), 1, name);
+    fs.writeFileSync(changed, bytes);
+  }
+  const tagged = { ...env, GOFLAGS: "-tags=other" };
+  assert.equal(lists("environment", { env: tagged, selections }), 1);
 
   // A package of the other kind than the host was composed for.
   assert.throws(

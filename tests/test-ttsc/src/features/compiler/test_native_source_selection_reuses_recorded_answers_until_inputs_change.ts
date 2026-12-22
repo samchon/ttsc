@@ -202,8 +202,10 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   // 4. Neither an error nor the other mode answers for a selection.
   const empty = path.join(module, "cmd", "empty");
   for (let attempt = 0; attempt < 2; ++attempt) {
-    const refused = own(base, empty);
+    const selections = new Map<string, NativeSourcePackages.Package>();
+    const refused = own(base, empty, { overlays: [], selections });
     assert.equal(refused.listed, true, "an erroneous selection is not kept");
+    assert.equal(selections.size, 0, "nor is it shared");
     assert.ok(refused.value.Error);
   }
   own(base, tool, { overlays: [overlay] });
@@ -277,7 +279,14 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
       const moved = `${bytes}\n${comment} moved ${input}\n`;
       try {
         start(fresh);
-        const readings = { overlays: [overlay], sources: digests() };
+        // What the builds of a load may take instead of asking Go again.
+        const between = new Map<string, NativeSourcePackages.Package>();
+        const still = new Map<string, NativeSourcePackages.Package>();
+        const readings = {
+          overlays: [overlay],
+          selections: between,
+          sources: digests(),
+        };
         if (early) start(moved);
         else
           go.reply = ({ args }) => {
@@ -289,8 +298,13 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
           };
         assert.equal(select(readings).listed, true);
         start(fresh);
-        const plain = { overlays: [overlay] };
+        const plain = { overlays: [overlay], selections: still };
         assert.equal(select(plain).listed, true, "it moved in between");
+        assert.deepEqual(
+          [between.size, still.size],
+          [0, select === generic ? 0 : 1],
+          "only a proven selection of the module itself is shared",
+        );
         assert.equal(select(plain).listed, false, "it stood still");
       } finally {
         go.reply = () => undefined;
