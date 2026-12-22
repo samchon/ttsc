@@ -812,11 +812,16 @@ func runRuleFindingsSnapshotFile(
     engine.SetCurrentDirectory(root)
     filePath := filepath.Join(root, "src", fileName)
     writeFile(t, filePath, source)
+    // A Program parses the decoded text, which holds no byte order mark.
+    text, ok := readSourceText(filePath)
+    if !ok {
+      t.Fatalf("%s: cannot read %s", ruleName, filePath)
+    }
     var file *shimast.SourceFile
     if strings.EqualFold(filepath.Ext(fileName), ".tsx") {
-      file = parseTSXFile(t, filePath, source)
+      file = parseTSXFile(t, filePath, text)
     } else {
-      file = parseTSFile(t, filePath, source)
+      file = parseTSFile(t, filePath, text)
     }
     findings := engine.Run([]*shimast.SourceFile{file}, nil)
     if err := validateSemanticRuleFindings(RuleConfig{ruleName: SeverityError}, findings); err != nil {
