@@ -11,8 +11,8 @@ import (
 //
 //  1. Print lists, imports, calls, functions, blocks and statements within a
 //     width they fit and one they exceed.
-//  2. Print what holds a comment or an unknown statement over several lines,
-//     and require that it is reported as uncovered.
+//  2. Print what holds a comment or an unknown part over several lines, below
+//     every kind that has children, and require that it is reported as uncovered.
 //  3. Take a part away from a parsed node, and require its source text.
 //  4. Hand each printer no node, and nodes that stand in no source.
 //
@@ -91,6 +91,16 @@ func TestPrintNodesFollowTheirKind(t *testing.T) {
     {source: "foo(() => {\n  // note\n});", kind: call},
     {source: "run(() => {\n  a();\n  // note\n  b();\n});", kind: call},
     {source: "run(() => {\n  do {\n    a();\n  } while (ready);\n});", kind: call},
+    {source: "x = [() => {\n  // note\n}];", kind: array},
+    {source: "x = { a: () => {\n  // note\n} };", kind: object},
+    {source: "x = (() => {\n  // note\n});", kind: paren},
+    {source: "new Foo(() => {\n  // note\n});", kind: construct},
+    {source: "x = function () {\n  // note\n};", kind: function},
+    {source: "function f() { return () => {\n  // note\n}; }", kind: result},
+    {source: "foo(() => {\n  // note\n});", kind: expression},
+    {source: "export { a\n  as b };", kind: exports},
+    {source: "import { a\n  as b } from \"x\";", kind: imports},
+    {source: "import { a\n  as b } from \"x\";", kind: module},
 
     {source: "foo() /* note */;", kind: expression, want: "foo() /* note */;"},
     {source: "function f() { return x /* note */; }", kind: result, want: "return x /* note */;"},
