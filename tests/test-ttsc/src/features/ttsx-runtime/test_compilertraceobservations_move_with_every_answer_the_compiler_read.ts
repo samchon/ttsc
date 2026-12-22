@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CompilerRootNames } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerRootNames";
 import { CompilerTraceObservations } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerTraceObservations";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
@@ -25,6 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    `--types` restated, which leaves nothing recorded.
  * 5. Add a JavaScript file without `allowJs`, with an inherited one and with a
  *    restated one: only the first record holds (samchon/ttsc#2460).
+ * 6. Link the source directory twice into itself: the walk ends there, and a link
+ *    that comes to lead to an equal copy moves (samchon/ttsc#2473).
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.
  * @evidence contracts/testing.md#independent-expectations The report lines copy the compiler's published trace messages. Which change matters follows from TypeScript's rules for includes, excludes, automatic types and package metadata, written literally per row.
@@ -280,4 +283,34 @@ export function test_compilertraceobservations_move_with_every_answer_the_compil
     ["a restated option", record(["--allowJs", "true"]), "src"],
   ] as const)
     changed(script, () => assert.equal(replay(observed), named(moved), name));
+
+  // Two links back to the source directory: each is listed where it is met,
+  // and again below no other. A link that comes to lead elsewhere moves.
+  const link = (name: string, target: string): void =>
+    fs.symlinkSync(at(target), at(name), "junction");
+  link("src/loop", "src");
+  link("src/turn", "src");
+  const looped = record();
+  assert.deepEqual(
+    Object.entries(looped.observations!)
+      .filter(([, observed]) => observed.accessibleEntries !== undefined)
+      .map(([file]) => path.relative(root, file).replaceAll(path.sep, "/"))
+      .sort(),
+    ["src", "src/data", "src/loop", "src/nested", "src/turn"],
+  );
+  assert.equal(replay(looped), undefined);
+  assert.equal(
+    CompilerRootNames.sourceRoot([at("tsconfig.json")]),
+    at("src"),
+    "the derived source root ends at the links too",
+  );
+  fs.cpSync(at("src"), at("copy"), {
+    filter: (file) => !/[\\/](?:loop|turn)$/.test(file),
+    recursive: true,
+  });
+  link("copy/loop", "copy");
+  link("copy/turn", "copy");
+  fs.unlinkSync(at("src/turn"));
+  link("src/turn", "copy");
+  assert.equal(replay(looped), at("src/turn"));
 }

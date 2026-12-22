@@ -1,7 +1,7 @@
 import path from "node:path";
 
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
-import { listCompilerEntries } from "../input/listCompilerEntries";
+import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { readJsoncFile } from "../project/readJsoncFile";
 
 /**
@@ -141,7 +141,7 @@ export namespace CompilerRootNames {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A fixed `rootDir` or `composite`, or an unreadable config or include set, answers undefined instead of a guess.
    * @evidence contracts/common.md#meaningful-documentation The summary states when a root is answered.
    * @evidence contracts/portability.md#os-neutral-implementation Paths are joined and compared with the host's path API.
-   * @evidence contracts/performance.md#efficient-algorithms Each include directory is listed once.
+   * @evidence contracts/performance.md#efficient-algorithms Each include pattern lists each directory it reaches once.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each recording and replay derives the current root.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The walk's lists are released when it returns.
    */
@@ -161,27 +161,13 @@ export namespace CompilerRootNames {
     if (groups === undefined) return undefined;
     const allowed = extensions(configPaths);
     const files: string[] = [];
-    const pending = groups.includes.map((include) => ({
-      directory: include.base,
-      recursive: include.recursive,
-    }));
-    const seen = new Set<string>();
-    while (pending.length !== 0) {
-      const current = pending.pop()!;
-      if (seen.has(current.directory)) continue;
-      seen.add(current.directory);
-      const entries = listCompilerEntries(current.directory);
-      if (entries === undefined) continue;
-      for (const name of select(entries.files, allowed))
-        files.push(path.join(current.directory, name));
-      if (!current.recursive) continue;
-      for (const name of entries.directories)
-        if (groups.descends(current.directory, name))
-          pending.push({
-            directory: path.join(current.directory, name),
-            recursive: true,
-          });
-    }
+    for (const { base, recursive } of groups.includes)
+      for (const { directory, entries } of walkCompilerDirectories(
+        base,
+        recursive ? groups.descends : undefined,
+      ))
+        for (const name of select(entries?.files ?? [], allowed))
+          files.push(path.join(directory, name));
     if (files.length === 0) return path.dirname(path.resolve(config));
     let root = path.dirname(files[0]!);
     for (const file of files) {

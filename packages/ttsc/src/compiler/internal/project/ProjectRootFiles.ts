@@ -8,7 +8,7 @@ import type { PluginContentIdentities } from "../../../plugin/internal/source/Pl
 import { PluginLoadAnswers } from "../../../plugin/internal/source/PluginLoadAnswers";
 import { CompilerRootNames } from "../build/CompilerRootNames";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
-import { listCompilerEntries } from "../input/listCompilerEntries";
+import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { outputText } from "../outputText";
 import { resolveTsgo } from "../resolveTsgo";
 import { spawnNative } from "../spawnNative";
@@ -189,34 +189,24 @@ export namespace ProjectRootFiles {
         read,
       );
       const directories: unknown[][] = [];
-      const walk = (
-        directory: string,
-        recursive: boolean,
-        above: readonly string[],
-      ): void => {
-        if (directories.length === DIRECTORY_LIMIT)
-          throw new Error("too many directories");
-        const listed = listCompilerEntries(directory);
-        if (listed === undefined) {
-          // An include can name one file, whose presence decides the list.
-          directories.push([directory, fs.existsSync(directory)]);
-          return;
-        }
-        const physical = fs.realpathSync.native(directory);
-        directories.push([
-          directory,
-          physical,
-          listed.directories,
-          CompilerRootNames.select(listed.files, extensions),
-        ]);
-        // A link back to a directory above ends the descent there.
-        if (!recursive || above.includes(physical)) return;
-        for (const name of listed.directories)
-          if (groups.descends(directory, name))
-            walk(path.join(directory, name), true, [...above, physical]);
-      };
       for (const { base, recursive } of groups.includes)
-        walk(base, recursive, []);
+        for (const { directory, entries, physical } of walkCompilerDirectories(
+          base,
+          recursive ? groups.descends : undefined,
+        )) {
+          if (directories.length === DIRECTORY_LIMIT) return undefined;
+          directories.push(
+            entries === undefined
+              ? // An include can name one file, whose presence decides the list.
+                [directory, fs.existsSync(directory)]
+              : [
+                  directory,
+                  physical,
+                  entries.directories,
+                  CompilerRootNames.select(entries.files, extensions),
+                ],
+          );
+        }
       return [compiler, config, files, directories];
     } catch {
       return undefined;

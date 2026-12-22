@@ -5,8 +5,8 @@ import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTar
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
-import { listCompilerEntries } from "../input/listCompilerEntries";
 import { packageManifestProjection } from "../input/packageManifestProjection";
+import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { CompilerRootNames } from "./CompilerRootNames";
@@ -452,10 +452,12 @@ export namespace CompilerTraceObservations {
     contents: RuntimeInputContents.Session,
     extensions: readonly string[] | undefined,
   ): void {
-    const pending = [root];
-    while (pending.length !== 0) {
-      const directory = pending.pop()!;
-      const entries = listCompilerEntries(directory);
+    for (const {
+      directory,
+      entries,
+      physical,
+      returns,
+    } of walkCompilerDirectories(root, descends)) {
       contents.settleDirectory(directory);
       if (entries === undefined) {
         at(directory).directoryExists = false;
@@ -467,9 +469,8 @@ export namespace CompilerTraceObservations {
         files: CompilerRootNames.select(entries.files, extensions),
       };
       if (extensions !== undefined) observation.rootExtensions = extensions;
-      if (descends === undefined) continue;
-      for (const name of entries.directories)
-        if (descends(directory, name)) pending.push(path.join(directory, name));
+      // Nothing below a returning link is listed, so the link itself must stay.
+      if (returns) observation.realpath = { ok: true, path: physical! };
     }
   }
 
