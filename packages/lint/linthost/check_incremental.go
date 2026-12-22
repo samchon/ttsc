@@ -104,7 +104,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     dir:              opts.checkIncrementalDir,
     logicalBuildInfo: logicalBuildInfo,
     buildInfo:        digestIncrementalFile(buildInfoBytes),
-    prog:            prog,
+    prog:             prog,
     engine:           engine,
     configHash:       configHash,
     canPersistLint:   configStable,
@@ -257,7 +257,7 @@ func (s *incrementalCheckSession) finish() {
     Format:     lintIncrementalStateFormat,
     ConfigHash: s.configHash,
     BuildInfo:  s.buildInfo,
-    Files:     make(map[string]persistedFileLint, len(s.fileVersions)),
+    Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
   }
   for _, sf := range s.prog.tsProgram.SourceFiles() {
     if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
