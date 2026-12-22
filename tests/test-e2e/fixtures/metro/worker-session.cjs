@@ -32,16 +32,22 @@ async function configure() {
   const cold = fingerprint();
   assert.match(cold, /^[a-f0-9]{64}$/);
 
-  const run = async (workerMode) => {
+  // Metro starts its workers through jest-worker, which numbers each of them in
+  // its environment (samchon/ttsc#2819).
+  const run = async (workerMode, number = 1) => {
     const { stdout } = await execFile(
       process.execPath,
       [__filename, workerMode, JSON.stringify({ root, helper, transformer, source })],
-      { cwd: root, windowsHide: true },
+      {
+        cwd: root,
+        env: { ...process.env, JEST_WORKER_ID: String(number) },
+        windowsHide: true,
+      },
     );
     return JSON.parse(stdout);
   };
   const coldStart = performance.now();
-  const admitted = await Promise.allSettled([run("cold"), run("cold")]);
+  const admitted = await Promise.allSettled([run("cold", 1), run("cold", 2)]);
   const failures = admitted.filter(({ status }) => status === "rejected");
   if (failures.length) {
     throw new AggregateError(failures.map(({ reason }) => reason), "Metro workers");
