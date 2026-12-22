@@ -101,9 +101,9 @@ export type ExpectedServerRestartHandler = {
  *
  * Errors always delegate to fallback. One marked close returns the supplied
  * restart result and clears the flag; later unmarked closes preserve the
- * fallback crash policy. A close before the first start succeeded returns `end`,
- * because a server that cannot start would fail the same way on every restart.
- * A retired client always ends.
+ * fallback crash policy. A close before the first start succeeded returns
+ * `end`, because a server that cannot start would fail the same way on every
+ * restart. A retired client always ends.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A closure implements the supported ErrorHandler extension rather than

@@ -12,8 +12,8 @@ type Metadata = Parameters<typeof selectVersion>[0];
  * `latest`, avoids deprecated ones, and admits a prerelease only when a range,
  * a tag or an exact version asks for it.
  *
- * 1. Offer one release with two prereleases, and select it by wildcard, tag,
- *    exact version, prerelease range and combinations of them.
+ * 1. Offer one release with two prereleases, and select it by wildcard, tag, exact
+ *    version, prerelease range and combinations of them.
  * 2. Offer a `latest` that is behind the highest version, one that is deprecated
  *    beside a withdrawn notice, and a package that has only prereleases.
  * 3. Require disjoint combinations and an unknown tag to throw.

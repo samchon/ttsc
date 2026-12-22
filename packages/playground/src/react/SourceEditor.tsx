@@ -8,9 +8,10 @@ import type { ISourceEditorProps } from "../structures/ISourceEditorProps";
 import { EditorExtraLibs } from "./internal/EditorExtraLibs";
 
 /**
- * Bind controlled source text to Monaco and keep its declaration libraries equal
- * to the latest map. Owned extra-lib registrations are disposed on replacement
- * and unmount; this component uses Monaco's shared TypeScript defaults.
+ * Bind controlled source text to Monaco and keep its declaration libraries
+ * equal to the latest map. Owned extra-lib registrations are disposed on
+ * replacement and unmount; this component uses Monaco's shared TypeScript
+ * defaults.
  *
  * @evidence contracts/common.md#principled-implementation Controlled changes publish full text, virtual URIs identify models, and the registry installs the current declarations whether they or the editor arrive first. Monaco preview suppresses unresolved-module diagnostics; the real Worker compile remains authoritative.
  * @evidence contracts/common.md#clear-and-simple-design Editor presentation stays local and declaration registration belongs to EditorExtraLibs, while source state and compiler execution remain with the parent.

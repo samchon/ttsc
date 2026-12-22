@@ -42,7 +42,34 @@ export type ClientEntry<C extends ManagedClient> = {
    */
   ready: Promise<void>;
 
-  /** Release what was created beside the client, such as a file watcher. */
+  /**
+   * Release what was created beside the client, such as a file watcher.
+   *
+   * @evidence contracts/common.md#principled-implementation
+   *   Resources created with the client are released by the entry that owns it,
+   *   so a replaced client leaves no watcher behind.
+   *
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One callback hides from the registry which resources a client has.
+   *
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   Release is separate from stop, so it also happens when stop fails.
+   *
+   * @evidence contracts/common.md#meaningful-documentation
+   *   The comment names a file watcher as the kind of resource it releases.
+   *
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation
+   *   release is a function type and opens no file or process.
+   *
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   release is a function type with no computation to cost.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+   *   release is a function type; its implementation owns any reuse.
+   *
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   release is a function type and holds no state, handle or task.
+   */
   release: () => void;
 
   /** Project root in the spelling that opened the client. */

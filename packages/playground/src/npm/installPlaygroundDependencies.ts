@@ -44,8 +44,8 @@ const MAX_LOOKAHEAD = 8;
  *
  * Packages are solved one after another in queue order, so versions, errors and
  * progress do not depend on the network. Only their requests overlap: those of
- * the next few queued packages start early. A call that returns or fails cancels
- * the requests it no longer needs.
+ * the next few queued packages start early. A call that returns or fails
+ * cancels the requests it no longer needs.
  *
  * @evidence contracts/common.md#principled-implementation The queue unifies required ranges per exposed name and registry identity, pins reused exact versions and rejects incompatible required edges. Optional edges refine only compatible solves; verified tar bytes are confined before files enter consumer namespaces. Early requests carry bytes and never decisions.
  * @evidence contracts/common.md#clear-and-simple-design Graph coordination stays here while request ownership, registry transport, version selection, archive validation and file mapping have explicit helper boundaries.

@@ -13,7 +13,8 @@ import { rootKey } from "./serverResolution";
  * restart command must not depend on it.
  *
  * A root whose server failed to start is not started again by itself. Editor
- * events arrive with every opened file, and each would repeat the same failure.
+ * events arrive with every opened file, and each would repeat the same
+ * failure.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A promise chain orders plans, each entry's first start settles on its own,

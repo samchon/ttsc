@@ -14,10 +14,10 @@ import { BASE_OPTIONS, makeFakeWorker } from "../internal/fakeWorker";
  * HTTP. A site may leave an option out, which the worker reads as on while an
  * unset checkbox shows off.
  *
- * 1. Copy to a clipboard that accepts, one that refuses, one that throws and
- *    none at all.
- * 2. Fill omitted, undefined, false and site-defined options, and compile with
- *    the original record to see whether the worker runs the transform.
+ * 1. Copy to a clipboard that accepts, one that refuses, one that throws and none
+ *    at all.
+ * 2. Fill omitted, undefined, false and site-defined options, and compile with the
+ *    original record to see whether the worker runs the transform.
  *
  * @evidence contracts/testing.md#behavioral-verification copyToClipboard resolves to whether writeText fulfilled and passes the exact text, and fillTransformOptions returns the complete record whose typia flag equals the transform call that the worker makes for the original one.
  * @evidence contracts/testing.md#independent-expectations Outcomes follow from the authored clipboard doubles and from the documented defaults of ITransformOptions; the transform count comes from the worker, the other reader of the same record.
@@ -56,7 +56,10 @@ export const test_playground_controls_report_the_real_state =
     ][] = [
       [undefined, { typia: true, lint: true }],
       [{}, { typia: true, lint: true }],
-      [{ typia: undefined, lint: false }, { typia: true, lint: false }],
+      [
+        { typia: undefined, lint: false },
+        { typia: true, lint: false },
+      ],
       [{ typia: false }, { typia: false, lint: true }],
       [
         { typia: true, custom: undefined, other: false },

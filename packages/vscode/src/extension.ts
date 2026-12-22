@@ -719,7 +719,8 @@ function startClient(
  * servers to become ready, so one stuck start blocks neither the other roots
  * nor the restart command. Active documents select their own project; a startup
  * failure is shown once and waits for the user. Client entries own config
- * watchers; subscriptions own command and event handlers and the trace channel.
+ * watchers; subscriptions own command and event handlers and the trace
+ * channel.
  *
  * @evidence contracts/common.md#principled-implementation
  *   VS Code commands/events, RelativePattern, WorkspaceEdit and the

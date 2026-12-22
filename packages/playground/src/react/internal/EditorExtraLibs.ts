@@ -22,9 +22,9 @@ export interface IEditorLibTarget {
  * Keep an editor's declaration files equal to the latest map.
  *
  * The map and the editor arrive in either order: package declarations can load
- * before Monaco does, and `@monaco-editor/react` calls only the `onMount` of the
- * first render. The registry therefore holds the latest map itself and installs
- * it when the editor attaches.
+ * before Monaco does, and `@monaco-editor/react` calls only the `onMount` of
+ * the first render. The registry therefore holds the latest map itself and
+ * installs it when the editor attaches.
  *
  * @evidence contracts/common.md#principled-implementation The latest map and the attached target are both state, so whichever arrives second completes the installation.
  * @evidence contracts/common.md#clear-and-simple-design The class owns registration only; React keeps the map and Monaco keeps the declarations.
@@ -56,8 +56,8 @@ export class EditorExtraLibs {
   /**
    * Make this map the installed one, now or when an editor attaches.
    *
-   * Only files that were added, changed or removed are touched, so a new package
-   * does not register every other declaration again.
+   * Only files that were added, changed or removed are touched, so a new
+   * package does not register every other declaration again.
    *
    * @evidence contracts/common.md#principled-implementation Path and content decide whether a registration is still valid.
    * @evidence contracts/common.md#clear-and-simple-design Callers pass the whole map and never compute a difference.

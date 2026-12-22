@@ -11,9 +11,9 @@ import { lineColumnOf } from "./lineColumnOf";
  * Source text converts that boundary, including optional coordinates.
  *
  * `file` is the absolute virtual path that holds `source`. A diagnostic of
- * another file has no position in `source`, so it is placed at the start and its
- * message begins with the real location. Without `file`, every diagnostic is
- * taken as one of `source`.
+ * another file has no position in `source`, so it is placed at the start and
+ * its message begins with the real location. Without `file`, every diagnostic
+ * is taken as one of `source`.
  *
  * @evidence contracts/common.md#principled-implementation Native byte offsets and spans are converted against the same source into UTF-16 editor coordinates; optional line/byte-column metadata supplies the start only when the absolute offset is absent. Coordinates of another file are reported as text because they mean nothing in this source.
  * @evidence contracts/common.md#clear-and-simple-design A single mapping keeps WASM diagnostic fields and UI conventions separate from rendering.

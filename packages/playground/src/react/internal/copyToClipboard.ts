@@ -2,8 +2,8 @@
  * Copy text and report whether the clipboard accepted it.
  *
  * `clipboard` is undefined on a page without a secure context, such as plain
- * HTTP. The write starts before the first await, because browsers accept it only
- * while they handle the user's click or key.
+ * HTTP. The write starts before the first await, because browsers accept it
+ * only while they handle the user's click or key.
  *
  * @evidence contracts/common.md#principled-implementation The settled browser operation decides the answer; an absent clipboard and a refused permission are both a failed copy.
  * @evidence contracts/common.md#clear-and-simple-design One helper gives every copy button the same outcome while each keeps its own label and timer.

@@ -36,8 +36,8 @@ export interface IPlaygroundShellProps {
   optionToggles?: readonly IOptionToggle[];
 
   /**
-   * Initial values for the transform options. `typia` and `lint` are true unless
-   * given; other keys start as given.
+   * Initial values for the transform options. `typia` and `lint` are true
+   * unless given; other keys start as given.
    */
   defaultOptions?: ITransformOptions;
 

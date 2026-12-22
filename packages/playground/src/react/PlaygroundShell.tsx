@@ -44,8 +44,8 @@ type Tab = "javascript" | "lint";
 type ShareLabel = "Share" | "Copied ✓" | "Copy failed";
 
 /**
- * Coordinate the compiler Worker, dependency graph, controlled editors and
- * site execution hook. Compile epochs and Worker generations fence stale RPC
+ * Coordinate the compiler Worker, dependency graph, controlled editors and site
+ * execution hook. Compile epochs and Worker generations fence stale RPC
  * results; Execute has its own cancellation boundary.
  *
  * Source-root removal replaces the Worker and all dependency maps together.
@@ -433,12 +433,7 @@ export function PlaygroundShell({
       );
       return result ?? null;
     },
-    [
-      clearDependencyGraph,
-      client,
-      createCompilerService,
-      preinstalledPackages,
-    ],
+    [clearDependencyGraph, client, createCompilerService, preinstalledPackages],
   );
 
   // ── Run compile when source / options change ──

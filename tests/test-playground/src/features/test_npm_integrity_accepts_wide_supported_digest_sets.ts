@@ -40,11 +40,7 @@ export const test_npm_integrity_accepts_wide_supported_digest_sets =
       );
     }
     await assert.rejects(
-      verifyTarball(
-        bytes.buffer,
-        { integrity: `${bad} ${bad}` },
-        undefined,
-      ),
+      verifyTarball(bytes.buffer, { integrity: `${bad} ${bad}` }, undefined),
       /tarball integrity mismatch \(sha256\)/,
     );
   };
