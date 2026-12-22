@@ -1,2 +1,0 @@
-package left
-const Value = 1

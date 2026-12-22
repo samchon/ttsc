@@ -1,2 +1,0 @@
-package vendor
-const Value = 1

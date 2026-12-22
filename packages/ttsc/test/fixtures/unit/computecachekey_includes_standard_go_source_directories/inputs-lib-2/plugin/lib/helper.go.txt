@@ -1,2 +1,0 @@
-package lib
-const Value = 2
