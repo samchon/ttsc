@@ -319,8 +319,7 @@ export class WorkspaceProjectWatch {
       this.units.set(config, unit);
     }
     if (!unit.dirty && unit.result !== undefined) {
-      if (unit.delegated.length !== 0)
-        enqueue(config, unit.delegated, unit.owner);
+      if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
     // A notification for an edit made during this check marks it again.
@@ -352,8 +351,7 @@ export class WorkspaceProjectWatch {
       programFiles: result.programFiles,
       result,
     });
-    if (unit.delegated.length !== 0)
-      enqueue(config, unit.delegated, unit.owner);
+    if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
     return result;
   }
 
@@ -373,8 +371,7 @@ export class WorkspaceProjectWatch {
       this.units.set(config, unit);
     }
     if (!unit.dirty && unit.result !== undefined) {
-      if (unit.delegated.length !== 0)
-        enqueue(config, unit.delegated, unit.owner);
+      if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
     // A resident session publishes through a watch registered before it reads,
@@ -430,8 +427,7 @@ export class WorkspaceProjectWatch {
       // as the consumer's watch does, so no sibling check waits for it.
       unit.membership = { programFiles: result.programFiles, revision };
     }
-    if (unit.delegated.length !== 0)
-      enqueue(config, unit.delegated, unit.owner);
+    if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
     return result;
   }
 
@@ -558,10 +554,9 @@ export class WorkspaceProjectWatch {
     watched?: Unit,
   ): {
     options: RunBuildOptions;
-    record(): Pick<Unit, "captured" | "delegated" | "owner">;
+    record(): Pick<Unit, "captured" | "delegated">;
   } {
     let delegated: readonly string[] = [];
-    let owner: string | undefined;
     const captured: Captured = {};
     const topology = watched?.topology;
     const handlers: Pick<
@@ -591,9 +586,8 @@ export class WorkspaceProjectWatch {
       options: {
         cacheDir: this.options.cacheDir,
         checkers: this.options.checkers,
-        checkWorkspaceProjects: (_, configs, ownerConfig) => {
+        checkWorkspaceProjects: (_, configs) => {
           delegated = configs;
-          owner = ownerConfig;
           return { diagnostics: [], status: 0, stderr: "", stdout: "" };
         },
         cwd: path.dirname(config),
@@ -608,7 +602,6 @@ export class WorkspaceProjectWatch {
       record: () => ({
         captured: watched === undefined ? captured : undefined,
         delegated,
-        owner,
       }),
     };
   }
@@ -924,7 +917,6 @@ interface Unit {
     programFiles?: readonly string[];
     revision?: number;
   };
-  owner?: string;
   pending: PendingResidentCheckWatchChanges;
   programFiles?: readonly string[];
   published?: {
