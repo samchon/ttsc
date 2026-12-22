@@ -20,7 +20,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Refuse each malformed declaration, and a linked package in the check stage.
  * 2. Declare inputs that agree with the loader's reading, contradict it, lack a
- *    fingerprint or did not hold still.
+ *    fingerprint or did not hold still, and that two of three plugins agree on.
  * 3. Give a plugin a config file, and let discovery read the project manifest.
  * 4. Edit the config during the load, and make one manifest candidate a link to
  *    nowhere.
@@ -44,6 +44,8 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
       "one/main.go": "package main\n",
       "plugins/one.cjs": "// one\n",
       "plugins/package.json": "{}",
+      "plugins/three.cjs": "// three\n",
+      "plugins/two.cjs": "// two\n",
       settings: "",
     }),
   );
@@ -67,12 +69,16 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   const other = "0".repeat(64);
 
   let declared: object = {};
+  let claims: (string | null)[] = [];
   const evaluator = new AuthoredDescriptorEvaluator(() => ({
     hostInputHashes: {},
     name: "one",
     source: file("one"),
     stage: "check",
     ...declared,
+    ...(claims.length === 0
+      ? {}
+      : { hostInputHashes: { [extra]: claims.shift() } }),
   }));
   // An evaluation that prints is not recorded, so every load asks again.
   const evaluate = () => ({ stdout: "evaluated\n" });
@@ -215,6 +221,24 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     "a claim does not revive what moved while it was read",
   );
   evaluator.reply = evaluate;
+
+  // Three plugins read one file, and the second saw another state of it.
+  for (const [hashes, proof] of [
+    [[other, other, other], other],
+    [[other, null, other], undefined],
+  ] as const) {
+    claims = [...hashes];
+    const shared = load(
+      { hostInputs: [extra] },
+      {
+        entries: ["one", "two", "three"].map((name) => ({
+          transform: `./plugins/${name}.cjs`,
+        })),
+      },
+    );
+    assert.deepEqual(claims, [], "every plugin is evaluated");
+    assert.equal(shared.hostInputHashes[extra], proof);
+  }
 
   // 3. The native plugin proves a config file, unless the descriptor read it.
   const configFile = "./one.config.json";

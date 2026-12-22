@@ -29,6 +29,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 3. Prepare a cache root directly: a Go command, `forget` and a build that
  *    waits for another builder end the sharing, a refused root is not shared,
  *    and a root the caller named is left alone.
+ * 4. Move the toolchain while Go selects one plugin: the recorded selection of
+ *    another, checked before that, is asked again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole over real descriptors, sources and the default cache; V8 counts the calls without replacing a function.
  * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations, one at each end, follow from the contract; the other counts must not depend on the number of plugins.
@@ -41,6 +43,9 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
     TestProject.createProject({
       "tsconfig.json": '{"files":["src/index.ts"]}',
       "src/index.ts": "export {};\n",
+      "nested/go.mod": "module example.com/nested\n",
+      "nested/cmd/tool/main.go": "package main\n",
+      "plugins/nested.cjs": "// nested\n",
       ...Object.fromEntries(
         plugins.flatMap((name) => [
           [`${name}/go.mod`, `module example.com/${name}\n`],
@@ -61,7 +66,13 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
   );
   const evaluator = new AuthoredDescriptorEvaluator((request) => {
     const name = path.basename(request, ".cjs");
-    return { name, hostInputHashes: {}, source: file(name), stage: "check" };
+    return {
+      name,
+      hostInputHashes: {},
+      ...(name === "nested"
+        ? { source: file("nested/cmd/tool"), stage: "transform" }
+        : { source: file(name), stage: "check" }),
+    };
   });
   const go = new AuthoredGoTool(file("sdk"));
   go.authorOverlay();
@@ -287,4 +298,39 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       session.disconnect();
     }
   }
+
+  // 4. The proposal of "nested" shares its observations of the toolchain with
+  // the selection that admits it, unless Go ran between the two.
+  const pair = ["nested", "two"];
+  const answer = go.reply;
+  let selections = 0;
+  let upgrade = false;
+  go.reply = (query) => {
+    if (
+      query.binary === go.binary &&
+      query.args[0] === "list" &&
+      path.basename(query.cwd).startsWith("ttsc-package-selection-")
+    ) {
+      ++selections;
+      if (upgrade) fs.writeFileSync(path.join(go.sdk, "VERSION"), "go1.28.0\n");
+      upgrade = false;
+    }
+    return answer(query);
+  };
+  const selected = (): number => {
+    AuthoredGoTool.settle();
+    selections = 0;
+    load(pair);
+    return selections;
+  };
+  assert.ok(selected() >= 2, "a nested package is proposed, then admitted");
+  selected();
+  assert.equal(selected(), 0, "every selection is recorded");
+  fs.appendFileSync(file("two/main.go"), "// edited\n");
+  upgrade = true;
+  assert.equal(
+    selected(),
+    2,
+    "the edited plugin, then the one whose toolchain moved meanwhile",
+  );
 }
