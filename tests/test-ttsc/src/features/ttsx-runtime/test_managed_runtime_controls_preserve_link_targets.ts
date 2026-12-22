@@ -262,6 +262,12 @@ function assertInheritedClaims(props: {
       assert.throws(() => claim(change), message);
       assert.deepEqual(locks, []);
     }
+  // A manifest with a second name can be written from outside the run.
+  const alias = path.join(path.dirname(system), "alias.json");
+  fs.linkSync(manifest, alias);
+  assert.throws(() => claim(), /unsafe system runtime manifest/);
+  assert.deepEqual(locks, []);
+  fs.unlinkSync(alias);
   // Clean removed the run while this process waited for the lock.
   const parked = `${run}-removed`;
   assert.throws(

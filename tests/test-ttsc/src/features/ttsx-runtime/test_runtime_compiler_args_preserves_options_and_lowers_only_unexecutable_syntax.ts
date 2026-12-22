@@ -57,6 +57,8 @@ export function test_runtime_compiler_args_preserves_options_and_lowers_only_une
   ];
   const targetCases = [
     { options: { target: "ESNext" }, args: [] },
+    // `none` is how a config spells an unset module.
+    { options: { target: "ESNext", module: "None" }, args: [] },
     { options: { target: "ES2019" }, args: ["-t", "esnext"] },
     { options: { target: "ES2019" }, args: ["--TARGET", "ESNEXT"] },
     {

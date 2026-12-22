@@ -22,7 +22,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Assert text without a trailer is returned unchanged.
  * 2. Assert a missing-sibling external trailer is stripped entirely.
  * 3. Assert an already-inline `data:` map is rewritten to one trailer with an
- *    absolute source.
+ *    absolute source, in either encoding and for whichever source it serves.
  * 4. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs.
  * 5. Replace that map under the same text with ones whose sources are URLs.
@@ -94,6 +94,30 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
     assert.equal(inlineDecoded.mappings, "AAAA");
     assert.ok(
       reinlined.startsWith("exports.x = 1;\n//# sourceMappingURL=data:"),
+    );
+
+    // The same text served for another source names that source, and a map in
+    // percent encoding reads as the same map.
+    const otherFile = path.join(dir, "src", "other name.ts");
+    assert.deepEqual(
+      decodeInlineMap(
+        inlineServedSourceMap(
+          alreadyInline,
+          path.join(dir, "inline.js"),
+          otherFile,
+        ),
+      ).sources,
+      [pathToFileURL(otherFile).href],
+    );
+    assert.equal(
+      inlineServedSourceMap(
+        `exports.x = 1;\n//# sourceMappingURL=data:application/json,${encodeURIComponent(
+          Buffer.from(inlineMap, "base64").toString("utf8"),
+        )}`,
+        path.join(dir, "percent.js"),
+        sourceFile,
+      ),
+      reinlined,
     );
 
     // 4. Multi-source map → each relative source absolutized against map dir.
