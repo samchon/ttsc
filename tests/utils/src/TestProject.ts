@@ -211,7 +211,8 @@ export namespace TestProject {
    *
    * The returned path is removed on process exit unless unresolved process
    * ownership explicitly retains it or a nested tracked root. This prevents
-   * ordinary cases from leaving stale directories under the temporary root.
+   * ordinary cases from leaving stale directories under the temporary root. If
+   * the process is killed, the run root's owner or a later run removes it.
    *
    * @evidence contracts/common.md#principled-implementation mkdtemp creates an exclusive native directory; its physical root and ancestor identities are recorded for later retention validation.
    * @evidence contracts/common.md#clear-and-simple-design Allocation, exit cleanup enrollment and identity capture share one owner, preventing unrelated helpers from independently claiming the same root.
@@ -242,6 +243,8 @@ export namespace TestProject {
       location = next;
     }
     TEMP_IDENTITIES.set(dir, identities);
+    // The exit cleanup does not run in a killed process.
+    TestRunRoot.recordAllocation(identities[0]!);
     return dir;
   }
 
