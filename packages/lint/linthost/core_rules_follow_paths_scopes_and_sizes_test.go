@@ -84,6 +84,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"no-shadow", "f(function g() { let g; });", []string{"g"}},
     {"no-shadow", "function f(x) { return (x) => x; }", []string{"x"}},
     {"no-shadow", "let a: number = 1; () => { let a: string = 'b'; };", []string{"a"}},
+    {"no-shadow", "namespace A { class A {} } namespace B {} function f(B) {}", nil},
+    {"no-shadow", "namespace A { export type B = 1; } class A {} function f() { let A; }", []string{"A"}},
 
     {"no-redeclare", "namespace A { export var x = 1; } namespace B { export var x = 2; }", nil},
     {"no-redeclare", "class A { static { var b; } static { var b; } }", nil},
@@ -113,6 +115,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"prefer-arrow-callback", "f(function () { return function () { this; arguments; new.target; }; }); f(function g() { a.g; a.arguments; }); f(function () { import.meta; });", []string{"function () { return function () { this; arguments; new.target; }; }", "function g() { a.g; a.arguments; }", "function () { import.meta; }"}},
     {"prefer-arrow-callback", "f(function g() { return { g: 1, arguments: 2 }; });", []string{"function g() { return { g: 1, arguments: 2 }; }"}},
     {"prefer-arrow-callback", "f(function g(g) { return g; });", []string{"function g(g) { return g; }"}},
+    {"prefer-arrow-callback", "f(function (arguments) { return arguments; }); f(a && function () {});", []string{"function (arguments) { return arguments; }", "function () {}"}},
+    {"prefer-arrow-callback", "function g(arguments) { f(function () { return arguments; }); }", nil},
     {"prefer-arrow-callback", "f(a || function () { b; }); f(a ? (function () { c; }) : d); new F(a, a ?? function () { e; });", []string{"function () { b; }", "function () { c; }", "function () { e; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(this)); f(a || (function () { this.b; }).bind(this));", []string{"function () { this.a; }", "function () { this.b; }"}},
     {"prefer-arrow-callback", "f(function () { this.a; }.bind(b)); f(function () { this.a; }.bind(this, b)); f(function () { arguments; }.bind(this)); f(function () { this.a; }.bind(b).bind(this));", nil},
