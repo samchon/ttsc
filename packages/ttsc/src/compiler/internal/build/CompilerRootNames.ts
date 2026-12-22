@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { readJsoncFile } from "../project/readJsoncFile";
@@ -179,7 +180,7 @@ export namespace CompilerRootNames {
     for (const file of files) {
       while (
         root !== path.dirname(root) &&
-        path.relative(root, path.dirname(file)).startsWith("..")
+        !isPathWithin(path.dirname(file), root)
       )
         root = path.dirname(root);
     }

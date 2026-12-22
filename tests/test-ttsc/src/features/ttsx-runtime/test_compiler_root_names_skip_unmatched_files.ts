@@ -16,8 +16,9 @@ import { readJsoncFile } from "../../../../../packages/ttsc/src/compiler/interna
  *
  * 1. Filter one listing under each owner and value of the options that decide:
  *    TypeScript names always stay, a restated option keeps every name.
- * 2. Add that markdown file under a project with no rootDir and assert the derived
- *    source root is unchanged.
+ * 2. Add that markdown file under a project with no rootDir, then a source in a
+ *    folder below whose name begins with two dots, and assert the derived source
+ *    root is unchanged.
  * 3. Add a TypeScript file in a new directory and assert the root moves.
  *
  * @evidence contracts/testing.md#behavioral-verification The production filter and root walk read a real temporary project.
@@ -114,6 +115,12 @@ export function test_compiler_root_names_skip_unmatched_files(): void {
     fs.writeFileSync(config, JSON.stringify({ include: ["src"] }));
     const before = sourceRoot([config]);
     fs.writeFileSync(path.join(root, "src", "notes.md"), "note\n");
+    assert.equal(sourceRoot([config]), before);
+    fs.mkdirSync(path.join(root, "src", "..shared"));
+    fs.writeFileSync(
+      path.join(root, "src", "..shared", "inner.ts"),
+      "export const inner = 1;\n",
+    );
     assert.equal(sourceRoot([config]), before);
     fs.mkdirSync(path.join(root, "other"), { recursive: true });
     fs.writeFileSync(
