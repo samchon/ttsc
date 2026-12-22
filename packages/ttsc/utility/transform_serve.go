@@ -344,6 +344,8 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     var diagnostics []driver.Diagnostic
     var recovery *driver.TransformGraph
     if prog == nil {
+      // As in one-shot api-transform, no native plugin runs here, so there are
+      // no OnFailurePluginInputs to answer with.
       var err error
       prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
         ForceNoEmit:            true,

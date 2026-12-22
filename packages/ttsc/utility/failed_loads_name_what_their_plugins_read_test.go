@@ -1,6 +1,7 @@
 package utility
 
 import (
+  "bytes"
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
@@ -34,12 +35,15 @@ func (failingPreambleProbe) SourcePreamble(ctx driver.PluginContext) (string, er
 //  1. Refuse the document, repair it, then break the config beside a good
 //     document: every reply of check-serve and build-serve names the document
 //     with the text it had.
-//  2. Refuse it and break the config in a one-shot check: its observation
-//     document says the same and stays incomplete.
+//  2. Take the same steps with one-shot check, build and transform: the
+//     observation document, or the envelope, says the same, and is incomplete
+//     whenever the load failed. The envelope also carries the error.
+//  3. Transform a project without a config or a plugin: no file was named, so
+//     there is no envelope that a caller could keep.
 //
-// @evidence contracts/testing.md#behavioral-verification The real resident hosts and the one-shot check answer over a temporary project, and their replies and document are read.
+// @evidence contracts/testing.md#behavioral-verification The real resident hosts and one-shot commands answer over a temporary project, and their replies, documents and envelopes are read.
 // @evidence contracts/testing.md#independent-expectations The digest of each step is that of the authored text, and only the repaired step may succeed.
-// @evidence contracts/testing.md#distinguishing-cases A plugin's own error stands beside a config error after the plugin succeeded, and both beside a load that succeeds.
+// @evidence contracts/testing.md#distinguishing-cases A plugin's own error stands beside a config error after the plugin succeeded, both beside a load that succeeds, and an error with a named file beside one without.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over one small temporary project with a linked plugin as a value; it starts no process.
 func TestFailedLoadsNameWhatTheirPluginsRead(t *testing.T) {
   const config = `{"compilerOptions":{"lib":["es5"],"types":[],"skipDefaultLibCheck":true,"target":"es2020","module":"commonjs","rootDir":"src","outDir":"dist"},"include":["src"]}`
@@ -87,32 +91,62 @@ func TestFailedLoadsNameWhatTheirPluginsRead(t *testing.T) {
     })
   }
 
-  t.Run("check", func(t *testing.T) {
-    root, document := prepare(t)
-    for _, step := range steps {
-      writeCheckServeFile(t, document, step.text)
-      writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), step.config)
-      written := filepath.Join(t.TempDir(), "observations.json")
-      status := runCheck([]string{"--cwd", root, "--plugins-json", manifest, "--check-observations-json", written}, []any{failingPreambleProbe{}}, io.Discard, io.Discard)
-      if status != step.status {
-        t.Fatalf("%s: status %d, want %d", step.name, status, step.status)
+  // A one-shot command names them in the document its option asks for, and
+  // transform in its envelope.
+  for _, command := range []struct {
+    name, document string
+    run            func([]string, []any, io.Writer, io.Writer) int
+  }{
+    {"check", "--check-observations-json", runCheck},
+    {"build", "--emit-observations-json", runBuild},
+    {"transform", "", runTransform},
+  } {
+    t.Run(command.name, func(t *testing.T) {
+      root, document := prepare(t)
+      for _, step := range steps {
+        writeCheckServeFile(t, document, step.text)
+        writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), step.config)
+        args := []string{"--cwd", root, "--plugins-json", manifest}
+        written := filepath.Join(t.TempDir(), "observations.json")
+        if command.document != "" {
+          args = append(args, command.document, written)
+        }
+        var stdout, stderr bytes.Buffer
+        if status := command.run(args, []any{failingPreambleProbe{}}, &stdout, &stderr); status != step.status {
+          t.Fatalf("%s: status %d, want %d\n%s", step.name, status, step.status, &stderr)
+        }
+        data := stdout.Bytes()
+        if command.document != "" {
+          var err error
+          if data, err = os.ReadFile(written); err != nil {
+            t.Fatal(err)
+          }
+        }
+        var observed struct {
+          Diagnostics          []transformDiagnostic `json:"diagnostics"`
+          HostInputs           []string              `json:"hostInputs"`
+          HostInputHashes      map[string]*string    `json:"hostInputHashes"`
+          ObservationsComplete *bool                 `json:"observationsComplete"`
+        }
+        if err := json.Unmarshal(data, &observed); err != nil {
+          t.Fatalf("%s: %v in %q", step.name, err, data)
+        }
+        expect(t, step.name, document, step.text, observed.HostInputs, observed.HostInputHashes)
+        if incomplete := observed.ObservationsComplete != nil && !*observed.ObservationsComplete; incomplete != (step.status != 0) {
+          t.Errorf("%s: the inputs are marked incomplete: %t", step.name, incomplete)
+        }
+        if command.document == "" && (len(observed.Diagnostics) != 0) != (step.status != 0) {
+          t.Errorf("%s: the envelope reports %v", step.name, observed.Diagnostics)
+        }
       }
-      data, err := os.ReadFile(written)
-      if err != nil {
-        t.Fatal(err)
-      }
-      var observed struct {
-        HostInputs           []string           `json:"hostInputs"`
-        HostInputHashes      map[string]*string `json:"hostInputHashes"`
-        ObservationsComplete *bool              `json:"observationsComplete"`
-      }
-      if err := json.Unmarshal(data, &observed); err != nil {
-        t.Fatal(err)
-      }
-      expect(t, step.name, document, step.text, observed.HostInputs, observed.HostInputHashes)
-      if incomplete := observed.ObservationsComplete != nil && !*observed.ObservationsComplete; incomplete != (step.status != 0) {
-        t.Errorf("%s: the document is marked incomplete: %t", step.name, incomplete)
-      }
+    })
+  }
+
+  t.Run("transform without a named file", func(t *testing.T) {
+    root, _ := prepare(t) // It has no config yet, which is a load error.
+    var stdout bytes.Buffer
+    if status := runTransform([]string{"--cwd", root}, []any{}, &stdout, io.Discard); status != 2 || stdout.Len() != 0 {
+      t.Errorf("status %d with %q, want 2 without an envelope", status, &stdout)
     }
   })
 }

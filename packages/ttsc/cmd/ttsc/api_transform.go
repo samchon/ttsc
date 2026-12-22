@@ -77,6 +77,8 @@ type apiTransformResult struct {
 // after the borrowed source-response operation returns. That response owner
 // constructs the graph before linked source hooks and never emits files. Failed
 // config/argument parsing retains its actual recovery graph without a Program.
+// It asks for no OnFailurePluginInputs: the launcher runs this command only for
+// a project without native plugins, so nothing could report one.
 func runAPITransform(args []string) int {
   request, code := prepareAPITransformInvocation(args)
   if code != 0 {

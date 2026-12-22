@@ -66,6 +66,9 @@ type hostOptions struct {
   failureInputs func(*driver.TransformGraph)
   // failurePluginInputs receives what the plugins of such a load reported.
   failurePluginInputs func(driver.PluginInputReports)
+  // loadFailure receives the error of such a load after it was printed. A load
+  // that ended with diagnostics returns them instead.
+  loadFailure func(error)
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
@@ -270,8 +273,10 @@ func RunBuild(args []string) int {
 // proof. Callers own the artifact's removal.
 // A separately negotiated absolute emit-observations path receives this same
 // Program's compiler and native input witnesses before its checker lease closes,
-// including failing loaded builds. Unavailable optional observations withhold
-// reuse without changing the build status. They supply no authority by themselves.
+// including failing loaded builds. A load that ended without a Program names
+// what it and its plugins had read and stays marked incomplete. Unavailable
+// optional observations withhold reuse without changing the build status. They
+// supply no authority by themselves.
 // Program.Close returns its checker lease; it does not remove emitted files or
 // private metadata. Summary and diagnostic stream writes are best-effort here,
 // so a zero status does not certify delivery to the supplied io.Writer values.
@@ -301,19 +306,37 @@ func runBuild(args []string, linked []any, stdout, stderr io.Writer) int {
     return 2
   }
   opts.linked = linked
+  var prog *driver.Program
+  var recovery *driver.TransformGraph
+  var reports driver.PluginInputReports
+  if opts.emitObservationsJSON != "" {
+    // A watch asks for the document and follows the inputs it names, those of a
+    // failed load included (samchon/ttsc#2836). ttsx asks for it too, but keeps
+    // no build that wrote no provenance.
+    opts.failureInputs = func(graph *driver.TransformGraph) { recovery = graph }
+    opts.failurePluginInputs = func(reported driver.PluginInputReports) { reports = reported }
+  }
+  defer func() {
+    if opts.emitObservationsJSON != "" {
+      var err error
+      if prog != nil {
+        err = driver.WriteCheckObservationsJSON(opts.emitObservationsJSON, prog)
+      } else {
+        err = driver.WriteFailedCheckObservationsJSON(opts.emitObservationsJSON, recovery, reports)
+      }
+      if err != nil {
+        fmt.Fprintf(opts.stderr, "ttsc utility: emit observations write failed: %v\n", err)
+      }
+    }
+    if prog != nil {
+      _ = prog.Close()
+    }
+  }()
   prog, entries, diags, ok := loadUtilityProgramWithDiagnostics(opts)
   if !ok || prog == nil {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
     return 2
   }
-  defer prog.Close()
-  defer func() {
-    if opts.emitObservationsJSON != "" {
-      if err := driver.WriteCheckObservationsJSON(opts.emitObservationsJSON, prog); err != nil {
-        fmt.Fprintf(opts.stderr, "ttsc utility: emit observations write failed: %v\n", err)
-      }
-    }
-  }()
   if opts.noEmit {
     if status := reportAnalysisCheck(opts, prog, diags); status != 0 {
       return status
@@ -439,9 +462,10 @@ func RunTransform(args []string) int {
 // Failed projects retain diagnostics and recovery inputs but publish no partial
 // TypeScript. Encoding or response-write failure returns 3; project failure
 // returns 2.
-// Rejected flag admission or a loader error returns before response construction.
-// Config/argument diagnostics can retain observed recovery predicates without a
-// Program. A loaded generation's graph is captured
+// Rejected flag admission, or a loader error before a linked plugin named an
+// input, returns before response construction. Other failed loads answer without
+// a Program and retain the plugins' inputs; config/argument diagnostics also
+// retain observed recovery predicates. A loaded generation's graph is captured
 // before linked program hooks mutate its ASTs. Diagnostic stream reporting is
 // best-effort; response encoding and returned write errors determine delivery
 // status. Callers own the supplied stream lifetimes.
@@ -477,10 +501,24 @@ func runTransform(args []string, linked []any, stdout, stderr io.Writer) int {
 // opts.stdout and diagnostics to opts.stderr and returns the command status
 // with the Program it loaded, which the caller owns and must close. One-shot
 // transform closes it at once; resident transform-serve keeps it for the next
-// generation. A rejected load returns status 2 with no envelope and no Program.
+// generation.
+//
+// A load that ends without a Program returns status 2. Its envelope names the
+// files its plugins had read, because bundlers watch only what an envelope names
+// and the repair of such a file ends the failure (samchon/ttsc#2836). A load
+// error before any plugin named a file has no envelope: nothing recorded could
+// tell when to try again, so the caller must not keep it.
 func transformProject(opts hostOptions) (int, *driver.Program) {
   out := transformResult{TypeScript: map[string]string{}}
   opts.failureInputs = func(graph *driver.TransformGraph) { out.Graph = graph }
+  opts.failurePluginInputs = func(reports driver.PluginInputReports) {
+    out.HostInputs = reports.HostInputs
+    out.HostInputHashes = reports.HostInputHashes
+    out.HostInputRealpaths = reports.HostInputRealpaths
+    out.EnvironmentInputs = reports.EnvironmentInputs
+  }
+  var loadError error
+  opts.loadFailure = func(err error) { loadError = err }
   var prog *driver.Program
   var diags []driver.Diagnostic
   var ok bool
@@ -492,7 +530,7 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   } else {
     prog, _, diags, ok = loadUtilityProgramWithDiagnostics(opts)
   }
-  if !ok {
+  if !ok && (loadError == nil || len(out.HostInputs) == 0) {
     return 2, nil
   }
   if prog != nil {
@@ -510,6 +548,10 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   }
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
+  }
+  if loadError != nil {
+    // The loader printed it.
+    diags = append(diags, driver.Diagnostic{Message: loadError.Error()})
   }
   hasErrors := driver.CountErrors(diags) != 0
   if prog != nil && !hasErrors {
@@ -853,6 +895,9 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)
+    if opts.loadFailure != nil {
+      opts.loadFailure(err)
+    }
     return nil, nil, nil, false
   }
   if prog != nil {
