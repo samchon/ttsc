@@ -220,6 +220,8 @@ export namespace PluginBuildEnvironmentReadings {
    * @param directory Plugin source directory whose build environment is read.
    * @param refresh Bypass a cached reading.
    * @param projectRoot Project whose plugin cache root holds the records.
+   * @param scope Variables and working directory of the request.
+   * @param start Starts the worker when none is alive.
    * @evidence contracts/common.md#principled-implementation Worker results publish only under their exact current variable identity and still-current native pre-read witness; changed or unwitnessable transfer windows reject instead of publishing authority or retrying indefinitely.
    * @evidence contracts/common.md#clear-and-simple-design Qualified hits return immediately; equivalent misses share one pending promise and exclusive queued worker request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Go/environment/SDK preparation occurs in the worker rather than blocking the async host or fabricating a digest from compiler output.
@@ -233,20 +235,23 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     refresh = false,
     projectRoot?: string,
+    scope: Scope = process,
+    start: () => Worker = startWorker,
   ): Promise<string> {
-    directory = anchorDirectory(directory);
-    const known = refresh ? undefined : cached(directory);
+    directory = anchorDirectory(directory, scope);
+    const known = refresh ? undefined : cached(directory, scope);
     if (known !== undefined) return known;
-    const env = SidecarEnvironment.merge(process.env);
+    const env = SidecarEnvironment.merge(scope.env);
     const identity = key(directory, env);
     const existing = pending.get(identity);
     if (existing !== undefined) return existing;
-    if (projectRoot !== undefined) projectRoot = anchorDirectory(projectRoot);
+    if (projectRoot !== undefined)
+      projectRoot = anchorDirectory(projectRoot, scope);
     const request = (async () => {
-      const reading = await observe(directory, env, projectRoot);
+      const reading = await observe(directory, env, projectRoot, start);
       promote(reading.witness, directory, projectRoot, env);
       if (
-        identity !== key(directory, process.env) ||
+        identity !== key(directory, scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness)
       )
         throw new Error(
@@ -288,7 +293,7 @@ export namespace PluginBuildEnvironmentReadings {
    * Anchor before queuing while preserving native POSIX traversal through
    * links.
    */
-  function anchorDirectory(directory: string, scope: Scope = process): string {
+  function anchorDirectory(directory: string, scope: Scope): string {
     if (process.platform === "win32") {
       const root = path.parse(directory).root;
       // Win32 resolution supplies the drive for rooted and drive-relative names.
@@ -315,11 +320,12 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     env: NodeJS.ProcessEnv,
     projectRoot: string | undefined,
+    start: () => Worker,
   ): Promise<Reading> {
     const request = queue.then(
       () =>
         new Promise<Reading>((resolve, reject) => {
-          const current = acquireWorker();
+          const current = acquireWorker(start);
           current.ref();
           let settled = false;
           const release = (reusable: boolean) => {
@@ -369,9 +375,8 @@ export namespace PluginBuildEnvironmentReadings {
     return request;
   }
 
-  function acquireWorker(): Worker {
-    if (worker !== undefined) return worker;
-    const created = new Worker(
+  function startWorker(): Worker {
+    return new Worker(
       workerModuleUrl(
         path.join(
           __dirname,
@@ -380,6 +385,11 @@ export namespace PluginBuildEnvironmentReadings {
       ),
       { env: SHARE_ENV },
     );
+  }
+
+  function acquireWorker(start: () => Worker): Worker {
+    if (worker !== undefined) return worker;
+    const created = start();
     worker = created;
     const retire = () => {
       if (worker === created) worker = undefined;
