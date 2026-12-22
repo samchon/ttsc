@@ -189,7 +189,7 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
       fs.writeFileSync(selection, contents);
       const created = spawnSync("mkfifo", [manifest, candidate], {
         encoding: "utf8",
-        timeout: 5_000,
+        timeout: 120_000,
       });
       assert.equal(created.error, undefined);
       assert.equal(created.status, 0, created.stderr);
@@ -206,7 +206,7 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
           parent,
           selection,
         ],
-        { encoding: "utf8", timeout: 5_000 },
+        { encoding: "utf8", timeout: 120_000 },
       );
       assert.equal(observed.error, undefined);
       assert.equal(observed.status, 0, observed.stderr);

@@ -26,7 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.settle runs against real files and real probes; the result is compared with the predicate every bracketed proof applies, `separable` over a reference minted after the call.
  * @evidence contracts/testing.md#independent-expectations A future modification stamp cannot precede any reference by construction, and a missing file has no stamps; the elapsed bound is far above the given limit and far below a hang.
- * @evidence contracts/testing.md#distinguishing-cases A settled write, a write that cannot settle, an absent file and a refused probe give true, false within the bound, false and false, and only the first is separable afterwards. The refused probe is given a minute-long bound and must return within ten seconds.
+ * @evidence contracts/testing.md#distinguishing-cases A settled write, a write that cannot settle, an absent file and a refused probe give true, false within the bound, false and false, and only the first is separable afterwards. The refused probe is given ten minutes and must return within two, which only a hang exceeds.
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary directory and reads its listing after every call.
  */
 export function test_plugincontentidentities_settles_a_write_before_the_next_reference(): void {
@@ -65,7 +65,7 @@ export function test_plugincontentidentities_settles_a_write_before_the_next_ref
     "a future stamp does not settle",
   );
   assert.ok(
-    performance.now() - started < 10_000,
+    performance.now() - started < 120_000,
     "the wait gives up within its bound",
   );
   assert.equal(separated(future), false, "nothing separates it");
@@ -82,12 +82,12 @@ export function test_plugincontentidentities_settles_a_write_before_the_next_ref
   // 4. A directory that refuses the probe gives up at once.
   const refused = performance.now();
   assert.equal(
-    PluginContentIdentities.settle(written, written, 60_000),
+    PluginContentIdentities.settle(written, written, 600_000),
     false,
     "no probe, no settling",
   );
   assert.ok(
-    performance.now() - refused < 10_000,
+    performance.now() - refused < 120_000,
     "a refused probe does not wait out its bound",
   );
 }

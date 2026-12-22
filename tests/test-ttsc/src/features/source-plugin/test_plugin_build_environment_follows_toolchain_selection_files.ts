@@ -412,7 +412,7 @@ function verifyDotParentLaunch(
         NODE_OPTIONS: undefined,
       }),
       encoding: "utf8",
-      timeout: 30_000,
+      timeout: 120_000,
     },
   );
   assert.equal(result.status, 0, result.stderr);

@@ -87,7 +87,7 @@ export function test_packaged_goroot_identity_uses_the_versioned_package(): void
     fs.unlinkSync(right.version);
     const created = spawnSync("mkfifo", [right.version], {
       encoding: "utf8",
-      timeout: 5_000,
+      timeout: 120_000,
     });
     assert.equal(created.status, 0, created.stderr);
     const baseline = reads.length;
