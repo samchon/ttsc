@@ -11,7 +11,6 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
 import type { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
 import type { readProjectConfig } from "../../../compiler/internal/project/readProjectConfig";
-import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
@@ -672,8 +671,8 @@ function loadJavaScript(
  */
 function loaderAnswers(): RuntimeLoaderCapabilities.IAnswers | undefined {
   if (process.env.TTSX_DISABLE_CACHE === "1") return undefined;
-  const { PluginLoadAnswers, RuntimeManifestRegistry } = runtimeServePath();
-  const root = recordRoot(RuntimeManifestRegistry);
+  const { PluginLoadAnswers } = runtimeServePath();
+  const root = recordRoot(runtimeServePath());
   const version = ownPackageVersion();
   if (root === undefined || version === "unknown") return undefined;
   const store = {
@@ -1331,10 +1330,17 @@ function compilerIdentity(binary: string): string {
 /**
  * The cache root a descriptor evaluator's parent selected, or the one of the
  * first checked build that has any.
+ *
+ * @param loaded Whichever deferred barrel the caller needs anyway, so that
+ *   installing the hooks loads neither.
  */
-function recordRoot(
-  registry: Pick<typeof RuntimeManifestRegistry, "runtimeManifests">,
-): string | undefined {
+function recordRoot({
+  RuntimeManifestRegistry,
+  SidecarEnvironment,
+}: Pick<
+  typeof import("./RuntimeServePath"),
+  "RuntimeManifestRegistry" | "SidecarEnvironment"
+>): string | undefined {
   if (process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1") {
     const selected = SidecarEnvironment.read(
       process.env,
@@ -1342,12 +1348,10 @@ function recordRoot(
     );
     if (selected !== undefined && path.isAbsolute(selected)) return selected;
   }
-  const owner = registry
-    .runtimeManifests()
-    .find(
-      ({ orphanCacheDir }) =>
-        typeof orphanCacheDir === "string" && orphanCacheDir.length !== 0,
-    );
+  const owner = RuntimeManifestRegistry.runtimeManifests().find(
+    ({ orphanCacheDir }) =>
+      typeof orphanCacheDir === "string" && orphanCacheDir.length !== 0,
+  );
   return owner === undefined ? undefined : path.dirname(owner.orphanCacheDir!);
 }
 
@@ -1362,9 +1366,8 @@ function recordRoot(
  * process with neither streams as before and never selects a root itself.
  */
 function runtimeRecordStore(): PluginContentIdentities.Store | undefined {
-  const { PluginContentIdentities, RuntimeManifestRegistry } =
-    runtimeBuildPath();
-  const root = recordRoot(RuntimeManifestRegistry);
+  const { PluginContentIdentities } = runtimeBuildPath();
+  const root = recordRoot(runtimeBuildPath());
   if (root === undefined) return undefined;
   // One store per root serves the process: its references only grow older,
   // which can make fewer stamps separable but never more, and each identity

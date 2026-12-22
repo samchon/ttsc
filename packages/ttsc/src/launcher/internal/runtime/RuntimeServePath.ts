@@ -6,6 +6,7 @@
  * `RuntimeBuildPath` (`runBuild`, the plugin loader, the compiler spawn): that
  * graph cost each warm run's process about 0.3 s before its first module ran.
  */
+export { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 export { PluginLoadAnswers } from "../../../plugin/internal/source/PluginLoadAnswers";
 export { RuntimeEntrySources } from "./RuntimeEntrySources";
 export { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
