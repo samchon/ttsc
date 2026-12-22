@@ -293,7 +293,7 @@ const SNAPSHOT = record<ITtscGraphSnapshot>({
       tsconfig: TEXT,
       producer: PRODUCER,
       capabilities: list(TEXT),
-      universe: UNIVERSE,
+      universe: optional(UNIVERSE),
       sequence: NUMBER,
       generation: TEXT,
       baseSequence: optional(NUMBER),
@@ -312,8 +312,13 @@ const SNAPSHOT = record<ITtscGraphSnapshot>({
         }),
       ),
       deletes: list(TEXT),
-      manifest: list(
-        record<ITtscGraphSnapshot.IShardReference>({ key: TEXT, digest: TEXT }),
+      manifest: optional(
+        list(
+          record<ITtscGraphSnapshot.IShardReference>({
+            key: TEXT,
+            digest: TEXT,
+          }),
+        ),
       ),
     }),
   ),

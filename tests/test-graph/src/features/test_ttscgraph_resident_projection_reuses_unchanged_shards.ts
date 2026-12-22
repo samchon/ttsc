@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
+import { TtscGraphProjection } from "../../../../packages/graph/src/model/TtscGraphProjection";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
+import type { ITtscGraphDump } from "../../../../packages/graph/src/structures/ITtscGraphDump";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
 
 /**
@@ -22,7 +24,9 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  *    result.
  * 5. Count the comparisons and map writes of a one-shard delta while the relations
  *    of the other 200 shards grow (samchon/ttsc#2217).
- * 6. Project a large declaration population without expanding its relations into
+ * 6. Leave the manifest and a universe the store holds out of each delta, and count
+ *    how often the projection serializes that universe (samchon/ttsc#2667).
+ * 7.Project a large declaration population without expanding its relations into
  *    function arguments.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta does the same work whatever the other shards relate.
@@ -117,6 +121,7 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
   const sparse = deltaWork(1);
   assert.deepEqual(deltaWork(8), sparse);
   assert.ok(sparse.comparisons < 50, JSON.stringify(sparse));
+  readsOnlyForeignUniverses();
 
   // This is an input population, not a performance threshold. Structural
   // edges and shared query buckets must not become a function argument list.
@@ -167,17 +172,21 @@ function advancesLikeColdConstruction(): void {
   let model: TtscGraphMemory | undefined;
   let compared: TtscGraphMemory | undefined;
   let previous: ITtscGraphSnapshot.ITransaction | undefined;
-  let roots: ITtscGraphSnapshot.ITransaction["universe"]["roots"] = [];
+  let roots: ITtscGraphDump.IRootFile[] = [];
+  let sent: typeof roots | undefined;
   const advance = (changed: Shard[], deletes: string[] = []): void => {
     for (const key of deletes) population.delete(key);
     for (const value of changed) population.set(value.key, value);
     const shards = [...population.values()];
     const build = (...args: Parameters<typeof transaction>) => {
       const built = transaction(...args);
-      built.universe.roots = roots;
+      built.universe = { configs: [], roots };
       built.generation = generation(built);
       return built;
     };
+    // The producer leaves out what the store holds; the cold one gets it all.
+    const held = sent === roots;
+    sent = roots;
     const delta = build(
       shards,
       (previous?.sequence ?? 0) + 1,
@@ -185,7 +194,14 @@ function advancesLikeColdConstruction(): void {
       changed,
       deletes,
     );
+    delta.manifest = undefined;
+    if (held) delta.universe = undefined;
     model = store.applyProjection(delta, (dump, changes) => {
+      assert.deepEqual(dump.provenance.universe, { configs: [], roots });
+      assert.equal(
+        dump.provenance.universe === changes?.base.provenance.universe,
+        held,
+      );
       // The path without a delta compares every fact with its own past.
       compared = TtscGraphMemory.fromResident(dump, compared);
       return TtscGraphMemory.fromResident(dump, model, changes);
@@ -347,6 +363,8 @@ function deltaWork(relations: number): { comparisons: number; writes: number } {
   const changed = structuredClone(target);
   changed.nodes[0]!.signature = "(): number";
   const delta = transaction([...others, changed], 2, initial, [changed]);
+  delta.manifest = undefined;
+  delta.universe = undefined;
 
   const sort = Array.prototype.sort;
   const set = Map.prototype.set;
@@ -379,6 +397,57 @@ function deltaWork(relations: number): { comparisons: number; writes: number } {
   }
   assert.equal(next.node(target.nodes[0]!.id)!.signature, "(): number");
   return { comparisons, writes };
+}
+
+/**
+ * The build universe grows with the project, so projecting a delta must not
+ * serialize it, and comparing two of them must only when they are not one.
+ */
+function readsOnlyForeignUniverses(): void {
+  let reads = 0;
+  const universe = () => ({
+    configs: [],
+    roots: [{ config: "tsconfig.json", file: "src/a.ts" }],
+    toJSON() {
+      reads++;
+      return this.roots;
+    },
+  });
+  const held = universe();
+  const source = shard("src/a.ts", "Left");
+  const store = new TtscGraphShardStore();
+  const initial = transaction([source], 1);
+  const step = (
+    tx: ITtscGraphSnapshot.ITransaction,
+    previous?: TtscGraphProjection.State,
+  ) =>
+    store.applyProjection(tx, (dump, delta) => {
+      const seen = {
+        ...dump,
+        provenance: { ...dump.provenance, universe: held },
+      };
+      const state =
+        previous === undefined || delta === undefined
+          ? TtscGraphProjection.create(seen)
+          : TtscGraphProjection.advance(seen, previous, delta)!.state;
+      return { seen, state };
+    });
+  const first = step(initial);
+  const { seen, state } = step(
+    transaction([source], 2, initial, []),
+    first.state,
+  );
+  const component = first.state.components.get(source.key);
+  const compared = (value: ITtscGraphDump.IUniverse) => {
+    const provenance = { ...seen.provenance, universe: value };
+    const next = TtscGraphProjection.create({ ...seen, provenance }, state);
+    return next.components.get(source.key);
+  };
+  assert.equal(compared(held), component);
+  assert.equal(reads, 0);
+  assert.equal(compared(universe()), component);
+  assert.equal(reads, 2);
+  assert.notEqual(compared({ configs: [], roots: [] }), component);
 }
 
 type Shard = ITtscGraphSnapshot.IShard;

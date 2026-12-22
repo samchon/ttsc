@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
 import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structures/ITtscGraphSnapshot";
+import type { CompleteTransaction } from "./internal/sessionTransactions";
 
 /**
  * Verifies projection failure and invalid transactions cannot publish partial
@@ -19,7 +20,9 @@ import type { ITtscGraphSnapshot } from "../../../../packages/graph/src/structur
  * 3. Throw an original cancellation or projection error after validation.
  * 4. Apply a valid successor of the same base after each refusal and require the
  *    old model and base coordinates to remain intact.
- * 5. Refuse a first transaction that is not complete, and read the order of the
+ * 5. Leave out the manifest and the universe, and require the generation to refuse a
+ *    missing shard and a universe the store does not hold (samchon/ttsc#2667).
+ * 6. Refuse a first transaction that is not complete, and read the order of the
  *    rows and the bytes of a digest from written-out answers.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual store rejects digest, manifest, base, source/edge/config/duplicate ownership failures and callback refusals, then accepts the valid successor without partial state.
@@ -136,6 +139,22 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
       /native generation f{64} does not match [0-9a-f]{64}$/u,
       ({ tx }) => (tx.generation = "f".repeat(64)),
     ],
+    // Without a sent manifest the generation alone proves what the store holds.
+    [
+      /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
+      ({ tx }) => {
+        tx.upserts.pop();
+        Object.assign(tx, { manifest: undefined, universe: undefined });
+      },
+    ],
+    [
+      /native generation [0-9a-f]{64} does not match [0-9a-f]{64}$/u,
+      ({ tx }) => {
+        tx.universe.roots.push({ config: "tsconfig.json", file: "a.ts" });
+        tx.generation = generation(tx);
+        Object.assign(tx, { manifest: undefined, universe: undefined });
+      },
+    ],
   ] satisfies Refusal[])
     refuse(message, corrupt, false);
 
@@ -248,6 +267,17 @@ export function test_ttscgraph_resident_projection_preserves_atomic_validation()
     });
     assert.ok(project(store, initial).node(leftId));
   }
+  const rootless = new TtscGraphShardStore();
+  assert.throws(
+    () => project(rootless, { ...initial, universe: undefined }),
+    {
+      message:
+        "@ttsc/graph: initial native transaction carries no build universe",
+    },
+  );
+  assert.ok(
+    project(rootless, { ...initial, manifest: undefined }).node(leftId),
+  );
   ordersEveryRow();
 
   // A contradiction between a touched shard and one the delta leaves alone.
@@ -364,7 +394,7 @@ type Shard = ITtscGraphSnapshot.IShard;
 
 /** A valid delta over the base population, with the shards it upserts. */
 interface Delta {
-  tx: ITtscGraphSnapshot.ITransaction;
+  tx: CompleteTransaction;
   config: Shard;
   metadata: Shard;
   source: Shard;
@@ -403,9 +433,7 @@ function metadata(): Shard {
 }
 
 /** Name the configuration the config shard witnesses. */
-function configured(
-  tx: ITtscGraphSnapshot.ITransaction,
-): ITtscGraphSnapshot.ITransaction {
+function configured(tx: CompleteTransaction): CompleteTransaction {
   tx.universe.configs.push({ file: "tsconfig.json", digest: "1".repeat(64) });
   tx.generation = generation(tx);
   return tx;
@@ -413,9 +441,9 @@ function configured(
 
 /** Give a delta the digests, manifest and generation of its contents. */
 function sealed(
-  tx: ITtscGraphSnapshot.ITransaction,
-  base: ITtscGraphSnapshot.ITransaction,
-): ITtscGraphSnapshot.ITransaction {
+  tx: CompleteTransaction,
+  base: CompleteTransaction,
+): CompleteTransaction {
   const digests = new Map(base.manifest.map((row) => [row.key, row.digest]));
   for (const key of tx.deletes) digests.delete(key);
   for (const upsert of tx.upserts) {
@@ -503,7 +531,7 @@ function transaction(
   previous?: ITtscGraphSnapshot.ITransaction,
   changed = shards,
   deletes: string[] = [],
-): ITtscGraphSnapshot.ITransaction {
+): CompleteTransaction {
   const manifest = shards
     .map((shard) => ({
       key: shard.key,

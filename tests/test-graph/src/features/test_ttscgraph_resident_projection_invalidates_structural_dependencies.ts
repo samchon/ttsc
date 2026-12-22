@@ -149,9 +149,10 @@ export function test_ttscgraph_resident_projection_invalidates_structural_depend
   equivalent(model, TtscGraphMemory.from(fullStore.apply(renameTx)));
   tx = renameTx;
   const universeTx = transaction(population, 6, tx, []);
-  universeTx.universe.roots = [
-    { file: "src/renamed.ts", config: "tsconfig.json" },
-  ];
+  universeTx.universe = {
+    configs: [],
+    roots: [{ file: "src/renamed.ts", config: "tsconfig.json" }],
+  };
   universeTx.generation = generation(universeTx);
   const beforeUniverse = model;
   model = project(store, universeTx, model);

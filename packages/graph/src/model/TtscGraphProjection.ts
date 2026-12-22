@@ -44,7 +44,7 @@ export namespace TtscGraphProjection {
    */
   export interface State {
     /** Project, build-universe and producer authority for these components. */
-    readonly metadata: string;
+    readonly metadata: Metadata;
 
     /** The generation's raw nodes, by which advance recognizes its base. */
     readonly rawNodes: readonly RawNode[];
@@ -106,6 +106,10 @@ export namespace TtscGraphProjection {
     previous?: State,
   ): State {
     const metadata = metadataOf(dump);
+    const retained =
+      previous !== undefined && sameMetadata(metadata, previous.metadata)
+        ? previous.components
+        : undefined;
     const inputs = new Map<string, { nodes: RawNode[]; edges: RawEdge[] }>();
     const files = new Map<string, string>();
     for (const node of dump.nodes) {
@@ -121,10 +125,7 @@ export namespace TtscGraphProjection {
       inputs.get(files.get(edge.from)!)!.edges.push(edge);
     const components = new Map<string, Component>();
     for (const [file, input] of inputs) {
-      const old =
-        metadata === previous?.metadata
-          ? previous.components.get(file)
-          : undefined;
+      const old = retained?.get(file);
       if (
         old !== undefined &&
         same(input.nodes, old.rawNodes) &&
@@ -229,8 +230,8 @@ export namespace TtscGraphProjection {
 }
 
 /** Project, build-universe and producer authority of one generation. */
-function metadataOf(dump: TtscGraphReadonly<ITtscGraphDump>): string {
-  return JSON.stringify({
+function metadataOf(dump: TtscGraphReadonly<ITtscGraphDump>): Metadata {
+  return {
     project: dump.project,
     tsconfig: dump.tsconfig,
     schemaVersion: dump.provenance.schemaVersion,
@@ -238,7 +239,16 @@ function metadataOf(dump: TtscGraphReadonly<ITtscGraphDump>): string {
     producer: dump.provenance.producer,
     artifactProducer: dump.provenance.artifactProducer,
     universe: dump.provenance.universe,
-  });
+  };
+}
+
+/** Compare by contents, but only the parts two generations do not share. */
+function sameMetadata(left: Metadata, right: Metadata): boolean {
+  return (Object.keys(left) as (keyof Metadata)[]).every(
+    (key) =>
+      left[key] === right[key] ||
+      JSON.stringify(left[key]) === JSON.stringify(right[key]),
+  );
 }
 
 /** Synthesize one file's facts and index them by the rows they come from. */
@@ -264,7 +274,7 @@ function component(input: { nodes: RawNode[]; edges: RawEdge[] }): Component {
 /** Put every component's facts in generation order. edges is consumed. */
 function state(
   dump: TtscGraphReadonly<ITtscGraphDump>,
-  metadata: string,
+  metadata: Metadata,
   components: ReadonlyMap<string, Component>,
   edges: Edge[],
 ): TtscGraphProjection.State {
@@ -313,6 +323,11 @@ interface Advance {
   readonly removed: Facts;
   readonly added: Facts;
 }
+/** Frozen parts of one generation's dump, borrowed without its facts. */
+type Metadata = TtscGraphReadonly<
+  Pick<ITtscGraphDump, "project" | "tsconfig"> &
+    Omit<ITtscGraphDump.IProvenance, "sources">
+>;
 type RawNode = TtscGraphReadonly<ITtscGraphDump.INode>;
 type RawEdge = TtscGraphReadonly<ITtscGraphDump.IEdge>;
 /** Fresh outer node whose borrowed nested facts stay readonly until detachment. */

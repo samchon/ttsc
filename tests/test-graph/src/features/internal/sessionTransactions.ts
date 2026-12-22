@@ -240,13 +240,17 @@ const fixtures = {
   },
 } as const;
 
+/** A transaction that leaves out nothing its receiver could derive. */
+export type CompleteTransaction = ITtscGraphSnapshot.ITransaction &
+  Required<Pick<ITtscGraphSnapshot.ITransaction, "universe" | "manifest">>;
+
 /** Fresh typed transaction; callers may mutate only their own input. */
 export function sessionTransaction(
   kind: keyof typeof fixtures = "initial",
-): ITtscGraphSnapshot.ITransaction {
+): CompleteTransaction {
   const transaction = JSON.parse(
     JSON.stringify(fixtures[kind]),
-  ) as ITtscGraphSnapshot.ITransaction;
+  ) as CompleteTransaction;
   transaction.schemaVersion = DUMP_SCHEMA_VERSION;
   return transaction;
 }

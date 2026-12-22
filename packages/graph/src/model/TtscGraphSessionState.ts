@@ -365,6 +365,9 @@ export class TtscGraphSessionState {
         `${JSON.stringify({
           id,
           graphSnapshotVersion: GRAPH_SNAPSHOT_PROTOCOL_VERSION,
+          // The store derives what grows with the project instead of reading
+          // it. A binary that does not know the field sends all of it.
+          compact: true,
           // Empty when the project publishes nothing, which withdraws whatever
           // the server holds: a publisher the user removed must stop being
           // answered with, and omitting the field instead would say only that
