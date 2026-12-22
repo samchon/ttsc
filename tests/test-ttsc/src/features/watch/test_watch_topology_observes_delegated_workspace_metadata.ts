@@ -19,8 +19,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Publish a repair detected before admission. Verify one immediate event and no
  *    repeated event once its refreshed baseline is installed.
  * 4. Remove the workspace publication, edit again, and verify no reading waits.
- * 5. Publish once more and close the topology. Verify the waiting reading is
- *    cancelled, and that one already running reports nothing.
+ * 5. Publish 257 entries and edit the last one twice. Verify each edit waits for
+ *    the second reading of its round.
+ * 6. Close the topology. Verify the waiting reading is cancelled, and that one
+ *    already running reports nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Real metadata replay observes the edited external file and sends an actual plugin input change, while the listing and native-subscription seams reveal no additional work for the SDK.
  * @evidence contracts/testing.md#independent-expectations The real file edit is the only mutation after initial registration. Its literal path and the known source-only publication determine the expected plugin callback.
@@ -139,18 +141,32 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
     assert.equal(waiting, undefined, "a retired workspace is still read");
     assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
 
+    changes.length = 0;
+    const many: PluginBuildEnvironmentWitness.Record = new Map();
+    for (let index = 0; index < 256; ++index)
+      PluginBuildEnvironmentWitness.add(many, path.join(sdk, `no${index}`));
+    PluginBuildEnvironmentWitness.add(many, tool);
     topology.setExtraInputs(
       [plugin],
       undefined,
-      PluginBuildEnvironmentWitness.watchInputs([baseline], root),
+      PluginBuildEnvironmentWitness.watchInputs([many], root),
     );
+    for (const round of [1, 2]) {
+      fs.appendFileSync(tool, ` in the second batch ${round}`);
+      poll();
+      assert.equal(changes.length, round - 1, "one reading takes 256 entries");
+      poll();
+      assert.equal(changes.length, round, "the next reading takes the rest");
+    }
+    assert.deepEqual(changes[1], { kind: "plugin", path: tool });
+
     const running = waiting as (() => void) | undefined;
     assert.ok(running);
     topology.close();
     assert.equal(waiting, undefined, "a closed topology still reads");
     running();
     assert.equal(waiting, undefined);
-    assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
+    assert.equal(changes.length, 2);
   } finally {
     topology.close();
   }
