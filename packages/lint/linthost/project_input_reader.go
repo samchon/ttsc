@@ -28,12 +28,15 @@ type projectInputReader struct {
   nativeInputs    map[string]nativeInputPredicate
   directoryInputs map[string]nativeInputPredicate
   incomplete      bool
+  // physicalPath is configevaluations.PhysicalPath. A test passes its own to
+  // move a path between two steps of one call.
+  physicalPath func(name string) *string
 }
 
 // newProjectInputReader starts empty raw-byte and native-entry maps for one
 // compiler observer. It neither shares prior generations nor acquires handles.
 func newProjectInputReader(compiler *inputObservationFS) *projectInputReader {
-  return &projectInputReader{compiler: compiler, inputs: map[string]*string{}, realpaths: map[string]*string{}, nativeInputs: map[string]nativeInputPredicate{}, directoryInputs: map[string]nativeInputPredicate{}}
+  return &projectInputReader{compiler: compiler, inputs: map[string]*string{}, realpaths: map[string]*string{}, nativeInputs: map[string]nativeInputPredicate{}, directoryInputs: map[string]nativeInputPredicate{}, physicalPath: configevaluations.PhysicalPath}
 }
 
 // Unavailable is a locked, sticky withdrawal; no successful later read resets it.
@@ -118,12 +121,12 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
   }
   before, beforeErr := file.Stat()
   selectedBefore, selectedBeforeErr := os.Stat(name)
-  physicalBefore := configevaluations.PhysicalPath(name)
+  physicalBefore := r.physicalPath(name)
   content, readErr := io.ReadAll(file)
   after, afterErr := file.Stat()
   closeErr := file.Close()
   selected, selectedErr := os.Stat(name)
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   stable := beforeErr == nil && afterErr == nil && selectedBeforeErr == nil && selectedErr == nil &&
     physical != nil && equalObservedString(physicalBefore, physical) &&
     os.SameFile(before, selectedBefore) && os.SameFile(before, after) && os.SameFile(after, selected) &&
@@ -141,7 +144,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
 // Stat records native target kind and resolved spelling beside its actual
 // result. Nonregular unsupported kinds and non-absence errors withdraw proof.
 func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   info, err := os.Stat(name)
   if err != nil {
     if os.IsNotExist(err) {
@@ -179,7 +182,7 @@ func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
 // Lstat preserves entry metadata; a link entry cannot be represented by the
 // compiler's target-kind predicate, so it returns normally but withdraws proof.
 func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   info, err := os.Lstat(name)
   if err != nil {
     if os.IsNotExist(err) {
@@ -217,7 +220,7 @@ func stringPointer(value string) *string { return &value }
 // No child content is read and no I/O occurs while the record lock is held.
 func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
   before, beforeErr := os.Stat(name)
-  physicalBefore := configevaluations.PhysicalPath(name)
+  physicalBefore := r.physicalPath(name)
   entries, err := os.ReadDir(name)
   if err != nil {
     r.Unavailable()
@@ -247,7 +250,7 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
     records = append(records, []byte(entry.Name()+"\x00"+kind+"\x00"+target))
   }
   after, afterErr := os.Stat(name)
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   complete = complete && afterErr == nil && equalObservedString(physicalBefore, physical)
   if complete {
     complete = os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
@@ -275,7 +278,7 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
   before, beforeErr := os.Lstat(name)
   target, err := os.Readlink(name)
   after, afterErr := os.Lstat(name)
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   stable := beforeErr == nil && afterErr == nil && os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   encoded := ""
   if stable {
@@ -324,7 +327,7 @@ func (r *projectInputReader) Readlink(name string) (string, error) {
 // EvalSymlinks returns the caller's native result spelling while recording the
 // physical path; an unresolved native path never becomes a proof.
 func (r *projectInputReader) EvalSymlinks(name string) (string, error) {
-  physical := configevaluations.PhysicalPath(name)
+  physical := r.physicalPath(name)
   resolved, err := filepath.EvalSymlinks(name)
   if err != nil {
     r.Unavailable()

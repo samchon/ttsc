@@ -336,6 +336,72 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
   }
 }
 
+// TestProjectInputReaderProvesNoAnswerOfAMovedPath verifies that a path whose
+// link moves during a call leaves no proof of the new target under the old one
+// (samchon/ttsc#2713).
+//
+//  1. Give a file read and a listing another physical path at their end, and
+//     every call none at all. Require the native answer without proof.
+//  2. Remove the file as soon as a call resolved its path. Require that the call
+//     asked for its answer only afterwards.
+//
+// @evidence contracts/testing.md#behavioral-verification Each production call runs on real entries, while the resolved path is authored.
+// @evidence contracts/testing.md#independent-expectations An answer belongs to the physical path that both ends of its call name, so any other pair proves nothing.
+// @evidence contracts/testing.md#distinguishing-cases One path that stays keeps the proof beside a moved path, a path without a physical name and a removed file.
+// @evidence contracts/testing.md#execution-ownership In-process filesystem calls on one temporary directory.
+func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
+  directory := t.TempDir()
+  file := filepath.Join(directory, "file")
+  one, two := "/one", "/two"
+  calls := map[string]func(*projectInputReader) error{
+    "ReadFile":     func(r *projectInputReader) error { _, err := r.ReadFile(file); return err },
+    "ReadDir":      func(r *projectInputReader) error { _, err := r.ReadDir(directory); return err },
+    "Stat":         func(r *projectInputReader) error { _, err := r.Stat(file); return err },
+    "Lstat":        func(r *projectInputReader) error { _, err := r.Lstat(file); return err },
+    "EvalSymlinks": func(r *projectInputReader) error { _, err := r.EvalSymlinks(file); return err },
+  }
+  writeFile(t, file, "text")
+  for call, ask := range calls {
+    for _, row := range []struct {
+      name   string
+      paths  []*string
+      proven bool
+    }{
+      {"stays", []*string{&one, &one}, true},
+      {"moves", []*string{&one, &two}, call != "ReadFile" && call != "ReadDir"},
+      {"has no physical name", []*string{nil, nil}, false},
+      {"loses its physical name", []*string{&one, nil}, call != "ReadFile" && call != "ReadDir"},
+    } {
+      reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+      asked := 0
+      reader.physicalPath = func(string) *string {
+        asked++
+        return row.paths[asked-1]
+      }
+      if err := ask(reader); err != nil {
+        t.Errorf("%s of a path that %s failed: %v", call, row.name, err)
+      }
+      if reader.incomplete == row.proven {
+        t.Errorf("%s of a path that %s: proven = %t, want %t", call, row.name, !reader.incomplete, row.proven)
+      }
+    }
+  }
+
+  for _, call := range []string{"Stat", "Lstat", "EvalSymlinks"} {
+    writeFile(t, file, "text")
+    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader.physicalPath = func(name string) *string {
+      if err := os.Remove(name); err != nil {
+        t.Fatal(err)
+      }
+      return &one
+    }
+    if err := calls[call](reader); !errors.Is(err, os.ErrNotExist) {
+      t.Errorf("%s asked for its answer before the physical path: %v", call, err)
+    }
+  }
+}
+
 // TestRulePredicatesNameWhatTheyCannotProve verifies the reason a check gives
 // for a configuration input that cannot be proved, and the records it publishes
 // for the others.
