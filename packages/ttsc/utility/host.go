@@ -554,19 +554,37 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       Character: diag.Column, MessageText: diag.Message,
     })
   }
-  data, err := json.Marshal(out)
-  if err != nil {
-    fmt.Fprintf(opts.stderr, "ttsc utility: transform response encoding failed: %v\n", err)
-    return 3, prog
-  }
-  if _, err := fmt.Fprintln(opts.stdout, string(data)); err != nil {
-    fmt.Fprintf(opts.stderr, "ttsc utility: transform response write failed: %v\n", err)
+  if failure, err := writeTransformResult(opts.stdout, out); err != nil {
+    fmt.Fprintf(opts.stderr, "ttsc utility: transform response %s failed: %v\n", failure, err)
     return 3, prog
   }
   if hasErrors {
     return 2, prog
   }
   return 0, prog
+}
+
+// writeTransformResult writes out and a line end from the encoder's own buffer,
+// because each copy of an envelope is as large as the whole output. failure
+// names the step that err comes from.
+func writeTransformResult(stdout io.Writer, out transformResult) (failure string, err error) {
+  stream := &deliveredWriter{Writer: stdout}
+  if err = json.NewEncoder(stream).Encode(out); stream.err != nil {
+    return "write", stream.err
+  }
+  return "encoding", err
+}
+
+// deliveredWriter remembers the error of its stream.
+type deliveredWriter struct {
+  io.Writer
+  err error
+}
+
+func (w *deliveredWriter) Write(data []byte) (written int, err error) {
+  written, err = w.Writer.Write(data)
+  w.err = err
+  return written, err
 }
 
 // printTransformedSource prints file's tree and, when the text differs from the
