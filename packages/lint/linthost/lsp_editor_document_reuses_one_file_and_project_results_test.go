@@ -51,6 +51,9 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //  4. Send main.ts's unsaved text with the var removed. The diagnostic follows
 //     the overlay, the file on disk still has var, and a repeat of that
 //     overlay does not run the cache-scoped rule again.
+//  5. Enable a contributor format rule and ask for every code action, before
+//     and after an edit of the external file. Each request offers the lint fix
+//     and runs the project rule once.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine on a three-file project and counts rule visits, project Checks, and the unsaved overlay against the returned diagnostics.
 // @evidence contracts/testing.md#independent-expectations Visit counters, the authored no-var source, the sibling report string, the external file's text, and the overlay text define the expected counts and diagnostics.
@@ -64,6 +67,7 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
     projectName = "editor-reuse/project"
     cachedName  = "editor-reuse/cached"
     openName    = "editor-reuse/open"
+    layoutName  = "editor-reuse/layout"
     siblingNote = "sibling contributed"
   )
   var projectChecks, cachedVisits, openVisits atomic.Int64
@@ -219,5 +223,28 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
   }
   if len(repeated.Document) != 0 {
     t.Fatalf("repeated overlay diagnostics = %#v, want none", repeated.Document)
+  }
+
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: layoutName, format: true})
+  seedLintRules(t, root, map[string]string{
+    "no-var":    "error",
+    projectName: "error",
+    layoutName:  "error",
+  })
+  checked := projectChecks.Load()
+  for i, req := range []serveLSPRequest{{}, {Changed: []string{notesURI}, External: []string{notesURI}}} {
+    writeFile(t, notesFile, []string{"second note", "third note"}[i])
+    req.Verb, req.URI = "lsp-code-actions", mainURI
+    offered := sendEditorRequest(t, base, req)
+    var actions []lspCodeAction
+    if err := json.Unmarshal(offered.Result, &actions); err != nil || offered.Code != 0 {
+      t.Fatalf("code actions beside a format contributor: code=%d error=%v", offered.Code, err)
+    }
+    if got := actionCommandsForTest(actions); len(got) != 1 || got[0] != commandLintFixAll {
+      t.Errorf("code actions beside a format contributor = %#v, want the lint fix alone", got)
+    }
+    if got, want := projectChecks.Load()-checked, int64(1+i); got != want {
+      t.Errorf("after %d requests beside a format contributor: project checks = %d, want %d", i+1, got, want)
+    }
   }
 }

@@ -67,7 +67,12 @@ func assertSolidCheckerFindings(
   if got := filepath.ToSlash(string(files[0].FileName())); !strings.HasSuffix(got, wanted) {
     t.Fatalf("user source file = %q, want one ending in %q", got, wanted)
   }
-  assertSolidExpectations(t, files[0], program.runLintCycle(engine), expected)
+  // A serial engine takes every rule through one walk, where the typed rule and
+  // the source rules meet in one file memo.
+  for _, serial := range []bool{false, true} {
+    engine.SetSerial(serial)
+    assertSolidExpectations(t, files[0], program.runLintCycle(engine), expected)
+  }
   recordExpectedBehavioralWitnesses(t, expected, behavioralWitnessChecker)
 }
 

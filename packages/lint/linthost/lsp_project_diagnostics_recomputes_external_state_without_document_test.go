@@ -53,6 +53,8 @@ func (externalStateProjectRule) Check(ctx *publicrule.ProjectContext) {
 //  2. Rewrite only the external file and classify it as external.
 //  3. Recompute without a document URI and assert an empty replacement.
 //  4. Create, change, and delete Swagger data with cold/resident equivalence.
+//  5. Break the tsconfig. The project verb publishes nothing, and a document
+//     request answers with an empty document and no project publication.
 //
 // @evidence contracts/testing.md#behavioral-verification Resident project diagnostics replace prior failing findings with empty results after external-only changes without a document URI and retain cold parity across Swagger create/change/delete.
 // @evidence contracts/testing.md#independent-expectations Authored valid/invalid external fixtures establish the nonempty/empty transition independently, and literal ordinary finding messages and error severity reject recovered rule failures. Cold publication is a differential oracle for full payloads and cannot independently certify all rule semantics.
@@ -184,4 +186,19 @@ func TestLSPProjectDiagnosticsRecomputesExternalStateWithoutDocument(t *testing.
   }
   applyExternal()
   assertResidentMatchesCold("deleted Swagger", 0)
+
+  // Without a readable project there is no answer, which is not an empty one.
+  writeFile(t, opts.tsconfig, `{"compilerOptions":{"target":"none such"},"files":["src/main.ts"]}`)
+  opts.uri = lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
+  warm := residentPrograms
+  warm.invalidate()
+  for _, cache := range []*residentProgramCache{nil, warm} {
+    residentPrograms = cache
+    if publication, code := computeLSPProjectDiagnostics(opts); code != 0 || publication != nil {
+      t.Errorf("broken project, resident=%t: code=%d publication=%#v, want none", cache != nil, code, publication)
+    }
+    if document, code := computeLSPDiagnostics(opts); code != 0 || document.Project != nil || document.Document == nil || len(document.Document) != 0 {
+      t.Errorf("document of a broken project, resident=%t: code=%d %#v, want an empty document alone", cache != nil, code, document)
+    }
+  }
 }
