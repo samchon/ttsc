@@ -14,7 +14,8 @@ import (
 //
 //  1. Answer without an idle period while the heap holds far more than after
 //     the last release, and count the releases.
-//  2. Repeat with a small heap, and with a large one that does not grow.
+//  2. Repeat with a small heap, and with a large one that does not grow and then
+//     shrinks.
 //  3. Block a release and answer on: no second one starts, and no answer waits.
 //  4. Let the idle period of an answer end beside a running release: the
 //     answer's own release follows it.
@@ -77,6 +78,13 @@ func TestReleaserBoundsABusyHost(t *testing.T) {
   }
   if got := calls.Load(); got != 1 {
     t.Fatalf("releases of a heap that stays = %d, want the first only", got)
+  }
+  // The same host now holds less than its last release left.
+  for range 10 * 8 {
+    cycle(steady, gigabyte)
+  }
+  if got := calls.Load(); got != 1 {
+    t.Fatalf("releases of a heap that shrank = %d, want the first only", got)
   }
 
   unblock := make(chan struct{})

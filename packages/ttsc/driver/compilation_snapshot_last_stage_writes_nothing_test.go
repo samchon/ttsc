@@ -21,7 +21,8 @@ import (
 // file at a time (samchon/ttsc#2165).
 //
 //  1. Read a file through a view of a new document and save: require one write
-//     that holds the text.
+//     that holds the text. A Program that holds the view publishes one time
+//     more, and closing one whose document is gone fails.
 //  2. With TTSC_COMPILATION_SNAPSHOT_PUBLISH=0, read and save again: require no
 //     write, unchanged document bytes, the text answered from memory and the
 //     document's identifier kept.
@@ -78,6 +79,35 @@ func TestCompilationSnapshotLastStageWritesNothing(t *testing.T) {
   }
   if view.Writes() != 1 || !strings.Contains(read(published), "export const source = 1;") {
     t.Fatalf("a publishing stage wrote %d times: %s", view.Writes(), read(published))
+  }
+
+  // A Program publishes once. What it reads later belongs to no invocation.
+  program := &Program{compilationSnapshot: view}
+  if _, ok := view.ReadFile(shimtspath.RootedFilePathFromAbsolute(other)); !ok {
+    t.Fatal("the second file was not read")
+  }
+  for range 2 {
+    if err := program.PublishCompilationSnapshot(); err != nil {
+      t.Fatal(err)
+    }
+    view.FileExists(shimtspath.RootedFilePathFromAbsolute(filepath.Join(root, "late.ts")))
+  }
+  if err := program.Close(); err != nil {
+    t.Fatal(err)
+  }
+  if view.Writes() != 2 || program.CompilationSnapshotWrites() != 2 || !strings.Contains(read(published), "export const other = 2;") || strings.Contains(read(published), "late.ts") {
+    t.Fatalf("a published Program wrote %d times: %s", view.Writes(), read(published))
+  }
+
+  // A document that cannot be written is Close's error.
+  gone := document()
+  view = stage(DefaultFS(), gone)
+  view.ReadFile(path)
+  if err := os.RemoveAll(filepath.Dir(gone)); err != nil {
+    t.Fatal(err)
+  }
+  if err := (&Program{compilationSnapshot: view}).Close(); err == nil {
+    t.Fatal("a lost publication was no error")
   }
 
   t.Setenv("TTSC_COMPILATION_SNAPSHOT_PUBLISH", "0")

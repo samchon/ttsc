@@ -3,6 +3,7 @@ package driver
 import (
   "os"
   "path/filepath"
+  "strings"
   "testing"
   "time"
 )
@@ -17,7 +18,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The direct disk writer creates and changes real files, preserves an unchanged watch output's timestamp and mode, and still reports native write failures.
 // @evidence contracts/testing.md#independent-expectations Authored literal bytes and a fixed old timestamp establish the expected output independently of the writer; normal mode on an equivalent file is the permission/error reference.
-// @evidence contracts/testing.md#distinguishing-cases Missing, empty, unchanged, changed same-size, blocked-parent, read-only and symlink outputs separate the skip predicate from writes and error fallback. Compiler emitted-file accounting belongs to its owning host test.
+// @evidence contracts/testing.md#distinguishing-cases Missing, empty, unchanged, changed same-size, one that differs only past the comparison's first block, blocked-parent, read-only and symlink outputs separate the skip predicate from writes and error fallback. Compiler emitted-file accounting belongs to its owning host test.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls the driver writer with explicit watch mode on temporary native files; no compiler, child host or process environment mutation is required.
 func TestWriteFileWithWatchMode(t *testing.T) {
   old := time.Date(2001, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -88,6 +89,39 @@ func TestWriteFileWithWatchMode(t *testing.T) {
     }
     if normalAfter.ModTime().Equal(old) {
       t.Fatal("ordinary identical output was not rewritten")
+    }
+  })
+
+  t.Run("longer than one comparison", func(t *testing.T) {
+    file := filepath.Join(t.TempDir(), "long.js")
+    text := strings.Repeat("a", 40*1024)
+    changed := text[:len(text)-1] + "b"
+    for _, step := range []struct {
+      text    string
+      written bool
+    }{{text, false}, {changed, true}, {changed, false}} {
+      if _, err := os.Stat(file); err != nil {
+        if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+          t.Fatal(err)
+        }
+      }
+      if err := os.Chtimes(file, old, old); err != nil {
+        t.Fatal(err)
+      }
+      if err := writeFileWithWatchMode(file, step.text, true); err != nil {
+        t.Fatal(err)
+      }
+      data, err := os.ReadFile(file)
+      if err != nil {
+        t.Fatal(err)
+      }
+      info, err := os.Stat(file)
+      if err != nil {
+        t.Fatal(err)
+      }
+      if string(data) != step.text || info.ModTime().Equal(old) == step.written {
+        t.Fatalf("long output ending in %q: holds the text %v, modified %v, want written %v", step.text[len(step.text)-1:], string(data) == step.text, info.ModTime(), step.written)
+      }
     }
   })
 

@@ -27,6 +27,8 @@ type casePolicyFS struct {
 //  2. Name another project: no report is written.
 //  3. Name the project in other letter case: a case-insensitive Program
 //     reports, and a case-sensitive one does not.
+//  4. Report where an older report has a second name: that name keeps its text.
+//  5. Report where a folder stands: no partial report stays.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram runs over a temporary project with the coordinator's variables set, and the written file is read back.
 // @evidence contracts/testing.md#independent-expectations The authored sources are expected among the reported files; a different project, or another spelling under a case-sensitive policy, names another file and expects no report.
@@ -94,5 +96,38 @@ func TestProgramLoadReportsItsFilesForTheNamedProject(t *testing.T) {
   }
   if _, reported := load(variant, tspath.CaseSensitive); reported {
     t.Fatal("a case-sensitive Program reported for another file name")
+  }
+
+  // 4. A second name of the old report keeps the old text when the new report
+  // takes its place whole.
+  kept := filepath.Join(filepath.Dir(report), "kept.txt")
+  if err := os.WriteFile(kept, []byte("old"), 0o600); err != nil {
+    t.Fatal(err)
+  }
+  if err := os.Link(kept, report); err != nil {
+    t.Fatal(err)
+  }
+  if data, _ := load(config, tspath.CaseInsensitive); !strings.Contains(string(data), "alpha.ts") {
+    t.Fatalf("the old report was not replaced: %q", data)
+  }
+  if data, err := os.ReadFile(kept); err != nil || string(data) != "old" {
+    t.Fatalf("the report was written in place: %q %v", data, err)
+  }
+
+  // 5. A report that cannot take its name leaves nothing beside it.
+  if err := os.MkdirAll(filepath.Join(report, "taken"), 0o755); err != nil {
+    t.Fatal(err)
+  }
+  t.Setenv("TTSC_PROGRAM_FILES_CONFIG", config)
+  program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{})
+  if err != nil || len(diagnostics) != 0 {
+    t.Fatalf("LoadProgram: %v %v", err, diagnostics)
+  }
+  if err := program.Close(); err != nil {
+    t.Fatal(err)
+  }
+  entries, err := os.ReadDir(filepath.Dir(report))
+  if err != nil || len(entries) != 2 {
+    t.Fatalf("a failed report left %v (%v), want the folder in its place and the kept file", entries, err)
   }
 }
