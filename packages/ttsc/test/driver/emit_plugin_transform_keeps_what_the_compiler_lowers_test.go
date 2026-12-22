@@ -257,7 +257,8 @@ func TestEmitPluginTransformKeepsWhatTheCompilerLowers(t *testing.T) {
           name:     "reexport",
           source:   "export { foo } from \"./dep\";\nexport const a = 0;\n",
           replace:  literal("0", "1"),
-          bindings: []string{required},
+          // A re-export is read by a getter hoisted above it, so it binds by var.
+          bindings: []string{`var (\w+) = require\("\./dep"\)`},
           want: []string{
             `Object.defineProperty(exports, "foo", { enumerable: true, get: function () { return {0}.foo; } });`,
             "exports.a = 1;",

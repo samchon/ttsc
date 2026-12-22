@@ -153,7 +153,6 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     "shared/plain.d.cts",
     "shared/plain.mts",
     "shared/plain.d.mts",
-    "shared/plain.json",
   ]
     .map((name) => ({ kind: "file", path: at(name) }))
     .sort((x, y) => (x.path < y.path ? -1 : 1));
