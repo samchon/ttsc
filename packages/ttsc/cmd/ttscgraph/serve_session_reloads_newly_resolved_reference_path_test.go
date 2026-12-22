@@ -20,7 +20,7 @@ import (
 func TestServeSessionReloadsNewlyResolvedReferencePath(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs" },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs" },
   "files": ["src/index.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "/// <reference path=\"../generated/types.d.ts\" />\nexport const value: Generated = { id: 1 };\n")

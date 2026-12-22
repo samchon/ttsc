@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReloadsExtendedConfigChange is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionReloadsExtendedConfigChange(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"strict":true,"target":"ES2022"}}`)
+  writeGraphFile(t, filepath.Join(root, "base.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"strict":true,"target":"ES2022"}}`)
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"extends":"./base.json","include":["src"]}`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export class Value {}\n")
 
@@ -37,7 +37,7 @@ func TestServeSessionReloadsExtendedConfigChange(t *testing.T) {
   }
 
   base := filepath.Join(root, "base.json")
-  if err := os.WriteFile(base, []byte(`{"compilerOptions":{"strict":false,"target":"ES2022"}}`), 0o644); err != nil {
+  if err := os.WriteFile(base, []byte(`{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"strict":false,"target":"ES2022"}}`), 0o644); err != nil {
     t.Fatal(err)
   }
   dump, mode, changed, err := snapshotGraphState(session)

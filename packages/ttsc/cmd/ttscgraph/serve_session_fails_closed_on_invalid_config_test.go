@@ -41,7 +41,7 @@ func TestServeSessionFailsClosedOnInvalidConfig(t *testing.T) {
     t.Fatalf("invalid config must fail closed: dump:%v changed:%v err:%v", dump != nil, changed, err)
   }
 
-  valid := `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
+  valid := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   if err := os.WriteFile(config, []byte(valid), 0o644); err != nil {
     t.Fatal(err)
   }

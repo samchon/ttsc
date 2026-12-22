@@ -27,7 +27,7 @@ import (
 func TestServeSessionKeepsLowerPriorityModuleCandidateUnchanged(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "allowJs": true, "module": "commonjs", "target": "ES2022" },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "allowJs": true, "module": "commonjs", "target": "ES2022" },
   "files": ["src/main.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "main.ts"), "import { winner } from './value';\nexport function main(): void { winner(); }\n")

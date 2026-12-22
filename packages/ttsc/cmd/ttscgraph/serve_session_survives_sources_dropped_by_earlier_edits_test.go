@@ -22,7 +22,7 @@ import (
 func TestServeSessionSurvivesSourcesDroppedByEarlierEdits(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "files": ["src/main.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "main.ts"), "import './a';\n")

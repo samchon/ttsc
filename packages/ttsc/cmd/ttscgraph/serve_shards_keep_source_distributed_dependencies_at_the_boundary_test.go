@@ -23,7 +23,7 @@ func TestServeShardsKeepSourceDistributedDependenciesAtTheBoundary(t *testing.T)
   root := t.TempDir()
   dependencyPath := filepath.Join(root, "node_modules", "dep-src", "src", "index.ts")
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "files": ["src/main.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "node_modules", "dep-src", "package.json"), `{

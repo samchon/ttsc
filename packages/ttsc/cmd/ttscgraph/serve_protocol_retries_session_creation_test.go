@@ -52,7 +52,7 @@ func TestServeProtocolRetriesSessionCreation(t *testing.T) {
   writeGraphFile(t, config, "{ invalid")
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export class Recovered {}\n")
 
-  valid := `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
+  valid := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   input := &stepReader{steps: []func() []byte{
     func() []byte { return []byte("{\"id\":1}\n") },
     func() []byte {

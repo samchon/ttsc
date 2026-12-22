@@ -8,10 +8,13 @@ import (
 )
 
 // fixtureTSConfig is the minimal tsconfig the graph probes compile their
-// single-file fixtures with. ES2022 + commonjs keeps lib resolution light and
-// extensionless relative imports working.
+// single-file fixtures with. commonjs keeps extensionless relative imports
+// working. ES2015 is the smallest library with the Symbol and Promise values
+// the fixtures call; the default for the target also parses the DOM library.
 const fixtureTSConfig = `{
   "compilerOptions": {
+    "lib": ["es2015"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

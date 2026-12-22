@@ -19,7 +19,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Owns one temporary project and resident graphSession, invokes actual preparation/projection in the Go test process, and closes it without building or launching a product binary.
 func TestServeObjectMembersRefreshWithoutIdentityCollisions(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
+  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
   writeGraphFile(t, filepath.Join(root, "src", "barrel.ts"), "export { api } from './api';\n")
   var session *graphSession
   for _, method := range []string{"create", "replace", "", "added"} {

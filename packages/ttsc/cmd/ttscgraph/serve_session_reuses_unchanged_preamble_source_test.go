@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReusesUnchangedPreambleSource is a Go source-unit entry. driver.NewSession, captureState and the actual Snapshot facade run directly; the initialized unchanged branch returns before graph preparation or Git acquisition. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary.
 func TestServeSessionReusesUnchangedPreambleSource(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["index.ts"]}`)
+  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"strict":true},"files":["index.ts"]}`)
   writeGraphFile(t, filepath.Join(root, "index.ts"), "export const value = 1;\n")
 
   compiler, diags, err := driver.NewSession(root, "tsconfig.json", driver.LoadProgramOptions{

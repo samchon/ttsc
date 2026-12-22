@@ -14,6 +14,8 @@ import (
 // diagnostic, whether it counted a documentation link as a use.
 const unusedLocalsFixtureTSConfig = `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

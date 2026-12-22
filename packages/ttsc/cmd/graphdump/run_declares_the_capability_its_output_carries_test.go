@@ -107,6 +107,8 @@ func runGraphdump(t *testing.T, source string) string {
   root := t.TempDir()
   writeGraphdumpFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

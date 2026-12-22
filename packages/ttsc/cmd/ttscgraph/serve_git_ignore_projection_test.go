@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go unit test calls run for the dump verb and newGraphSession for the resident adapters in the Go test process and actually spawns Git: the test's own git init uses CombinedOutput and the production check-ignore call uses Output, so both children are joined. The three sequential subtests restore the swapped output streams or close their session before fixture cleanup, and a failed subtest does not stop the others. It does not invoke a built product CLI.
 func TestGitIgnoreMembershipFlowsThroughNativeProjectionAdapters(t *testing.T) {
   root := t.TempDir()
-  config := `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
+  config := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
   writeGraphFile(t, filepath.Join(root, ".gitignore"), "src/generated code.ts\n")
   source := "export function Generated(): number { return 1; }\n"

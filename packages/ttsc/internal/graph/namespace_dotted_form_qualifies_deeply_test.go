@@ -27,6 +27,8 @@ func TestNamespaceDottedFormQualifiesDeeply(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

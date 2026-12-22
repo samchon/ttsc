@@ -20,7 +20,7 @@ import (
 func TestValueReadsCoverExpressionPositions(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"strict":true,"target":"ES2022","module":"commonjs","jsx":"preserve"},"include":["src"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"strict":true,"target":"ES2022","module":"commonjs","jsx":"preserve"},"include":["src"]}`)
   writeFile(t, filepath.Join(root, "src", "main.tsx"), "declare global { namespace JSX { type Element = unknown; interface IntrinsicElements {} } }\n"+`export const num = 1;
 export enum Color { Red }
 export interface Props { label: number }

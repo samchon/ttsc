@@ -23,7 +23,7 @@ import (
 func TestServeShardsRefreshCrossFileImplementation(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "include": ["src"]
 }`)
   service := filepath.Join(root, "src", "service.ts")

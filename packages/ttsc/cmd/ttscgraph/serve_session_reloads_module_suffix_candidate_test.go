@@ -20,6 +20,8 @@ func TestServeSessionReloadsModuleSuffixCandidate(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "allowJs": true,
     "module": "commonjs",
     "moduleSuffixes": [".native", ""],

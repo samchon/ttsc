@@ -43,7 +43,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
     }
     return path
   }
-  write("tsconfig.json", `{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","strict":true},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"module":"esnext","moduleResolution":"bundler","strict":true},"include":["src"]}`)
   entry := write("src/main.ts", "import { value } from \"dep\";\nexport const result = value;\n")
   write("src/other.ts", "export const other = 1;\n")
   declaration := write("node_modules/dep/index.d.ts", "export declare const value: 1;\n")
