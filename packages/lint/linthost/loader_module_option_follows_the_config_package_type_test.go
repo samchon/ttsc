@@ -4,6 +4,8 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
+  "reflect"
+  "runtime"
   "testing"
 )
 
@@ -25,17 +27,15 @@ import (
 //     both directions, a manifest that does not parse, and a directory with no
 //     manifest of its own.
 //  2. Synthesize the loader tsconfig for a config in each.
-//  3. Assert every generated `module` matches the authored policy table.
+//  3. Require the whole generated project: the module of the authored policy
+//     table, every other setting, the volume root that contains both inputs, and
+//     the inputs. The descriptor factory writes the same project
+//     (test_lint_config_evaluator_request_and_every_answer).
 //
-// The wildcard `types` entry is pinned alongside as a generated-setting guard.
-// This case does not compile ambient types; the separate `__dirname` consumer
-// case owns its typed config and runtime contribution, not an exhaustive ambient
-// type-package oracle supplied by this JSON comparison.
-//
-// @evidence contracts/testing.md#behavioral-verification typeScriptConfigLoaderTsconfig emits parseable JSON whose module option follows the nearest readable manifest, including the CommonJS malformed-JSON fallback; explicit mts/cts inputs emit ESNext without proving downstream runtime behavior.
+// @evidence contracts/testing.md#behavioral-verification typeScriptConfigLoaderTsconfig emits the exact project whose module option follows the nearest readable manifest, including the CommonJS malformed-JSON fallback; explicit mts/cts inputs emit ESNext without proving downstream runtime behavior.
 // @evidence contracts/testing.md#independent-expectations Authored nearest manifests and literal CommonJS/ESNext options specify the loader synthesis policy; independent encoding/json decoding observes the generated result.
 // @evidence contracts/testing.md#distinguishing-cases Nearest scopes override opposite ancestors, absent manifests inherit, malformed manifests bound scope, and explicit mts/cts contrast with ambiguous ts/js extensions.
-// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. Authored temporary package scopes reach typeScriptConfigLoaderTsconfig, followed by independent JSON decoding in-process; generated module and types options are inspected without compiling or evaluating the generated loader.
+// @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns the case described above. Authored temporary package scopes reach typeScriptConfigLoaderTsconfig, followed by independent JSON decoding in-process; the generated project is compared without compiling or evaluating the generated loader.
 func TestLoaderModuleOptionFollowsTheConfigPackageType(t *testing.T) {
   root := t.TempDir()
   for name, manifest := range map[string]string{
@@ -79,25 +79,37 @@ func TestLoaderModuleOptionFollowsTheConfigPackageType(t *testing.T) {
       testCase.config,
       dir,
     )
-    var parsed struct {
-      CompilerOptions struct {
-        Module string   `json:"module"`
-        Types  []string `json:"types"`
-      } `json:"compilerOptions"`
-    }
+    var parsed map[string]any
     if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
       t.Fatalf("parse generated tsconfig for %s: %v", testCase.label, err)
     }
-    if parsed.CompilerOptions.Module != testCase.expect {
-      t.Fatalf(
-        "%s: module = %q, want %q",
-        testCase.label,
-        parsed.CompilerOptions.Module,
-        testCase.expect,
-      )
+    // tsgo refuses an input outside rootDir, and "/" contains no path with a
+    // drive letter (#299).
+    volume := ""
+    if runtime.GOOS == "windows" {
+      volume = filepath.ToSlash(filepath.VolumeName(dir))
     }
-    if len(parsed.CompilerOptions.Types) != 1 || parsed.CompilerOptions.Types[0] != "*" {
-      t.Fatalf("%s: types = %#v, want [\"*\"]", testCase.label, parsed.CompilerOptions.Types)
+    want := map[string]any{
+      "compilerOptions": map[string]any{
+        "allowImportingTsExtensions":      true,
+        "allowJs":                         true,
+        "checkJs":                         false,
+        "module":                          testCase.expect,
+        "moduleResolution":                "bundler",
+        "jsx":                             "preserve",
+        "noImplicitAny":                   false,
+        "outDir":                          filepath.ToSlash(dir) + "/out",
+        "rewriteRelativeImportExtensions": true,
+        "rootDir":                         volume + "/",
+        "skipLibCheck":                    true,
+        "strict":                          false,
+        "target":                          "ES2022",
+        "types":                           []any{"*"},
+      },
+      "files": []any{filepath.ToSlash(dir) + "/loader.mts", filepath.ToSlash(testCase.config)},
+    }
+    if !reflect.DeepEqual(parsed, want) {
+      t.Errorf("%s: the loader tsconfig is\n%v\nwant\n%v", testCase.label, parsed, want)
     }
   }
 }

@@ -21,7 +21,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  *    gone, and with the cache off.
  * 3. Save the config while it is evaluated, once and without an end.
  * 4. Answer with a request for a typed base. Require its evaluation under its own
- *    chain, and the native record of the base alone.
+ *    chain, the native record of the base alone, and one record of a directory
+ *    both evaluations read.
  * 5. Give every malformed answer and require its exact refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
@@ -126,6 +127,43 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   assert.equal(asked.length, 1, "a missing contributor was reused");
   fs.renameSync(`${second}-moved`, second);
 
+  // A record of this version that says less, or something else, is a miss.
+  const current = cachePath("v14", "plugins", config);
+  const kept = fs.readFileSync(current, "utf8");
+  load(unexpected);
+  const { dependencies, entries } = JSON.parse(kept);
+  for (const [name, text] of [
+    ["truncated", kept.slice(0, -1)],
+    ["empty", ""],
+    ["null", "null"],
+    ["entries alone", JSON.stringify({ entries })],
+    ["proof alone", JSON.stringify({ dependencies })],
+    ["no proof", JSON.stringify({ dependencies: [], entries })],
+    [
+      "a malformed proof",
+      JSON.stringify({
+        dependencies: [{ ...dependencies[0], digest: "abc" }],
+        entries,
+      }),
+    ],
+    [
+      "entries of another shape",
+      JSON.stringify({ dependencies, entries: { 0: entries[0] } }),
+    ],
+    [
+      "a base request as an entry",
+      JSON.stringify({ dependencies, entries: [{ configFile: base }] }),
+    ],
+  ] as const) {
+    fs.writeFileSync(current, text);
+    assert.deepEqual(
+      load(() => answer(first)).contributors,
+      initial.contributors,
+      name,
+    );
+    assert.equal(asked.length, 1, name);
+  }
+
   // A save during the evaluation.
   let saves = 0;
   const saving = (limit: number) => () => {
@@ -199,6 +237,90 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   fs.writeFileSync(base, "export default {}; // v2\n");
   load(typedAnswer);
   assert.equal(asked.length, 2, "an edited base was no input");
+
+  // Both evaluations can read one directory. Names add up, and a whole listing
+  // decides for both.
+  const listed = path.join(root, "listed");
+  const linked = path.join(listed, "link");
+  fs.mkdirSync(path.join(listed, "sub"), { recursive: true });
+  fs.writeFileSync(path.join(listed, "a.txt"), "");
+  fs.symlinkSync(first, linked, "junction");
+  const listing = {
+    digest: LintConfigCase.sha256(
+      [
+        "a.txt\0file\0",
+        `link\0symlink\0${fs.readlinkSync(linked)}`,
+        "sub\0directory\0",
+      ].join("\0"),
+    ),
+    identityStable: true,
+    kind: "directory",
+    path: listed,
+    realpath: listed,
+    scope: "watch",
+  } as LintConfigCase.Dependency;
+  const missing = LintConfigCase.sha256("missing\0");
+  const named = (
+    name: string,
+    edit: Partial<LintConfigCase.Dependency> = {},
+  ): LintConfigCase.Dependency => ({
+    ...listing,
+    entries: { [name]: missing },
+    ...edit,
+  });
+  const sharing =
+    (outer: LintConfigCase.Dependency, inner: LintConfigCase.Dependency) =>
+    (file: string) => {
+      const result = typedAnswer(file);
+      result.dependencies.push(file === config ? outer : inner);
+      return result;
+    };
+  const elsewhere = LintConfigCase.sha256("another listing");
+  const cached = { digest: elsewhere, scope: "cache" } as const;
+  for (const [index, [outer, inner, inputs, reads]] of (
+    [
+      [named("1.js", cached), named("2.js"), true, ["1.js", "2.js"]],
+      [named("1.js"), named("2.js", cached), true, ["1.js", "2.js"]],
+      [listing, named("1.js"), false, ["other.txt", "1.js"]],
+      [named("1.js"), listing, false, ["other.txt", "1.js"]],
+    ] as [
+      LintConfigCase.Dependency,
+      LintConfigCase.Dependency,
+      boolean,
+      string[],
+    ][]
+  ).entries()) {
+    fs.writeFileSync(
+      config,
+      `{"extends":"./base.ts"}${"\n".repeat(index + 1)}`,
+    );
+    const merged = load(sharing(outer, inner));
+    assert.equal(asked.length, 2);
+    load(unexpected);
+    for (const name of reads) {
+      const file = path.join(listed, name);
+      if (inputs)
+        assert.ok(merged.hostInputs!.includes(file), `${index}: ${name}`);
+      fs.writeFileSync(file, "");
+      load(sharing(outer, inner));
+      assert.notEqual(asked.length, 0, `${index}: a created ${name}`);
+      fs.rmSync(file);
+      load(unexpected);
+    }
+  }
+  for (const [outer, inner] of [
+    [
+      named("1.js"),
+      named("1.js", { entries: { "1.js": LintConfigCase.sha256("file\0") } }),
+    ],
+    [listing, named("1.js", { digest: elsewhere })],
+    [named("1.js", { digest: elsewhere }), listing],
+    [named("1.js"), named("2.js", { realpath: root })],
+  ] as const)
+    assert.throws(
+      () => load(sharing(outer, inner), false),
+      /config dependency changed between base evaluations: .*listed$/,
+    );
 
   // Refusals. The cache is off, so none is answered by an earlier load.
   const proof = [LintConfigCase.fileRecord(config)];

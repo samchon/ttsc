@@ -23,9 +23,9 @@ import (
 // Symlink directory and non-UTF-8-name branches depend on actual filesystem
 // capability; merely passing this entry does not establish they ran.
 //
-// @evidence contracts/testing.md#behavioral-verification Direct loadCachedConfigEvaluation preserves generation1 disk reuse, returns generation2/beta after a helper edit, and retries unstable results three times on each load. Direct fingerprint operations check directory digests, optional absent-present-absent transitions, equal-byte identity retargeting, ten malformed envelopes, exact duplicate preservation and unstable soft misses. Direct root-bound cache loads preserve equivalent cleaned roots, separate different roots and restore the first root generation without any Node or ttsx child.
+// @evidence contracts/testing.md#behavioral-verification Direct loadCachedConfigEvaluation preserves generation1 disk reuse, returns generation2/beta after a helper edit, and retries unstable results three times on each load. Direct fingerprint operations check directory digests, optional absent-present-absent transitions, equal-byte identity retargeting, eighteen malformed envelopes, exact duplicate preservation and unstable soft misses. Direct root-bound cache loads preserve equivalent cleaned roots, separate different roots and restore the first root generation without any Node or ttsx child.
 // @evidence contracts/testing.md#independent-expectations Literal generations/call counts and beta selection are authored; directory names are independently raw-byte sorted and NUL-encoded before SHA256, optional deletion must restore its missing digest, and physically retargeted equal bytes cannot authorize the old identity.
-// @evidence contracts/testing.md#distinguishing-cases Retains empty/single/UTF-8/nested directories, capability-dependent link/raw names, optional lifecycle, native junction-or-symlink retargeting, ten separate invalid-envelope rows, valid duplicate fields and an unstable empty-digest sentinel. Actual two-loader parity and registerHooks A-B-A remain separate E2E responsibilities.
+// @evidence contracts/testing.md#distinguishing-cases Retains empty/single/UTF-8/nested directories, capability-dependent link/raw names, optional lifecycle, native junction-or-symlink retargeting, eighteen separate invalid-envelope rows, valid duplicate fields and an unstable empty-digest sentinel. Actual two-loader parity and registerHooks A-B-A remain separate E2E responsibilities.
 // @evidence contracts/testing.md#execution-ownership This Go entry invokes native cache/digest/normalization operations with a callback and temporary filesystem. It restores the exact prior memory-cache map and environment, removes only its two content keys and two root-bound keys, and owns inline phase/envelope failure identities. Windows identity creation uses the owning junction operation; no config-loader child or installed consumer runs.
 func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -330,6 +330,20 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   otherRealpath := filepath.Join(root, "other.cjs")
   conflictingRealpath := valid
   conflictingRealpath.Realpath = &otherRealpath
+  // listing records a directory by the names probed in it.
+  listing := func(entries map[string]string) configDependencyFingerprint {
+    return configDependencyFingerprint{
+      Path: root, Digest: valid.Digest, IdentityStable: true,
+      Kind: configDependencyDir, Realpath: configDependencyRealpath(root),
+      Scope: configDependencyWatch, Entries: entries,
+    }
+  }
+  names := listing(map[string]string{"up": valid.Digest})
+  if normalized, ok := normalizeConfigDependencyFingerprints(
+    []configDependencyFingerprint{names, names},
+  ); !ok || len(normalized) != 1 || len(normalized[0].Entries) != 1 {
+    t.Fatalf("one set of names twice normalized to %v, %v", normalized, ok)
+  }
   invalid := [][]configDependencyFingerprint{
     nil,
     {{Path: "relative.cjs", Digest: valid.Digest, Kind: configDependencyFile, Scope: configDependencyWatch}},
@@ -341,6 +355,14 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     {valid, {Path: helper, Digest: valid.Digest, Kind: configDependencyFile, Scope: configDependencyCache}},
     {invalidRealpath},
     {valid, conflictingRealpath},
+    {{Path: helper, Digest: valid.Digest, Kind: configDependencyFile, Scope: configDependencyWatch, Entries: map[string]string{}}},
+    {listing(map[string]string{"../up": valid.Digest})},
+    {listing(map[string]string{"..": valid.Digest})},
+    {listing(map[string]string{".": valid.Digest})},
+    {listing(map[string]string{"": valid.Digest})},
+    {listing(map[string]string{"up": valid.Digest[1:]})},
+    {listing(map[string]string{"up": valid.Digest}), listing(map[string]string{"down": valid.Digest})},
+    {listing(map[string]string{"up": valid.Digest}), listing(nil)},
   }
   for index, candidate := range invalid {
     if normalized, ok := normalizeConfigDependencyFingerprints(candidate); ok {

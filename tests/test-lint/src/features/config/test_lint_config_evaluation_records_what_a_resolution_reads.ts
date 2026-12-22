@@ -37,7 +37,11 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
   const manifest = (directory: string) =>
     JSON.stringify({
       name: "shared",
-      imports: { "#cfg/*": `./${directory}/*.cjs`, "#dep": "dep" },
+      imports: {
+        "#cfg/*": { import: "./esm/*.mjs", require: `./${directory}/*.cjs` },
+        "#*": "./unused/*.cjs",
+        "#dep": "dep",
+      },
       exports: { ".": "./index.cjs", "./self": "./self.cjs" },
     });
   const scope = LintConfigCase.tree({
@@ -55,7 +59,8 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     "workspace/shared/self.cjs": "module.exports = {};\n",
     "workspace/shared/alt/rules.cjs": exported("unused"),
     "workspace/shared/node_modules/dep/package.json": '{"name":"dep"}\n',
-    "workspace/shared/node_modules/dep/index.js": "module.exports = {};\n",
+    "workspace/shared/node_modules/dep/index.js": 'require("./inner.js");\n',
+    "workspace/shared/node_modules/dep/inner.js": "module.exports = {};\n",
   });
   fs.mkdirSync(path.join(scope, "workspace/shared/cfg"));
   fs.writeFileSync(
@@ -85,6 +90,8 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
         edit(scope, "workspace/shared/self.cjs", "module.exports = 2;\n"),
         create(scope, "workspace/shared/index.js"),
         create(scope, "workspace/shared/cfg/rules.ts"),
+        // A nearer manifest can give a module another format.
+        create(scope, "workspace/shared/cfg/package.json"),
       ],
     },
   );
@@ -92,12 +99,19 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     scoped.dependencies!.filter(
       (dependency) => dependency.path === path.join(scope, relative),
     );
-  assert.equal(recorded("workspace/shared/index.cjs")[0]?.scope, "watch");
-  assert.equal(
-    recorded("workspace/shared/node_modules/dep/index.js")[0]?.scope,
-    "cache",
-    "an installed module is no watched input",
-  );
+  for (const [relative, watched] of [
+    ["index.cjs", "watch"],
+    ["cfg/rules.cjs", "watch"],
+    ["node_modules/dep/index.js", "cache"],
+    ["node_modules/dep/inner.js", "cache"],
+  ] as const)
+    assert.equal(
+      recorded(`workspace/shared/${relative}`).find(
+        (dependency) => dependency.kind === "file",
+      )?.scope,
+      watched,
+      relative,
+    );
   for (const dependency of scoped.dependencies!)
     if (dependency.kind === "directory")
       assert.ok(
@@ -146,28 +160,96 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     },
   );
 
-  // Conditions and a wildcard select the target of a scoped package's exports.
+  // A nearer package without an entry is passed over until it gets one. A
+  // relative request names a directory, whose `main` does not exist yet.
+  const legacy = LintConfigCase.tree({
+    "first/entry.txt": "",
+    "project/package.json": "{}\n",
+    "project/nested/lint.config.cjs":
+      'module.exports = { plugins: { near: require("near"), local: require("./helper") } };\n',
+    "project/nested/helper/package.json": '{"main":"./main.cjs"}\n',
+  });
+  for (const directory of ["node_modules/near", "nested/helper"]) {
+    fs.mkdirSync(path.join(legacy, "project", directory), { recursive: true });
+    fs.writeFileSync(
+      path.join(legacy, "project", directory, "index.js"),
+      exported(path.join(legacy, "first")),
+    );
+  }
+  fs.mkdirSync(path.join(legacy, "project/nested/node_modules/near"), {
+    recursive: true,
+  });
+  await judge(
+    path.join(legacy, "project/nested/lint.config.cjs"),
+    ["near", "local"].map((namespace) => ({
+      namespace,
+      source: path.join(legacy, "first"),
+    })),
+    {
+      unread: [
+        create(legacy, "project/nested/helper/unrelated.cjs"),
+        create(legacy, "project/nested/node_modules/far/index.js"),
+      ],
+      read: [
+        create(legacy, "project/nested/node_modules/near/index.js"),
+        create(legacy, "project/nested/node_modules/near/package.json"),
+        create(legacy, "project/nested/helper.js"),
+        create(legacy, "project/nested/helper/main.cjs"),
+        edit(legacy, "project/nested/helper/package.json", "{}\n"),
+      ],
+    },
+  );
+
+  // Conditions, the longest wildcard and the first valid item of a list select
+  // the target of a scoped package's exports. Each target passes a link of its
+  // own inside the package, so a target the evaluation misjudges goes unseen
+  // when that link moves.
   const exports = LintConfigCase.tree({
     "first/entry.txt": "",
     "project/package.json": "{}\n",
-    "project/nested/lint.config.cjs": requested("@scope/pack/feature/one"),
+    "project/nested/lint.config.cjs": `module.exports = { plugins: { ${[
+      ["listed", "feature/one"],
+      ["later", "feature/deep/one"],
+      ["earlier", "plain/deep/one"],
+    ]
+      .map(([name, request]) => `${name}: require("@scope/pack/${request}")`)
+      .join(", ")} } };\n`,
     "project/node_modules/@scope/pack/package.json": JSON.stringify({
       name: "@scope/pack",
       exports: {
-        "./feature/*": { import: "./esm/*.mjs", require: "./cjs/*.cjs" },
+        "./feature/*": {
+          import: "./esm/*.mjs",
+          require: ["not-relative", "./cjs/*.cjs"],
+        },
+        "./feature/deep/*": "./later/*.cjs",
         "./feature/internal/*": null,
+        "./plain/deep/*": "./earlier/*.cjs",
+        "./plain/*": "./unused/*.cjs",
       },
     }),
     "project/node_modules/@scope/pack/esm/one.mjs": "export default {};\n",
   });
-  fs.mkdirSync(path.join(exports, "project/node_modules/@scope/pack/cjs"));
-  fs.writeFileSync(
-    path.join(exports, "project/node_modules/@scope/pack/cjs/one.cjs"),
-    exported(path.join(exports, "first")),
+  const pack = path.join(exports, "project/node_modules/@scope/pack");
+  for (const build of ["one", "two"]) {
+    fs.mkdirSync(path.join(pack, "builds", build), { recursive: true });
+    fs.writeFileSync(
+      path.join(pack, "builds", build, "one.cjs"),
+      exported(path.join(exports, "first")),
+    );
+  }
+  const builds = ["cjs", "later", "earlier"].map((name) =>
+    retarget(
+      path.join(pack, name),
+      path.join(pack, "builds/one"),
+      path.join(pack, "builds/two"),
+    ),
   );
   await judge(
     path.join(exports, "project/nested/lint.config.cjs"),
-    [{ namespace: "demo", source: path.join(exports, "first") }],
+    ["listed", "later", "earlier"].map((namespace) => ({
+      namespace,
+      source: path.join(exports, "first"),
+    })),
     {
       unread: [
         edit(exports, "project/node_modules/@scope/pack/esm/one.mjs", "//\n"),
@@ -180,7 +262,12 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
           "project/node_modules/@scope/pack/package.json",
           '{"exports":{}}',
         ),
-        edit(exports, "project/node_modules/@scope/pack/cjs/one.cjs", "//\n"),
+        edit(
+          exports,
+          "project/node_modules/@scope/pack/builds/one/one.cjs",
+          "//\n",
+        ),
+        ...builds,
         // A nearer installation starts winning with its directory.
         create(exports, "project/nested/node_modules/@scope/pack/index.js"),
       ],
@@ -202,23 +289,27 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
     );
   const link = path.join(linked, "project/node_modules/linked");
   fs.mkdirSync(path.dirname(link));
-  const target = (name: string) => (): void => {
-    if (fs.lstatSync(link, { throwIfNoEntry: false }) !== undefined)
-      if (process.platform === "win32") fs.rmdirSync(link);
-      else fs.unlinkSync(link);
-    fs.symlinkSync(path.join(linked, "store", name), link, "junction");
-  };
-  target("one")();
-  await judge(
+  const relinked = retarget(
+    link,
+    path.join(linked, "store/one"),
+    path.join(linked, "store/two"),
+  );
+  const workspace = await judge(
     path.join(linked, "project/lint.config.cjs"),
     [{ namespace: "demo", source: path.join(linked, "first") }],
     {
       unread: [create(linked, "store/unrelated/index.js")],
-      read: [
-        { name: "the link", apply: target("two"), undo: target("one") },
-        edit(linked, "store/one/index.js", "//\n"),
-      ],
+      read: [relinked, edit(linked, "store/one/index.js", "//\n")],
     },
+  );
+  assert.deepEqual(
+    workspace.dependencies!.find(
+      (dependency) =>
+        dependency.kind === "file" &&
+        dependency.path === path.join(linked, "store/one/index.js"),
+    )?.scope,
+    "watch",
+    "a linked workspace package is a watched input",
   );
 
   // What moves while the config runs is recorded, and proves nothing.
@@ -307,6 +398,18 @@ function create(root: string, relative: string): IChange {
     },
     undo: () => fs.rmSync(first ?? file, { recursive: true }),
   };
+}
+
+/** Links a directory to one target, and moves the link to another and back. */
+function retarget(link: string, from: string, to: string): IChange {
+  const point = (target: string) => (): void => {
+    if (fs.lstatSync(link, { throwIfNoEntry: false }) !== undefined)
+      if (process.platform === "win32") fs.rmdirSync(link);
+      else fs.unlinkSync(link);
+    fs.symlinkSync(target, link, "junction");
+  };
+  point(from)();
+  return { name: link, apply: point(to), undo: point(from) };
 }
 
 function edit(root: string, relative: string, text: string): IChange {

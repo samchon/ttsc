@@ -27,9 +27,11 @@ type Request = {
  *    interpreter, the arguments, the environment and the two files they name.
  * 2. Require every path the evaluation may write to in the private directory,
  *    which is gone afterward, and an unchanged project.
- * 3. Answer the interpreter probe in every way, on each platform, and require the
+ * 3. Install the compiler and the launcher beside the config, the project and the
+ *    descriptor, and nowhere. Require the first anchor that has each.
+ * 4. Answer the interpreter probe in every way, on each platform, and require the
  *    first capable candidate or the refusal.
- * 4. Give every class of answer to the evaluation and require the payload or the
+ * 5. Give every class of answer to the evaluation and require the payload or the
  *    exact failure.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production evaluation up to each process start and through everything after it.
@@ -71,16 +73,23 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       env?: NodeJS.ProcessEnv;
       platform?: NodeJS.Platform;
       probe?: (candidate: string) => Answer;
+      /** The directories that anchor both tools, instead of the project. */
+      sites?: { config: string; descriptor: string; project: string };
     } = {},
   ) => {
-    const config = path.join(project, name);
+    const config = path.join(props.sites?.config ?? project, name);
     const probes: Request[] = [];
     const requests: (Request & { files: Record<string, string> })[] = [];
     let failure: Error | undefined;
     let payload: LintConfigCase.Result | undefined;
     try {
       payload = evaluateConfigWithTtsx(
-        LintConfigCase.context(config, project),
+        {
+          ...LintConfigCase.context(config, props.sites?.project ?? project),
+          ...(props.sites === undefined
+            ? {}
+            : { dirname: path.join(props.sites.descriptor, "src") }),
+        },
         config,
         ["outer.json", config],
         {
@@ -190,20 +199,109 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
     assert.doesNotMatch(files["loader.mts"]!, /%CONFIG_/);
     const tsconfig = JSON.parse(files["tsconfig.json"]!);
     const slashed = (file: string) => file.replaceAll("\\", "/");
-    assert.equal(tsconfig.compilerOptions.module, module, name);
-    assert.equal(
-      tsconfig.compilerOptions.outDir,
-      slashed(path.join(directory, "out")),
-    );
+    // TestLoaderModuleOptionFollowsTheConfigPackageType holds the native host to
+    // the same project.
     assert.deepEqual(
-      tsconfig.files,
-      [
-        path.join(directory, "loader.mts"),
-        ...(name.endsWith(".json") ? [] : [config]),
-      ].map(slashed),
+      tsconfig,
+      {
+        compilerOptions: {
+          allowImportingTsExtensions: true,
+          allowJs: true,
+          checkJs: false,
+          module,
+          moduleResolution: "bundler",
+          jsx: "preserve",
+          noImplicitAny: false,
+          outDir: slashed(path.join(directory, "out")),
+          rewriteRelativeImportExtensions: true,
+          rootDir: slashed(path.parse(directory).root),
+          skipLibCheck: true,
+          strict: false,
+          target: "ES2022",
+          types: ["*"],
+        },
+        files: [
+          path.join(directory, "loader.mts"),
+          ...(name.endsWith(".json") ? [] : [config]),
+        ].map(slashed),
+      },
+      name,
     );
   }
   assert.deepEqual(snapshot(project), before, "the project changed");
+
+  // The compiler and the launcher, from the nearest anchor that has them. A
+  // project's own compiler serves a config outside it, its launcher does not.
+  const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
+  const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
+  for (const [name, installed, compiler, ttsx] of [
+    ["everywhere", ["config", "project", "descriptor"], "config", "config"],
+    ["beside-the-config", ["project", "descriptor"], "project", "descriptor"],
+    ["descriptor-only", ["descriptor"], "descriptor", "descriptor"],
+    ["nowhere", [], undefined, undefined],
+  ] as const) {
+    const sites = {
+      config: path.join(root, name, "config"),
+      descriptor: path.join(root, name, "descriptor"),
+      project: path.join(root, name, "project"),
+    };
+    for (const [file, text] of Object.entries({
+      "config/lint.config.ts": "export default {};\n",
+      "project/package.json": "{}\n",
+      ...Object.fromEntries(
+        ["config_loader.mts", "config_evaluation.cjs"].map((loader) => [
+          `descriptor/linthost/${loader}`,
+          fs.readFileSync(path.join(LintConfigCase.LOADERS, loader), "utf8"),
+        ]),
+      ),
+      ...Object.assign(
+        {},
+        ...installed.map((site) => ({
+          [`${site}/node_modules/ttsc/package.json`]: '{"name":"ttsc"}\n',
+          [`${site}/node_modules/ttsc/lib/launcher/ttsx.js`]: "",
+          [`${site}/node_modules/typescript/package.json`]:
+            '{"name":"typescript","version":"7.0.0"}\n',
+          [`${site}/node_modules/${platform}/package.json`]: "{}\n",
+          [`${site}/node_modules/${platform}/lib/${executable}`]: "",
+        })),
+      ),
+    } as Record<string, string>)) {
+      const location = path.join(root, name, file);
+      fs.mkdirSync(path.dirname(location), { recursive: true });
+      fs.writeFileSync(location, text);
+    }
+    const { failure, probes, requests } = evaluate("lint.config.ts", {
+      env: { TTSC_TSGO_BINARY: " " },
+      sites,
+    });
+    assert.equal(failure, undefined, name);
+    const { args, command } = requests[0]!;
+    assert.deepEqual(
+      args.slice(0, args.indexOf("--project")),
+      [
+        ...(ttsx === undefined
+          ? []
+          : [
+              path.join(sites[ttsx], "node_modules/ttsc/lib/launcher/ttsx.js"),
+            ]),
+        ...(compiler === undefined
+          ? []
+          : [
+              "--binary",
+              path.join(
+                sites[compiler],
+                "node_modules",
+                platform,
+                "lib",
+                executable,
+              ),
+            ]),
+      ],
+      name,
+    );
+    assert.equal(command, ttsx === undefined ? "ttsx" : node, name);
+    assert.equal(probes.length, ttsx === undefined ? 0 : 1, name);
+  }
 
   // The interpreter. A native launcher needs none.
   const native = evaluate("lint.config.ts", {
