@@ -20,7 +20,6 @@ const fixture = (retirement?: Promise<void>) => {
     ports.push(port);
     return {
       stderr: "",
-      alive: () => port.closed === 0,
       write: (line, done) => {
         port.writes.push(JSON.parse(line));
         done();
@@ -277,7 +276,6 @@ async function verifyLostTransport(): Promise<void> {
       events = supplied;
       return {
         stderr: "",
-        alive: () => true,
         write: (_line, done) => {
           written++;
           done(outcome);

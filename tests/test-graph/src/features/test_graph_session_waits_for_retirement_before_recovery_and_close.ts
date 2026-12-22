@@ -35,13 +35,14 @@ export async function test_graph_session_waits_for_retirement_before_recovery_an
       afterChange: async () => false,
       artifacts: () => "",
       decode: TtscGraphProtocol.decode,
-      close: () => undefined,
+      close: () => {
+        if (outcome === "rejected") throw new Error("authored host failure");
+      },
       open: (events) => {
         opens++;
         fail = () => events.error(new Error("authored transport failure"));
         return {
           stderr: "",
-          alive: () => true,
           write: (_line, done) => done(),
           close: (terminate) => (terminate ? retirement : undefined),
         };
@@ -78,7 +79,16 @@ export async function test_graph_session_waits_for_retirement_before_recovery_an
           : /authored release failure/,
       );
       if (outcome === "resolved") await closing;
-      else await assert.rejects(closing, /session shutdown failed/);
+      else
+        await assert.rejects(closing, (error) => {
+          assert.ok(error instanceof AggregateError);
+          assert.equal(error.message, "@ttsc/graph: session shutdown failed");
+          assert.deepEqual(
+            error.errors.map((cause: Error) => cause.message),
+            ["authored host failure", "authored release failure"],
+          );
+          return true;
+        });
       assert.equal(opens, 1);
       await assert.rejects(state.graph(), /session is closed/);
     } catch (error) {

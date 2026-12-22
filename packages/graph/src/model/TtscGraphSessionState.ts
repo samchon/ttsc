@@ -257,29 +257,19 @@ export class TtscGraphSessionState {
           if (this.child !== undefined) this.failChild(this.child, failure);
           throw failure;
         }
-      } else if (response.dump !== undefined) {
+      } else {
         // A serve-protocol-v1 binary predating graph shard negotiation ignores
         // the optional request field and retains the complete-dump response.
-        this.current = TtscGraphMemory.from(response.dump);
+        const dump = response.dump!;
+        this.current = TtscGraphMemory.from(dump);
         this.changes.push({
-          project: response.dump.project,
+          project: dump.project,
           complete: true,
-          sources: response.dump.provenance.sources.map(
-            (source) => source.file,
-          ),
+          sources: dump.provenance.sources.map((source) => source.file),
         });
-      } else {
-        throw new Error(
-          `@ttsc/graph: native ${response.mode} response omitted both graph snapshot protocol v${String(GRAPH_SNAPSHOT_PROTOCOL_VERSION)} data and a compatible dump`,
-        );
       }
     }
-    if (this.current === undefined) {
-      throw new Error(
-        "@ttsc/graph: native session returned no initial graph snapshot",
-      );
-    }
-    return this.current;
+    return this.current!;
   }
 
   private assertResponseSemantics(response: ITtscGraphSnapshot): void {
@@ -299,12 +289,16 @@ export class TtscGraphSessionState {
       }
     } else if (response.mode !== "unchanged" || bodies !== 0) {
       problem = "an unchanged response carried changed mode or snapshot state";
+    } else if (this.current === undefined) {
+      // It would answer every later request the same way.
+      problem = "no initial graph snapshot";
     }
     if (problem === undefined) return;
     const error = new Error(`@ttsc/graph: native session returned ${problem}`);
     if (this.child !== undefined) this.failChild(this.child, error);
     throw error;
   }
+
   private request(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
     if (signal?.aborted) throw cancelledError(signal);
     const child = this.ensureChild();
@@ -317,15 +311,10 @@ export class TtscGraphSessionState {
         signal,
       };
       if (signal !== undefined) {
-        pending.abort = () =>
-          this.failChild(child, cancelledError(signal, child));
+        pending.abort = () => this.failChild(child, cancelledError(signal));
         signal.addEventListener("abort", pending.abort, { once: true });
       }
       this.pending.set(id, pending);
-      if (signal?.aborted) {
-        pending.abort!();
-        return;
-      }
       child.write(
         `${JSON.stringify({
           id,
@@ -353,7 +342,9 @@ export class TtscGraphSessionState {
 
   private ensureChild(): TtscGraphLinePeer.Connection {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    if (this.child !== undefined && this.child.alive()) return this.child;
+    // A dead peer is retired by its exit or its failed write, never replaced
+    // here: its generation would outlive it.
+    if (this.child !== undefined) return this.child;
     const child = this.host.open({
       line: (line) => {
         if (this.child !== child) return;
@@ -605,14 +596,10 @@ export namespace TtscGraphSessionState {
     close(): void | Promise<void>;
   }
 }
-function cancelledError(
-  signal?: AbortSignal,
-  child?: TtscGraphLinePeer.Connection,
-): Error {
+
+function cancelledError(signal?: AbortSignal): Error {
   const error = new Error(
-    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal)}${
-      child === undefined ? "" : stderrSuffix(child)
-    }`,
+    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal)}`,
   );
   error.name = "AbortError";
   return error;

@@ -15,6 +15,8 @@ export interface StatePort {
   retirement: boolean[];
   diagnostic: string;
   live: boolean;
+  /** Report the last write's outcome once more, as a broken pipe would. */
+  written: (error: Error) => void;
 }
 
 /**
@@ -44,15 +46,16 @@ export function sessionState(
         retirement: [],
         diagnostic: "",
         live: true,
+        written: undefined!,
         peer: undefined!,
       };
       port.peer = {
         get stderr() {
           return port.diagnostic;
         },
-        alive: () => port.live,
         write: (line, done) => {
           port.writes.push(JSON.parse(line));
+          port.written = done;
           done();
         },
         close: (terminate) => {

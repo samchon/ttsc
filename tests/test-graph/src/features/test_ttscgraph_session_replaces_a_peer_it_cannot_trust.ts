@@ -20,9 +20,10 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  * one, so nothing the old peer committed may remain. A sidecar-reported error
  * is a valid answer to one request, so it fails that request only.
  *
- * 1. For each failure, admit a request on a fresh session and break it: eight
- *    contradicting envelopes, three refused transactions, a refused delta on a
- *    committed generation, a line that is not JSON, and an abort.
+ * 1. For each failure, admit a request on a fresh session and break it:
+ *    contradicting envelopes, bodies of another schema, refused transactions, a
+ *    refused delta on a committed generation, a line that is not JSON, a failed
+ *    write, transport or process, and an abort.
  * 2. Require the failure's own message and the port retired (reader detached, then
  *    stdio joined).
  * 3. Request again, answer the second port with a sequence-one transaction, and
@@ -32,7 +33,7 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphSessionState must reject graph() with each row's literal message, retire that port as close(false) then close(true) with live false, open a second port for the next graph() and resolve it from a sequence-one transaction to a model with no nodes. A mode "error" envelope carrying an error and no body must reject graph() with "@ttsc/graph: boom" while the port stays live with no retirement and answers the next graph().
  * @evidence contracts/testing.md#independent-expectations The envelopes, corrupted fields, the non-JSON line and the reason whose toString throws are authored from the serve response grammar; messages, the retirement sequence [false, true], the empty node list and the port counts are literals. Digests and generations of the transactions are pinned literals in sessionTransactions, so no product hasher decides which check fires.
- * @evidence contracts/testing.md#distinguishing-cases Each transaction row corrupts one field and leaves every earlier check valid: the generation, one upsert digest, a config the universe lists twice, and a manifest key a delta repeats. That delta follows a committed generation, so its successor's sequence one is accepted only by a reset store. The changed response in unchanged mode and the error beside a snapshot are valid in every other member, so each isolates one check. The abort lands after the write, where a queued one would not retire the peer; the unprintable reason must not stop the cleanup. A wrong body schema, an unknown request id, a queued abort and an exited child belong to siblings.
+ * @evidence contracts/testing.md#distinguishing-cases Each transaction row corrupts one field and leaves every earlier check valid: the generation, one upsert digest, a config the universe lists twice, and a manifest key a delta repeats. That delta follows a committed generation, so its successor's sequence one is accepted only by a reset store. The changed response in unchanged mode and the error beside a snapshot are valid in every other member, so each isolates one check. The abort lands after the write, where a queued one would not retire the peer; the unprintable reason must not stop the cleanup. The two foreign schemas differ from a valid body in that number alone. An unknown request id, a queued abort and the release of an exited child belong to siblings.
  * @evidence contracts/testing.md#execution-ownership This exported src/features entry runs the owning session state and shard store with recorded line ports in the test process, without a native child, installation or product serializer. Only the non-JSON line passes TtscGraphProtocol.decode, which it fails at JSON.parse; the other rows deliver typed envelopes to receive.
  */
 export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): Promise<void> {
@@ -146,9 +147,55 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
       })),
     ],
     [
+      "first answer without a generation",
+      /native session returned no initial graph snapshot/,
+      answers({ mode: "unchanged", changed: false }),
+    ],
+    [
+      "dump of an older schema",
+      /sends dump schema v5, this client reads v8\. Reinstall @ttsc\/graph/,
+      ({ port, id, receive }) => {
+        const response = emptyResponse(id);
+        response.dump!.provenance.schemaVersion = 5;
+        receive(port, response);
+      },
+    ],
+    [
+      "snapshot of a newer schema",
+      /sends dump schema v9, this client reads v8\. Reinstall @ttsc\/graph/,
+      answers(() => ({
+        mode: "initial",
+        changed: true,
+        snapshot: { ...sessionTransaction(), schemaVersion: 9 },
+      })),
+    ],
+    [
       "line that is not JSON",
       /returned invalid JSON/,
       ({ port }) => port.events.line("not-json"),
+    ],
+    [
+      "request that could not be written",
+      /could not request native snapshot: write EPIPE/,
+      ({ port }) => port.written(new Error("write EPIPE")),
+    ],
+    [
+      "transport failure",
+      /native session failed: spawn ENOENT/,
+      ({ port }) => port.events.error(new Error("spawn ENOENT")),
+    ],
+    [
+      "exit with last words",
+      /native session exited \(code=null, signal=SIGKILL\): out of memory$/,
+      ({ port }) => {
+        port.diagnostic = "out of memory\n";
+        port.events.exit(null, "SIGKILL");
+      },
+    ],
+    [
+      "abort with a reason",
+      /^AbortError: .*request cancelled: caller left$/,
+      ({ controller }) => controller.abort(new Error("caller left")),
     ],
     [
       "abort with an unprintable reason",
@@ -208,6 +255,8 @@ export async function test_ttscgraph_session_replaces_a_peer_it_cannot_trust(): 
         error: "boom",
       });
       await assert.rejects(active, /@ttsc\/graph: boom/);
+      // The outcome of a write whose request was answered decides nothing.
+      port.written(new Error("write EPIPE"));
       assert.equal(port.live, true);
       assert.deepEqual(port.retirement, []);
       const next = session.graph();

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 
 import {
   admitted,
@@ -81,7 +82,9 @@ export async function test_ttscgraph_shared_check_keeps_individual_cancellation(
       session.graph({ signal: alreadyAborted.signal }),
       /cancelled/,
     );
-    const fresh = session.graph();
+    // A caller's signal can outlive thousands of answers.
+    const longLived = new AbortController();
+    const fresh = session.graph({ signal: longLived.signal });
     await admitted(ports, 3);
     session.receive(
       next.peer,
@@ -89,6 +92,7 @@ export async function test_ttscgraph_shared_check_keeps_individual_cancellation(
     );
     await fresh;
     assert.equal(next.writes.length, 3);
+    assert.equal(getEventListeners(longLived.signal, "abort").length, 0);
   } finally {
     await session.close();
   }

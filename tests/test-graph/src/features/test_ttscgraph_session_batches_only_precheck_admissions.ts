@@ -10,6 +10,7 @@ import { admitted, emptyResponse, sessionState } from "./internal/sessionState";
  * 2. Publish the first generation and require the late pair to await a second
  *    request instead of receiving the first answer.
  * 3. Publish an unchanged answer and require each pair to share its result.
+ * 4. Cancel the only caller during that validation and require no peer at all.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual graph admission writes one native request per precheck group; late callers remain unsettled until their own reply, and both original callers receive the same immutable graph.
  * @evidence contracts/testing.md#independent-expectations Two writes for four authored calls follow the admission-before-check contract. No response is sent for the second group until its unsettled state is observed.
@@ -58,5 +59,19 @@ export async function test_ttscgraph_session_batches_only_precheck_admissions():
   } finally {
     release();
     await session.close();
+  }
+
+  // Nobody is left to read the answer, so the peer is not even opened.
+  const left = new AbortController();
+  const abandoned = sessionState(undefined, async () => left.abort());
+  try {
+    await assert.rejects(
+      abandoned.session.graph({ signal: left.signal }),
+      /cancelled/,
+    );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    assert.equal(abandoned.ports.length, 0);
+  } finally {
+    await abandoned.session.close();
   }
 }
