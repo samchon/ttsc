@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "./E2ETrace";
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 
 /**
@@ -63,6 +64,9 @@ export namespace SourceNativeRetirement {
     > & {
       /** Read one guard's UTF-8 JSON at its actual observation boundary. */
       readFileSync?: (file: fs.PathLike, encoding: "utf8") => string;
+
+      /** Let the owner of a guard proceed between two readings of it. */
+      pause?: () => void;
     };
   }
 
@@ -1071,7 +1075,8 @@ class GuardPublicationError extends AggregateError {
  * cooperative JSON protocol. A single directory map serves admission,
  * collectors and clean. Unexpected entries or parse failures do not become
  * empty ownership. A listed guard removed before its read is absent: its owner
- * can finish certified settlement concurrently with observation. Other read
+ * can finish certified settlement concurrently with observation ({@link
+ * readGuard}). Other read
  * failures remain invalid protection. Native prose identifies parsing and
  * missing-directory behavior. Native directory validation rejects aliased
  * metadata roots; entry types and actual JSON bytes are observed. Reading costs
@@ -1084,14 +1089,13 @@ function readGuards(
 ): Array<{ file: string; record?: GuardRecord }> {
   const directory = guardDirectory(root, false);
   if (directory === undefined) return [];
-  const read = current?.guardFileOperations?.readFileSync ?? fs.readFileSync;
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(directory, entry.name);
     if (!entry.isFile() || entry.isSymbolicLink()) return { file };
     try {
-      const record = JSON.parse(
-        read(file, "utf8"),
-      ) as Partial<GuardRecord> | null;
+      const text = readGuard(file);
+      if (text === undefined) return [];
+      const record = JSON.parse(text) as Partial<GuardRecord> | null;
       if (
         record === null ||
         record.version !== 1 ||
@@ -1112,12 +1116,55 @@ function readGuards(
       )
         return { file };
       return { file, record: record as GuardRecord };
-    } catch (error) {
-      if (missing(error)) return [];
+    } catch {
       return { file };
     }
   });
 }
+
+/**
+ * The text of one listed guard, or `undefined` when its owner removed it.
+ *
+ * Its owner may be creating or removing it right now. A guard is created empty
+ * and then written, and Windows refuses to open a file that is being removed
+ * before it reports it as missing. Neither tells what the guard says, so an
+ * empty or refused reading is repeated until the owner had time to finish. A
+ * guard that stays so belongs to a writer that ended or is really unreadable:
+ * its refusal is thrown and its empty text returned, and both protect.
+ */
+function readGuard(file: string): string | undefined {
+  const operations = current?.guardFileOperations;
+  const read = operations?.readFileSync ?? fs.readFileSync;
+  const pause = operations?.pause ?? pauseReading;
+  for (let attempt = 1; ; ++attempt) {
+    try {
+      const text = read(file, "utf8");
+      if (text.length !== 0 || attempt === GUARD_READINGS) return text;
+    } catch (error) {
+      if (missing(error)) return undefined;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (
+        attempt === GUARD_READINGS ||
+        (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+      )
+        throw error;
+    }
+    pause();
+  }
+}
+
+/** Sleep without the listeners a blocked thread could not serve. */
+function pauseReading(): void {
+  HeldTerminationSignals.wait(
+    new Int32Array(new SharedArrayBuffer(4)),
+    0,
+    0,
+    10,
+  );
+}
+
+/** Readings of a guard in transition: two seconds for its owner to finish. */
+const GUARD_READINGS = 200;
 
 /**
  * Describe unknown retirement with its boundary and exact retained input paths.

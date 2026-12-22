@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
+import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
 import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
@@ -25,10 +26,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Assert each protocol admits a new lease and release those controls.
  * 4. Retire a plugin generation, then reject its stale release/reclaim and a
  *    vanished legacy fence while a successor remains active.
- * 5. In both protocols, let a blocked holder's signs be renewed, then require a
+ * 5. Let a successor take the lock between the two looks of one observation, and
+ *    require the successor. An id that stays invalid is refused.
+ * 6. In both protocols, let a blocked holder's signs be renewed, then require a
  *    holder whose pid runs again as another process to be abandoned
  *    (samchon/ttsc#2245).
- * 6. In both protocols, empty the records of a held generation as a power loss
+ * 7. In both protocols, empty the records of a held generation as a power loss
  *    does. Two observers must agree on its fence, the key must be free after
  *    one reclamation, and the other must not touch the successor
  *    (samchon/ttsc#2297).
@@ -117,6 +120,32 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
       if (successor !== null) releasePluginBuildLock(fencedLock, successor);
     }
   }
+
+  // A generation retires while an observer reads its id, and a successor takes
+  // its place before the observer asks whether the path is still there.
+  const succeeded = path.join(root, "succeeded-plugin.lock");
+  const leaving = acquirePluginBuildLock(succeeded);
+  assert.ok(leaving);
+  let next: ReturnType<typeof acquirePluginBuildLock> = null;
+  const between = inspectPluginBuildLock(succeeded, false, 0, (directory) => {
+    if (next !== null) return LockRecord.generation(directory);
+    assert.equal(releasePluginBuildLock(succeeded, leaving), true);
+    next = acquirePluginBuildLock(succeeded);
+    return null;
+  });
+  assert.ok(next);
+  assert.deepEqual(between.state === "active" ? between.fence : between, {
+    protocol: "v3",
+    generation: (next as { generation: string }).generation,
+  });
+  fs.writeFileSync(
+    path.join(`${succeeded}.v3`, "current", "generation"),
+    "no generation id",
+  );
+  assert.throws(
+    () => inspectPluginBuildLock(succeeded),
+    /has no valid generation/,
+  );
 
   const legacyLock = path.join(root, "legacy-plugin.lock");
   fs.mkdirSync(legacyLock);

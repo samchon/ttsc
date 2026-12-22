@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
+import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -13,11 +16,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Certify a never-started boundary exactly when its listed guard is read.
  * 2. Observe absence through admission, protection, generations and diagnostics.
- * 3. Preserve an independent pending guard and refuse a real read-error oracle.
+ * 3. Preserve an independent pending guard and refuse a read error that stays.
+ * 4. Answer the readings of one guard as they fall into its creation and its
+ *    removal: empty, refused as Windows does, then complete or gone.
+ * 5. Let a waiter look at the guard during its removal, and require that it adopts
+ *    the published binary instead of refusing the key.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls maintained guard observers over real metadata; task-local read operations settle the original never-started boundary between actual enumeration and the original filesystem read, producing a real ENOENT. Independent pending ownership and an authored EACCES remain protected.
  * @evidence contracts/testing.md#independent-expectations Explicit absent, pending and unreadable states prescribe admission, generation sets and diagnostics without reproducing JSON validation or filename hashing.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts a removed final guard with a removed guard beside an independent live generation; permission refusal remains malformed protection rather than absence. Existing protocol units retain malformed-JSON controls and the worker unit owns actual native-close coverage.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts a removed final guard with a removed guard beside an independent live generation; permission refusal remains malformed protection rather than absence. Existing protocol units retain malformed-JSON controls and the worker unit owns actual native-close coverage. A refusal or an empty text that passes contrasts with one that stays for every reading, and with a failure or text no transition explains.
  * @evidence contracts/testing.md#execution-ownership One portable source unit owns real temporary guard directories and task-local IO ports without replacing filesystem methods. Original scope settlement removes each guard before cleanup. No native command starts; not-started certification claims no process join or actual OS permission refusal.
  */
 export function test_sourcenativeretirement_guard_scan_tolerates_certified_removal(): void {
@@ -118,6 +125,7 @@ export function test_sourcenativeretirement_guard_scan_tolerates_certified_remov
       let reached = false;
       observer.guardFileOperations = {
         ...fs,
+        pause: () => undefined,
         readFileSync: (input, encoding) => {
           if (input === file) {
             reached = true;
@@ -140,6 +148,111 @@ export function test_sourcenativeretirement_guard_scan_tolerates_certified_remov
         if (test.pending) settle(live);
       }
     }
+
+    // What a reader meets while the owner creates or removes the guard.
+    const refuse = (code: string) => (): string => {
+      throw Object.assign(new Error(`authored ${code}`), { code });
+    };
+    const real = (file: fs.PathLike): string => fs.readFileSync(file, "utf8");
+    for (const [name, answers, expected] of [
+      ["removed under EPERM", [refuse("EPERM"), refuse("ENOENT")], "absent"],
+      ["removed under EBUSY", [refuse("EBUSY"), refuse("ENOENT")], "absent"],
+      ["removed under EACCES", [refuse("EACCES"), refuse("ENOENT")], "absent"],
+      ["created empty", [() => "", () => "", real], "pending"],
+      ["emptied and removed", [() => "", refuse("ENOENT")], "absent"],
+      ["refused for a moment", [refuse("EPERM"), real], "pending"],
+      ["left empty", [() => ""], "refused"],
+      ["left refused", [refuse("EPERM")], "refused"],
+      ["another failure", [refuse("EIO"), real], "refused"],
+      ["malformed", [() => "{", real], "refused"],
+    ] as const) {
+      const directory = path.join(root, name);
+      fs.mkdirSync(directory);
+      const owner = SourceNativeRetirement.createScope("owner");
+      SourceNativeRetirement.run(owner, () => {
+        SourceNativeRetirement.register({
+          fenceRoot: directory,
+          retainedPaths: [directory],
+          generation: "live",
+        });
+        SourceNativeRetirement.begin("boundary");
+      });
+      let readings = 0;
+      let pauses = 0;
+      const observer = SourceNativeRetirement.createScope("observer");
+      observer.guardFileOperations = {
+        ...fs,
+        pause: () => ++pauses,
+        readFileSync: (file) =>
+          answers[Math.min(readings++, answers.length - 1)]!(file),
+      };
+      try {
+        SourceNativeRetirement.run(observer, () => {
+          if (expected === "refused")
+            assert.throws(
+              () => SourceNativeRetirement.assertAvailable(directory),
+              /quarantined/,
+            );
+          else {
+            SourceNativeRetirement.assertAvailable(directory);
+            assert.equal(readings, answers.length);
+            readings = 0;
+            assert.equal(
+              SourceNativeRetirement.isProtected(directory),
+              expected === "pending",
+            );
+          }
+        });
+        if (name.startsWith("left"))
+          assert.deepEqual([readings, pauses], [200, 199]);
+        else if (expected === "refused") assert.equal(pauses, 0);
+      } catch (error) {
+        failures.push(new Error(name, { cause: error }));
+      } finally {
+        SourceNativeRetirement.run(owner, () =>
+          SourceNativeRetirement.settle("boundary", "not-started"),
+        );
+      }
+    }
+
+    // The same order seen by a waiter: its first look at the guard falls into
+    // the removal, and the holder releases before the second.
+    const cache = path.join(root, "cache");
+    const lockDir = `${cache}.lock`;
+    const binaryPath = path.join(cache, "plugin");
+    TestProject.writeFiles(root, { "cache/plugin": "published binary" });
+    const holder = SourceNativeRetirement.createScope("holder");
+    const lease = SourceNativeRetirement.run(holder, () => {
+      const acquired = acquirePluginBuildLock(lockDir);
+      SourceNativeRetirement.begin("build");
+      return acquired;
+    });
+    assert.ok(lease);
+    let released = false;
+    const waiter = SourceNativeRetirement.createScope("waiter");
+    waiter.guardFileOperations = {
+      ...fs,
+      readFileSync: (file) => (released ? real(file) : refuse("EPERM")()),
+      pause: () => {
+        SourceNativeRetirement.run(holder, () => {
+          SourceNativeRetirement.settle("build", "joined");
+          assert.equal(releasePluginBuildLock(lockDir, lease), true);
+        });
+        released = true;
+      },
+    };
+    assert.deepEqual(
+      SourceNativeRetirement.run(waiter, () =>
+        waitForPluginBinary({
+          binaryPath,
+          lockDir,
+          lockInfo: { label: "plugin", pluginName: "waited", quiet: true },
+          timeoutMs: 1_000,
+        }),
+      ),
+      { outcome: "published" },
+    );
+    assert.equal(released, true);
   } finally {
     fs.rmSync(root, { recursive: true });
   }

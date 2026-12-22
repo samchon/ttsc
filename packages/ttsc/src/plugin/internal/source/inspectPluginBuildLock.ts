@@ -38,6 +38,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @param lockDir The legacy path of the lock.
  * @param observeOutput Whether to report the size of the build's diagnostics.
  * @param now The steady clock in milliseconds that measures a holder's silence.
+ * @param look Reads the generation id of a directory.
  * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence, whose reserved retirement destination survives the builder's death.
  * @evidence contracts/common.md#clear-and-simple-design Protocol selection, generation observation and legacy fence capture have separate helpers; the public result distinguishes absence from active and abandoned ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
@@ -51,13 +52,19 @@ export function inspectPluginBuildLock(
   lockDir: string,
   observeOutput: boolean = false,
   now: number = performance.now(),
+  look: (directory: string) => string | null = LockRecord.generation,
 ): PluginBuildLockObservation {
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   SourceNativeRetirement.assertAvailable(protocolDir);
   for (;;) {
     if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
-      const current = inspectV3PluginBuildLock(protocolDir, observeOutput, now);
+      const current = inspectV3PluginBuildLock(
+        protocolDir,
+        observeOutput,
+        now,
+        look,
+      );
       if (current.state !== "released") {
         return current;
       }
@@ -78,23 +85,32 @@ export function inspectPluginBuildLock(
 // incarnation token keeps a reused PID or another worker's module separate.
 const PLUGIN_BUILD_LOCK_OBSERVER = crypto.randomBytes(16).toString("hex");
 
+/** Looks at an unreadable generation id before it counts as invalid. */
+const UNREADABLE_LOOKS = 20;
+
 function inspectV3PluginBuildLock(
   lockDir: string,
   observeOutput: boolean,
   now: number,
+  look: (directory: string) => string | null,
 ): PluginBuildLockObservation {
   const generationDir = path.join(
     lockDir,
     PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
   );
-  const generation = LockRecord.generation(generationDir);
-  if (generation === null) {
+  let generation = look(generationDir);
+  for (let attempt = 0; generation === null; ++attempt) {
     if (pluginBuildLockPathMissing(generationDir)) {
       return { state: "released" };
     }
-    throw new Error(
-      `ttsc plugin build lock has no valid ${PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE}: ${generationDir}`,
-    );
+    // Between the two looks the generation can retire and a successor take its
+    // place, so only an id that stays unreadable is invalid.
+    if (attempt === UNREADABLE_LOOKS)
+      throw new Error(
+        `ttsc plugin build lock has no valid ${PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE}: ${generationDir}`,
+      );
+    if (attempt !== 0) PluginBuildLockProtocol.sleepSync(5);
+    generation = look(generationDir);
   }
   if (!registerPluginBuildLockObserver(lockDir, generationDir, generation)) {
     return { state: "released" };
