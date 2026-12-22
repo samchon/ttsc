@@ -24,7 +24,8 @@ import (
 //
 //  1. Author a repository whose .gitignore names one source, with a space in its
 //     path, and one visible source that calls it.
-//  2. Complete the dump command and the resident dump with that membership.
+//  2. Complete the dump command and the resident dump with that membership, and the
+//     resident dump again under other rules.
 //  3. Edit, restore, break and repair the project over one resident session.
 //  4. Reword .gitignore, write an index, and then ignore the second source too,
 //     alone and together with a source edit.
@@ -118,6 +119,13 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
       t.Fatalf("resident dump: mode=%s changed=%v error=%v", mode, changed, err)
     }
     checkNodes(t, "resident dump", dump.Nodes, "Generated")
+    writeGraphFile(t, rules, "src/visible.ts\n")
+    dump, mode, changed, err = session.Snapshot()
+    if err != nil || dump == nil || mode != serveModeRebuild || !changed {
+      t.Fatalf("resident dump under new rules: mode=%s changed=%v error=%v", mode, changed, err)
+    }
+    checkNodes(t, "resident dump under new rules", dump.Nodes, "Visible")
+    writeGraphFile(t, rules, "src/generated code.ts\n")
   })
 
   t.Run("resident shards", func(t *testing.T) {
