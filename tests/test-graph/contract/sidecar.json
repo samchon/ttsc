@@ -21,7 +21,26 @@
           "root": "/project",
           "files": ["/project/docs/model.md", "/project/lint.config.json"],
           "globs": [],
-          "reloadFiles": ["/project/lint.config.json"]
+          "reloadFiles": ["/project/lint.config.json"],
+          "reloadDirectories": ["/project"],
+          "reloadDirectoryEntries": {
+            "/project": [
+              "lint.config.cjs",
+              "lint.config.cts",
+              "lint.config.js",
+              "lint.config.json",
+              "lint.config.mjs",
+              "lint.config.mts",
+              "lint.config.ts",
+              "ttsc-lint.config.cjs",
+              "ttsc-lint.config.cts",
+              "ttsc-lint.config.js",
+              "ttsc-lint.config.json",
+              "ttsc-lint.config.mjs",
+              "ttsc-lint.config.mts",
+              "ttsc-lint.config.ts"
+            ]
+          }
         },
         "code": 0
       }
