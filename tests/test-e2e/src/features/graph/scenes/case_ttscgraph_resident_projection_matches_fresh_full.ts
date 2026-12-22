@@ -155,7 +155,11 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
       tsconfig,
       binary: target.binary,
     });
-    equalModel(graph, full);
+    equalModel(
+      graph,
+      full,
+      Object.keys(originals).map((file) => `projection-oracle/${file}`),
+    );
     for (const old of retained) {
       assert.equal(JSON.stringify(answers(old.model)), old.facts);
       assert.equal(
@@ -412,7 +416,11 @@ function ignoredStates(model: Model, file: string): boolean[] {
 }
 
 /** Compare complete current answers and independently derived source witnesses. */
-function equalModel(actual: Model, full: Model): void {
+function equalModel(
+  actual: Model,
+  full: Model,
+  sources: readonly string[],
+): void {
   assert.deepEqual(actual.nodes, full.nodes);
   assert.deepEqual(actual.edges, full.edges);
   assert.deepEqual(actual.exported(), full.exported());
@@ -432,12 +440,23 @@ function equalModel(actual: Model, full: Model): void {
     "docs/stable.md#control",
   ])
     assert.deepEqual(actual.citing(target), full.citing(target));
-  const source = (model: Model) =>
-    (model.source as unknown as { digests: ReadonlyMap<string, unknown> })
-      .digests;
-  assert.deepEqual([...source(actual)], [...source(full)]);
-  for (const file of source(full).keys())
-    assert.deepEqual(actual.source.lines(file), full.source.lines(file));
+  const witness = (model: Model, file: string) =>
+    (
+      model.source as unknown as {
+        digests: { get(file: string): unknown } | undefined;
+      }
+    ).digests?.get(file);
+  // The fixture's own names include the sources a phase took away, whose
+  // witness must be gone.
+  const files = new Set([...full.nodes.map((node) => node.file), ...sources]);
+  assert.ok(
+    [...files].some((file) => witness(full, file) !== undefined),
+    "the native producer must witness its sources",
+  );
+  for (const file of files) {
+    assert.deepEqual(witness(actual, file), witness(full, file), file);
+    assert.deepEqual(actual.source.lines(file), full.source.lines(file), file);
+  }
 }
 
 /**
