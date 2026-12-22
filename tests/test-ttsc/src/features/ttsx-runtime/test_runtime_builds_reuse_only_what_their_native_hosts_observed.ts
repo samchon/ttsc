@@ -347,13 +347,22 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
       ),
     },
   };
-  for (const [name, variant] of Object.entries(unproved)) {
-    edit();
-    for (const attempt of [1, 2]) {
-      const { result, started } = run({}, variant);
-      assert.equal(result.status, 0, `${name} ${attempt}: ${result.stderr}`);
-      assert.deepEqual(started, both, `${name} ${attempt}`);
-    }
+  // The inputs stay as they are, so a build kept from one row serves the next.
+  // Other plugins can name another build, so those rows follow themselves.
+  const rows = Object.entries(unproved);
+  assert.equal(rows.length, 14);
+  edit();
+  let before = "the edit";
+  for (const [name, variant] of [
+    ...rows.flatMap((row) =>
+      row[1].plugins === undefined ? [row] : [row, row],
+    ),
+    rows[0]!,
+  ]) {
+    const { result, started } = run({}, variant);
+    assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+    assert.deepEqual(started, both, `${name}, after ${before}`);
+    before = name;
   }
 
   // A check host that passed must have written its report.
