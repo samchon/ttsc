@@ -122,11 +122,44 @@ export namespace UnitWorkerPool {
     limit: number;
     /** Milliseconds after which, and again after which, a file is announced. */
     notice: number;
-    /** Receives each file's outcome and everything it printed, once. */
+    /**
+     * Receives each file's outcome and everything it printed, once.
+     *
+     * @evidence contracts/common.md#principled-implementation The case object identifies the file, so equal names in two packages stay apart.
+     * @evidence contracts/common.md#clear-and-simple-design One call carries the results together with the output that explains them.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A file whose worker ended early or ran too long arrives here as failed, never as missing.
+     * @evidence contracts/common.md#meaningful-documentation The headline states what arrives and how often.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature holds no path or platform fact of its own.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature defines no reuse.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires nothing; the caller decides what it keeps.
+     */
     onSettled: (unit: ICase, results: IResult[], output: string) => void;
-    /** Receives a file that is still running, and for how long. */
+    /**
+     * Receives a file that is still running, and for how long.
+     *
+     * @evidence contracts/common.md#principled-implementation The time counts from the moment the file was handed to its worker.
+     * @evidence contracts/common.md#clear-and-simple-design The call only informs; ending a file belongs to `limit`.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A notice is no outcome, and the file still has to settle.
+     * @evidence contracts/common.md#meaningful-documentation The headline states what arrives, and `notice` states how often.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature holds no path or platform fact of its own.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature defines no reuse.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires nothing; the pool owns the timer and clears it when the file settles.
+     */
     onNotice: (unit: ICase, milliseconds: number) => void;
-    /** Receives a worker that broke outside a file, and what it printed. */
+    /**
+     * Receives a worker that broke outside a file, and what it printed.
+     *
+     * @evidence contracts/common.md#principled-implementation Such an end belongs to no single file, so the message names the last one the worker had settled.
+     * @evidence contracts/common.md#clear-and-simple-design A separate callback keeps file outcomes free of worker failures.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller learns of a broken worker even when every file has passed.
+     * @evidence contracts/common.md#meaningful-documentation The headline separates this end from the failure of a file.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature holds no path or platform fact of its own.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature defines no reuse.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires nothing; the pool closes the worker's pipe and log.
+     */
     onBroken: (message: string, output: string) => void;
   }
 
