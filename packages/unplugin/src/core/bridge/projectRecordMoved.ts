@@ -53,8 +53,9 @@ import { projectRecordArgumentsMatch } from "./projectRecordArgumentsMatch";
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Recorded producer facts stand only after current replay; unavailable clock
  *   authority forces content comparison. This function has no verdict cache and
- *   replays each call unless its caller supplies a proof that shares answers. Build-start record owners decide request frequency rather
- *   than treating prior successful replay or watcher silence as present validity.
+ *   replays each call unless its caller supplies a proof that shares answers.
+ *   Build-start record owners decide request frequency rather than treating
+ *   prior successful replay or watcher silence as present validity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The proof owns no independent cache or watcher; its returned mismatch is caller-owned and the process-clock service owns the native reference lifecycle.
  */
 export function projectRecordMoved(

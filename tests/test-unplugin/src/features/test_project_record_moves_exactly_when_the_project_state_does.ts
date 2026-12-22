@@ -6,6 +6,7 @@ import { membershipRecordDigest } from "../../../../packages/unplugin/src/core/b
 import { projectRecordFile } from "../../../../packages/unplugin/src/core/bridge/projectRecordFile";
 import { readProjectRecordFile } from "../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { refreshProjectRecordFiles } from "../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
+import { shareInputProofs } from "../../../../packages/unplugin/src/core/bridge/shareInputProofs";
 import { writeProjectRecordFile } from "../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { hostInputStateHash } from "../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
@@ -47,7 +48,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 4. Remove the tsconfig, refresh twice, and assert the record is removed and
  *    stays removed.
  * 5. Start over three records that name one library in two states, and count its
- *    reads across an edit and its restoration (samchon/ttsc#2446).
+ *    reads across an edit and its restoration (samchon/ttsc#2446). Then ask the
+ *    shared proof about pairs of records, and require one proof for equal states
+ *    of one file and two for every other pair.
  *
  * @evidence contracts/testing.md#behavioral-verification refreshProjectRecordFiles advances a real fixture record for content/missing-input/membership changes, stays quiet after restoration or excluded output, and removes a vanished-config record.
  * @evidence contracts/testing.md#independent-expectations Literal signal progression and unchanged timestamp specify the proof state transitions; input bytes are deliberately changed/restored independently of record validation.
@@ -166,6 +169,53 @@ export async function test_project_record_moves_exactly_when_the_project_state_d
   refreshProjectRecordFiles(tool);
   assert.equal(fs.existsSync(file), false, "and no later start brings it back");
   assertOneStartReadsASharedInputOnce();
+  assertOnlyEqualQuestionsShareAProof();
+}
+
+/**
+ * Ask one start's shared proof about pairs of records. Only an equal state of
+ * one file shares its answer, whether it holds or not.
+ */
+function assertOnlyEqualQuestionsShareAProof(): void {
+  const asked: string[] = [];
+  const prove: NonNullable<Parameters<typeof shareInputProofs>[0]> = (
+    file,
+    { state },
+    _filesystem,
+    projectRoot,
+  ) => {
+    asked.push(`${file} for ${projectRoot}`);
+    return state?.codec !== "host" || state.hash === "held";
+  };
+  type Evidence = Parameters<typeof prove>[1];
+  const base = { identity: "id", missing: false };
+  const host = (hash: string): Evidence => ({
+    ...base,
+    state: { codec: "host", hash },
+  });
+  const tree: Evidence = { ...base, state: { codec: "tree", digest: "d" } };
+  const workspace: Evidence = { ...host("held"), workspace: { entries: [] } };
+  const rows: [string, Evidence, string, Evidence, boolean, number][] = [
+    ["lib", host("held"), "lib", host("held"), true, 1],
+    ["lib", host("moved"), "lib", host("moved"), false, 1],
+    ["lib", host("moved"), "lib", host("held"), true, 2],
+    ["lib", host("held"), "other", host("held"), true, 2],
+    // A project builds its plugin and its workspace facts for itself.
+    ["plugin", tree, "plugin", tree, true, 2],
+    ["lib", workspace, "lib", workspace, true, 2],
+    ["lib", host("held"), "lib", workspace, true, 2],
+    ["lib", base, "lib", base, true, 2],
+  ];
+  for (const [first, left, second, right, answer, proofs] of rows) {
+    asked.length = 0;
+    const holds = shareInputProofs(prove);
+    holds(first, left, undefined, "a");
+    assert.equal(holds(second, right, undefined, "b"), answer);
+    assert.deepEqual(
+      asked,
+      [`${first} for a`, `${second} for b`].slice(0, proofs),
+    );
+  }
 }
 
 /**
