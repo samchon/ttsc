@@ -21,7 +21,7 @@
 // upstream's try/catch; queries that need inputs a native host lacks
 // (`extends`, `supports`, regional usage, `baseline`, `current node`) resolve
 // as errors — see `polyfill_browserslist.go`. Unavailable-feature sets are
-// cached by resolved-targets content (never by location), and every
+// cached by the versions the targets resolve to (never by location), and every
 // filesystem lookup re-reads the disk, so config edits are honored by
 // long-lived hosts.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-polyfills.md
@@ -294,12 +294,8 @@ func unicornNoUnnecessaryPolyfillsResolveSet(ctx *Context, dirname string, optio
     }
   }
 
-  cacheKey := polyfillCanonicalKey(targets)
-  set := polyfillUnavailableFeatureSet(cacheKey, targets, ctx.CurrentDirectory, time.Now)
-  if set == nil {
-    return nil, false
-  }
-  return set, true
+  set := polyfillUnavailableFeatureSet(targets, ctx.CurrentDirectory, time.Now)
+  return set, set != nil
 }
 
 // unicornNoUnnecessaryPolyfillsBrowserList converts a resolved Browserslist
@@ -376,47 +372,6 @@ func unicornNoUnnecessaryPolyfillsFeaturesAvailable(features []string, unavailab
 func unicornNoUnnecessaryPolyfillsHas(set map[string]struct{}, feature string) bool {
   _, has := set[feature]
   return has
-}
-
-// polyfillCanonicalKey serializes a targets value deterministically for the
-// unavailable-set cache; ordered objects keep their JS key order.
-func polyfillCanonicalKey(value interface{}) string {
-  var builder strings.Builder
-  polyfillWriteCanonicalKey(&builder, value)
-  return builder.String()
-}
-
-func polyfillWriteCanonicalKey(builder *strings.Builder, value interface{}) {
-  switch typed := value.(type) {
-  case *browserslistOrderedObject:
-    builder.WriteByte('{')
-    for i, key := range typed.keys {
-      if i > 0 {
-        builder.WriteByte(',')
-      }
-      encoded, _ := json.Marshal(key)
-      builder.Write(encoded)
-      builder.WriteByte(':')
-      polyfillWriteCanonicalKey(builder, typed.values[key])
-    }
-    builder.WriteByte('}')
-  case []interface{}:
-    builder.WriteByte('[')
-    for i, element := range typed {
-      if i > 0 {
-        builder.WriteByte(',')
-      }
-      polyfillWriteCanonicalKey(builder, element)
-    }
-    builder.WriteByte(']')
-  default:
-    encoded, err := json.Marshal(typed)
-    if err != nil {
-      builder.WriteString(fmt.Sprintf("%v", typed))
-      return
-    }
-    builder.Write(encoded)
-  }
 }
 
 func init() {
