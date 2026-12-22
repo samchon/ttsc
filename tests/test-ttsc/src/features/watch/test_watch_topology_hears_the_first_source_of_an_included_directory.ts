@@ -30,7 +30,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    about. A further source in that directory is, too.
  * 4. Remove the directory outside and create it again: the source it returns with
  *    is asked about, and so is the next one.
- * 5. Report the same members again: no watcher opens or closes.
+ * 5. Report the same members again: no watcher opens or closes. Report one more
+ *    under the same config: the patterns' directories are not walked again.
  * 6. Remove `src/empty` from the patterns: its watcher closes with the report that
  *    follows, although no member moved.
  * 7. Create a source in an empty directory while the build runs: its report asks
@@ -119,8 +120,11 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const active = () => recorder.watchers.filter((watcher) => watcher.active);
   const watched = (location: string): boolean =>
     active().some((watcher) => watcher.location === location);
-  const report = async (startedAt: number): Promise<string[]> => {
-    topology.refresh(true, members, undefined, startedAt, startedAt);
+  const report = async (
+    startedAt: number,
+    files: readonly string[] = members,
+  ): Promise<string[]> => {
+    topology.refresh(true, files, undefined, startedAt, startedAt);
     await topology.whenIdle();
     return asked.splice(0);
   };
@@ -176,6 +180,12 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     assert.deepEqual(await report(Date.now() + 5_000), []);
     assert.deepEqual(active(), before, named("an equal config opens nothing"));
     assert.deepEqual(changes, [], named("no answer moved the membership"));
+    // Only another walk could find a directory no event told of.
+    const silent = at("app", "src", "silent");
+    fs.mkdirSync(silent);
+    const joined = [...members, at("app", "src", "empty", "a.ts")];
+    assert.deepEqual(await report(Date.now() + 5_000, joined), []);
+    assert.ok(!watched(silent), named("an equal config is not walked again"));
 
     // 6.
     assert.equal(watched(at("app", "src", "empty")), platform !== "win32");
