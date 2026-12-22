@@ -16,7 +16,8 @@ import path from "node:path";
  * @evidence contracts/common.md#principled-implementation An entry is only an accelerator, and its reader evaluates the config when it is gone, so age may decide.
  * @evidence contracts/common.md#clear-and-simple-design One pass with one age for each kind of file; the writer keeps placement and publication.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the two names this cache writes are removed, and only regular files.
- * @evidence contracts/common.md#meaningful-documentation The prose states why entries pile up, when the pass runs and what a removed entry costs. */
+ * @evidence contracts/common.md#meaningful-documentation The prose states why entries pile up, when the pass runs and what a removed entry costs.
+ */
 export function pruneConfigCache(
   directory: string,
   now: number = Date.now(),
