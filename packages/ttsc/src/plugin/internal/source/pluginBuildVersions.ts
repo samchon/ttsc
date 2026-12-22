@@ -8,8 +8,8 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
  * Labels of the running ttsc and the selected compiler, for plugin build keys
  * (`computeCacheKey`) and persisted transform identities. A build key takes
  * `build` and `tsgo`: `build` is ttsc's package version, followed by a digest of
- * its code when the installation is patched, so a patched ttsc never takes a
- * binary the published one composed (samchon/ttsc#2707). `ttsc` is the plain
+ * the files edited in its installation (`packageBuildLabel`), so a patched ttsc
+ * never takes a binary the published one composed (samchon/ttsc#2707). `ttsc` is the plain
  * package version, which names published artifacts. These are metadata inputs,
  * not a measurement of the executable actually selected for an invocation.
  *
