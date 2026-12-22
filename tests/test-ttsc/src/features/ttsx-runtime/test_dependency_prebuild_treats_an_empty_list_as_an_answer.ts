@@ -15,12 +15,12 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  * (samchon/ttsc#2204).
  *
  * 1. Start with no record: the reference is seeded only under the export condition
- *    that loads its TypeScript.
+ *    that loads its TypeScript, and never by a prebuild worker.
  * 2. Remember an empty run for each way a signal ends one: the first-run state
  *    remains.
  * 3. Remember a completed empty run, then start again: no worker starts.
- * 4. Remember a project for another entry of the config: each entry keeps its own
- *    answer.
+ * 4. Remember a project for another entry of the config: each entry and each
+ *    plugin policy keeps its own answer, and a project that is gone is skipped.
  *
  * @evidence contracts/testing.md#behavioral-verification The production prebuild reads and writes its records and selects the projects. The selection is observed from the manifest a start writes only when it has projects.
  * @evidence contracts/testing.md#independent-expectations The fixture's reference and its TypeScript export are the reason a missing record seeds one project. An empty record is the reason it seeds none.
@@ -66,6 +66,8 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     const starts = async (
       entry: string,
       execArgv = ["--conditions=development"],
+      inherited: NodeJS.ProcessEnv = {},
+      plugins?: false,
     ): Promise<boolean> => {
       const manifest = path.join(runDir, "prebuild-manifest.json");
       await RuntimeDependencyPrebuild.start({
@@ -75,8 +77,9 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
         entry,
         tsconfig,
         projectRoot: path.join(root, "app"),
-        plugins: undefined,
+        plugins,
         execArgv,
+        inherited,
         environment: () => ({ NODE_OPTIONS: "--inspect" }),
       })();
       const started = fs.existsSync(manifest);
@@ -102,6 +105,14 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
       true,
       "a missing list still seeds the reference",
     );
+    assert.deepEqual(
+      [
+        await starts(server, [], { NODE_OPTIONS: "-C development" }),
+        await starts(server, undefined, { TTSX_RUNTIME_PREBUILD: "1" }),
+      ],
+      [true, false],
+      "a condition reaches Node by either way, and no worker starts another",
+    );
     for (const [code, signal] of [
       [null, "SIGTERM"],
       [130, null],
@@ -126,6 +137,18 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
       await starts(runner),
       true,
       "another entry of the config has no list yet",
+    );
+    assert.equal(
+      await starts(server, undefined, {}, false),
+      true,
+      "a run without plugins has a list of its own",
+    );
+    RuntimeDependencyPrebuild.note(runDir, path.join(root, "gone.json"));
+    remember(runner, true);
+    assert.equal(
+      await starts(runner),
+      false,
+      "a listed project that is gone is not built",
     );
     RuntimeDependencyPrebuild.note(runDir, dependency);
     remember(runner, true);

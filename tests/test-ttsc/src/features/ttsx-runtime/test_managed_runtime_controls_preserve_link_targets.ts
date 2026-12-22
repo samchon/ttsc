@@ -21,6 +21,8 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  *    alone: only the last two may use the lock (samchon/ttsc#2207).
  * 5. Refuse every channel that does not name one qualified run, and claim nothing
  *    without a manifest.
+ * 6. Claim a run of the project's own cache by the claimant its key names, and
+ *    refuse a link in its place.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual prebuild entry reads its own remembered hint and calls the shared writer; the required manifest and owner writer use the same managed directory qualification.
  * @evidence contracts/testing.md#independent-expectations A separate external file supplies the exact bytes that each operation must preserve; the environment callback counts whether prebuild could reach launch.
@@ -268,4 +270,45 @@ function assertInheritedClaims(props: {
   );
   assert.equal(fs.existsSync(run), false, "a removed run is not made again");
   fs.renameSync(parked, run);
+
+  // A run in a cache of the project's own names its claimant in its key. A
+  // process whose parent never claimed it, such as a grandchild, finds it there.
+  const runs = path.dirname(run);
+  const local = path.join(runs, `${process.ppid}-local`);
+  const locked = (directory: string): boolean => {
+    let entered = false;
+    try {
+      claimInheritedRuntimeRun(
+        {
+          TTSX_RUNTIME_MANIFEST: manifest,
+          TTSX_RUNTIME_CACHE_DIR: system,
+          TTSX_RUNTIME_RUN_DIR: directory,
+          TTSX_RUNTIME_RUNS_DIR: runs,
+        },
+        absent,
+        (_, work) => {
+          entered = true;
+          return work(() => undefined);
+        },
+      );
+      assert.ok(fs.existsSync(path.join(directory, path.basename(own))));
+      return entered;
+    } finally {
+      ProcessOwnedDirectory.relinquish(directory);
+    }
+  };
+  fs.mkdirSync(local);
+  assert.equal(locked(local), true);
+  ProcessOwnedDirectory.admit(local, process.ppid);
+  assert.equal(locked(local), false);
+  // A link in the run's place would take the claim out of the cache.
+  const linked = path.join(runs, "linked");
+  fs.symlinkSync(local, linked, "junction");
+  try {
+    assert.throws(() => locked(linked), /unsafe runtime run directory/);
+  } finally {
+    if (process.platform === "win32") fs.rmdirSync(linked);
+    else fs.unlinkSync(linked);
+  }
+  fs.rmSync(local, { recursive: true });
 }

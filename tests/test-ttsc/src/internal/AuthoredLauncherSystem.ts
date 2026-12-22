@@ -24,6 +24,12 @@ export class AuthoredLauncherSystem implements LauncherSystem {
   /** Everything printed, by stream. */
   public readonly printed = { stderr: "", stdout: "" };
 
+  /** Runs as each dependency prebuild worker when it starts. */
+  public worker?: (
+    request: AuthoredLauncherSystem.IRequest,
+    child: AuthoredLauncherSystem.IChild,
+  ) => void;
+
   private readonly listeners = new Map<string, () => void>();
   private readonly children = new Map<number, AuthoredLauncherSystem.IChild>();
   private readonly started = new Map<
@@ -75,7 +81,8 @@ export class AuthoredLauncherSystem implements LauncherSystem {
     this.children.set(child.pid, child);
     this.started.set(request, child);
     (worker ? this.workers : this.programs).push(request);
-    if (!worker)
+    if (worker) this.worker?.(request, child);
+    else
       void (async () => {
         await new Promise((resolve) => setImmediate(resolve));
         this.end(child, await this.program(request, child));

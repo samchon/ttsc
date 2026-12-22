@@ -5,6 +5,7 @@ import path from "node:path";
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import { runTtsx } from "../../../../../packages/ttsc/src/launcher/internal/runTtsx";
+import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
@@ -27,7 +28,7 @@ import type { answerCommands } from "../../internal/answerCommands";
  * 4. Send the launcher signals before and while the program runs, on each
  *    platform.
  * 5. Prebuild a noted dependency beside an edited entry, and stop its worker with
- *    the program.
+ *    the program, a failed compile and a signal.
  * 6. Run a JavaScript entry and refuse what no entry can run.
  *
  * @evidence contracts/testing.md#behavioral-verification The production launcher parses, prepares, starts, stores and cleans up over real files; the compiler's answers and the operating system are passed in.
@@ -397,6 +398,32 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   });
   assert.deepEqual(await run(stored), { code: 0, compiles: 0 });
   assert.deepEqual(stored.workers, [], "a stored run starts no worker");
+  // A worker owns the run it builds in, so a run that ends before its program
+  // stops the worker first and removes the directory after it.
+  for (const failing of [true, false]) {
+    edit();
+    const ended = new AuthoredLauncherSystem();
+    let directory = "";
+    ended.worker = (request, child) => {
+      directory = request.options.env!.TTSX_RUNTIME_RUN_DIR!;
+      ProcessOwnedDirectory.admit(directory, process.ppid);
+      child.once("close", () =>
+        ProcessOwnedDirectory.relinquish(directory, process.ppid),
+      );
+    };
+    compiler.interfere = (reply) => {
+      if (failing) return { status: 1, stderr: "broken\n" };
+      ended.receive("SIGINT");
+      return reply;
+    };
+    assert.equal((await run(ended)).code, failing ? 2 : 1);
+    assert.deepEqual(ended.programs, []);
+    assert.deepEqual(
+      ended.workers.map((request) => ended.childOf(request).signals),
+      [["SIGTERM"]],
+    );
+    assert.equal(fs.existsSync(directory), false, `failing: ${failing}`);
+  }
   edit();
   const beside = new AuthoredLauncherSystem();
   assert.deepEqual(await run(beside), { code: 0, compiles: 1 });

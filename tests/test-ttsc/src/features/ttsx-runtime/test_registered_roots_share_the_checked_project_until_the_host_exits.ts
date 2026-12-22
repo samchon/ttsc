@@ -20,7 +20,8 @@ import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
  * 1. Prepare two excluded scripts and a selected root of one project.
  * 2. Break the project and prepare a third script.
  * 3. End the host, and prepare the first script in another one.
- * 4. Edit it beside two noted dependencies and end the hosts by status.
+ * 4. Fail a preparation, then edit the script, beside two noted dependencies, and
+ *    end the hosts by status.
  *
  * @evidence contracts/testing.md#behavioral-verification The production runtime prepares, parks, adopts, starts workers and cleans up over real files; only the compiler's answers and the operating system are passed in.
  * @evidence contracts/testing.md#independent-expectations Only the project is common to two excluded scripts, so the first costs two compiles, the second one and a selected root none.
@@ -123,6 +124,18 @@ export async function test_registered_roots_share_the_checked_project_until_the_
   next.finish(130);
   assert.deepEqual(system.childOf(worker!).signals, ["SIGTERM"]);
   assert.equal(fs.existsSync(run), false);
+
+  // The workers of a preparation that fails end with it: no later call would.
+  system.workers.length = 0;
+  write("src/index.ts", 'export const index: number = "text";\n');
+  const broken = new RegisteredRuntime(system);
+  await assert.rejects(() => prepare(broken, "scripts/first.ts"));
+  assert.deepEqual(
+    system.workers.map((request) => system.childOf(request).signals),
+    [["SIGTERM"], ["SIGTERM"]],
+  );
+  broken.finish(1);
+  write("src/index.ts", "export const index = 1;\n");
 
   // An edited script compiles alone, and both noted dependencies beside it. A
   // complete host that served none replaces the list by an empty one.

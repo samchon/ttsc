@@ -497,6 +497,9 @@ export namespace RuntimeDependencyPrebuild {
    *   (`ProcessTree`).
    * @param props.environment The environment the program will run under, for
    *   the worker manifest named.
+   * @param props.inherited The environment this process started with, which
+   *   marks a worker and carries further conditions (defaults to
+   *   `process.env`).
    * @returns A function that stops every worker still running and resolves once
    *   each has exited, plus a synchronous `.sync()` helper for exit hooks.
    * @evidence contracts/common.md#principled-implementation Workers get the program's environment, so their cache keys are the program's; their manifest carries the run's dependency cache, cache root and plugin policy and owns no source, so a worker's builds land in the store the program looks up. First-run reference seeding admits only packages exposing TypeScript under the active Node conditions.
@@ -524,6 +527,7 @@ export namespace RuntimeDependencyPrebuild {
     processors?: number;
     system?: ProcessTree.System;
     environment: (manifest: string) => NodeJS.ProcessEnv;
+    inherited?: NodeJS.ProcessEnv;
   }): StopHandle {
     const projects = props.projects ?? selectProjects(props);
     const manifest = path.join(props.runDir, "prebuild-manifest.json");
@@ -617,7 +621,8 @@ export namespace RuntimeDependencyPrebuild {
   function selectProjects(props: Parameters<typeof start>[0]): string[] {
     // A prebuild worker never spawns nested prebuild workers even when the
     // inherited NODE_OPTIONS preloads `ttsc/register` alongside a `.ts` module.
-    if (process.env.TTSX_RUNTIME_PREBUILD === "1") return [];
+    const inherited = props.inherited ?? process.env;
+    if (inherited.TTSX_RUNTIME_PREBUILD === "1") return [];
     if (props.canChange?.(props.store) === false) return [];
     const recorded = readRecord(props);
     return (
@@ -625,7 +630,7 @@ export namespace RuntimeDependencyPrebuild {
       workspaceReferenceDependencies(
         props.tsconfig,
         props.execArgv ?? process.execArgv,
-        process.env.NODE_OPTIONS,
+        inherited.NODE_OPTIONS,
       )
     ).filter((project) => path.isAbsolute(project) && fs.existsSync(project));
   }

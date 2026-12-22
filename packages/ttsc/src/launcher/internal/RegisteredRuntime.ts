@@ -93,8 +93,6 @@ export class RegisteredRuntime {
           const store = run.runtimeBuildCacheDir;
           if (
             store === undefined ||
-            process.env.TTSX_DISABLE_CACHE === "1" ||
-            process.env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1" ||
             run.canChangeRuntimeRun?.(store) === false
           )
             return;
