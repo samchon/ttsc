@@ -280,7 +280,7 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     {
       name: "a proof with a short digest",
       body: func(location string) string {
-        return envelope(location, func(dependency map[string]any) { dependency["digest"] = "abc" })
+        return envelope(location, func(dependency map[string]any) { dependency["digest"] = "abcd" })
       },
       want: "LABEL LOCATION returned malformed dependency fingerprints",
     },
