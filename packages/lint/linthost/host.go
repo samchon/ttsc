@@ -210,18 +210,18 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if base == nil {
     base = osvfs.FS()
   }
+  cwdDir, ok := rootedDirectory(cwd)
+  if !ok {
+    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
+  }
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(base))
-  fs, resolved, err := configoverlay.Open(fs, cwd, resolved)
+  fs, resolved, err := configoverlay.Open(fs, cwdDir, resolved)
   if err != nil {
     return nil, nil, err
   }
   configFile, ok := shimtspath.TryRootedFilePathFromAbsolute(resolved)
   if !ok {
     return nil, nil, fmt.Errorf("loadProgram: tsconfig path is not absolute: %s", resolved)
-  }
-  cwdDir, ok := rootedDirectory(cwd)
-  if !ok {
-    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
   }
 
   var observer *inputObservationFS
