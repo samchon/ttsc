@@ -40,7 +40,11 @@ export function test_artifact_globs_preserve_the_native_absolute_root(): void {
   const failures: unknown[] = [];
   for (const [pattern, expected] of rows) {
     try {
-      assert.deepEqual(watchedBy(pattern, cwd), expected);
+      const watched = watchedBy(pattern, cwd);
+      assert.deepEqual(
+        watched && { path: watched.path, recursive: watched.recursive },
+        expected,
+      );
     } catch (error) {
       failures.push(error);
     }

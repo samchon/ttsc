@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { ArtifactFileStates } from "../../../../packages/graph/src/model/ArtifactFileStates";
-import { fingerprintInputs } from "../../../../packages/graph/src/model/publishedArtifacts";
+import {
+  fingerprintInputs,
+  watchedBy,
+} from "../../../../packages/graph/src/model/publishedArtifacts";
 import { projectClockReferences } from "../../../../packages/ttsc/src/plugin/internal/source/projectClockReferences";
 import { TestProject } from "../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
@@ -15,7 +18,9 @@ import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTi
  * A session asks whether its artifacts are stale on every request. Each request
  * used to read and hash every declared file, a documentation tree among them.
  *
- * 1. Fingerprint a declared tree twice and expect no read the second time.
+ * 1. Fingerprint the tree of a pattern twice and expect no read the second time.
+ *    An image beside the documents is never read, and its edit moves nothing
+ *    (samchon/ttsc#2797).
  * 2. Rewrite one file with the same size and modification time, and expect only
  *    that file to be read and the fingerprint to move.
  * 3. Withhold the clock references and expect every file to be read.
@@ -31,16 +36,17 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
   const root = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-graph-artifact-states-"),
   );
-  const files = ["a.md", "b.md", "nested/c.md"].map((name) =>
+  const files = ["a.md", "b.MD", "nested/c.md"].map((name) =>
     path.join(root, "docs", name),
   );
-  for (const file of files) {
+  const image = path.join(root, "docs", "nested", "image.png");
+  for (const file of [...files, image]) {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, "# one\n");
     fs.utimesSync(file, new Date(0), new Date(0));
   }
   const inputs = {
-    directories: [{ path: path.join(root, "docs"), recursive: true }],
+    directories: [watchedBy("docs/**/*.md", root)!],
     files: [path.join(root, "missing.md")],
   };
   const reads: string[] = [];
@@ -67,6 +73,8 @@ export function test_ttscgraph_artifact_inputs_are_read_only_when_their_metadata
   // 1. The first comparison reads, and the next one does not.
   const first = compare("first", [...files]);
   compare("unchanged", []);
+  fs.writeFileSync(image, "another image");
+  assert.equal(compare("beside the documents", []), first);
 
   // 2. Change time moves although size and modification time are restored.
   fs.writeFileSync(files[0]!, "# two\n");

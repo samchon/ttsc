@@ -20,8 +20,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    retarget a counted link: each moves it.
  * 2. Read the same snapshot without names: the unrelated file moves the state.
  * 3. Merge several answers, three of them empty or broken: a path counts once, a
- *    tree named shallow and deep is walked deep, and each answer has its own
- *    root.
+ *    tree named shallow and deep is walked deep, what either pattern of a tree
+ *    counts is counted, and each answer has its own root.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual snapshot reader and input fingerprint run over real files.
  * @evidence contracts/testing.md#independent-expectations The test authors the names and each change, so which states differ is known.
@@ -76,7 +76,15 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
         "not JSON",
         JSON.stringify({
           files: ["b.md", "a.md"],
-          globs: ["src/**", "src/*.md", "docs/*.md", "docs/**", "one.md"],
+          globs: [
+            "api/*.md",
+            "api/**/*.txt",
+            "src/**",
+            "src/*.md",
+            "docs/*.md",
+            "docs/**",
+            "one.md",
+          ],
           reloadFiles: ["a.md"],
           reloadDirectories: ["conf"],
         }),
@@ -86,6 +94,7 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
     ),
     {
       directories: [
+        { path: at("api"), recursive: true, ends: [".md", ".txt"] },
         { path: at("conf"), recursive: false },
         { path: at("docs"), recursive: true },
         { path: at("src"), recursive: true },

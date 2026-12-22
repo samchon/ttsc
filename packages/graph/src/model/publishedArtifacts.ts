@@ -621,12 +621,30 @@ function sourceMatcher(pattern: string): (file: string) => boolean {
   const magic = text.search(GLOB_MAGIC);
   if (magic < 0) return (file) => file === text;
   const head = text.slice(0, magic);
-  const tail = text.slice(
-    Math.max(text.lastIndexOf("*"), text.lastIndexOf("?")) + 1,
-  );
-  // Text beside a class or an alternative is no fixed end.
-  const end = /[[\]{}()|,]/u.test(tail) ? "" : tail;
+  const end = fixedEnd(text);
   return (file) => file.startsWith(head) && file.endsWith(end);
+}
+
+/**
+ * The lower-case text that the name of every path a wildcard pattern matches
+ * ends with, empty when the pattern fixes none.
+ *
+ * Text beside a class or an alternative is no fixed end, and a backslash
+ * separates or escapes. A folder after the last wildcard is left out, because a
+ * pattern can spell it otherwise than the path. Only ASCII text is taken, as
+ * the lower case of other letters can depend on their neighbors.
+ */
+function fixedEnd(pattern: string): string {
+  const tail = pattern.slice(
+    Math.max(
+      pattern.lastIndexOf("*"),
+      pattern.lastIndexOf("?"),
+      pattern.lastIndexOf("/"),
+    ) + 1,
+  );
+  return /[[\]{}()|,\\]/u.test(tail)
+    ? ""
+    : /[ -~]*$/u.exec(tail)![0].toLowerCase();
 }
 
 /** The file states of each live publication, released with its inputs. */
@@ -770,17 +788,28 @@ export function readInputs(
   }
   // A directory named twice is walked once, and a recursive claim wins: two
   // patterns over one tree, one descending and one not, must not leave the
-  // descending one's files unwatched because the other was seen first.
-  const merged = new Map<string, boolean>();
-  for (const directory of directories)
+  // descending one's files unwatched because the other was seen first. For the
+  // same reason an entry counts when either claim counts it.
+  const merged = new Map<string, IArtifactDirectory>();
+  for (const directory of directories) {
+    const known = merged.get(directory.path);
     merged.set(
       directory.path,
-      (merged.get(directory.path) ?? false) || directory.recursive,
+      known === undefined
+        ? directory
+        : {
+            path: directory.path,
+            recursive: known.recursive || directory.recursive,
+            ...(known.ends === undefined || directory.ends === undefined
+              ? {}
+              : { ends: [...new Set([...known.ends, ...directory.ends])] }),
+          },
     );
+  }
   return {
-    directories: [...merged]
-      .map(([directory, recursive]) => ({ path: directory, recursive }))
-      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)),
+    directories: [...merged.values()].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    ),
     files: [...new Set(files)].sort(),
   };
 }
@@ -795,10 +824,13 @@ export function readInputs(
  * file that was declared. A bare filename wildcard stays shallow; globstar or a
  * wildcard directory component requires descent from the fixed prefix.
  *
- * @evidence contracts/common.md#principled-implementation Literal paths remain individual inputs; wildcard paths use their fixed directory prefix and descend when remaining path components can contain matched files.
- * @evidence contracts/common.md#clear-and-simple-design A single fixed-prefix calculation and descent decision produce the directory descriptor consumed by fingerprinting.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Descent is not inferred solely from globstar, which would miss wildcard directory components followed by a filename.
- * @evidence contracts/common.md#meaningful-documentation Native prose documents literal paths, bare wildcards and wildcard-directory descent.
+ * A pattern that ends in fixed text matches no path that ends otherwise, so the
+ * files beside its documents do not count (samchon/ttsc#2797).
+ *
+ * @evidence contracts/common.md#principled-implementation Literal paths remain individual inputs; wildcard paths use their fixed directory prefix, descend when remaining path components can contain matched files, and count the paths that share their fixed end.
+ * @evidence contracts/common.md#clear-and-simple-design A single fixed-prefix calculation, descent decision and fixed end produce the directory descriptor consumed by fingerprinting.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Descent is not inferred solely from globstar, which would miss wildcard directory components followed by a filename. The sidecar's glob dialect is not reimplemented; the fixed end selects a stated superset of it.
+ * @evidence contracts/common.md#meaningful-documentation Native prose documents literal paths, bare wildcards, wildcard-directory descent and the fixed end.
  * @evidence contracts/performance.md#efficient-algorithms Pattern scanning is linear in pattern length and avoids directory traversal at selection time; a bare filename wildcard keeps the walk shallow.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This pure descriptor calculation has no cross-request producer or validation coordinator; publication owns reuse.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned descriptor transfers to its caller and owns no handle or retained task.
@@ -810,9 +842,11 @@ export function watchedBy(
 ): IArtifactDirectory | null {
   if (pattern.search(GLOB_MAGIC) < 0) return null;
   const magic = pattern.search(GLOB_MAGIC);
+  const end = fixedEnd(pattern);
   return {
     path: globRoot(pattern, cwd),
     recursive: pattern.includes("**") || /[/\\]/u.test(pattern.slice(magic)),
+    ...(end === "" ? {} : { ends: [end] }),
   };
 }
 
@@ -878,14 +912,15 @@ function absolute(target: string, cwd: string): string {
  * Files are hashed by content so same-size edits with restored modification
  * times remain observable; a caller that compares repeatedly passes the states
  * that keep a hash while the file's metadata stands for its bytes. Directory
- * membership is walked conservatively from declared roots; matching remains the
+ * membership is walked conservatively from declared roots, and leaves out only
+ * the names that end as no declared pattern does; matching remains the
  * sidecar's responsibility.
  *
  * @evidence contracts/common.md#principled-implementation The fingerprint includes input paths and regular-file bytes; sorted records make enumeration order irrelevant while missing paths retain an explicit marker.
  * @evidence contracts/common.md#clear-and-simple-design File state and conservative directory traversal share one record representation before the final digest.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unqualified metadata equality, hidden-directory skipping and arbitrary depth limits do not stand in for declared input identity.
  * @evidence contracts/common.md#meaningful-documentation Native prose states content hashing, conservative membership and sidecar ownership of actual matching.
- * @evidence contracts/performance.md#efficient-algorithms Cost is linear in watched regular-file bytes, or in the watched files whose passed states no longer stand for them, plus O(N log N) record sorting; broad recursive globs conservatively over-read and may invalidate unrelated edits.
+ * @evidence contracts/performance.md#efficient-algorithms Cost is linear in watched regular-file bytes, or in the watched files whose passed states no longer stand for them, plus one listing per walked directory and O(N log N) record sorting; a recursive glob without a fixed end conservatively over-reads and may invalidate unrelated edits.
  * @evidence contracts/performance.md#reuse-equivalent-work Passed states reuse a file's hash across comparisons; without them this computes one validation identity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous reads close their descriptors internally, and the record array exists only for this computation; no historical fingerprint state is retained here.
  * @evidence contracts/portability.md#os-neutral-implementation Native stat, read and directory APIs handle platform paths; NUL-separated fields prevent filename ambiguity without shell serialization.
@@ -899,12 +934,7 @@ export function fingerprintInputs(
   const states = new Map<string, string>();
   for (const file of inputs.files) parts.push(stateOf(file, states, hashes));
   for (const directory of inputs.directories)
-    for (const entryToAppend of walkState(
-      directory.path,
-      directory.recursive,
-      states,
-      hashes,
-    ))
+    for (const entryToAppend of walkState(directory, states, hashes))
       parts.push(entryToAppend);
   parts.sort();
   return createHash("sha256").update(parts.join("\n")).digest("hex");
@@ -981,7 +1011,7 @@ function globRoot(pattern: string, cwd: string): string {
 }
 
 /**
- * Every entry below `directory`, stated.
+ * Every entry below `watched` that counts, stated.
  *
  * Descent follows the declared pattern rather than a guessed maximum depth or
  * excluded directory name. Symlink directories are followed with a physical
@@ -991,12 +1021,15 @@ function globRoot(pattern: string, cwd: string): string {
  * one being created.
  */
 function walkState(
-  directory: string,
-  recursive: boolean,
+  watched: IArtifactDirectory,
   inputStates: Map<string, string>,
   hashes?: ArtifactFileStates,
   ancestors: ReadonlySet<string> = new Set(),
 ): string[] {
+  const directory = watched.path;
+  const counts = (file: string): boolean =>
+    watched.ends === undefined ||
+    watched.ends.some((end) => comparable(file).endsWith(end));
   let entries: fs.Dirent[];
   let physical: string;
   try {
@@ -1021,14 +1054,9 @@ function walkState(
         if (!missingPath(error)) throw error;
       }
     }
-    if (directoryEntry) {
-      if (!recursive) {
-        states.push(stateOf(child, inputStates, hashes));
-        continue;
-      }
+    if (directoryEntry && watched.recursive) {
       for (const entryToAppend of walkState(
-        child,
-        recursive,
+        { ...watched, path: child },
         inputStates,
         hashes,
         nextAncestors,
@@ -1036,7 +1064,7 @@ function walkState(
         states.push(entryToAppend);
       continue;
     }
-    states.push(stateOf(child, inputStates, hashes));
+    if (counts(child)) states.push(stateOf(child, inputStates, hashes));
   }
   return states;
 }

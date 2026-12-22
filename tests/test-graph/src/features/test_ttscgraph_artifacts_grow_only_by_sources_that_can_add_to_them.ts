@@ -63,7 +63,9 @@ export function test_ttscgraph_artifacts_grow_only_by_sources_that_can_add_to_th
     ["src/orders/**/*.ts", false],
     ["src/events/**/*.tsx", false],
     ["src/events/**/*Command.ts", false],
-    ["src/events/[id]/OrderEvent.ts", true],
+    ["src/events/[id]/OrderEvent.ts", false],
+    ["src/**/./SaleEvent.ts", true],
+    ["src/**/[A-Z]aleEvent.ts", true],
     ["src/events/OrderEvent.ts", false],
   ] as [string, boolean][])
     assert.equal(grows([`${base}/${pattern}`], [source]), expected, pattern);
