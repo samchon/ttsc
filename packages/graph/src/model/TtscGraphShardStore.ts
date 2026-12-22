@@ -112,7 +112,7 @@ export class TtscGraphShardStore {
    * @evidence contracts/common.md#clear-and-simple-design Public mutable apply and resident immutable projection share the same staged validator and commit boundary, and an initial generation is the same transaction over an empty base.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Immutable borrowing does not remove any digest, universe, owner or edge check; apply still returns a detached mutable DTO.
    * @evidence contracts/common.md#meaningful-documentation Native prose states input ownership, callback-failure atomicity and why retained facts need no second validation.
-   * @evidence contracts/performance.md#efficient-algorithms Changed shards are cloned, hashed and validated once, and nothing visits the others. A sent manifest and a sent universe each cost one pass over themselves, and reading a row array writes it out once.
+   * @evidence contracts/performance.md#efficient-algorithms Changed shards are cloned, hashed and validated once, and of the others only the few config digests are compared with the universe. A sent manifest and a sent universe each cost one pass over themselves, and reading a row array writes it out once.
    * @evidence contracts/performance.md#reuse-equivalent-work Retained frozen payloads keep their validation, sorted position and identity, qualifying downstream reuse independently of caller-owned transactions.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Commit retains only the current shards, their dump and the indexes over them; rejected staging and callback values remain local, with prior state intact.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Hashes and validates in-memory records without filesystem or process operations.
@@ -204,7 +204,7 @@ export class TtscGraphShardStore {
       );
     }
 
-    const inputs = this.stageInputs(removed, added, universe, held);
+    const inputs = this.stageInputs(removed, added, universe);
     const ownership = this.stageOwnership(removed, added);
     const rows = advanceRows(this.rows, removed, added);
     const dump = assemble(
@@ -324,14 +324,12 @@ export class TtscGraphShardStore {
    *
    * Nothing is committed here. The result tells for each touched source whether
    * the generation has it, and for each touched config its digest or, once it
-   * is gone, undefined. The committed configs agree with the held universe, so
-   * they are compared again only when one of the two moved.
+   * is gone, undefined.
    */
   private stageInputs(
     removed: readonly Shard[],
     added: readonly Shard[],
     universe: Universe,
-    held: Universe | undefined,
   ): {
     sources: ReadonlyMap<string, boolean>;
     configs: ReadonlyMap<string, string | undefined>;
@@ -363,7 +361,6 @@ export class TtscGraphShardStore {
         sources.set(source.file, true);
       }
     }
-    if (universe === held && configs.size === 0) return { sources, configs };
 
     const unmatched = new Map<string, string | undefined>(this.configs);
     for (const [file, content] of configs) {
