@@ -21,7 +21,7 @@ import { runtimeTraceDirectory } from "./runtimeTraceDirectory";
  *
  * @evidence contracts/testing.md#behavioral-verification Real installed ttsx processes print actual package values, cwd, filenames, entry/main identity, adjacent asset bytes and a caught source-mapped stack in CommonJS and ESM. Product trace events distinguish recorded or parked generations from reused ones, each served from one materialized bundle or an adopted parked build, and zero source-content reads for an unchanged proof once the adoption recorded its observations; a stale JavaScript sibling of a workspace source never runs. Warm execution has no native emit, lint check or transform command, including combined lint/evidence/banner execution; bypass still emits. Changing only model.ts produces TS2322 in unchanged consumer.ts and blocks execution; dependency, membership, package-export and native config changes are separately exercised. Concurrent cold publishers both execute the correct program.
  * @evidence contracts/testing.md#independent-expectations Authored enum literals 7/11, a zero offset whose stale sibling JavaScript would add 1000, adjacent asset text, actual filesystem source paths and the authored throw line determine expected behavior independently of stored documents or compiler output. Producer argv and trace outcomes are actual observations.
- * @evidence contracts/testing.md#distinguishing-cases Cold/warm/bypass, a warm run under other program arguments and unread environment variables, a banner project reused under an unread variable, the authored files' unchanged link count and stamps across runs, a plugin project proven without starting the compiler, dependency-only edits, type failure/repair with the unchanged dependency not compiled again after the failed run stopped its prebuild workers, corrupt storage and dynamic excluded roots contrast success reuse with required recompilation. Both linked packages export src and a non-imported root remains checked.
+ * @evidence contracts/testing.md#distinguishing-cases Cold/warm/bypass, a warm run under other program arguments and unread environment variables, a banner project reused under an unread variable, the authored files' unchanged link count and stamps across runs, a plugin project proven without starting the compiler, dependency-only edits, a stored run without a prebuild worker against an entry compile that starts them and a dependency's own config edit that starts one for the other package, type failure/repair with the unchanged dependency not compiled again after the failed run stopped its prebuild workers, corrupt storage and dynamic excluded roots contrast success reuse with required recompilation. Both linked packages export src and a non-imported root remains checked.
  * @evidence contracts/testing.md#execution-ownership The Runtime batch and candidate runtime.source-cache invoke this helper using their existing installed SDK and cache owner. Independent launcher lifetimes prove persistence and input transitions. The linked banner and combined lint/evidence/banner compositions borrow prepared contributors.
  * @evidence contracts/e2e.md#necessary-boundary Cross-process persistence, native compiler invocation, source-linked package resolution and actual Node source identity cannot be established by a document-store unit.
  * @evidence contracts/e2e.md#shared-execution One upfront graph shares two workspace package owners and all identity/map assertions across the necessary state transitions. The installed banner contributor adds one linked-host composition, prepared by its native bypass run before the completed-result cold/warm pair and config edit. A separate ESM request supplies native module URL/main/resource evidence across cold/warm/bypass. Native source-selection probes remain real work even on a hit.
@@ -280,6 +280,26 @@ export async function runtimePersistentCacheCorpus(
             arg.startsWith("--emit-provenance-json="),
         ),
     );
+  /** The fixture projects whose configs these processes were given. */
+  const projects = (records: any[]): string[] => [
+    ...new Set(
+      records
+        .flatMap((event) => event.argv as string[])
+        .filter((arg) => path.basename(arg) === "tsconfig.json")
+        .map((arg) => path.basename(path.dirname(arg))),
+    ),
+  ];
+  /** The projects of each dependency prebuild worker a run started. */
+  const prebuilds = (records: any[]): string[][] =>
+    records
+      .filter(
+        (event) =>
+          event.event === "process-attempt" &&
+          event.argv?.some((arg: string) =>
+            arg.endsWith("runtimeDependencyPrebuild.js"),
+          ),
+      )
+      .map((event) => projects([event]));
   // A run must leave the metadata of the user's own files as it found it:
   // linking one into a private layout moved its change time and link count,
   // which every metadata proof of that file reads (samchon/ttsc#1852).
@@ -351,17 +371,10 @@ export async function runtimePersistentCacheCorpus(
       ),
       JSON.stringify(contents.map((event) => event.data)),
     );
-    // The dependency projects the cold run's program reached are prepared
-    // beside the entry project from the next run on (samchon/ttsc#1859).
-    assert.ok(
-      warm.some(
-        (event) =>
-          event.event === "process-attempt" &&
-          event.argv?.some((arg: string) =>
-            arg.endsWith("runtimeDependencyPrebuild.js"),
-          ),
-      ),
-    );
+    // A worker could only restore what the program restores itself
+    // (samchon/ttsc#2200).
+    assert.deepEqual(prebuilds(warm), []);
+    assert.deepEqual(prebuilds(noise), []);
     // A warm run proves every project by replaying what tsc reported when it
     // built them, so it starts no compiler at all.
     assert.equal(queries(warm, "--showConfig").length, 0);
@@ -374,7 +387,26 @@ export async function runtimePersistentCacheCorpus(
     "packages/a/src/enum.ts",
     "export const enum NumberValue { Current = 11 }\n",
   );
-  run([], 12);
+  // The entry project compiles, so the projects the cold run's program reached
+  // are built beside it (samchon/ttsc#1859).
+  const edited = run([], 12);
+  check(() => assert.deepEqual(prebuilds(edited).flat().sort(), ["a", "b"]));
+  // Only `b`'s own build reads this file. The entry stays stored, and the
+  // program's process reports the compile that starts the worker for `a`.
+  write(
+    "packages/b/tsconfig.json",
+    JSON.stringify({
+      compilerOptions: { ...common, rootDir: "src", removeComments: true },
+      include: ["src"],
+    }),
+  );
+  const dependency = run([], 12);
+  check(() => {
+    assert.ok(outcomes(dependency, "reused", true).length > 0);
+    assert.ok(projects(emitting(dependency)).includes("b"));
+    assert.equal(projects(emitting(dependency)).includes("test"), false);
+    assert.deepEqual(prebuilds(dependency), [["a"]]);
+  });
   write("test/src/model.ts", "export interface Shape { value: string }\n");
   run([], 12, false, "consumer.ts");
   write("test/src/model.ts", "export interface Shape { value: number }\n");
