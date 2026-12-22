@@ -39,6 +39,13 @@ const COMPANIONS = [
 
 const PACK = "lib/pack.js";
 
+/** Tells who patches the installed package which copy runs. */
+const NOTICE = `// Generated. The executables run the modules below, not the separate files of
+// the same names, so a patch of a separate file has no effect on them. Patch the
+// text here, or remove the require of this file from the first lines of each
+// entry you start, which then loads the separate files.
+`;
+
 /**
  * Pack the built modules of `root` and point `entries` at the pack.
  *
@@ -64,7 +71,7 @@ function pack(root, entries, companions) {
   );
   fs.writeFileSync(
     path.join(root, PACK),
-    `"use strict";\nmodule.exports = (${load.toString()})(require, module, ${table});\n`,
+    `"use strict";\n${NOTICE}module.exports = (${load.toString()})(require, module, ${table});\n`,
   );
 
   const directive = /^"use strict";/m;

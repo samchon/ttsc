@@ -265,6 +265,18 @@ For the full cache-key formula and the env vars that enter it, see [Architecture
 npx ttsc clean
 ```
 
+## A Patch of the Installed `ttsc` Has No Effect
+
+`ttsc`, `ttsx` and `ttscserver` load their modules from one file, `lib/pack.js`. The separate `lib/**/*.js` files hold the same code for direct imports, and stack traces name them, but the executables do not read them. An edit made there with `pnpm patch` or `patch-package` changes nothing.
+
+Patch the module's text inside `lib/pack.js`. Or remove this statement from the first lines of the entry you start, for example `lib/launcher/ttsc.js`, and patch the separate file:
+
+```js
+require = require("../pack.js")(__filename);
+```
+
+Preloads and workers are entries of their own, such as `lib/launcher/internal/runtimeHookPreload.js` for the program `ttsx` runs. Each keeps the pack until its own statement is removed.
+
 ## `version` is a smoke verb
 
 The shipped utility plugins implement `version` as a sanity check (each prints a build-id line) so a maintainer can `go run ./plugin version` to confirm the binary is wired up. `ttsc` itself never invokes `version`. Plugin authors who skip `version` lose the smoke-test path but break nothing on the host side.
