@@ -14,8 +14,8 @@ import (
  * file of the set answered the same globs. A set now spans populations whose
  * roots spell its files differently, and filing such a unit under the first
  * source's spelling alone would hand it to that population and drop it from the
- * others with nothing said. The state is reached whenever a file the digest read a moment earlier
- * cannot be read again, which one Windows lock is enough to do.
+ * others with nothing said. The state is reached when a file the loader could
+ * read cannot be read here, which one Windows lock is enough to do.
  *
  *  1. Compose a set of two files under two roots, neither present to be read.
  *  2. Give the outcome a model, so the scan can locate nothing at all.

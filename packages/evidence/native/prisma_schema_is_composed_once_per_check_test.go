@@ -1,0 +1,158 @@
+package evidence
+
+import (
+  "encoding/json"
+  "errors"
+  "io"
+  "os/exec"
+  "path"
+  "slices"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/lint/rule"
+)
+
+// schemaReads counts the schema files a Check reads through its host.
+type schemaReads struct {
+  rule.ProjectInputReader
+  count int
+}
+
+func (inputs *schemaReads) ReadFile(name string) ([]byte, error) {
+  if strings.HasSuffix(name, ".prisma") {
+    inputs.count++
+  }
+  return inputs.ProjectInputReader.ReadFile(name)
+}
+
+/**
+ * Verifies one Check composes one Prisma schema, whichever of its populations
+ * are claims and whichever are references (#2453).
+ *
+ * The claims used to be parsed without the files a reference adds. That cost a
+ * second process and refused a relation to a model of those files.
+ *
+ * 1. Supply a parser that refuses `Sale` without the file of `Seller`.
+ * 2. Check claims and references over parts of that schema.
+ * 3. Count processes, reads and scans, then edit a source and a schema file.
+ *
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary files with a supplied process. Every step compares its findings, the processes it asked, the schema files it read and the files it scanned.
+ * @evidence contracts/testing.md#independent-expectations The files of a Prisma schema share one namespace, so a valid schema needs one process however it is divided. Each file is read once per Check, and scanned once per text. All counts and messages are literals.
+ * @evidence contracts/testing.md#distinguishing-cases A claim on one file beside a reference on all of them is compared with a claim that turns out inactive, once beside an active reference and once with a reference of its own that is refused or holds a misplaced tag. A failed loader is asked once.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaSchemaIsComposedOncePerCheck is a Go unit entry in the native test process. The parser is a function, so no process starts.
+ */
+func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
+  const (
+    sale   = "/// @evidence docs/a.md#a Stored here.\nmodel Sale {\n  id Int @id\n  seller Seller\n}\n"
+    seller = "model Seller {\n  id Int @id\n}\n"
+    empty  = "enum Kind {\n  A\n}\n"
+    run    = "/**\n * @evidence prisma:Sale Reads it.\n * @evidence prisma:Seller Reads it.\n */\nexport function run(): void {}\n"
+
+    reader   = `{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"prisma","files":["prisma/s*.prisma"],"symbol":"model"}}`
+    document = `"reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}`
+  )
+  claim := func(file, reference string) string {
+    return `{"type":"prisma","files":["prisma/` + file + `.prisma"],"symbol":"model",` + reference + `}`
+  }
+  type step struct {
+    name     string
+    edit     func(g *residentGraph)
+    work     [3]int
+    findings []string
+  }
+  for _, c := range []struct {
+    name   string
+    claims []string
+    files  map[string]string
+    fails  bool
+    steps  []step
+  }{
+    {name: "a claim on a part of the referenced schema", claims: []string{claim("sale", document), reader}, steps: []step{
+      {name: "first", work: [3]int{1, 2, 2}},
+      {name: "again", work: [3]int{0, 2, 0}},
+      {name: "another source", edit: func(g *residentGraph) { g.source("src/run.ts", run+"const later = 1;\n") }, work: [3]int{0, 2, 0}},
+      {name: "one schema file", edit: func(g *residentGraph) { g.write("prisma/seller.prisma", "\n"+seller) }, work: [3]int{1, 2, 1}},
+    }},
+    {name: "an inactive claim beside a reference", claims: []string{claim("empty", document), reader},
+      files: map[string]string{"prisma/empty.prisma": empty}, steps: []step{
+        {name: "first", work: [3]int{1, 3, 3}},
+      }},
+    {name: "an inactive claim whose reference is refused", claims: []string{claim("empty", `"reference":{"type":"prisma","files":["prisma/sale.prisma"],"symbol":"model"}`)},
+      files: map[string]string{"prisma/empty.prisma": empty}, steps: []step{
+        {name: "first", work: [3]int{2, 2, 1}},
+        {name: "again", work: [3]int{0, 2, 0}},
+      }},
+    {name: "an inactive claim whose reference holds a misplaced tag", claims: []string{claim("empty", `"reference":{"type":"prisma","files":["prisma/seller.prisma"],"symbol":"model"}`)},
+      files: map[string]string{"prisma/empty.prisma": empty, "prisma/seller.prisma": "// @evidence docs/a.md#a Lost.\n" + seller}, steps: []step{
+        {name: "first", work: [3]int{1, 2, 2}},
+      }},
+    {name: "a loader that fails", claims: []string{claim("sale", document), reader}, fails: true, steps: []step{
+      {name: "first", work: [3]int{1, 2, 0}, findings: []string{
+        "Evidence graph could not run its Prisma schema loader: exit status 1. Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm.",
+      }},
+    }},
+  } {
+    t.Run(c.name, func(t *testing.T) {
+      previousSchemas, previousScans := prismaSchemas, prismaScans
+      prismaSchemas, prismaScans = newPrismaCache(), newPrismaScanCache(0)
+      t.Cleanup(func() { prismaSchemas, prismaScans = previousSchemas, previousScans })
+      reads := &schemaReads{ProjectInputReader: rule.NewProjectInputTrace(nil)}
+      g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}, host: reads}
+      g.options = json.RawMessage(`{"claims":[` + strings.Join(c.claims, ",") + `]}`)
+      g.write("docs/a.md", "## A\n")
+      g.write("prisma/sale.prisma", sale)
+      g.write("prisma/seller.prisma", seller)
+      g.source("src/run.ts", run)
+      for relative, content := range c.files {
+        g.write(relative, content)
+      }
+      processes := 0
+      g.bridge = evidenceBridgeEdge{lookPath: noProcess.lookPath, run: func(command *exec.Cmd) error {
+        processes++
+        if c.fails {
+          return errors.New("exit status 1")
+        }
+        var request prismaNormalizationRequest
+        if err := json.NewDecoder(command.Stdin).Decode(&request); err != nil {
+          return err
+        }
+        files := request.Sets[0].Files
+        digest := prismaContentDigest(g.root, files)
+        result := prismaNormalizationResult{}
+        if slices.Contains(files, "prisma/sale.prisma") && !slices.Contains(files, "prisma/seller.prisma") {
+          result.Problems = []prismaSetProblem{{ID: prismaSetID, Digest: digest, Message: "Seller is not a type"}}
+        } else {
+          models := []prismaModel{}
+          for _, file := range files {
+            if name := map[string]string{"sale.prisma": "Sale", "seller.prisma": "Seller"}[path.Base(file)]; name != "" {
+              models = append(models, prismaModel{Name: name})
+            }
+          }
+          result.Documents = []prismaSetInventory{{ID: prismaSetID, Digest: digest, Models: models}}
+        }
+        answer, err := json.Marshal(result)
+        if err != nil {
+          return err
+        }
+        _, err = io.WriteString(command.Stdout, string(answer))
+        return err
+      }}
+      for _, step := range c.steps {
+        if step.edit != nil {
+          step.edit(g)
+        }
+        reads.count, processes = 0, 0
+        scans := prismaScans.scans.Load()
+        reporter, _ := g.check()
+        if !slices.Equal(reporter.messages, step.findings) {
+          t.Errorf("%s: findings %q, want %q", step.name, reporter.messages, step.findings)
+        }
+        if work := [3]int{processes, reads.count, int(prismaScans.scans.Load() - scans)}; work != step.work {
+          t.Errorf("%s: processes, reads and scans are %v, want %v", step.name, work, step.work)
+        }
+      }
+    })
+  }
+}

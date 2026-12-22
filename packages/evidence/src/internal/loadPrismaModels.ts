@@ -96,7 +96,7 @@ interface IReadSet {
  *
  * Each local file is read from one handle with a 16MiB acquisition limit and
  * one sentinel byte. The limit is per file, not per set or total process
- * memory; the native cache digest and locator retain their own file reads.
+ * memory; the native side reads each file once more for its digest and lines.
  *
  * One **set** is one request. A Prisma schema folder is several files that form
  * a single namespace — a model in one file may point at a model in another — so

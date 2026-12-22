@@ -104,6 +104,7 @@ type prismaField struct {
 func loadPrismaInventories(
   root string,
   config graphConfig,
+  captures ...*prismaCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   // A graph that names no Prisma glob never pays for one. The walk below is
   // cheap on such a project — every directory fails the descendant test and is
@@ -141,7 +142,17 @@ func loadPrismaInventories(
   // The bridge owns additional module/file reads outside this native reader.
   // Neither a memo hit nor a later disk hash proves those producer inputs.
   config.inputs.Unavailable()
-  digest := prismaContentDigest(root, set.Sources, config.inputs)
+  capture := prismaCaptureOf(captures, config.inputs)
+  if capture.failure != "" {
+    return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
+  }
+  if capture.covers(set.Sources) {
+    return inventories, append(
+      problems,
+      prismaUnitsFromOutcome(root, set, inventories, capture.outcome, config, capture)...,
+    )
+  }
+  digest := prismaContentDigest(root, set.Sources, capture)
   // Two paths of one file count once, and a path can turn into a link to
   // another while its text stays.
   for _, spellings := range set.Spellings {
@@ -164,9 +175,10 @@ func loadPrismaInventories(
     if trace != nil {
       trace.record("bridge-cache-hit", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
     }
+    capture.accept(set.Sources, outcome)
     return inventories, append(
       problems,
-      prismaUnitsFromOutcome(root, set, inventories, outcome, config)...,
+      prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
     )
   }
 
@@ -176,18 +188,24 @@ func loadPrismaInventories(
   result, err := normalizePrismaSet(config.bridge, root, set.Sources, trace)
   if err != nil {
     config.inputs.unrepeatable()
-    message := "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
-    return inventories, problems.add(severity, failPrismaSet(inventories, set, message))
+    capture.failure = "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
+    return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
 
   outcome, problem := prismaOutcomeOf(result)
   if problem != "" {
     config.inputs.unrepeatable()
+    capture.failure = problem
     return inventories, problems.add(severity, failPrismaSet(inventories, set, problem))
   }
+  if outcome.digest != digest {
+    // The loader read other bytes, and the models have to be located in those.
+    capture.files = nil
+  }
+  capture.accept(set.Sources, outcome)
   problems = append(
     problems,
-    prismaUnitsFromOutcome(root, set, inventories, outcome, config)...,
+    prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
   )
   rememberPrismaSchema(outcome.digest, outcome)
   if outcome.digest != digest || outcome.Rejected && len(set.Sources) != 1 {
@@ -365,9 +383,8 @@ type prismaSourceSet struct {
 // rather than from the stat — once per result, since the id is cached on it.
 // Against that, the digest now reads one file per physical file rather than one
 // per address, so in the very layout this exists for the reads go down as the
-// stats go up. Both are per load of this artifact kind, of which a pass
-// performs two — the claim-side populations and then the whole configuration —
-// over a set an adopter counts in files.
+// stats go up. A Check loads this artifact kind once, and again only when a
+// load reported a problem or left a claim inactive.
 func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourceSet {
   type physicalSchema struct {
     identity  os.FileInfo

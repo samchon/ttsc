@@ -3,6 +3,7 @@ package evidence
 import (
   "crypto/sha256"
   "encoding/hex"
+  "slices"
   "strings"
   "sync"
 
@@ -128,15 +129,14 @@ func copyPrismaOutcome(outcome prismaSetOutcome) prismaSetOutcome {
 //
 // An unreadable file yields no digest at all, which keeps the set out of the
 // cache and leaves the loader's own diagnostic for it.
-func prismaContentDigest(root string, sources []string, readers ...evidenceInputReader) string {
-  inputs := inputReader(readers)
+func prismaContentDigest(root string, sources []string, captures ...*prismaCapture) string {
+  capture := prismaCaptureOf(captures, evidenceInputReader{})
   composite := sha256.New()
   for _, source := range sources {
-    content, err := inputs.ReadFile(resolveProjectPath(root, source))
-    if err != nil {
+    file := capture.read(root, source)
+    if file.err != nil {
       return ""
     }
-    file := sha256.Sum256(content)
     composite.Write([]byte(source))
     // NUL, matching `SEPARATOR` in the bridge. A path may contain a space
     // while a hex digest contains nothing outside `[0-9a-f]`, so an
@@ -146,7 +146,7 @@ func prismaContentDigest(root string, sources []string, readers ...evidenceInput
     // character in one source and a space in the other, and the two hashed
     // differently with every result still correct.
     composite.Write([]byte{0})
-    composite.Write([]byte(hex.EncodeToString(file[:])))
+    composite.Write([]byte(hex.EncodeToString(file.digest[:])))
     composite.Write([]byte("\n"))
   }
   return hex.EncodeToString(composite.Sum(nil))
@@ -177,12 +177,16 @@ func rememberPrismaSchema(digest string, outcome prismaSetOutcome) {
 // so the same model would owe its obligations twice and satisfy them once. The
 // location a copy would exist to restate is the set's spelling of the file,
 // which is a path that opens.
+//
+// The outcome may come from a schema of more files than the set. A model of
+// such a file belongs to no inventory here, and a comment there is not judged.
 func prismaUnitsFromOutcome(
   root string,
   set prismaSourceSet,
   inventories map[string]*artifactInventory,
   outcome prismaSetOutcome,
   config graphConfig,
+  captures ...*prismaCapture,
 ) graphDiagnostics {
   if outcome.Rejected {
     return graphDiagnostics{}.add(prismaSetSeverity(config, inventories), failPrismaSet(
@@ -191,7 +195,15 @@ func prismaUnitsFromOutcome(
       prismaNormalizationFailure(outcome.Problem),
     ))
   }
-  locations, comments := locatePrismaDeclarations(root, set.Sources, config.inputs)
+  capture := prismaCaptureOf(captures, config.inputs)
+  parsed := set.Sources
+  if capture.covers(set.Sources) {
+    parsed = capture.parsed
+  }
+  locations, comments := locatePrismaDeclarations(root, parsed, capture)
+  comments = slices.DeleteFunc(comments, func(run prismaCommentRun) bool {
+    return set.Spellings[run.Path] == nil
+  })
   fallback := ""
   if len(set.Sources) != 0 {
     fallback = set.Sources[0]
@@ -223,8 +235,8 @@ func prismaUnitsFromOutcome(
         // populations whose roots name its files differently and every one of
         // them selected files of this set, so charging the unit to the first
         // source's populations alone would drop it from the rest with nothing
-        // said. That state is reached whenever a file the digest read a moment
-        // earlier cannot be read again, which a Windows lock is enough to do.
+        // said. That state is reached when a file the loader could read cannot be
+        // read here, which a Windows lock is enough to do.
         unit.Path = fallback
         hosted = everywhere
       }

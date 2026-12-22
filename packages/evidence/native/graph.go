@@ -2,6 +2,7 @@ package evidence
 
 import (
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
@@ -100,11 +101,20 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
     claimPopulationConfig(config, artifactMarkdown),
     markdownSnapshot,
   )
+  // Prisma parses one schema, so the files of a claim are not parsed without the
+  // files a reference adds. Only a Prisma claim waits for that parse to know
+  // whether it is active.
+  settled := activeGraphConfig(withoutPrismaClaims(config), markdownClaims, nil, typescript)
+  prismaConfig := prismaPopulationConfig(config, settled)
+  prismaSnapshot := newPrismaCapture(config.inputs)
+  prisma, prismaProblems := loadPrismaInventories(root, prismaConfig, prismaSnapshot)
+  // A reference that failed may belong to a claim that turns out inactive, so
+  // the claims are then judged by their own files.
+  prismaClaims, prismaClaimProblems := prisma, prismaProblems
   prismaClaimConfig := claimPopulationConfig(config, artifactPrisma)
-  prismaClaims, prismaClaimProblems := loadPrismaInventories(
-    root,
-    prismaClaimConfig,
-  )
+  if len(prismaProblems) != 0 && !samePrismaPopulations(prismaClaimConfig, prismaConfig) {
+    prismaClaims, prismaClaimProblems = loadPrismaInventories(root, prismaClaimConfig, prismaSnapshot)
+  }
   diagnostics = append(
     diagnostics,
     typeScriptBaseProblems(
@@ -124,19 +134,15 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   // population before activation, only active local TypeScript references need
   // a second scan over ctx.Sources.
   declared := config
-  config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
+  config = withActivePrismaClaims(config, settled, prismaClaims)
   cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
     cycle.Dependencies.include(tsRefConfig, root, sourcePaths)
     extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
   }
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
-  var prisma map[string]*artifactInventory
-  var prismaProblems graphDiagnostics
-  if samePrismaPopulations(prismaClaimConfig, config) {
-    prisma = prismaClaims
-  } else {
-    prisma, prismaProblems = loadPrismaInventories(root, config)
+  if !samePrismaPopulations(prismaConfig, config) {
+    prisma, prismaProblems = loadPrismaInventories(root, config, prismaSnapshot)
   }
   swagger, swaggerProblems := loadSwaggerInventories(root, config)
   diagnostics = append(diagnostics, markdownProblems...)
@@ -235,7 +241,7 @@ func claimPopulationConfig(
     claim.References = nil
     claims = append(claims, claim)
   }
-  return graphConfig{Claims: claims, inputs: config.inputs}
+  return graphConfig{Claims: claims, inputs: config.inputs, bridge: config.bridge}
 }
 
 // localTypeScriptReferenceConfig extracts only non-package TypeScript
@@ -262,27 +268,91 @@ func localTypeScriptReferenceConfig(config graphConfig) graphConfig {
   return graphConfig{Claims: claims, inputs: config.inputs}
 }
 
-// samePrismaPopulations reports whether active config selects the exact same
-// Prisma claim populations as prismaClaimConfig with no Prisma references,
-// allowing Check to reuse the claim-pass Prisma load without a second walk.
-func samePrismaPopulations(prismaClaimConfig graphConfig, active graphConfig) bool {
-  claimIndex := 0
-  for _, claim := range active.Claims {
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma {
-        return false
-      }
-    }
+// withoutPrismaClaims keeps the claims whose own population needs no schema.
+func withoutPrismaClaims(config graphConfig) graphConfig {
+  claims := make([]claimSpec, 0, len(config.Claims))
+  for _, claim := range config.Claims {
     if claim.Type != artifactPrisma {
+      claims = append(claims, claim)
+    }
+  }
+  config.Claims = claims
+  return config
+}
+
+// prismaPopulationConfig selects every Prisma population that can still take
+// part: the Prisma claims, and the Prisma references of these claims and of the
+// claims already settled as active.
+func prismaPopulationConfig(config graphConfig, settled graphConfig) graphConfig {
+  active := claimIndexes(settled)
+  claims := []claimSpec{}
+  for _, claim := range config.Claims {
+    if claim.Type != artifactPrisma && !active[claim.Index] {
       continue
     }
-    if claimIndex >= len(prismaClaimConfig.Claims) ||
-      prismaClaimConfig.Claims[claimIndex].Index != claim.Index {
-      return false
+    references := []referenceSpec{}
+    for _, reference := range claim.References {
+      if reference.Type == artifactPrisma {
+        references = append(references, reference)
+      }
     }
-    claimIndex++
+    if claim.Type != artifactPrisma && len(references) == 0 {
+      continue
+    }
+    claim.References = references
+    claims = append(claims, claim)
   }
-  return claimIndex == len(prismaClaimConfig.Claims)
+  config.Claims = claims
+  return config
+}
+
+// withActivePrismaClaims completes the settled claims with the Prisma claims
+// that own a selected unit, in their declared order.
+func withActivePrismaClaims(
+  config graphConfig,
+  settled graphConfig,
+  prisma map[string]*artifactInventory,
+) graphConfig {
+  kept := claimIndexes(settled)
+  active := make([]claimSpec, 0, len(config.Claims))
+  for _, claim := range config.Claims {
+    if kept[claim.Index] || claim.Type == artifactPrisma && !claimIsInactive(claim, prisma) {
+      active = append(active, claim)
+    }
+  }
+  config.Claims = active
+  return config
+}
+
+func claimIndexes(config graphConfig) map[int]bool {
+  indexes := map[int]bool{}
+  for _, claim := range config.Claims {
+    indexes[claim.Index] = true
+  }
+  return indexes
+}
+
+// samePrismaPopulations reports whether two selections of one configuration
+// load the same Prisma populations, so that one load answers for both.
+func samePrismaPopulations(left graphConfig, right graphConfig) bool {
+  return slices.Equal(prismaPopulations(left), prismaPopulations(right))
+}
+
+// prismaPopulations names each population by its claim and reference. The own
+// population of a claim has no reference.
+func prismaPopulations(config graphConfig) [][2]int {
+  populations := [][2]int{}
+  for _, claim := range config.Claims {
+    if claim.Type == artifactPrisma {
+      populations = append(populations, [2]int{claim.Index, -1})
+    }
+    for _, reference := range claim.References {
+      if reference.Type == artifactPrisma {
+        populations = append(populations, [2]int{claim.Index, reference.Index})
+      }
+    }
+  }
+  return populations
 }
 
 // activeGraphConfig omits healthy claim populations that contain no own unit
