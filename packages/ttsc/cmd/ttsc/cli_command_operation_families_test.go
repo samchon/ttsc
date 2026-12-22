@@ -1170,9 +1170,21 @@ func observeTestCLIProjectBuildBlocksUnusedParameters(t *testing.T, root string,
 func observeTestCLIProjectBuildEmitErrorRejectsManifest(t *testing.T, root string, invoke func(*testing.T, ...string) (int, string, string)) {
 
   manifest := filepath.Join(root, "manifest.json")
-  code, out, errOut := invoke(t, "build", "--cwd", root, "--emit", "--manifest", manifest)
+  provenance := filepath.Join(root, "provenance.json")
+  code, out, errOut := invoke(t, "build", "--cwd", root, "--emit", "--manifest", manifest, "--emit-provenance-json", provenance)
   if code == 0 {
     t.Fatalf("build succeeded: %s %s", out, errOut)
+  }
+  // The files that were written stay owned although the build failed.
+  var owners map[string][]string
+  readBuildModeArtifact(t, provenance, &owners)
+  if owners == nil {
+    t.Fatal("a build with emit diagnostics published no ledger of its writes")
+  }
+  for output := range owners {
+    if _, err := os.Stat(output); err != nil {
+      t.Errorf("the ledger names an output that was not written: %v", err)
+    }
   }
   for _, text := range []string{"error", "TS4094", "ttsc: emit failed", "build output is incomplete"} {
     if !strings.Contains(errOut, text) {

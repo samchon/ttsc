@@ -19,6 +19,7 @@ import (
 //  2. Require the whole request, so a lost or crossed option differs.
 //  3. Refuse a relative provenance path, both emit overrides together and a
 //     malformed forwarded list, each with its reason.
+//  4. Hold the same for the two API commands, which force their own emit policy.
 //
 // @evidence contracts/testing.md#behavioral-verification The production preparation parses each argument list, and the whole request or refusal is compared.
 // @evidence contracts/testing.md#independent-expectations The requests are authored from the options' documented meanings.
@@ -77,6 +78,48 @@ func TestPrepareBuildInvocationReadsEveryOption(t *testing.T) {
     })
     if status != 2 || !strings.Contains(report, c.reason) {
       t.Errorf("%q: status %d, %q, want the refusal %q", c.args, status, report, c.reason)
+    }
+  }
+
+  compile := driver.LoadProgramOptions{ForceEmit: true, SemanticConfigPath: "semantic.json"}
+  transform := driver.LoadProgramOptions{ForceNoEmit: true, SemanticConfigPath: "semantic.json"}
+  chosen := func(options driver.LoadProgramOptions) driver.LoadProgramOptions {
+    options.SingleThreaded, options.Checkers, options.TsgoArgs = true, 3, []string{"--strict"}
+    return options
+  }
+  every := []string{
+    "--tsconfig", "app.json", "--singleThreaded", "--checkers", "3", `--tsgo-args=["--strict"]`, "--strict",
+  }
+  for _, c := range []struct {
+    name    string
+    prepare func([]string) (apiCommandRequest, int)
+    args    []string
+    want    apiCommandRequest
+  }{
+    {"compile defaults", prepareAPICompileInvocation, nil,
+      apiCommandRequest{cwd: root, tsconfigPath: "tsconfig.json", options: compile}},
+    {"compile with every option", prepareAPICompileInvocation, append([]string{"--incremental-emit"}, every...),
+      apiCommandRequest{cwd: root, tsconfigPath: "app.json", options: chosen(compile), incrementalEmit: true}},
+    {"transform defaults", prepareAPITransformInvocation, nil,
+      apiCommandRequest{cwd: root, tsconfigPath: "tsconfig.json", options: transform}},
+    {"transform with every option", prepareAPITransformInvocation, every,
+      apiCommandRequest{cwd: root, tsconfigPath: "app.json", options: chosen(transform)}},
+  } {
+    var got apiCommandRequest
+    status, _, report := captureCommand(t, func() int {
+      var status int
+      got, status = c.prepare(append([]string{"--cwd", root}, c.args...))
+      return status
+    })
+    if status != 0 || report != "" || !reflect.DeepEqual(got, c.want) {
+      t.Errorf("%s: %+v, status %d, %q, want %+v", c.name, got, status, report, c.want)
+    }
+    status, _, report = captureCommand(t, func() int {
+      _, status := c.prepare([]string{"--cwd", root, "--tsgo-args", "{"})
+      return status
+    })
+    if status != 2 || !strings.Contains(report, "invalid --tsgo-args") {
+      t.Errorf("%s: a malformed forwarded list ended with %d, %q", c.name, status, report)
     }
   }
 }

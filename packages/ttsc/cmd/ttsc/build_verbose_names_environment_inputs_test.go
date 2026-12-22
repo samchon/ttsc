@@ -1,6 +1,7 @@
 package main
 
 import (
+  "path/filepath"
   "strings"
   "testing"
 
@@ -41,7 +42,7 @@ func (plugin buildEnvironmentReadingPlugin) ApplyProgram(_ *driver.Program, ctx 
 //  1. Build with a linked plugin that reads one set variable, under --verbose.
 //  2. Assert the line after the emitted-file list is the sorted name array and
 //     stdout does not contain the value.
-//  3. Build with a plugin that reads nothing and assert no such line.
+//  3. Build with a plugin that reads nothing and require the whole plain summary.
 //
 // @evidence contracts/testing.md#behavioral-verification runBuild emits a real temporary project through a registered linked hook; stdout must carry `// ttsc: environment inputs=["…"]` directly after the emitted-file list, without the value, and omit the line for a non-reading hook.
 // @evidence contracts/testing.md#independent-expectations The expected line is the contract literal with the summary's own `// ttsc: ` prefix; the value is the literal this test sets.
@@ -85,7 +86,11 @@ func TestBuildVerboseNamesEnvironmentInputs(t *testing.T) {
     t.Fatalf("verbose summary must list the name after the emitted files and omit the value:\n%s", out)
   }
 
-  if silent := build(buildEnvironmentReadingPlugin{}); strings.Contains(silent, "environment inputs") {
-    t.Fatalf("a plugin that reads nothing must not add the line:\n%s", silent)
+  summary := "// ttsc: tsconfig=tsconfig.json cwd=" + root + " sites=0 emit=true\n" +
+    "// ttsc: emitted=1 files\n" +
+    "  + " + filepath.Join("dist", "index.js") + "\n" +
+    "// ttsc: recognized=0 total=0 rewrites=0\n"
+  if silent := build(buildEnvironmentReadingPlugin{}); silent != summary {
+    t.Fatalf("a plugin that reads nothing must leave the plain summary:\n%s\nwant:\n%s", silent, summary)
   }
 }

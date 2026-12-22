@@ -32,7 +32,8 @@ import (
 //     consumed, because the launcher created that file for this process alone.
 //  6. Point the flag at a missing manifest and prove the command fails instead
 //     of silently serving a project without its declared plugins.
-//  7. Read one manifest under a limit of its own size and under one byte less,
+//  7. Give a malformed manifest and require a refusal before any host starts.
+//  8. Read one manifest under a limit of its own size and under one byte less,
 //     and require only the second to be refused.
 //
 // @evidence contracts/testing.md#behavioral-verification The authored empty manifests yield a captured NativePluginSource and cleared parent manifest variables. The environment file wins over invalid JSON and remains present; the flag file wins over both invalid environment forms and is removed; a missing flag file gives a nonzero result naming the flag. The production reader refuses a manifest one byte past its limit. Actual plugin entries, sidecars, file readability, and repeat launches are not asserted.
@@ -127,6 +128,12 @@ func TestRunLSPUsesNativePluginManifestSource(t *testing.T) {
   }
   if !strings.Contains(stderrText, "--lsp-plugins-file") {
     t.Fatalf("expected the failing transport to be named, got %q", stderrText)
+  }
+
+  t.Setenv("TTSC_LSP_PLUGINS_JSON", "{invalid")
+  captured = lspserver.LSPServerOptions{}
+  if code, stderrText := invoke(); code != 2 || stderrText == "" || captured.Source != nil {
+    t.Fatalf("a malformed manifest started a host without its plugins: %d %q", code, stderrText)
   }
 
   sized := writeManifest()
