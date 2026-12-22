@@ -4,8 +4,9 @@ import path from "node:path";
 import type { BunLikeBuild } from "../../../../../packages/unplugin/src/core/bun/BunLikeBuild";
 import type { BunLikePlugin } from "../../../../../packages/unplugin/src/core/bun/BunLikePlugin";
 import type { BunRuntimeGlobal } from "../../../../../packages/unplugin/src/core/bun/BunRuntimeGlobal";
+import type { TtscBunLoaderOptions } from "../../../../../packages/unplugin/src/core/bun/TtscBunLoaderOptions";
 import { ensureRegistered } from "../../../../../packages/unplugin/src/core/bun/ensureRegistered";
-import { register } from "../../../../../packages/unplugin/src/core/bun/register";
+import { registerOptions } from "../../../../../packages/unplugin/src/core/bun/registerOptions";
 import { registrationState } from "../../../../../packages/unplugin/src/core/bun/registrationState";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -24,81 +25,89 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    synchronously, then require the actual pending read to reject with
  *    ENOENT.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual register/ensureRegistered/registrationState and captured plugin setup own one loader under both installation orders. Explicit PRESERVED survives later installation; in replacement rows pending A is replaced by detached B; first transformable loader entry locks B before awaiting native read. Equal B remains permitted and changed C throws the restart error while that load is pending.
+ * @evidence contracts/testing.md#behavioral-verification Actual registerOptions/ensureRegistered/registrationState and captured plugin setup own one loader under both installation orders. Explicit PRESERVED survives later installation; in replacement rows pending A is replaced by detached B; first transformable loader entry locks B before awaiting native read. Equal B remains permitted and changed C throws the restart error while that load is pending.
  * @evidence contracts/testing.md#independent-expectations Literal PRESERVED/A/B/C/MUTATED plugin values, one registration and ENOENT define the expected transitions. Equal original B acceptance versus mutated/candidate C rejection distinguishes a detached synchronous lock without computing expected options from active or locked product state.
  * @evidence contracts/testing.md#distinguishing-cases Installation before and after explicit registration preserves one loader; a separate PRESERVED row locks explicit options without a later replacement masking installation loss. A then B is last-call-wins before load, caller mutation does not win, equal B is idempotent after synchronous entry, and C plus the mutated supplied object are rejected. Actual missing-file rejection contrasts option locking with successful native compilation, which remains E2E-owned.
- * @evidence contracts/testing.md#execution-ownership One discoverable unit supplies a controlled Bun runtime global only during direct source operations and restores its exact descriptor in finally. The supported plugin/setup/onLoad API is captured and a real absent temporary path is read; no built dual-condition import, Bun process, native producer, compiler or private state mutation runs. E2E originals and secondary-module native generation behavior remain untouched.
+ * @evidence contracts/testing.md#execution-ownership One discoverable unit passes a controlled Bun runtime as a parameter. The supported plugin/setup/onLoad API is captured and a real absent temporary path is read; no built dual-condition import, Bun process, native producer, compiler or private state mutation runs. E2E originals and secondary-module native generation behavior remain untouched.
  */
 export async function test_bun_registration_locks_detached_pending_options(): Promise<void> {
-  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "Bun");
-  try {
-    for (const { preloadFirst, replacePending } of [
-      { preloadFirst: true, replacePending: true },
-      { preloadFirst: false, replacePending: true },
-      { preloadFirst: false, replacePending: false },
-    ]) {
-      const captured: BunLikePlugin[] = [];
-      const runtime: BunRuntimeGlobal = {
-        plugin: (plugin) => {
-          captured.push(plugin);
+  for (const { preloadFirst, replacePending } of [
+    { preloadFirst: true, replacePending: true },
+    { preloadFirst: false, replacePending: true },
+    { preloadFirst: false, replacePending: false },
+  ]) {
+    const captured: BunLikePlugin[] = [];
+    const runtime: BunRuntimeGlobal = {
+      plugin: (plugin) => {
+        captured.push(plugin);
+      },
+    };
+    const register = (options: TtscBunLoaderOptions): void =>
+      registerOptions(runtime, options);
+    const state = registrationState(runtime);
+    if (preloadFirst) ensureRegistered(runtime, state);
+    register({
+      projectRoot: "../workspace",
+      plugins: [
+        {
+          transform: "./plugin.cjs",
+          name: "prefix",
+          prefix: replacePending ? "A:" : "PRESERVED:",
         },
-      };
-      Object.defineProperty(globalThis, "Bun", {
-        configurable: true,
-        writable: true,
-        value: runtime,
-      });
-      const state = registrationState(runtime);
-      if (preloadFirst) ensureRegistered(runtime, state);
-      register({
-        projectRoot: "../workspace",
-        plugins: [
-          {
-            transform: "./plugin.cjs",
-            name: "prefix",
-            prefix: replacePending ? "A:" : "PRESERVED:",
-          },
-        ],
-      });
-      if (!preloadFirst) ensureRegistered(runtime, state);
-      assert.equal(captured.length, 1);
-      let loader: Parameters<BunLikeBuild["onLoad"]>[1] | undefined;
-      await captured[0]!.setup({
-        onLoad: (_options, callback) => {
-          loader = callback;
-        },
-      });
-      assert.ok(loader);
-      const supplied = {
-        runExternalCode: true,
-        projectRoot: "../selected-workspace",
-        plugins: [{ transform: "./plugin.cjs", name: "prefix", prefix: "B:" }],
-      };
-      if (replacePending) {
-        register(supplied);
-        supplied.plugins[0]!.prefix = "MUTATED:";
-        supplied.projectRoot = "../mutated-workspace";
-        supplied.runExternalCode = false;
-      }
-      assert.equal(captured.length, 1);
-      const missing = path.join(
-        TestProject.tmpdir("ttsc-unplugin-register-pending-"),
-        "missing.ts",
+      ],
+    });
+    if (!preloadFirst) ensureRegistered(runtime, state);
+    assert.equal(captured.length, 1);
+    let loader: Parameters<BunLikeBuild["onLoad"]>[1] | undefined;
+    await captured[0]!.setup({
+      onLoad: (_options, callback) => {
+        loader = callback;
+      },
+    });
+    assert.ok(loader);
+    const supplied = {
+      runExternalCode: true,
+      projectRoot: "../selected-workspace",
+      plugins: [{ transform: "./plugin.cjs", name: "prefix", prefix: "B:" }],
+    };
+    if (replacePending) {
+      register(supplied);
+      supplied.plugins[0]!.prefix = "MUTATED:";
+      supplied.projectRoot = "../mutated-workspace";
+      supplied.runExternalCode = false;
+    }
+    assert.equal(captured.length, 1);
+    const missing = path.join(
+      TestProject.tmpdir("ttsc-unplugin-register-pending-"),
+      "missing.ts",
+    );
+    const pending = loader({ path: missing });
+    const settled = assert.rejects(
+      pending,
+      (failure: unknown) =>
+        failure instanceof Error &&
+        (failure as NodeJS.ErrnoException).code === "ENOENT",
+    );
+    try {
+      assert.doesNotThrow(() =>
+        register({
+          ...(replacePending ? { runExternalCode: true } : {}),
+          projectRoot: replacePending
+            ? "../selected-workspace"
+            : "../workspace",
+          plugins: [
+            {
+              transform: "./plugin.cjs",
+              name: "prefix",
+              prefix: replacePending ? "B:" : "PRESERVED:",
+            },
+          ],
+        }),
       );
-      const pending = loader({ path: missing });
-      const settled = assert.rejects(
-        pending,
-        (failure: unknown) =>
-          failure instanceof Error &&
-          (failure as NodeJS.ErrnoException).code === "ENOENT",
-      );
-      try {
-        assert.doesNotThrow(() =>
+      assert.throws(
+        () =>
           register({
-            ...(replacePending ? { runExternalCode: true } : {}),
-            projectRoot: replacePending
-              ? "../selected-workspace"
-              : "../workspace",
+            projectRoot: "../another-workspace",
             plugins: [
               {
                 transform: "./plugin.cjs",
@@ -107,45 +116,28 @@ export async function test_bun_registration_locks_detached_pending_options(): Pr
               },
             ],
           }),
-        );
+        /options are locked[\s\S]*Restart the Bun process/,
+      );
+      assert.throws(
+        () =>
+          register({
+            projectRoot: replacePending
+              ? "../selected-workspace"
+              : "../workspace",
+            plugins: [
+              { transform: "./plugin.cjs", name: "prefix", prefix: "C:" },
+            ],
+          }),
+        /options are locked[\s\S]*Restart the Bun process/,
+      );
+      if (replacePending)
         assert.throws(
-          () =>
-            register({
-              projectRoot: "../another-workspace",
-              plugins: [
-                {
-                  transform: "./plugin.cjs",
-                  name: "prefix",
-                  prefix: replacePending ? "B:" : "PRESERVED:",
-                },
-              ],
-            }),
+          () => register(supplied),
           /options are locked[\s\S]*Restart the Bun process/,
         );
-        assert.throws(
-          () =>
-            register({
-              projectRoot: replacePending
-                ? "../selected-workspace"
-                : "../workspace",
-              plugins: [
-                { transform: "./plugin.cjs", name: "prefix", prefix: "C:" },
-              ],
-            }),
-          /options are locked[\s\S]*Restart the Bun process/,
-        );
-        if (replacePending)
-          assert.throws(
-            () => register(supplied),
-            /options are locked[\s\S]*Restart the Bun process/,
-          );
-        assert.equal(captured.length, 1);
-      } finally {
-        await settled;
-      }
+      assert.equal(captured.length, 1);
+    } finally {
+      await settled;
     }
-  } finally {
-    if (descriptor === undefined) delete (globalThis as { Bun?: unknown }).Bun;
-    else Object.defineProperty(globalThis, "Bun", descriptor);
   }
 }
