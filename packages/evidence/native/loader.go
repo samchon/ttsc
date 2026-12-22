@@ -439,9 +439,6 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
   return identity, ok
 }
 
-// physicalPath memoizes resolved parent directories within one evaluation so
-// resolving many files under the same directory does not re-walk every ancestor
-// link component per file.
 // noteHosted records the host's physical path under the spellings a later
 // lookup reconstructs from the file name.
 func (loader *typeScriptLoader) noteHosted(fileName string) {
@@ -460,6 +457,9 @@ func (loader *typeScriptLoader) noteHosted(fileName string) {
   loader.hosted[filepath.ToSlash(filepath.Clean(absolute))] = resolved
 }
 
+// physicalPath memoizes resolved parent directories within one evaluation so
+// resolving many files under the same directory does not re-walk every ancestor
+// link component per file.
 func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   cleaned := filepath.Clean(absolute)
   if resolved, ok := loader.hosted[filepath.ToSlash(cleaned)]; ok {
