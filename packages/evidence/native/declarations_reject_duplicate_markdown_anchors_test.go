@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over docs/spec.md with two headings both given the explicit anchor `{#shared}` and a cited `docs/spec.md#shared` from an interface; the test requires `Ambiguous evidence target 'docs/spec.md#shared'` naming `Markdown H2 'First'` and `Markdown H2 'Second'`.
  * @evidence contracts/testing.md#independent-expectations The expected ambiguity and both heading names are authored from the fixture: a repeated anchor must stay two source units and make the target ambiguous rather than letting heading order choose a section.
  * @evidence contracts/testing.md#distinguishing-cases Two headings sharing one anchor against a single citation; a collapse by target would credit one section silently and produce no ambiguity. Unique anchors are the implicit control in other entries.
- * @evidence contracts/testing.md#execution-ownership TestDeclarationsRejectDuplicateMarkdownAnchors is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestDeclarationsRejectDuplicateMarkdownAnchors is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestDeclarationsRejectDuplicateMarkdownAnchors(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

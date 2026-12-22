@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over docs/spec/rules.md and a claim document whose only citation sits inside a multi-line HTML comment (`<!--`, tag line, `-->`); assertNoProblems requires an empty diagnostic list.
  * @evidence contracts/testing.md#independent-expectations The expected result is empty by contract: a tag in an HTML comment is the supported Markdown declaration form, and because it is the document's only citation, silence also shows it was read as the acknowledgement (an unread tag would leave a missing-acknowledgement diagnostic).
  * @evidence contracts/testing.md#distinguishing-cases One positive-read case with the tag on its own line between the comment delimiters, which is the shape that fails if the scan loses track of being inside a comment; a prose tag outside a comment is owned by the sibling markdown prose entries.
- * @evidence contracts/testing.md#execution-ownership TestAMarkdownTagInsideACommentIsNotReported is a Go unit entry in the native test process; runIndexRule writes the Markdown fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestAMarkdownTagInsideACommentIsNotReported is a Go unit entry in the native test process; runIndexRule holds the Markdown fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestAMarkdownTagInsideACommentIsNotReported(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

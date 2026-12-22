@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs graphRule.Check under requireReviewConfig over docs/spec.md and an interface whose JSDoc holds heading-form `@evidence` and `@evidenceReview` sections; the case asserts the requested fingerprint, no diagnostics with that fingerprint, the stale-review diagnostic after the section text changes, and the missing-acknowledgement diagnostic after the citation section is removed.
  * @evidence contracts/testing.md#independent-expectations Coverage, review pairing and expiry are the existing requireReview contract and are independent of how an annotation is spelled; the expected messages are the ones the line forms produce, and the fingerprint is used only as an opaque token read from the graph's own request.
  * @evidence contracts/testing.md#distinguishing-cases Missing review, current review, stale review and missing citation are four states of one fixture; the line-form equivalents are owned by the existing requireReview entries, and parsing boundaries by the parser entries.
- * @evidence contracts/testing.md#execution-ownership TestHeadingAnnotationsCoverAndReviewThroughTheGraph is a native Go unit entry; runIndexRule writes fixtures to a temporary directory and calls the graph rule in-process without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestHeadingAnnotationsCoverAndReviewThroughTheGraph is a native Go unit entry; runIndexRule holds the fixtures in memory and calls the graph rule in-process without an installed consumer or product host.
  */
 func TestHeadingAnnotationsCoverAndReviewThroughTheGraph(t *testing.T) {
   document := "## Pricing {#pricing}\n\nThe rate is capped at 30%.\n"

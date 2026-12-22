@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over `export function silent(): void {}` with no documentation against a two-item Markdown checklist; the test requires exactly one `checklist item(s)` diagnostic naming `TypeScript function 'silent'`, `has not acknowledged 2 of 2 checklist item(s)` with both item targets, and the repair sentence `Do what each item requires and cite it with @evidence on this host`.
  * @evidence contracts/testing.md#independent-expectations The expected text is authored from the checklist contract that a host that writes nothing still owes every item, in one diagnostic rather than one per host-item pair.
  * @evidence contracts/testing.md#distinguishing-cases A silent host with two items distinguishes a per-host denominator that counts only hosts that wrote a tag (no diagnostic) and a per-pair report (two diagnostics) from the required single report.
- * @evidence contracts/testing.md#execution-ownership TestChecklistCountsASilentHostAsOwingEveryItem is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestChecklistCountsASilentHostAsOwingEveryItem is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestChecklistCountsASilentHostAsOwingEveryItem(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a Markdown claim over plans/** (symbol file) against a two-item checklist document, where alpha.md cites both items, gamma.md cites one and beta.md none; the test requires exactly two checklist diagnostics, beta.md owing `2 of 2` items, gamma.md owing `1 of 2` (no-whack-a-mole), and no mention of alpha.md.
  * @evidence contracts/testing.md#independent-expectations The expected counts and item lists are authored from the checklist contract that each host owes every item and is discharged only when all are answered; they are literals tied to the fixture comments, not read back from the grader.
  * @evidence contracts/testing.md#distinguishing-cases A fully answering host, a partial host and a silent host in one run: the partial host guards against discharging on the first acknowledgement, and the alpha exclusion guards against reporting a satisfied host. TypeScript hosts are owned by sibling entries.
- * @evidence contracts/testing.md#execution-ownership TestChecklistAnswersFromAMarkdownClaim is a Go unit entry in the native test process; runIndexRule writes the Markdown fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestChecklistAnswersFromAMarkdownClaim is a Go unit entry in the native test process; runIndexRule holds the Markdown fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestChecklistAnswersFromAMarkdownClaim(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

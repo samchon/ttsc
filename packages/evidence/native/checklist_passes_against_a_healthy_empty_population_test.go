@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function checklist over `docs/rules.md` containing only prose (no h2) and one function host; the test requires exactly one diagnostic, containing `found no selected evidence units (h2)`.
  * @evidence contracts/testing.md#independent-expectations The expected single message is authored: an empty healthy population is named once by the materializer and the checklist host loop must not derive a per-host finding beneath it.
  * @evidence contracts/testing.md#distinguishing-cases Empty item population with one selected host: a checklist loop that judged the host against zero items would report nothing or something per host, and the exact count of one with the empty-population wording excludes both.
- * @evidence contracts/testing.md#execution-ownership TestChecklistPassesAgainstAHealthyEmptyPopulation is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestChecklistPassesAgainstAHealthyEmptyPopulation is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestChecklistPassesAgainstAHealthyEmptyPopulation(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

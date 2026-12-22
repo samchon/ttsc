@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over the merged-accessor fixture with a function reference over src/index.ts and a test host citing nothing; the test requires exactly one `Missing acknowledgement` and that it is `Missing acknowledgement for 'functional.health.get' (TypeScript function 'get'`.
  * @evidence contracts/testing.md#independent-expectations The expected single message and its address are authored from the unit-model contract: the accessor is one real unit, so an uncited accessor owes exactly one acknowledgement, which distinguishes a real unit from one that materialized nothing and is silent either way.
  * @evidence contracts/testing.md#distinguishing-cases The uncited counterpart of TestGraphResolvesAFunctionMergedAccessorToOneUnit: the same files, no citation, so the one-unit claim is checked from the owed side.
- * @evidence contracts/testing.md#execution-ownership TestGraphStillOwesTheFunctionMergedAccessorItself is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphStillOwesTheFunctionMergedAccessorItself is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphStillOwesTheFunctionMergedAccessorItself(t *testing.T) {
   files := mergedAccessorFiles()

@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over src/controllers/**\/*.ts, where a CONTROLLER_EVIDENCE_EXCLUDE.ts file carries `@evidence docs/spec.md#contract` on an exported data const beside `selectedController()`; the diagnostics must contain `Out-of-scope @evidence host`, `host kind 'property' is not selected` and `Missing acknowledgement for 'docs/spec.md#contract'`.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the carrier contract: the carrier relaxation applies to `@evidenceExclude` only, so `@evidence` on the same public export remains bound to the selected host kind, is refused, and leaves the obligation owed.
  * @evidence contracts/testing.md#distinguishing-cases The positive tag on a carrier-eligible declaration, whose exclusion twin is accepted in the sibling public-carriers entry; only containment of the three fragments is asserted.
- * @evidence contracts/testing.md#execution-ownership TestGraphKeepsEvidenceOnSelectedTypeScriptHosts is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphKeepsEvidenceOnSelectedTypeScriptHosts is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphKeepsEvidenceOnSelectedTypeScriptHosts(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over test/** and a function reference over src/index.ts with `singleEvidencePerSymbol`, over the merged-accessor fixture (nested barrels for a generated SDK) and a host citing `{@link api.functional.health.get}` once; assertNoProblems requires an empty list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the unit-model contract: a function-merged accessor is exactly one unit, so one citation resolves, one obligation exists and the host counts as citing exactly one unit under singleEvidencePerSymbol; the namespace members must not promote an ambiguous aggregate scope.
  * @evidence contracts/testing.md#distinguishing-cases Resolution and cardinality are asserted together through one silent run; the companion that the accessor itself is still owed when uncited is TestGraphStillOwesTheFunctionMergedAccessorItself.
- * @evidence contracts/testing.md#execution-ownership TestGraphResolvesAFunctionMergedAccessorToOneUnit is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphResolvesAFunctionMergedAccessorToOneUnit is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphResolvesAFunctionMergedAccessorToOneUnit(t *testing.T) {
   files := mergedAccessorFiles()

@@ -19,7 +19,7 @@ import (
  * 2. Evaluate the original partial and broad hosts under the same checklist.
  * 3. Collect both rule failure states and every original diagnostic fragment.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual graph rule receives native-parsed TypeScript and a disk-loaded Markdown checklist through runIndexRuleAtSeverity; complete plus mixed is clean, while partial plus broad reports its shortfall, aggregate refusal and repair.
+ * @evidence contracts/testing.md#behavioral-verification The actual graph rule receives native-parsed TypeScript and a Markdown checklist read through the input reader of runIndexRuleInMemory; complete plus mixed is clean, while partial plus broad reports its shortfall, aggregate refusal and repair.
  * @evidence contracts/testing.md#independent-expectations Literal source tags, two authored anchors, expected rule states and three diagnostic fragments come from the original positive/negative consumer contract, without computing expectations from the graph result.
  * @evidence contracts/testing.md#distinguishing-cases Full citation plus item exclusion is contrasted with a one-item citation plus an aggregate target in the same two-host population; exact negative count preserves the aggregate host's local suppression without hiding the partial host.
  * @evidence contracts/testing.md#execution-ownership TestChecklistKeepsLiteralConsumerPositiveAndNegativeContrasts is the sole selectable Go unit entry in this file. Both fixture graphs run in process with the pinned native parser and actual graph rule, no installed consumer or compiler Program; captured rule failure is not a fabricated CLI exit status, and nonfatal checks collect both arms.

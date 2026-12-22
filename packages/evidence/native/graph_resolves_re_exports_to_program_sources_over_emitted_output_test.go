@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over src/views/** and a type reference over src/api/index.ts, where `export * from "./wide.js"` has both a TypeScript source `wide.ts` (declaring `IWide`) and a compiled `wide.js` beside it, and a view cites `{@link api.IWide}`; assertNoProblems requires an empty list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the module-resolution contract: under nodenext the specifier `./wide.js` names the compiled sibling of `wide.ts`, and resolving to the emitted JavaScript would lose the module's declarations, so `IWide` must be reachable and cited.
  * @evidence contracts/testing.md#distinguishing-cases A real emitted `wide.js` on disk beside the source; if resolution read the JavaScript, `IWide` would be unreachable and the citation reported. Silence alone is the oracle.
- * @evidence contracts/testing.md#execution-ownership TestGraphResolvesReExportsToProgramSourcesOverEmittedOutput is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphResolvesReExportsToProgramSourcesOverEmittedOutput is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphResolvesReExportsToProgramSourcesOverEmittedOutput(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification assertHostRefused runs the graph rule with a claim whose symbol is `function` over `export namespace Outer.Inner` carrying `@evidence docs/spec.md#contract` beside `export function activate()`; it requires `host kind 'type' is not selected (function)` and `Missing acknowledgement for 'docs/spec.md#contract'`.
  * @evidence contracts/testing.md#independent-expectations The expected messages are authored from the host-eligibility contract: a dotted namespace registers its outer declaration as a type host, which a function claim must refuse; the function `activate` keeps the claim active.
  * @evidence contracts/testing.md#distinguishing-cases The dotted form of a namespace, which flows through the nested-module branch; a registration change that skipped nested bodies would stop the outer declaration being a host, failing this case. Property-claim refusal of the same form is owned by the sibling entry.
- * @evidence contracts/testing.md#execution-ownership TestDottedNamespaceIsNotAFunctionHost is a Go unit entry in the native test process; assertHostRefused writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestDottedNamespaceIsNotAFunctionHost is a Go unit entry in the native test process; assertHostRefused holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestDottedNamespaceIsNotAFunctionHost(t *testing.T) {
   assertHostRefused(t, `

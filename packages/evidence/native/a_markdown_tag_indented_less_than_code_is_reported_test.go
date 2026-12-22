@@ -18,7 +18,7 @@ import "testing"
 // @evidence contracts/testing.md#behavioral-verification Runs graphRule.Check through runProseTagRule over a claim document holding each line and reads the diagnostics; the two-space bullet and the line after a preview element are each reported exactly once at their own line, and the tab-indented line produces none.
 // @evidence contracts/testing.md#independent-expectations The expected positions are literal document lines, five and six, fixed by the fixture's own layout, and the silence for a tab follows from the Markdown rule that a tab-indented line is code; none is read back from the reporter.
 // @evidence contracts/testing.md#distinguishing-cases The two-space bullet and the tab-indented line differ only in indentation, and the preview element and the existing pre-block cases differ only in the element name, so each decision boundary has a case on both sides.
-// @evidence contracts/testing.md#execution-ownership TestAMarkdownTagIndentedLessThanCodeIsReported is the selectable Go entry and runs graphRule.Check in the native Go process over fixture files written to a temporary directory by runIndexRule, with only Markdown populations configured so no Prisma or Swagger process starts.
+// @evidence contracts/testing.md#execution-ownership TestAMarkdownTagIndentedLessThanCodeIsReported is the selectable Go entry and runs graphRule.Check in the native Go process over fixture files runIndexRule holds in memory, with only Markdown populations configured so no Prisma or Swagger process starts.
 func TestAMarkdownTagIndentedLessThanCodeIsReported(t *testing.T) {
   assertReported(
     t,

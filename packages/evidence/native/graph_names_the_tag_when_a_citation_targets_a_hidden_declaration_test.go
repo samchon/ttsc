@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over test/** and a function reference over src/index.ts, where `reset` carries `@internal` and a test cites both `{@link api.reset}` and `{@link api.check}`; the diagnostics must contain `Hidden evidence target '{@link api.reset}'`, `carries '@internal' in its documentation comment` and `Remove the tag if the declaration is public contract`, and exactly one `Hidden evidence target`.
  * @evidence contracts/testing.md#independent-expectations The expected wording is authored from the diagnostic contract: the target resolves to a real declaration, so the message must name the withdrawal tag and both repairs instead of reporting an unresolved target that sends the author hunting for a typo.
  * @evidence contracts/testing.md#distinguishing-cases A withdrawn function and a public one cited together: only the withdrawn one may produce the hidden-target report, shown by the count of one.
- * @evidence contracts/testing.md#execution-ownership TestGraphNamesTheTagWhenACitationTargetsAHiddenDeclaration is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphNamesTheTagWhenACitationTargetsAHiddenDeclaration is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphNamesTheTagWhenACitationTargetsAHiddenDeclaration(t *testing.T) {
   messages := runIndexRule(t, map[string]string{
