@@ -206,7 +206,7 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
   // first refusal is told. Any other failure ends the search.
   const failure = (code: string) => Object.assign(new Error(code), { code });
   const place = (answer: (turn: number) => string) => {
-    const asked: [string, boolean][] = [];
+    const asked: string[] = [];
     try {
       return {
         asked,
@@ -215,8 +215,8 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
           root,
           root,
           undefined,
-          (_, directory, collected) => {
-            asked.push([directory, collected]);
+          (_, directory) => {
+            asked.push(directory);
             return answer(asked.length);
           },
         ),
@@ -231,11 +231,8 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
     return "elsewhere";
   });
   assert.equal(passed.found, "elsewhere");
-  assert.deepEqual(
-    passed.asked.map(([, collected]) => collected),
-    [true, false],
-  );
-  assert.equal(passed.asked[0]![0], run);
+  assert.equal(passed.asked.length, 2);
+  assert.equal(passed.asked[0], run);
   const full = failure("ENOSPC");
   const ended = place(() => {
     throw full;

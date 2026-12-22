@@ -18,6 +18,8 @@ import { systemTempOutsideProject } from "./systemTempOutsideProject";
  * directory's name tells its owner, so a later process removes what a killed
  * one left (`OwnedTempDirectory`).
  *
+ * @param temporaries The system temporary directories to consider, in order;
+ *   those of this process and platform by default.
  * @evidence contracts/common.md#principled-implementation A project consumer supplies the project it actually read, including a custom config outside the process cwd. A projectless consumer relies on the selector's project markers. The selector's last candidate is the project's ignored installation directory.
  * @evidence contracts/common.md#clear-and-simple-design The system selector owns placement, including its installation fallback, and the owned directory its name, allocation and collection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ambient temp must pass the same project-boundary check as each platform fallback. No second fallback rule lives here.
@@ -31,6 +33,7 @@ export function createProjectTempDirectory(
   prefix: string,
   projectRoot?: string,
   additionalProjectRoots?: readonly string[],
+  temporaries?: Iterable<string>,
 ): string {
   let refusal: unknown;
   const cwd = process.cwd();
@@ -42,6 +45,7 @@ export function createProjectTempDirectory(
         ? []
         : systemTempOutsideProject.invocationRoot(cwd)),
     ],
+    temporaries,
   )) {
     try {
       return OwnedTempDirectory.create(prefix, directory);

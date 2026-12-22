@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
-import { createCanonicalTempDirectory } from "../../internal/createCanonicalTempDirectory";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
@@ -89,8 +88,7 @@ export namespace SingleRootTypeSearch {
    * directory. Without `owners` any writable place will do. When every place
    * refuses for permission, the first refusal is thrown.
    *
-   * @param make Creates the directory below a parent; `collected` says whether
-   *   the parent is the run's own, whose collector takes the directory too.
+   * @param make Creates the directory below a parent.
    * @evidence contracts/common.md#principled-implementation A parent is refused when one of its ancestors has dependencies that the owning config does not search.
    * @evidence contracts/common.md#clear-and-simple-design The run's directory and the temp candidates pass one acceptance and one allocation.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refusal for permission tries the next parent, any other failure propagates, and no unsuitable parent is used as a last resort.
@@ -98,21 +96,17 @@ export namespace SingleRootTypeSearch {
    * @evidence contracts/portability.md#os-neutral-implementation Physical paths identify ancestors, and a run path that is not valid UTF-8 is passed over.
    * @evidence contracts/performance.md#efficient-algorithms One ancestor walk per candidate until the first accepted one.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each build needs its own directory.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned directory belongs to the caller; one in the run's directory is collected with a killed run.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The returned directory belongs to the caller, and its name lets a later process collect what a killed one left.
    */
   export function allocate(
     runDirectory: string,
     projectRoot: string,
     configDir: string,
     owners: readonly string[] | undefined,
-    make: (prefix: string, directory: string, collected: boolean) => string = (
-      prefix,
-      directory,
-      collected,
-    ) =>
-      collected
-        ? createCanonicalTempDirectory(prefix, directory)
-        : OwnedTempDirectory.create(prefix, directory),
+    make: (
+      prefix: string,
+      directory: string,
+    ) => string = OwnedTempDirectory.create,
   ): string {
     const original = new Set(owners);
     const accepts = (directory: string): boolean =>
@@ -127,8 +121,7 @@ export namespace SingleRootTypeSearch {
     const create = (directory: string): string | undefined => {
       if (!accepts(directory)) return undefined;
       try {
-        // Whoever collects a killed run collects what lies inside it too.
-        return make(prefix, directory, directory === run);
+        return make(prefix, directory);
       } catch (error) {
         if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
         refusal ??= error;

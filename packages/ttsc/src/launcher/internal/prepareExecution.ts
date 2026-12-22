@@ -1053,7 +1053,7 @@ function removeRuntimeOutput(
     const remove = (sustain: () => void) => {
       if (canChange?.(directory) === false) return;
       ProcessOwnedDirectory.relinquish(directory);
-      const ownership = ProcessOwnedDirectory.ownership(directory, false);
+      const ownership = ProcessOwnedDirectory.ownership(directory);
       if (ownership !== "abandoned" && ownership !== "unowned") return;
       if (canChange?.(directory) === false) return;
       const tree = systemRuntimeRunTree(directory, canChange);

@@ -79,7 +79,6 @@ export function resolveRuntimeCleanTargets(cacheRoot: string): {
     try {
       ownership = ProcessOwnedDirectory.ownership(
         directory,
-        false,
         observe === undefined
           ? undefined
           : (observation) =>

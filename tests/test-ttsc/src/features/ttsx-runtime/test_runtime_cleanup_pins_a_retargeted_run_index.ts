@@ -19,15 +19,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Plan default clean against an index holding a dead and a live run, then
  *    retarget the index and assert the deletion target remains the original.
- * 2. Retarget another index just after its directory is listed for sweeping.
+ * 2. Retarget another index while the sweep removes the run it found there.
  * 3. Assert the original dead run is swept and the victim's data survives.
  * 4. Claim a run through a linked index and retarget the index: the run knows its
  *    physical path, so it ends there. An index outside the cache is refused.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveRuntimeCleanTargets and resolveSafeCacheCleanupTargets must retain the original physical stale target; ProcessOwnedDirectory.sweep must delete the original stale run while preserving victim bytes after retargeting.
  * @evidence contracts/testing.md#independent-expectations The native probe must answer ESRCH for a pid the system gives to no process; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier.
- * @evidence contracts/testing.md#distinguishing-cases The clean plan retains a live sibling while selecting a dead sibling; a separate sweep retargets immediately after listing and must not follow the alias to a same-named victim.
- * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. It starts no process. The supported sweep selection callback retargets only the fixture alias after enumeration. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
+ * @evidence contracts/testing.md#distinguishing-cases The clean plan retains a live sibling while selecting a dead sibling; a separate sweep retargets right before the removal and must not follow the alias to a same-named victim.
+ * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. It starts no process. The supported sweep removal callback retargets only the fixture alias. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
  */
 export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const root = TestProject.tmpdir("ttsx-run-index-retarget-");
@@ -87,12 +87,10 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     fs.writeFileSync(path.join(sweepVictim, "stale", "keep.txt"), "victim");
     fs.symlinkSync(sweepOriginal, sweepAlias, linkKind());
     let switched = false;
-    ProcessOwnedDirectory.sweep(sweepAlias, () => {
-      if (!switched) {
-        switched = true;
-        replaceLink(sweepAlias, sweepVictim);
-      }
-      return true;
+    ProcessOwnedDirectory.sweep(sweepAlias, (directory) => {
+      switched = true;
+      replaceLink(sweepAlias, sweepVictim);
+      fs.rmSync(directory, { recursive: true });
     });
     check("after-enumeration retarget exercised", () =>
       assert.equal(switched, true, "the sweep retarget was not exercised"),

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
@@ -123,7 +124,7 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/common.md#clear-and-simple-design One constructor resolves candidate keys, validates checksum and identity, seeds the private files and returns persistence and cleanup callbacks.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Oversized, linked, malformed, checksum-mismatched or foreign-identity documents are skipped; failed publication never changes the build result.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states private-directory isolation, candidate order and non-sharing across concurrent runs.
-   * @evidence contracts/portability.md#os-neutral-implementation Native mkdtemp inside the run, or createProjectTempDirectory without one, selects a private directory, and node:path plus native rename place files atomically across platforms.
+   * @evidence contracts/portability.md#os-neutral-implementation OwnedTempDirectory inside the run, or createProjectTempDirectory without one, selects a private directory, and node:path plus native rename place files atomically across platforms.
    * @evidence contracts/performance.md#efficient-algorithms Each candidate read verifies one checksummed envelope; persistence reads two bounded files and writes one envelope.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses verified cross-process check build-info and lint state under matching identity and checksum.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private directories are removed by cleanup, or with their run when the process is killed first; document sizes are capped and failed publication unlinks its temporary file.
@@ -143,7 +144,7 @@ export namespace RuntimeIncrementalState {
     try {
       dir =
         props.runDir !== undefined && props.canChange?.(props.runDir) !== false
-          ? fs.mkdtempSync(path.join(props.runDir, "check-"))
+          ? OwnedTempDirectory.create("ttsx-check-", props.runDir)
           : createProjectTempDirectory(
               "ttsc-check-incremental-",
               props.projectRoot,

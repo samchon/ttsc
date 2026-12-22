@@ -637,7 +637,6 @@ function removeRuntimeOutput(
       stage = "ownership";
       const ownership = ProcessOwnedDirectory.ownership(
         directory,
-        false,
         observe === undefined
           ? undefined
           : (observation) =>

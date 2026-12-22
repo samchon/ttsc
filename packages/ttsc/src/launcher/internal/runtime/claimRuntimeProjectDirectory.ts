@@ -63,7 +63,7 @@ export function claimRuntimeProjectDirectory(
     // outside the run index, and deleted while this run's program executes,
     // not before it starts (samchon/ttsc#1859). The builds its processes asked
     // to keep, such as those of a launcher that was killed, are parked first.
-    ProcessOwnedDirectory.sweep(runsDir, undefined, false, (abandoned) => {
+    ProcessOwnedDirectory.sweep(runsDir, (abandoned) => {
       const tree = systemRuntimeRunTree(abandoned, canChange);
       if (tree === "protected") return;
       RuntimeBuildCache.parkRequested(

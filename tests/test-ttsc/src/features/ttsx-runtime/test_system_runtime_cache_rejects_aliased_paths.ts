@@ -7,7 +7,6 @@ import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeT
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
 import { collectSystemRuntimeCaches } from "../../../../../packages/ttsc/src/launcher/internal/runtime/collectSystemRuntimeCaches";
-import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
 import {
   pinSystemRuntimeCachePath,
   systemRuntimeCachePath,
@@ -259,57 +258,6 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
     } finally {
       stopDrain();
     }
-    const dependencyParent = path.join(temporary, "ttsx-dep");
-    fs.mkdirSync(dependencyParent);
-    assert.equal(
-      dependencyCacheRoot.claimUnderTemporary(temporary, [dependencyParent]),
-      undefined,
-    );
-    const manifest = path.join(dependencyParent, "go.mod");
-    fs.writeFileSync(manifest, "module example.test/unrelated\n");
-    assert.equal(
-      dependencyCacheRoot.claimUnderTemporary(temporary, [source]),
-      undefined,
-    );
-    fs.unlinkSync(manifest);
-    fs.rmdirSync(dependencyParent);
-    fs.symlinkSync(source, dependencyParent, "junction");
-    try {
-      const alternateProcess =
-        dependencyCacheRoot.claimUnderTemporary(temporary, [source]) ??
-        dependencyCacheRoot.claimUnderTemporary(alternate, [source]);
-      assert.ok(alternateProcess);
-      assert.equal(
-        path.dirname(alternateProcess),
-        path.join(alternate, "ttsx-dep"),
-      );
-      assert.deepEqual(fs.readdirSync(source), ["keep.ts"]);
-    } finally {
-      if (process.platform === "win32") fs.rmdirSync(dependencyParent);
-      else fs.unlinkSync(dependencyParent);
-    }
-    fs.mkdirSync(dependencyParent);
-    if (exercisesPermission) {
-      fs.chmodSync(dependencyParent, 0o500);
-      try {
-        assert.throws(
-          () => dependencyCacheRoot.claimUnderTemporary(temporary, [source]),
-          permissionDenied,
-        );
-        assert.deepEqual(fs.readdirSync(dependencyParent), []);
-      } finally {
-        fs.chmodSync(dependencyParent, 0o700);
-      }
-    }
-    const processDirectory = dependencyCacheRoot.claimUnderTemporary(
-      temporary,
-      [source],
-    );
-    assert.ok(processDirectory);
-    assert.equal(path.dirname(processDirectory), dependencyParent);
-    assert.deepEqual(fs.readdirSync(processDirectory), [
-      `owner-${process.pid}.json`,
-    ]);
 
     // 7. A cache whose project no longer runs leaves with the daily pass.
     const day = 24 * 60 * 60 * 1000;

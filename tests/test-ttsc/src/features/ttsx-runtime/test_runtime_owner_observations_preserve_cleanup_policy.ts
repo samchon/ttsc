@@ -81,7 +81,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       const observed: ProcessOwnedDirectory.Observation[] = [];
       assert.equal(ProcessOwnedDirectory.ownership(directory), scenario.state);
       assert.equal(
-        ProcessOwnedDirectory.ownership(directory, false, (value) =>
+        ProcessOwnedDirectory.ownership(directory, (value) =>
           observed.push(value),
         ),
         scenario.state,
@@ -89,7 +89,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       assert.deepEqual(observed, [scenario.observation]);
       let calls = 0;
       assert.equal(
-        ProcessOwnedDirectory.ownership(directory, false, () => {
+        ProcessOwnedDirectory.ownership(directory, () => {
           calls++;
           throw new Error("diagnostic sink rejected observation");
         }),
@@ -188,7 +188,7 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
     recordOwner(directory, absent);
     assert.equal(ProcessOwnedDirectory.ownership(directory), "abandoned");
     assert.equal(
-      ProcessOwnedDirectory.ownership(directory, false, () =>
+      ProcessOwnedDirectory.ownership(directory, () =>
         ProcessOwnedDirectory.admit(directory, process.pid),
       ),
       "live",

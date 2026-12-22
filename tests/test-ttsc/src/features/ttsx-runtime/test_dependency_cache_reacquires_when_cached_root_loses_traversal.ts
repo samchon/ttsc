@@ -1,34 +1,34 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
 
 /**
  * Verifies which directory a process without a run manifest keeps for its
- * dependency builds, and what it removes beside it.
+ * dependency builds, and that it is a private directory like any other.
  *
  * Reusing a directory that disappeared, or that another tool closed, would fail
  * every later write. A killed process leaves its directory behind, so the next
- * acquisition below the same temporary directory removes it.
+ * process that allocates in the same temporary directory removes it.
  *
- * 1. Acquire below the first of two temporary directories, beside directories of
- *    an ended and a running owner and an unrelated one: only the ended owner's
- *    goes. A second acquisition keeps the first directory.
+ * 1. Acquire below the first of two temporary directories, beside the directory of
+ *    an ended process: that one goes, and the new one names this process. A
+ *    second acquisition keeps the first directory.
  * 2. Remove the directory: a new one is acquired.
  * 3. On POSIX, close the directory, then its parent: a new one is acquired, in the
  *    second case below the next temporary directory.
- * 4. Acquire inside a project's private installation directory, refuse a
- *    project's own tree without a trace, and remove a directory whose owner record
- *    failed.
+ * 4. Offer only the project's own tree: the directory lies in the project's private
+ *    installation directory, and nothing appears beside `node_modules`. A project
+ *    around the kept directory gets another one.
  * 5. Take the process's own directory: one exit listener appears, and running it
  *    removes the directory.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production acquisition over real directories and permissions, and reads the returned path and the directory listing.
- * @evidence contracts/testing.md#independent-expectations The authored order of temporary directories, owner records and modes names every expected parent and every directory that stays; ESRCH establishes the ended owner.
- * @evidence contracts/testing.md#distinguishing-cases A usable, a removed and a closed directory, a closed parent, an ended and a running owner in the former record format, an unrelated sibling with an ended owner, and a private and an ordinary project directory take different branches. A mode that the system does not enforce, as for root, skips its step.
+ * @evidence contracts/testing.md#independent-expectations The authored order of temporary directories and modes names every expected parent; the abandoned directory's owner is a pid no system gives out.
+ * @evidence contracts/testing.md#distinguishing-cases A usable, a removed and a closed directory, a closed parent, an ended owner, and a private and an ordinary project directory take different branches. A mode that the system does not enforce, as for root, skips its step.
  * @evidence contracts/testing.md#execution-ownership The test owns one temporary tree, restores its modes, starts no process, and takes back the exit listener it caused.
  */
 export function test_dependency_cache_reacquires_when_cached_root_loses_traversal(): void {
@@ -46,61 +46,24 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   const acquire = (
     current: string | undefined,
     temporaries: readonly string[] = [primary, alternate],
-  ): string =>
-    dependencyCacheRoot.acquire(
-      [project],
-      current,
-      temporaries.map((temporary) => ({ directory: temporary })),
-    );
+  ): string => dependencyCacheRoot.acquire(project, current, temporaries);
 
-  // 1. An ended owner's directory goes, and nothing else.
-  const absent = 2_147_483_646;
-  assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
-  const owned = (pid: number): string => {
-    const sibling = directory(
-      "primary",
-      "ttsx-dep",
-      `process-${pid}-0123456789abcdef`,
-    );
-    fs.writeFileSync(
-      path.join(sibling, "owner.json"),
-      JSON.stringify({ hostname: os.hostname(), pid }),
-    );
-    return sibling;
-  };
-  const ended = owned(absent);
-  const running = owned(process.pid);
-  // The former record names no owner outside a `process-` directory, so this one
-  // has the current record, and only its own name protects it.
-  const unrelated = directory("primary", "ttsx-dep", "notes");
-  fs.copyFileSync(
-    path.join(ended, "owner.json"),
-    path.join(unrelated, `owner-${absent}.json`),
-  );
+  // 1. An ended owner's directory goes, whichever caller created it.
+  const ended = abandonTempDirectory("ttsx-dep-", primary);
   const first = acquire(undefined);
-  assert.equal(path.dirname(first), path.join(primary, "ttsx-dep"));
-  assert.ok(path.basename(first).startsWith(`process-${process.pid}-`), first);
-  // Without its record nobody could tell later that this process ended.
-  assert.deepEqual(
-    fs
-      .readdirSync(first)
-      .map(
-        (name) =>
-          JSON.parse(fs.readFileSync(path.join(first, name), "utf8")).pid,
-      ),
-    [process.pid],
+  assert.equal(path.dirname(first), primary);
+  assert.ok(
+    path.basename(first).startsWith(`ttsx-dep-p${process.pid}-`),
+    first,
   );
-  assert.deepEqual(
-    [ended, running, unrelated, first].map((entry) => fs.existsSync(entry)),
-    [false, true, true, true],
-  );
+  assert.equal(fs.existsSync(ended), false);
   assert.equal(acquire(first), first);
 
   // 2. A removed directory is replaced.
   fs.rmSync(first, { recursive: true });
   const second = acquire(first);
   assert.notEqual(second, first);
-  assert.equal(path.dirname(second), path.join(primary, "ttsx-dep"));
+  assert.equal(path.dirname(second), primary);
 
   // 3. So is a closed one, and a closed parent passes to the next directory.
   if (process.platform !== "win32") {
@@ -117,55 +80,28 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
       if (closed(second, () => fs.accessSync(second, fs.constants.X_OK))) {
         const third = acquire(second);
         assert.notEqual(third, second);
-        assert.equal(path.dirname(third), path.join(primary, "ttsx-dep"));
+        assert.equal(path.dirname(third), primary);
       }
       fs.chmodSync(second, 0o700);
-      const parent = path.dirname(second);
-      if (closed(parent, () => fs.lstatSync(second)))
-        assert.equal(
-          path.dirname(acquire(second)),
-          path.join(alternate, "ttsx-dep"),
-        );
+      if (closed(primary, () => fs.lstatSync(second)))
+        assert.equal(path.dirname(acquire(second)), alternate);
     } finally {
-      fs.chmodSync(path.dirname(second), 0o700);
+      fs.chmodSync(primary, 0o700);
       fs.chmodSync(second, 0o700);
     }
   }
 
   // 4. The one place inside a project is its private installation directory.
-  const installation = directory(
-    "project",
-    "node_modules",
-    ".cache",
-    "ttsc",
-    "temp",
-  );
+  directory("project", "node_modules");
+  const installed = acquire(undefined, [project]);
   assert.equal(
-    path.dirname(acquire(undefined, [project, installation])),
-    path.join(installation, "ttsx-dep"),
+    path.dirname(installed),
+    path.join(project, "node_modules", ".cache", "ttsc", "temp"),
   );
-  assert.throws(
-    () => acquire(undefined, [project]),
-    /no private dependency cache outside/,
-  );
-
-  assert.equal(fs.existsSync(path.join(project, "ttsx-dep")), false);
-
-  // A directory whose owner could not be recorded would stay for ever.
-  const refusal = Object.assign(new Error("authored refusal"), {
-    code: "EACCES",
-  });
-  const claimed: string[] = [];
-  assert.throws(
-    () =>
-      dependencyCacheRoot.claimUnderTemporary(alternate, [project], (created) => {
-        claimed.push(created);
-        throw refusal;
-      }),
-    (error) => error === refusal,
-  );
-  assert.equal(claimed.length, 1);
-  assert.equal(fs.existsSync(claimed[0]!), false);
+  assert.equal(acquire(installed, []), installed);
+  assert.deepEqual(fs.readdirSync(project), ["node_modules"]);
+  const around = dependencyCacheRoot.acquire(primary, second, [alternate]);
+  assert.equal(path.dirname(around), alternate);
 
   // 5. A process removes its own directory when it ends.
   const listeners = process.listeners("exit");

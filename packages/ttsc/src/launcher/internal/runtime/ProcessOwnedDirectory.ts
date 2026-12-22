@@ -29,7 +29,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * @evidence contracts/common.md#principled-implementation Per-process records distinguish a directory with any live or uncertain owner from one whose every validated owner ended; age counts only for an owner that cannot be probed and promised to renew its record.
  * @evidence contracts/common.md#clear-and-simple-design One namespace owns claim, admission, relinquishment and sweeping over the same record grammar, while process identity and liveness remain with their shared owner.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown, recently unowned and silent remote directories without a promise are preserved rather than deleted to satisfy a cleanup expectation; generation and runtime locks remain callers' synchronization responsibilities.
- * @evidence contracts/common.md#meaningful-documentation Native purpose and operation comments explain ownership transitions, uncertainty, legacy records and pinned-parent sweeping; documented properties remain free of acknowledgment tags.
+ * @evidence contracts/common.md#meaningful-documentation Native purpose and operation comments explain ownership transitions, uncertainty and pinned-parent sweeping; documented properties remain free of acknowledgment tags.
  * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and local-host process probes preserve native identity; sweep resolves linked parents before selecting recursive-removal paths and treats links as links.
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups lifecycle operations; each concrete operation explains its own record and directory processing cost.
@@ -275,12 +275,11 @@ export namespace ProcessOwnedDirectory {
    * follows a listing taken after the last probe, which is what lets
    * {@link join} own a run without the caller's lock.
    *
-   * @param legacyProcessRoot Also read the former `owner.json` record in a
-   *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
+   * @param observe Receives each record and its probe, for diagnostics only.
    * @evidence contracts/common.md#principled-implementation Validated pid-named records must all prove that their owner ended for abandonment; any other owner wins, malformed evidence stays unknown, and absent records remain unowned until a month has passed, because an owner records itself right after it creates the directory. A promised daily renewal that also misses its answer to a suspicion is the only proof another process table can give.
    * @evidence contracts/common.md#clear-and-simple-design One scan aggregates live, uncertain and dead evidence, with record syntax and process liveness delegated to private decoding and the shared predicate.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names alone do not establish ownership; the explicitly supported legacy owner record is checked against its pid-bearing directory grammar.
-   * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unreadable and remote ownership, plus the optional legacy format rather than suggesting every nonlive-looking entry can be removed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names alone do not establish ownership; a record counts only when its contents name the pid its file name does.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unreadable and remote ownership rather than suggesting every nonlive-looking entry can be removed.
    * @evidence contracts/portability.md#os-neutral-implementation Native directory/record reads and local-host pid probing preserve Windows and POSIX behavior; denied reads remain unknown rather than being classified from error-message text.
    * @evidence contracts/performance.md#efficient-algorithms Each listing examines E names, and each of R owner records is read and probed once with early non-gone exit; one further listing confirms an answer other than live, and only records that joined meanwhile add more. Listing/path text, record-byte read/JSON parsing and native hostname/pid probes contribute cost; names and the current parsed record occupy their actual bytes rather than fixed E/R-only storage.
    *
@@ -289,7 +288,6 @@ export namespace ProcessOwnedDirectory {
    */
   export function ownership(
     directory: string,
-    legacyProcessRoot = false,
     observe?: (observation: Observation) => void,
   ): Ownership {
     let owned = false;
@@ -309,8 +307,8 @@ export namespace ProcessOwnedDirectory {
       const records = names.filter(
         (name) =>
           !seen.has(name) &&
-          ((name.startsWith(RECORD_PREFIX) && name.endsWith(RECORD_SUFFIX)) ||
-            (legacyProcessRoot && name === "owner.json")),
+          name.startsWith(RECORD_PREFIX) &&
+          name.endsWith(RECORD_SUFFIX),
       );
       if (records.length === 0) break;
       for (const name of records) {
@@ -359,28 +357,24 @@ export namespace ProcessOwnedDirectory {
    * directory handle; replacement of that physical namespace remains outside
    * this protection.
    *
-   * @param parent The directory holding owned entries.
-   * @param accepts Which entry names are owned directories.
-   * @param legacyProcessRoot Include the prior manifest-less owner format.
-   * @param remove How an abandoned entry is removed, given its physical path
-   *   and the physical parent; recursive removal by default. The ttsx run index
-   *   retires it into its trash instead.
+   * @param parent The directory holding owned entries and nothing else.
+   * @param remove How an abandoned entry is removed, given its physical path;
+   *   recursive removal by default. The ttsx run index retires it into its
+   *   trash instead.
    * @evidence contracts/common.md#principled-implementation A pinned physical parent and all-proven-dead ownership select only abandoned entries; missing, malformed and live claims are preserved, preventing alias retargeting from choosing another same-named removal target.
-   * @evidence contracts/common.md#clear-and-simple-design The sweep separates one parent snapshot, caller-defined entry selection and shared ownership classification before best-effort removal.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed inspection or deletion does not trigger broader cleanup; the operation never treats a caller's accepted name as proof that its owner is dead.
-   * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unowned preservation, link treatment and later retry, with parameters identifying selection and legacy support.
+   * @evidence contracts/common.md#clear-and-simple-design The sweep separates one parent snapshot and shared ownership classification before best-effort removal.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed inspection or deletion does not trigger broader cleanup; no entry's name is taken as proof that its owner is dead.
+   * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unowned preservation, link treatment and later retry, and the parameters what the parent holds and how an entry goes.
    * @evidence contracts/portability.md#os-neutral-implementation realpathSync.native selects the observed parent spelling before listing/joins, not a namespace-locking handle. Node recursive rm treats links as links, while caller coordination and namespace preservation remain necessary.
-   * @evidence contracts/performance.md#efficient-algorithms One sibling listing, each caller predicate and accepted entry's ownership scan pay name/path/record bytes, JSON/native probes and predicate work. Recursive deletion adds reclaimed entry populations and native IO; callback cost/effects and concurrent namespace changes are not bounded by the single listing.
+   * @evidence contracts/performance.md#efficient-algorithms One sibling listing and each entry's ownership scan pay name/path/record bytes and JSON/native probes. Recursive deletion adds reclaimed entry populations and native IO; callback cost/effects and concurrent namespace changes are not bounded by the single listing.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Abandonment and removal are current filesystem effects; a prior sweep cannot stand in for changed records or a newly dead process.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep attempts abandoned-tree reclamation without broadening the selected parent. Unreadable/non-gone entries and native removal failures can persist indefinitely, unowned ones for a month; only a later caller invocation retries, with no historical quota or scheduled deadline. Predicate throws and parent inspection failures can leave later entries unprocessed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The sweep attempts abandoned-tree reclamation without broadening the selected parent. Unreadable/non-gone entries and native removal failures can persist indefinitely, unowned ones for a month; only a later caller invocation retries, with no historical quota or scheduled deadline.
    */
   export function sweep(
     parent: string,
-    accepts: (name: string) => boolean = () => true,
-    legacyProcessRoot = false,
-    remove: (directory: string, parent: string) => void = (directory) =>
+    remove: (directory: string) => void = (directory) =>
       fs.rmSync(directory, { force: true, recursive: true }),
   ): void {
     let entries: string[];
@@ -394,11 +388,10 @@ export namespace ProcessOwnedDirectory {
       return;
     }
     for (const entry of entries) {
-      if (!accepts(entry)) continue;
       const directory = path.join(physicalParent, entry);
-      if (ownership(directory, legacyProcessRoot) !== "abandoned") continue;
+      if (ownership(directory) !== "abandoned") continue;
       try {
-        remove(directory, physicalParent);
+        remove(directory);
       } catch {
         // Held open or concurrently removed: a later sweep retries.
       }
@@ -441,19 +434,11 @@ export namespace ProcessOwnedDirectory {
         renewed?: unknown;
       } | null;
       const owner = ProcessIdentity.read(parsed);
-      const pidText =
-        name === "owner.json"
-          ? /^process-(\d+)-[0-9a-f]+$/.exec(
-              path.basename(path.dirname(file)),
-            )?.[1]
-          : name.slice(
-              RECORD_PREFIX.length,
-              name.length - RECORD_SUFFIX.length,
-            );
-      const namedPid =
-        pidText !== undefined && /^\d+$/.test(pidText)
-          ? Number(pidText)
-          : undefined;
+      const pidText = name.slice(
+        RECORD_PREFIX.length,
+        name.length - RECORD_SUFFIX.length,
+      );
+      const namedPid = /^\d+$/.test(pidText) ? Number(pidText) : undefined;
       if (owner === null || owner.pid !== namedPid) {
         report(observe, { record: name, result: "invalid-record" });
         return null;
