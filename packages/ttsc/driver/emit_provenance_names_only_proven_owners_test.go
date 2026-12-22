@@ -47,7 +47,7 @@ func TestEmitProvenanceNamesOnlyProvenOwners(t *testing.T) {
   }
   defer program.Close()
   observer := program.inputObserver
-  observer.mergeObservation(observer.observationKey(root+"/src/changed.ts"), observedInput{proof: TransformInputObservation{FileExists: boolPointer(false)}})
+  observer.mergeObservation(observer.observationKey(root+"/src/changed.ts"), observedInput{proof: TransformInputObservation{ReadFile: &TransformInputReadObservation{OK: true, Hash: "another text"}}})
   delete(observer.observations, observer.observationKey(root+"/src/lost.ts"))
   delete(observer.observations, observer.observationKey(root+"/src/half.tsx"))
 
