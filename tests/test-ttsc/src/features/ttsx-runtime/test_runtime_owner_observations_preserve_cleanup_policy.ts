@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,24 +8,28 @@ import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies owner diagnostics preserve the actual scan and its cleanup policy.
+ * Verifies owner observations preserve the actual scan and its cleanup policy,
+ * also for a process that joins a run without the runtime directory lock.
  *
  * Diagnostics must identify the record responsible for conservative retention
  * without probing again or turning a failing diagnostic into deletion
- * authority. These owned inputs exercise an actually live local pid, a remote
- * claim and invalid JSON; no guessed dead pid or replaced native probe is
- * used.
+ * authority. A joining process relies on the scan too: a cleanup that already
+ * listed the owners must still find the record it publishes
+ * (samchon/ttsc#2207).
  *
- * 1. Inspect separate local, remote and malformed owner records.
- * 2. Assert literal classifications and their observed record/owner provenance.
- * 3. Repeat with a throwing observer and preserve both policy and record bytes.
+ * 1. Inspect separate local, remote and malformed owner records, then repeat with
+ *    a throwing observer and preserve both policy and record bytes.
+ * 2. Publish a live owner while the scan probes an exited one, and require the
+ *    scan to find it.
+ * 3. Join a run beside a running child, then beside the same child once it was
+ *    killed, a remote owner, an unrecorded one, and in an absent directory.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership with real records and the native current-pid probe, asserting classification, diagnostic provenance and unchanged bytes with working and throwing observers.
- * @evidence contracts/testing.md#independent-expectations The current process is alive, another hostname cannot establish local absence, and malformed JSON establishes no owner; literal present/remote/invalid-record observations and live/live/unknown states follow those independent facts.
- * @evidence contracts/testing.md#distinguishing-cases A valid local owner contrasts with a remote same-pid owner and malformed evidence; enabled, disabled and throwing observers must preserve the same classifications. Native denial/death combinations remain owned by actual runtime observations rather than fabricated pids here.
- * @evidence contracts/testing.md#execution-ownership One discoverable unit entry uses its tracked physical scratch and direct maintained source operations, without a compiler, installed consumer, child process, global replacement or private inspection.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership and join with real records and native process probes, asserting classification, diagnostic provenance, unchanged bytes, the join answers and what a later cleanup scan sees.
+ * @evidence contracts/testing.md#independent-expectations The current process is alive, another hostname cannot establish local absence, and malformed JSON establishes no owner; signal zero separately reports the chosen pid absent, and the owned child is running until this case kills it and observes its exit.
+ * @evidence contracts/testing.md#distinguishing-cases A valid local owner contrasts with a remote same-pid owner and malformed evidence; enabled, disabled and throwing observers must preserve the same classifications. An abandoned run contrasts with the same run joined during the scan, and one running owner with ended, remote, unrecorded and own ones.
+ * @evidence contracts/testing.md#execution-ownership One discoverable unit entry uses its tracked physical scratch and direct maintained source operations; it owns one idle Node child and awaits its exit, without a compiler, installed consumer or global replacement.
  */
-export function test_runtime_owner_observations_preserve_cleanup_policy(): void {
+export async function test_runtime_owner_observations_preserve_cleanup_policy(): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("owner-observation-"),
   );
@@ -32,6 +37,13 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
   const local = { hostname: os.hostname(), pid: process.pid };
   const remote = { hostname: `${os.hostname()}-elsewhere`, pid: process.pid };
   const failures: Error[] = [];
+  const check = (name: string, verify: () => void): void => {
+    try {
+      verify();
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    }
+  };
   for (const scenario of [
     {
       name: "local",
@@ -51,8 +63,8 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       state: "unknown",
       observation: { record, result: "invalid-record" },
     },
-  ] as const) {
-    try {
+  ] as const)
+    check(scenario.name, () => {
       const directory = path.join(root, scenario.name);
       fs.mkdirSync(directory);
       const file = path.join(directory, record);
@@ -76,13 +88,94 @@ export function test_runtime_owner_observations_preserve_cleanup_policy(): void 
       );
       assert.equal(calls, 1);
       assert.equal(fs.readFileSync(file, "utf8"), scenario.bytes);
-    } catch (cause) {
-      failures.push(new Error(scenario.name, { cause }));
-    }
+    });
+
+  const recordOwner = (
+    directory: string,
+    pid: number,
+    hostname = os.hostname(),
+  ): void =>
+    fs.writeFileSync(
+      path.join(directory, `owner-${pid}.json`),
+      JSON.stringify({ hostname, pid }),
+      "utf8",
+    );
+  check("owner published during the scan", () => {
+    const absent = 2_147_483_646;
+    assert.throws(() => process.kill(absent, 0), { code: "ESRCH" });
+    const directory = path.join(root, "joined-during-scan");
+    fs.mkdirSync(directory);
+    recordOwner(directory, absent);
+    assert.equal(ProcessOwnedDirectory.ownership(directory), "abandoned");
+    assert.equal(
+      ProcessOwnedDirectory.ownership(directory, false, () =>
+        ProcessOwnedDirectory.admit(directory, process.pid),
+      ),
+      "live",
+    );
+  });
+
+  const child = spawn(process.execPath, ["-e", "process.stdin.resume()"], {
+    stdio: ["pipe", "ignore", "ignore"],
+    windowsHide: true,
+  });
+  const exited = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", () => resolve());
+  });
+  const joinable = (name: string): string => {
+    const directory = path.join(root, name);
+    fs.mkdirSync(directory);
+    return directory;
+  };
+  try {
+    const pid = child.pid;
+    assert.ok(pid !== undefined);
+    const run = joinable("beside-running");
+    recordOwner(run, pid);
+    check("join beside a running owner", () => {
+      assert.equal(ProcessOwnedDirectory.join(run, [pid]), true);
+      assert.equal(fs.existsSync(path.join(run, record)), true);
+    });
+    child.kill("SIGKILL");
+    await exited;
+    check("cleanup after the relied-on owner ended", () =>
+      assert.equal(ProcessOwnedDirectory.ownership(run), "live"),
+    );
+    check("join beside an ended owner", () => {
+      const directory = joinable("beside-ended");
+      recordOwner(directory, pid);
+      assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
+    });
+    check("join beside a remote owner", () => {
+      const directory = joinable("beside-remote");
+      recordOwner(directory, pid, `${os.hostname()}-elsewhere`);
+      assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
+    });
+    // The own record proves no other owner, and neither does a missing one.
+    check("join beside nobody", () =>
+      assert.equal(
+        ProcessOwnedDirectory.join(joinable("beside-nobody"), [
+          process.pid,
+          process.ppid,
+        ]),
+        false,
+      ),
+    );
+    check("join a removed run", () => {
+      const directory = path.join(root, "removed");
+      assert.equal(ProcessOwnedDirectory.join(directory, [pid]), false);
+      assert.equal(fs.existsSync(directory), false);
+    });
+  } catch (cause) {
+    failures.push(new Error("owned child", { cause }));
+  } finally {
+    child.kill("SIGKILL");
+    await exited.catch(() => undefined);
   }
   if (failures.length !== 0)
     throw new AggregateError(
       failures,
-      "owner diagnostics changed cleanup policy",
+      "owner observations changed cleanup policy",
     );
 }

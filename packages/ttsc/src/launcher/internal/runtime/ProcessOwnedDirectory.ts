@@ -155,6 +155,57 @@ export namespace ProcessOwnedDirectory {
   }
 
   /**
+   * Own a run beside a process that owns it already, without the runtime
+   * directory lock, and answer whether that succeeded.
+   *
+   * This process publishes its record first and only then requires that a
+   * process of `beside` still has its record and still runs. That owner existed
+   * at every earlier moment, so each removal decided before now found it, and
+   * each removal decided from now on finds this record ({@link ownership}
+   * lists the records again after its last probe). An owner that ends normally
+   * relinquishes its record before it decides, so a record read here precedes
+   * that decision too. A false answer leaves the record behind and proves
+   * nothing: the run may be on its way out, and the caller must claim it under
+   * the lock.
+   *
+   * @param directory The run directory another process claimed.
+   * @param beside The pids that may own it, the likeliest first.
+   * @param canChange Optional current system-run qualification.
+   * @evidence contracts/common.md#principled-implementation Publishing before observing a running owner orders this record before every removal decision that owner did not already prevent; remote, unknown and absent owners prove no such order and are refused.
+   * @evidence contracts/common.md#clear-and-simple-design One publication and one observation replace a lock round for each process of a program; the caller's locked claim remains the only other path.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is retried or assumed: without a proven running owner the answer is false rather than an unprotected claim.
+   * @evidence contracts/common.md#meaningful-documentation Prose states the order, why it excludes a removal and what a false answer leaves to the caller.
+   * @evidence contracts/portability.md#os-neutral-implementation The record files and the shared process probe behave alike on Windows and POSIX; a directory that vanished refuses the record with ENOENT.
+   * @evidence contracts/performance.md#efficient-algorithms One record write and at most one record read and probe for each named pid; the records of a program's earlier processes are never listed.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A running owner is observed anew for every joining process; an earlier observation orders nothing for a later record.
+   *
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The record lives as long as one published by a locked claim and leaves with the run directory.
+   */
+  export function join(
+    directory: string,
+    beside: readonly number[],
+    canChange?: (directory: string) => boolean,
+  ): boolean {
+    try {
+      admit(directory, process.pid, canChange);
+    } catch (error) {
+      if (RuntimeFilesystem.isMissingPathError(error)) return false;
+      throw error;
+    }
+    return beside.some((pid) => {
+      if (pid === process.pid) return false;
+      const owner = readRecord(recordPath(directory, pid));
+      let running = false;
+      if (owner !== null)
+        isLocalProcessGone(owner, (result) => {
+          running = result === "present";
+        });
+      return running;
+    });
+  }
+
+  /**
    * Relinquish the specified pid's claim while holding the runtime directory
    * lock. Other owners and the directory itself remain untouched.
    *
@@ -181,7 +232,9 @@ export namespace ProcessOwnedDirectory {
    * (`isLocalProcessGone`). A recognized non-gone record takes precedence over
    * malformed evidence; otherwise malformed records yield unknown before an
    * all-gone or unowned result. These are sequential record/probe observations
-   * under the namespace and coordination premises stated by the namespace.
+   * under the namespace and coordination premises stated by the namespace. An
+   * answer other than live follows a listing taken after the last probe, which
+   * is what lets {@link join} own a run without the caller's lock.
    *
    * @param legacyProcessRoot Also read the former `owner.json` record in a
    *   manifest-less `process-<pid>-<nonce>` dependency cache directory.
@@ -190,7 +243,7 @@ export namespace ProcessOwnedDirectory {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory names alone do not establish ownership; the explicitly supported legacy owner record is checked against its pid-bearing directory grammar.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain unreadable, remote and recycled ownership, plus the optional legacy format rather than suggesting every nonlive-looking entry can be removed.
    * @evidence contracts/portability.md#os-neutral-implementation Native directory/record reads and local-host pid probing preserve Windows and POSIX behavior; denied reads remain unknown rather than being classified from error-message text.
-   * @evidence contracts/performance.md#efficient-algorithms One listing examines E names and at most R owner records with early non-gone exit. Listing/path text, record-byte read/JSON parsing and native hostname/pid probes contribute cost; names and the current parsed record occupy their actual bytes rather than fixed E/R-only storage.
+   * @evidence contracts/performance.md#efficient-algorithms Each listing examines E names, and each of R owner records is read and probed once with early non-gone exit; one further listing confirms an answer other than live, and only records that joined meanwhile add more. Listing/path text, record-byte read/JSON parsing and native hostname/pid probes contribute cost; names and the current parsed record occupy their actual bytes rather than fixed E/R-only storage.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Owner records and process existence can change; the caller's lock bounds a current decision, not a cached historical result.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The observation opens no retained descriptor and does not acquire or release the directory; its state transfers the decision to cleanup.
@@ -200,43 +253,52 @@ export namespace ProcessOwnedDirectory {
     legacyProcessRoot = false,
     observe?: (observation: Observation) => void,
   ): Ownership {
-    let names: string[];
-    try {
-      names = fs.readdirSync(directory);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      return code === "ENOENT" || code === "ENOTDIR" ? "unowned" : "unknown";
-    }
     let owned = false;
     let unknown = false;
-    for (const name of names) {
-      if (
-        (!name.startsWith(RECORD_PREFIX) || !name.endsWith(RECORD_SUFFIX)) &&
-        !(legacyProcessRoot && name === "owner.json")
-      )
-        continue;
-      const owner = readRecord(path.join(directory, name), observe);
-      if (owner === null) {
-        unknown = true;
-        continue;
+    const seen = new Set<string>();
+    // A process can join between a listing and the probes that follow it, while
+    // the owner it relied on ends before its own probe. The records are listed
+    // again until a listing taken after the last probe adds none.
+    for (;;) {
+      let names: string[];
+      try {
+        names = fs.readdirSync(directory);
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        return code === "ENOENT" || code === "ENOTDIR" ? "unowned" : "unknown";
       }
-      if (
-        !isLocalProcessGone(
-          owner,
-          observe === undefined
-            ? undefined
-            : (result, errorCode, state) =>
-                report(observe, {
-                  record: name,
-                  owner,
-                  result,
-                  ...(errorCode === undefined ? {} : { errorCode }),
-                  ...(state === undefined ? {} : { state }),
-                }),
+      const records = names.filter(
+        (name) =>
+          !seen.has(name) &&
+          ((name.startsWith(RECORD_PREFIX) && name.endsWith(RECORD_SUFFIX)) ||
+            (legacyProcessRoot && name === "owner.json")),
+      );
+      if (records.length === 0) break;
+      for (const name of records) {
+        seen.add(name);
+        const owner = readRecord(path.join(directory, name), observe);
+        if (owner === null) {
+          unknown = true;
+          continue;
+        }
+        if (
+          !isLocalProcessGone(
+            owner,
+            observe === undefined
+              ? undefined
+              : (result, errorCode, state) =>
+                  report(observe, {
+                    record: name,
+                    owner,
+                    result,
+                    ...(errorCode === undefined ? {} : { errorCode }),
+                    ...(state === undefined ? {} : { state }),
+                  }),
+          )
         )
-      )
-        return "live";
-      owned = true;
+          return "live";
+        owned = true;
+      }
     }
     return unknown ? "unknown" : owned ? "abandoned" : "unowned";
   }

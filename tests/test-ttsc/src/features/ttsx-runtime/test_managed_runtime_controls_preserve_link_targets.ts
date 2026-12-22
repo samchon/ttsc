@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/launcher/internal/runtime/RuntimeDependencyPrebuild";
@@ -17,11 +18,14 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  *    store.
  * 2. Preserve outside bytes behind both hard-linked and symbolic manifest names.
  * 3. Refresh an owner record without changing another hard link to the old inode.
+ * 4. Load the owner preload in a child while the runtime directory lock is held and
+ *    its parent owns the run, then again without any other owner: only the
+ *    second claim may use the lock (samchon/ttsc#2207).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual prebuild entry reads its own remembered hint and calls the shared writer; the required manifest and owner writer use the same managed directory qualification.
  * @evidence contracts/testing.md#independent-expectations A separate external file supplies the exact bytes that each operation must preserve; the environment callback counts whether prebuild could reach launch.
- * @evidence contracts/testing.md#distinguishing-cases The linked store, hard-linked control file, ordinary manifest, and repeated ordinary owner refresh each exercise a separate decision; POSIX adds a symbolic leaf case.
- * @evidence contracts/testing.md#execution-ownership The test owns its temporary coordinates and removes junctions before recursive cleanup. Inspector selection prevents prebuild worker creation; one bounded Node child executes the authored owner preload from inside the run.
+ * @evidence contracts/testing.md#distinguishing-cases The linked store, hard-linked control file, ordinary manifest, and repeated ordinary owner refresh each exercise a separate decision; POSIX adds a symbolic leaf case. A preload claim beside a running owner, made while the lock is held, contrasts with one without another owner.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary coordinates and removes junctions before recursive cleanup. Inspector selection prevents prebuild worker creation; one bounded Node child executes the authored owner preload twice from inside the run.
  */
 export async function test_managed_runtime_controls_preserve_link_targets(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -139,28 +143,54 @@ export async function test_managed_runtime_controls_preserve_link_targets(): Pro
     assert.equal(ProcessOwnedDirectory.ownership(run), "unknown");
     fs.rmdirSync(ownerFile);
 
-    const source = new URL(
-      "../../../../../packages/ttsc/src/launcher/internal/runtimeOwnerPreload.ts",
-      import.meta.url,
-    ).href;
+    const launcherSource = (name: string): string =>
+      fileURLToPath(
+        new URL(
+          `../../../../../packages/ttsc/src/launcher/internal/${name}`,
+          import.meta.url,
+        ),
+      );
     const unitLoader = new URL(
       "../../../../../config/register-unit-loader.mjs",
       import.meta.url,
     ).href;
+    // The child holds the runtime directory lock during its first claim, so a
+    // claim that asks for the lock cannot return. Then nobody else owns the
+    // run, and the second claim has to take the lock, now free.
+    ProcessOwnedDirectory.admit(run, process.pid, canChange);
     const child = spawnSync(
       process.execPath,
       [
         "--import",
         unitLoader,
-        "--input-type=module",
         "-e",
-        "await import(process.argv[1]); process.stdout.write(String(process.pid));",
-        source,
+        [
+          'const assert = require("node:assert/strict");',
+          'const fs = require("node:fs");',
+          "const [, lock, preload, parent] = process.argv;",
+          "const { withRuntimeDirectoryLock } = require(lock);",
+          "const own = `owner-${process.pid}.json`;",
+          "withRuntimeDirectoryLock(",
+          "  process.env.TTSX_RUNTIME_CACHE_DIR,",
+          "  () => require(preload),",
+          "  JSON.parse(process.env.TTSX_RUNTIME_SYSTEM_PROJECTS),",
+          ");",
+          'assert.ok(fs.existsSync(own), "claimed beside a running owner");',
+          "fs.rmSync(own);",
+          "fs.rmSync(parent);",
+          "delete require.cache[require.resolve(preload)];",
+          "require(preload);",
+          "process.stdout.write(String(process.pid));",
+        ].join("\n"),
+        launcherSource("runtime/withRuntimeDirectoryLock.ts"),
+        launcherSource("runtimeOwnerPreload.ts"),
+        ownerFile,
       ],
       {
         cwd: run,
         encoding: "utf8",
-        timeout: 10_000,
+        // Only a claim that waits for the lock its own process holds gets here.
+        timeout: 60_000,
         env: {
           ...process.env,
           NODE_OPTIONS: undefined,
