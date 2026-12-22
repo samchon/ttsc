@@ -220,9 +220,9 @@ export class ResidentCheckProcessHost {
    * in the middle of a check cannot read the end of its input, so the forced
    * termination of a host that still owed a reply is the designed stop. A
    * terminal sends its interrupt, and the hangup of its own end, to the whole
-   * process group, so a host can end by `SIGINT` or `SIGHUP` before it is asked.
-   * Windows reports that end as an exit code, without a signal. Both still
-   * require the actual close event.
+   * process group, so a host can end by `SIGINT` or `SIGHUP` before it is
+   * asked. Windows reports that end as an exit code, without a signal. Both
+   * still require the actual close event.
    *
    * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.
    * @evidence contracts/common.md#clear-and-simple-design Retirement and join are shared with dispose; this awaitable boundary adds exit validation for callers that must release process ownership.

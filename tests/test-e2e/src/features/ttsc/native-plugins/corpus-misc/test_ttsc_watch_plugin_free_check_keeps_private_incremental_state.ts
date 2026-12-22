@@ -27,9 +27,9 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    `ttsc --noEmit` reports it.
  * 4. Close both and require both directories gone and nothing new in the project.
  * 5. Beside them, break and fix one file of an emitting watch. Require the last
- *    good output to outlive the error, the other output to keep its time, and no
- *    build info in the project. Require one host for every save, which names the
- *    installed version, loads no Program again and is gone after close.
+ *    good output to outlive the error, the other output to keep its time, and
+ *    no build info in the project. Require one host for every save, which names
+ *    the installed version, loads no Program again and is gone after close.
  *
  * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion. The emitting watch must keep the backdated output of the unedited file and the last good output of the edited one, while its resident host answers every save from the Program it loaded at startup.
  * @evidence contracts/testing.md#independent-expectations The expected diagnostic is the cold one-shot compiler's own line for the same source, the expected version is the installed manifest's, and the expected project contents are the files the test wrote. The launcher idle receipt separates startup reconciliation from the two saves, neither of which may list the project again.

@@ -199,8 +199,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     first. After each, the resident answer and files equal a new process's.
 //  2. Edit and delete the output of a referenced project, which the Program
 //     reads, and edit a config the project extends.
-//  3. Delete an output: it stays away until its source changes. Refuse the
-//     outputs of a source once (samchon/ttsc#2764): the next compile writes them,
+//  3. Delete an output: it stays away until its source changes. Refuse an
+//     output of a source once (samchon/ttsc#2764): the next compile writes it,
 //     whether nothing, another source, the host or that source changed. Refused
 //     build information is written by the next compile too.
 //  4. Rename a file in letter case alone on a disk that ignores case: the answer
@@ -290,7 +290,15 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project.compile("its source changed", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 1)}})
   })
   t.Run("refused output", func(t *testing.T) {
-    for _, options := range []string{`"strict":true`, `"strict":true,"declaration":false`, `"strict":true,"composite":true`} {
+    // Upstream's incremental emit, of tsc as well, ends the process when it
+    // writes a declaration after another output of the same source was refused:
+    // that report has no file, and the declaration's signature asks for one. So
+    // a source that declares something has only its declaration refused.
+    for options, output := range map[string]string{
+      `"strict":true`:                     "/project/dist/other.d.ts",
+      `"strict":true,"declaration":false`: "/project/dist/other.js",
+      `"strict":true,"composite":true`:    "/project/dist/other.d.ts",
+    } {
       for _, next := range []struct {
         name string
         move func(project *residentProject) []string
@@ -309,7 +317,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       } {
         project := open(t, nil, options)
         project.compile("first", ResidentChange{})
-        project.disk.refused = []string{"/project/dist/other.js", "/project/dist/other.d.ts"}
+        project.disk.refused = []string{output}
         if refused := project.compile("refused", ResidentChange{Complete: true, Paths: []string{project.edit("src/other.ts", 2)}}); !strings.Contains(refused.Output, "TS5033") {
           t.Fatalf("the write was not refused: %q", refused.Output)
         }
