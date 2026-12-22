@@ -66,9 +66,16 @@ func (p *contentMapperProcess) ExitCode() (int, bool) {
 
 // Close kills and reaps the process.
 func (p *contentMapperProcess) Close() error {
-  _ = p.stdin.Close()
-  _ = p.cmd.Process.Kill()
-  return contentMapperCloseError(p.cmd.Wait())
+  return endContentMapper(p.stdin, p.cmd.Process.Kill, p.cmd.Wait)
+}
+
+// endContentMapper kills a mapper before it waits, so one that ignores the end
+// of its input cannot hold the compiler. Refusals to close or kill leave the
+// wait to report the end.
+func endContentMapper(stdin io.Closer, kill, wait func() error) error {
+  _ = stdin.Close()
+  _ = kill()
+  return contentMapperCloseError(wait())
 }
 
 // contentMapperCloseError reads the end of a mapper that Close killed. Its exit

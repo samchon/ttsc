@@ -53,8 +53,17 @@ func TestContentMapperProcessFollowsTheTscCommand(t *testing.T) {
     {exec.ErrWaitDelay, nil},
     {broken, broken},
   } {
-    if got := contentMapperCloseError(end.err); got != end.want {
-      t.Fatalf("the end %v closes with %v, want %v", end.err, got, end.want)
+    // The mapper is killed before it is waited for, whatever refuses on the way.
+    var steps []string
+    step := func(name string, err error) func() error {
+      return func() error {
+        steps = append(steps, name)
+        return err
+      }
+    }
+    got := endContentMapper(closing(step("input", broken)), step("kill", broken), step("wait", end.err))
+    if got != end.want || !reflect.DeepEqual(steps, []string{"input", "kill", "wait"}) {
+      t.Fatalf("the end %v closes with %v after %q, want %v", end.err, got, steps, end.want)
     }
   }
 
@@ -77,3 +86,7 @@ func TestContentMapperProcessFollowsTheTscCommand(t *testing.T) {
     t.Fatalf("the streams carried %q, %v", answer, err)
   }
 }
+
+type closing func() error
+
+func (c closing) Close() error { return c() }
