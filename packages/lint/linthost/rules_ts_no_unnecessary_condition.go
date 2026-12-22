@@ -15,31 +15,19 @@ package linthost
 
 import (
   "fmt"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// truthState is the lattice value the rule tracks for each constituent of
-// the test expression's static type.
-//
-//   - truthStateUnknowable — `any` / `unknown` / `never`, or any other
-//     constituent we cannot prove either truthy or falsy. Treated as
-//     "abandon the analysis" — if any constituent is unknowable the
-//     overall result is unknowable and the rule does not fire.
-//   - truthStateAlwaysTruthy / truthStateAlwaysFalsy — a constituent
-//     whose runtime truthiness is fixed.
-//   - truthStateMixed — a constituent that could be either (plain
-//     `string`, plain `number`, plain `boolean`, enum, etc.). Reaching
-//     "mixed" disqualifies the whole expression from the rule.
+// truthState is what the static type of a tested expression says about its
+// truthiness. The rule reports a fixed one and stays silent on an open one.
 type truthState int
 
 const (
-  truthStateUnknowable truthState = iota
+  truthStateOpen truthState = iota
   truthStateAlwaysTruthy
   truthStateAlwaysFalsy
-  truthStateMixed
 )
 
 type noUnnecessaryCondition struct{}
@@ -208,72 +196,29 @@ func noUnnecessaryConditionHoldsPrimitives(checker *shimchecker.Checker, t *shim
   return len(checker.GetPropertiesOfType(t)) == 0 && checker.TypeToString(t) == "{}"
 }
 
-// noUnnecessaryConditionEvaluate folds a type into a single truthState by
-// combining each constituent's state under union semantics: any
-// unknowable constituent forces unknowable, otherwise the combined state
-// is the unique truthy / falsy / mixed reading of every constituent.
-// Intersections are not analyzed structurally — they bail to unknowable
-// because the Checker may resolve them into shapes (e.g. branded
-// primitives) the rule cannot reason about safely.
+// noUnnecessaryConditionEvaluate reads the truthiness that every value of t
+// has. A union has one only if its constituents agree. An intersection stays
+// open, because the rule does not read a branded primitive.
 func noUnnecessaryConditionEvaluate(checker *shimchecker.Checker, t *shimchecker.Type) truthState {
-  if checker == nil || t == nil {
-    return truthStateUnknowable
-  }
   flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return truthStateUnknowable
-  }
-  if flags&shimchecker.TypeFlagsIntersection != 0 {
-    // Intersections such as `Foo & { brand: "x" }` carry semantics the
-    // rule cannot prove without a deeper Checker walk, so we keep the
-    // conservative bail.
-    return truthStateUnknowable
-  }
   if flags&shimchecker.TypeFlagsUnion != 0 {
     parts := t.Types()
-    if len(parts) == 0 {
-      return truthStateUnknowable
-    }
-    combined := truthState(-1)
-    for _, part := range parts {
-      if part == nil {
-        return truthStateUnknowable
-      }
-      state := noUnnecessaryConditionEvaluate(checker, part)
-      if state == truthStateUnknowable || state == truthStateMixed {
-        // A union with even one constituent we can't pin breaks the
-        // "always X" guarantee — bail.
-        return state
-      }
-      if combined == truthState(-1) {
-        combined = state
-        continue
-      }
-      if combined != state {
-        // `string | null` has both a falsy ("") and a always-falsy
-        // (null) outcome that disagree across constituents — fall
-        // back to mixed so the rule stays silent.
-        return truthStateMixed
+    state := noUnnecessaryConditionEvaluate(checker, parts[0])
+    for _, part := range parts[1:] {
+      if noUnnecessaryConditionEvaluate(checker, part) != state {
+        return truthStateOpen
       }
     }
-    if combined == truthState(-1) {
-      return truthStateUnknowable
-    }
-    return combined
+    return state
   }
-  // Atomic types.
   if flags&(shimchecker.TypeFlagsNull|shimchecker.TypeFlagsUndefined|shimchecker.TypeFlagsVoid) != 0 {
     return truthStateAlwaysFalsy
   }
   if flags&shimchecker.TypeFlagsBooleanLiteral != 0 {
-    text := checker.TypeToString(t)
-    if strings.TrimSpace(text) == "false" {
+    if checker.TypeToString(t) == "false" {
       return truthStateAlwaysFalsy
     }
-    if strings.TrimSpace(text) == "true" {
-      return truthStateAlwaysTruthy
-    }
-    return truthStateUnknowable
+    return truthStateAlwaysTruthy
   }
   if flags&(shimchecker.TypeFlagsStringLiteral|shimchecker.TypeFlagsNumberLiteral) != 0 {
     // The value answers, because the type of an enum member prints its name.
@@ -285,8 +230,7 @@ func noUnnecessaryConditionEvaluate(checker *shimchecker.Checker, t *shimchecker
     return truthStateAlwaysTruthy
   }
   if flags&shimchecker.TypeFlagsBigIntLiteral != 0 {
-    text := strings.TrimSpace(checker.TypeToString(t))
-    if text == "0n" {
+    if checker.TypeToString(t) == "0n" {
       return truthStateAlwaysFalsy
     }
     return truthStateAlwaysTruthy
@@ -297,15 +241,13 @@ func noUnnecessaryConditionEvaluate(checker *shimchecker.Checker, t *shimchecker
     // this contract; only `null` / `undefined` make an object position
     // falsy and those flags route to the always-falsy branch above.
     if flags&shimchecker.TypeFlagsObject != 0 && noUnnecessaryConditionHoldsPrimitives(checker, t) {
-      return truthStateMixed
+      return truthStateOpen
     }
     return truthStateAlwaysTruthy
   }
-  // Plain `string` / `number` / `boolean` / `bigint` / enum /
-  // type parameter / index / template literal — every one of these can
-  // hold both truthy and falsy values (or escapes static reasoning), so
-  // the rule must stay silent.
-  return truthStateMixed
+  // Plain `string` / `number` / `bigint`, `any`, a type parameter or an
+  // intersection may hold both truthy and falsy values.
+  return truthStateOpen
 }
 
 func init() {
