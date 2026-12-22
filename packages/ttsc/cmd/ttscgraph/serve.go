@@ -250,6 +250,10 @@ type graphSession struct {
   // a declaration shape with such a Program compares the edit with itself, so
   // the next request reloads.
   unrecorded bool
+
+  // mapping is what was known of the content mappers' inputs before the
+  // compiler work whose state is captured next.
+  mapping mappingBasis
 }
 
 func newGraphSession(cwd, tsconfig string) (*graphSession, error) {
@@ -428,6 +432,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return &graphChange{mode: serveModeInitial, full: true}, nil
   }
 
+  s.disk.begin()
   if s.unrecorded {
     if err := s.reload(); err != nil {
       return nil, err
@@ -435,7 +440,6 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
     return &graphChange{mode: serveModeReload, full: true}, nil
   }
 
-  s.disk.begin()
   configChanged, err := hashesChanged(s.disk, s.configHashes)
   if err != nil {
     return nil, err
@@ -533,6 +537,7 @@ func (s *graphSession) nextChange(trackPublicShape bool) (*graphChange, error) {
   // ApplyAll skips; the check below reloads. Until a capture or a reload
   // records the edit, every failure leaves it unrecorded.
   s.unrecorded = true
+  s.beginMapping(s.auxStates)
   edits := make([]driver.SessionEdit, 0, len(paths))
   for _, path := range paths {
     edits = append(edits, driver.SessionEdit{Path: path, Content: changed[path].text})
@@ -634,6 +639,7 @@ func (s *graphSession) reload() error {
   if s.compiler != nil {
     options.LendFrom = s.compiler.Program()
   }
+  s.beginMapping(nil)
   next, diags, err := driver.NewSession(s.cwd, s.tsconfig, options)
   if err != nil {
     return err
@@ -671,7 +677,8 @@ func settleDiagnostics(program *driver.Program) {
 
 // captureState records what the next request compares the disk with, after the
 // compiler loaded its Program. An input the disk no longer holds as the
-// compiler read it is recorded as changed (loadedInputs), so the next request
+// compiler read it is recorded as changed (loadedInputs), as is one a content
+// mapper may have read before it moved (mappingBasis), so the next request
 // reloads instead of confirming a graph of the older input.
 func (s *graphSession) captureState() error {
   program := s.compiler.Program()
@@ -710,6 +717,7 @@ func (s *graphSession) captureState() error {
   s.configHashes = configHashes
   s.auxStates = captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
   loaded.supersede(s.auxStates)
+  s.mapping.supersede(s.disk, mapperInputs, s.auxStates)
   s.sourceHashes = sourceHashes
   s.disk.retain(func(path string) bool {
     _, config := configHashes[path]
@@ -751,7 +759,9 @@ func (s *graphSession) captureEdits(paths []string) error {
       inputs = append(inputs, auxiliaryInput{path: path, directoryEntries: state.DirectoryEntries})
     }
   }
-  maps.Copy(s.auxStates, captureDiskStates(s.disk, compactAuxiliaryInputs(inputs)))
+  captured := captureDiskStates(s.disk, compactAuxiliaryInputs(inputs))
+  s.mapping.supersede(s.disk, dependencies, captured)
+  maps.Copy(s.auxStates, captured)
   for _, path := range paths {
     delete(s.diskDigests, path)
   }
