@@ -98,7 +98,7 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
   try {
     const owned = CommonJsRuntimeSource.create(native, filename);
     const api = owned("node:module") as typeof NativeModule;
-    assert.notEqual(api, NativeModule);
+    assert.ok(api !== NativeModule, "the module API is Node's own");
     assertIdentical(api, owned("module"), "both names");
     assertIdentical(api.Module, api, "its own member");
     assert.equal(NativeModule.createRequire, createRequire);
