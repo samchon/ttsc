@@ -29,12 +29,13 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 3. Create a source in the directory that appeared: one build starts.
  * 4. Edit an included source without an event while the first build runs: its
  *    failure starts one build.
- * 5. Let the next build report its members: every watcher outside closes, except
- *    those of the members.
+ * 5. Let the next build report its members: the included directories stay watched,
+ *    whether or not they hold a member (samchon/ttsc#2615).
  * 6. Inside a project whose watches hear one directory each, write a source while
  *    the first build runs: its failure starts one build. The sources of a hidden
  *    directory, a package, an output and ttsc's cache start none, and those
- *    directories get no watcher. The members' report closes the others.
+ *    directories get no watcher. The members' report closes the one outside the
+ *    `include`.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The authored config fixes which places outside the project hold roots.
@@ -53,7 +54,7 @@ async function walk(): Promise<void> {
     TestProject.tmpdir("ttsc-watch-unlisted-walk-"),
   );
   const at = (...parts: string[]): string => path.join(root, ...parts);
-  const heard = [at("src"), at("src", "deep"), at("src", "side")];
+  const heard = [at("src"), at("src", "deep"), at("src", "side"), at("tools")];
   const passed = [
     at(".hidden"),
     at("node_modules", "pkg"),
@@ -129,7 +130,8 @@ async function walk(): Promise<void> {
       await topology.whenIdle();
       assert.deepEqual(changes, []);
       assert.ok(watched(at("src", "deep")), "a member's directory stays");
-      assert.ok(!watched(at("src", "side")), "one without a member is left");
+      assert.ok(watched(at("src", "side")), "one without a member stays");
+      assert.ok(!watched(at("tools")), "one no pattern reaches is left");
     } finally {
       topology.close();
     }
@@ -286,17 +288,11 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
     assert.notDeepEqual(building.outside(), []);
     building.topology.refresh(true, [shared], undefined, Date.now() + 5_000);
     assert.deepEqual(await building.settled(), []);
-    assert.ok(
-      building
-        .outside()
-        .every(
-          (location) =>
-            location === at("shared") ||
-            location.startsWith(at("shared") + path.sep) ||
-            location === base,
-        ),
-      named(`only a member's directories stay: ${building.outside()}`),
-    );
+    for (const directory of ["shared", "later"])
+      assert.ok(
+        building.outside().includes(at(directory, "src")),
+        named(`an included directory stays watched: ${building.outside()}`),
+      );
   } finally {
     building.topology.close();
   }

@@ -30,6 +30,7 @@ import { CompilerTrackedFilesIndex } from "./CompilerTrackedFilesIndex";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
+import { IncludedDirectories } from "./IncludedDirectories";
 import { MemberLinkWatch } from "./MemberLinkWatch";
 import { PlaceWatch } from "./PlaceWatch";
 import { ProjectInputDeclarationIndex } from "./ProjectInputDeclarationIndex";
@@ -289,8 +290,9 @@ export class WatchTopology {
    */
   private unlistedDirectories: Set<string> | undefined;
   /**
-   * The roots a config declares by name, each with what it last held, while no
-   * listing names the members of the root project.
+   * The roots the configs declare by name, each with what it last held
+   * (`rootState`): all of them while no listing names the members of the root
+   * project, and afterwards those no member tells of.
    */
   private readonly pendingRoots: PlaceWatch<{ path: string; state: string }>;
 
@@ -328,6 +330,16 @@ export class WatchTopology {
   private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
   /**
+   * The directories the configs' `include` patterns reach, by key, except those
+   * a recursive watch of a project hears (samchon/ttsc#2615). A change replaces
+   * the map.
+   */
+  private includedDirectories: ReadonlyMap<string, string> = new Map();
+  /** Where the patterns reach, and the topology it was last applied to. */
+  private included:
+    | { roots: IncludedDirectories; topology: ResolvedWatchTopology }
+    | undefined;
+  /**
    * The directories no other one's watcher hears, of the population they were
    * found in. Containment compares path keys, which the same population fixes,
    * and links, whose movement drops this (`settleLinks`).
@@ -335,6 +347,7 @@ export class WatchTopology {
   private outermost:
     | {
         desired: Map<string, string>;
+        included: ReadonlyMap<string, string>;
         keys: Set<string>;
         population: string;
         source?: ReadonlyMap<string, string>;
@@ -524,28 +537,39 @@ export class WatchTopology {
         this.beginLexicalTransaction();
         return this.heardBy(this.directoryWatchers);
       },
-      moved: ({ path: location, state }) =>
-        this.pendingState(location) !== state,
+      moved: ({ path: location, state }) => this.rootState(location) !== state,
       onError: (error) =>
         this.callbacks.onError(
           this.options.tsconfig ?? this.options.cwd,
           error,
         ),
       onMoved: (places) => {
-        const moved = places.filter((place) =>
-          this.movesPendingRoot(place.path),
-        );
-        // A directory that appeared is walked once the next build fails too.
-        this.forgetUnlistedDirectories();
-        if (moved.length !== 0)
-          if (this.reportExpected) this.heardWhilePending = true;
-          else
-            this.requestPendingReport(
-              moved.length === 1 ? moved[0]!.path : undefined,
-            );
+        if (!this.rootListingPending()) {
+          // Decided as an event of the directory that holds it.
+          for (const place of places)
+            this.deferNotification({
+              changed: place.path,
+              gap: false,
+              lane: "compiler",
+              location: path.dirname(place.path),
+              rename: true,
+            });
+        } else {
+          const moved = places.filter((place) =>
+            this.movesPendingRoot(place.path),
+          );
+          // A directory that appeared is walked once the next build fails too.
+          this.forgetUnlistedDirectories();
+          if (moved.length !== 0)
+            if (this.reportExpected) this.heardWhilePending = true;
+            else
+              this.requestPendingReport(
+                moved.length === 1 ? moved[0]!.path : undefined,
+              );
+        }
         return places.map((place) => ({
           path: place.path,
-          state: this.pendingState(place.path),
+          state: this.rootState(place.path),
         }));
       },
       openDirectoryWatch: this.openDirectoryWatch,
@@ -843,14 +867,159 @@ export class WatchTopology {
       : this.snapshots.read(location).fingerprint;
   }
 
-  /** Forget what was kept only while nothing named the root's members. */
-  private releasePendingRoot(): void {
-    this.heardWhilePending = false;
-    this.pendingStates.clear();
+  /**
+   * What a root a config declares is compared by. Once the members are known,
+   * their own snapshots tell an edit, so only its presence and, for a
+   * directory, which one stands there count.
+   */
+  private rootState(location: string): string {
+    if (this.rootListingPending()) return this.pendingState(location);
+    if (WatchPaths.isDirectory(location))
+      return `directory\0${directoryIdentity(location) ?? ""}`;
+    return fs.existsSync(location) ? "file" : "";
+  }
+
+  /**
+   * Watch where the configs' `include` patterns reach, once per config, and
+   * wait for the roots that are missing (samchon/ttsc#2615). It replaces what
+   * `observeUnlistedProject` watched before the members were known.
+   *
+   * @returns The directories only this call covered, by key, for the
+   *   registration's inspection.
+   */
+  private watchIncludedDirectories(): Map<string, string> {
+    const added = new Map<string, string>();
+    const topology = this.resolved!;
+    const last = this.included;
+    if (last?.topology === topology) {
+      if (this.pendingRoots.incomplete) this.pendingRoots.settle();
+      return added;
+    }
+    if (last !== undefined && last.topology.basis === topology.basis) {
+      this.included = { roots: last.roots, topology };
+      this.awaitDeclaredRoots(false);
+      return added;
+    }
+    const projects = topology.members.projects.map(({ project }) => project);
+    const ownWrites = this.ownWriteDirectories();
+    const roots = new IncludedDirectories(
+      projects,
+      (directory) =>
+        this.isCompilerOutputDirectory(directory) ||
+        ownWrites.some((owned) =>
+          WatchPaths.isPathWithin(owned, directory, this.lexicalIdentities),
+        ),
+    );
+    // A recursive watch hears what lies physically below its directory, so what
+    // a link leads out of the project needs a watch of its own.
+    const heard =
+      this.backend.platform === "win32"
+        ? [
+            ...new Set(
+              projects.map(({ root }) => watcherRegistrationPath(root)),
+            ),
+          ]
+        : [];
+    const next = new Map<string, string>();
+    for (let found = roots.next(); found.length !== 0; found = roots.next()) {
+      for (const { directory, physical } of found) {
+        if (
+          heard.some(
+            (root) => physical === root || physical.startsWith(root + path.sep),
+          )
+        )
+          continue;
+        const key = this.pathKey(directory);
+        if (!this.includedDirectories.has(key) && !this.directories.has(key))
+          added.set(key, directory);
+        next.set(key, directory);
+      }
+      this.includedDirectories = new Map([
+        ...this.includedDirectories,
+        ...next,
+      ]);
+      this.syncDirectoryWatchers();
+    }
+    this.includedDirectories = next;
     this.forgetUnlistedDirectories();
-    if (this.pendingRoots.places.length === 0) return;
-    this.pendingRoots.expect([]);
+    this.syncDirectoryWatchers();
+    this.included = { roots, topology };
+    this.awaitDeclaredRoots(true);
+    return added;
+  }
+
+  /**
+   * Wait for the declared roots that are missing, and for the directories the
+   * patterns start from to leave or to be replaced: what holds them may be
+   * watched by nothing else.
+   *
+   * @param fresh Whether the config moved, so no earlier state stands.
+   */
+  private awaitDeclaredRoots(fresh: boolean): void {
+    const { roots, topology } = this.included!;
+    const held = new Map<string, string>();
+    if (!fresh)
+      for (const place of this.pendingRoots.places)
+        held.set(place.path, place.state);
+    const since = this.compilerMembershipReadSince();
+    this.pendingRoots.expect([
+      // A project's own directory goes only with the project.
+      ...roots.bases
+        .filter((base) =>
+          topology.members.projects.every(
+            ({ project }) =>
+              !WatchPaths.isPathWithin(
+                base,
+                project.root,
+                this.lexicalIdentities,
+              ),
+          ),
+        )
+        .map((base) => ({
+          path: base,
+          state: held.get(base) ?? this.rootState(base),
+        })),
+      ...roots.named
+        .filter((location) => !this.files.has(this.pathKey(location)))
+        .map((location) => {
+          const changedAt = compilerEntryChangedAt(location);
+          return {
+            path: location,
+            state:
+              held.get(location) ??
+              // One that appeared after the build looked for it.
+              (since !== undefined &&
+              changedAt !== undefined &&
+              !changedBeforeRead(changedAt, since)
+                ? ""
+                : this.rootState(location)),
+          };
+        }),
+    ]);
     this.pendingRoots.settle();
+  }
+
+  /**
+   * Drop the included directories at or below those that are gone, with their
+   * watches: a watch can stay with a directory that was removed. One that
+   * returns is decided as a created one.
+   */
+  private forgetVanishedDirectories(named: readonly string[]): void {
+    if (this.includedDirectories.size === 0) return;
+    const gone = named.filter(
+      (directory) => !WatchPaths.isDirectory(directory),
+    );
+    if (gone.length === 0) return;
+    const below = this.belowAny(gone);
+    const kept = new Map(this.includedDirectories);
+    for (const [key, directory] of this.includedDirectories) {
+      if (!below(directory)) continue;
+      kept.delete(key);
+      if (this.directories.has(key)) continue;
+      this.directoryWatchers.get(key)?.close();
+      this.directoryWatchers.delete(key);
+    }
+    this.includedDirectories = kept;
   }
 
   private forgetUnlistedDirectories(): void {
@@ -1108,7 +1277,10 @@ export class WatchTopology {
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
     const rootPending = [...listings.values()][0]?.pending === true;
-    if (!rootPending) this.releasePendingRoot();
+    if (!rootPending) {
+      this.heardWhilePending = false;
+      this.pendingStates.clear();
+    }
     const awaitedRegistration = this.awaitedRegistration;
     if (!reuseListings && !rootPending) {
       this.membershipAwaitsReport = false;
@@ -1226,7 +1398,12 @@ export class WatchTopology {
     if (built) this.endedWatches.clear();
     const watchedBefore = new Map(this.directoryWatchers);
     const registeredFiles = this.syncFileWatchers();
-    const directoryWatcherRegistered = this.syncDirectoryWatchers();
+    const memberWatcherRegistered = this.syncDirectoryWatchers();
+    const included = rootPending
+      ? new Map<string, string>()
+      : this.watchIncludedDirectories();
+    const directoryWatcherRegistered =
+      memberWatcherRegistered || included.size !== 0;
     this.syncExtraWatchers();
     // The members a first report has yet to name lead to no link.
     if (!rootPending)
@@ -1266,9 +1443,12 @@ export class WatchTopology {
       // root project waited for it.
       this.scheduleCompilerPostRegistrationReconciliation(
         directoryWatcherRegistered || firstReport
-          ? this.newlyCoveredDirectories(
-              firstReport ? undefined : watchedBefore,
-            )
+          ? new Map([
+              ...included,
+              ...this.newlyCoveredDirectories(
+                firstReport ? undefined : watchedBefore,
+              ),
+            ])
           : new Map(),
         firstReport ? undefined : watchedBefore,
         skipUnobservedProjectInputWatchRoots,
@@ -2025,7 +2205,11 @@ export class WatchTopology {
         : [changed];
     return named.filter((directory) => {
       const key = this.pathKey(directory);
-      return this.directories.has(key) || this.observedDirectories.has(key);
+      return (
+        this.directories.has(key) ||
+        this.observedDirectories.has(key) ||
+        this.includedDirectories.has(key)
+      );
     });
   }
 
@@ -2238,11 +2422,14 @@ export class WatchTopology {
     if (
       this.backend.platform === "win32" &&
       this.observedDirectories.size === 0 &&
-      this.outermost?.source === this.directories
+      this.outermost?.source === this.directories &&
+      this.outermost.included === this.includedDirectories
     ) {
       desired = this.outermost.desired;
     } else {
       const next = new Map(this.directories);
+      for (const [key, location] of this.includedDirectories)
+        if (!next.has(key)) next.set(key, location);
       if (this.observedDirectories.size !== 0) {
         const identities = this.projectInputIdentities();
         for (const [key, location] of this.observedDirectories) {
@@ -2270,6 +2457,7 @@ export class WatchTopology {
             if (!this.outermost.keys.has(key)) next.delete(key);
           this.outermost = {
             desired: next,
+            included: this.includedDirectories,
             keys: this.outermost.keys,
             population,
             source,
@@ -2285,6 +2473,7 @@ export class WatchTopology {
             if (!outermost.has(key)) next.delete(key);
           this.outermost = {
             desired: next,
+            included: this.includedDirectories,
             keys: outermost,
             population,
             source,
@@ -2785,6 +2974,7 @@ export class WatchTopology {
     )
       this.syncDirectoryWatchers();
     const replaced = this.directoriesNamed(notification);
+    this.forgetVanishedDirectories(replaced);
     this.renewReplacedDirectories(replaced);
     const pluginInput = changed ?? location;
     if (this.isPluginInput(pluginInput)) {
@@ -5773,7 +5963,14 @@ function resolveWatchTopology(
     return compilerInputs;
   });
   const mapped = contentMapperSuffixes(projects);
-  const basis = JSON.stringify([options, projects, inspected, mapped]);
+  const basis = JSON.stringify([
+    options,
+    projects,
+    inspected,
+    mapped,
+    // What the merged options leave out, such as `include`.
+    projects.map(({ configFiles }) => [...(configFiles ?? [])]),
+  ]);
   // Equal listings share their arrays. Keep the project order without
   // serializing every source path on every warm build (#2118).
   if (
