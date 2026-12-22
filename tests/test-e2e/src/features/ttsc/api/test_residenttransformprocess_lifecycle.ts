@@ -249,7 +249,7 @@ const DEATHS: readonly IDeath[] = [
   },
   {
     name: "missing executable",
-    binary: path.join(__dirname, "no-such-host"),
+    binary: path.join(import.meta.dirname, "no-such-host"),
     stub: "",
     cause: /ENOENT/,
   },

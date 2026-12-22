@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { isProcessRunning } from "../../../../../../utils/src/isProcessRunning";
 import {
   assert,
@@ -14,8 +16,8 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  * Verifies a plugin-free check watch keeps upstream incremental state private
  * to its own session, takes membership from its own compiler run, and that two
  * watches over the same sources never share that state (#1865, #1866). Their
- * project installs no compiler, so the one the environment names runs again for
- * each save. A third watch emits a project that installs one: a resident host
+ * project's compiler declares no commit, so no resident host may stand for it
+ * and it runs again for each save. A third watch emits a project that installs one: a resident host
  * answers for it (#2601) and rewrites only the output of the edited file.
  *
  * 1. Start two `ttsc --noEmit --watch` sessions on one plugin-free project whose
@@ -59,6 +61,7 @@ async function checksKeepPrivateState(): Promise<void> {
     { "src/main.ts": failing, "src/other.ts": "export const other = 1;\n" },
     { compilerOptions: { noEmit: true } },
   );
+  installUndeclaredCompiler(root);
   const source = path.join(root, "src", "main.ts");
   const before = listProject(root);
   const sessions = [0, 1].map(
@@ -206,6 +209,37 @@ async function emitsStayIncremental(): Promise<void> {
   assert.deepEqual(
     listProject(root).filter((file) => file.endsWith(".tsbuildinfo")),
     [],
+  );
+}
+
+/**
+ * Install the workspace's compiler without the commit its manifest declares, so
+ * no resident host stands for it. A project without any would find the
+ * workspace's own from a temporary root inside the checkout.
+ */
+function installUndeclaredCompiler(root: string): void {
+  const installed = fs.realpathSync.native(
+    path.join(workspaceRoot, "node_modules", "typescript"),
+  );
+  const manifest = path.join(installed, "package.json");
+  const { gitHead, ...undeclared } = JSON.parse(
+    fs.readFileSync(manifest, "utf8"),
+  ) as { gitHead?: string };
+  assert.equal(typeof gitHead, "string");
+  const modules = path.join(root, "node_modules");
+  fs.cpSync(installed, path.join(modules, "typescript"), { recursive: true });
+  fs.writeFileSync(
+    path.join(modules, "typescript", "package.json"),
+    JSON.stringify(undeclared),
+  );
+  const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
+  fs.mkdirSync(path.join(modules, "@typescript"));
+  fs.symlinkSync(
+    path.dirname(
+      createRequire(manifest).resolve(`${platform}/package.json`),
+    ),
+    path.join(modules, platform),
+    "junction",
   );
 }
 
