@@ -91,7 +91,7 @@ func restrictPlusOperandsKind(checker *shimchecker.Checker, t *shimchecker.Type)
     return restrictPlusOperandsBigInt
   case is(typeFlagsOpen):
     return restrictPlusOperandsAny
-  // From here on t is a union, and its open members leave the others to decide.
+  // The open members of a union leave the others to decide.
   case is(shimchecker.TypeFlagsStringLike | typeFlagsOpen):
     return restrictPlusOperandsString
   case is(shimchecker.TypeFlagsNumberLike | typeFlagsOpen):
