@@ -67,7 +67,8 @@ export namespace WatchTopologyWorkerProtocol {
     | {
         method: "refresh";
         notify: boolean;
-        programFiles?: readonly string[];
+        /** A build's report, or that it is the last one sent (#2840). */
+        programFiles?: readonly string[] | "unchanged";
         /** Admit this build's report only while the worker revision holds. */
         expectedMembershipRevision?: number;
         /** When the build that reported `programFiles` began (#2305). */

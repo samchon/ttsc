@@ -62,6 +62,8 @@ export class AsyncWatchTopology {
     | undefined;
   /** The last build during which each file was rewritten with equal bytes. */
   private readonly rewrites = new Map<string, number>();
+  /** The report the worker received last, which it keeps. */
+  private reported: readonly string[] | undefined;
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -246,14 +248,18 @@ export class AsyncWatchTopology {
    * the revision; after a build that threw, the `"reportFailed"` mode lists
    * only while something still waits for a report.
    *
+   * A resident host hands out one array until a member moves, so the array the
+   * worker received last is not cloned again (#2840). A caller must therefore
+   * never change an array it reported.
+   *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership still comes from the core's native compiler-input reader.
    * @evidence contracts/common.md#meaningful-documentation Prose states the membership and publication boundary and which notification supersedes a build's report.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames data and passes paths unchanged. The worker and core own native execution.
-   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry and cloning visits the reported path text. The worker checks one scalar before the core can list, traverse or hash.
+   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry, and cloning visits the reported path text only of an array the worker does not hold. The worker checks one scalar before the core can list, traverse or hash.
    * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed. One reported array is kept until the next one replaces it.
    */
   public refresh(
     notify: boolean,
@@ -261,13 +267,17 @@ export class AsyncWatchTopology {
     expectedMembershipRevision?: number,
     mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
+    const report: readonly string[] | "unchanged" | undefined =
+      programFiles !== undefined && programFiles === this.reported
+        ? "unchanged"
+        : programFiles;
     return this.request({
       expectedMembershipRevision,
       method: "refresh",
       notify,
-      ...(programFiles === undefined
+      ...(report === undefined
         ? {}
-        : { programFiles, startedAt: this.build?.startedAt }),
+        : { programFiles: report, startedAt: this.build?.startedAt }),
       ...(mode === undefined ? {} : { mode }),
     });
   }
@@ -443,6 +453,12 @@ export class AsyncWatchTopology {
       this.pending.set(id, { reject, resolve });
       try {
         this.worker.postMessage({ ...operation, id });
+        if (
+          operation.method === "refresh" &&
+          operation.programFiles !== undefined &&
+          operation.programFiles !== "unchanged"
+        )
+          this.reported = operation.programFiles;
       } catch (error) {
         this.pending.delete(id);
         reject(error);

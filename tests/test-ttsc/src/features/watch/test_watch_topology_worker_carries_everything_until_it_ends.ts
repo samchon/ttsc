@@ -18,9 +18,11 @@ import { openWatchTopology } from "../../../../../packages/ttsc/src/launcher/int
  *
  * 1. Open with every option: the worker gets all of them and no callback. Post
  *    each event: the launcher receives it, an error with its message and cause.
- * 2. Report a build: its start, mode and revision travel with it. Tell of a file
- *    restored just after the build ended, and of one restored long after: only
- *    the first asks for one more build.
+ * 2. Report a build: its start, mode and revision travel with it. Report one list
+ *    repeatedly: it is sent once, and again only after a refused message or
+ *    another list (samchon/ttsc#2840). Tell of a file restored just after the
+ *    build ended, and of one restored long after: only the first asks for one
+ *    more build.
  * 3. End the worker in each way: refuse a message, refuse the close, exit with an
  *    error after the close, and exit under an open request. Answer a question
  *    of a worker that is closing: nothing is sent.
@@ -130,6 +132,23 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     assert.equal(error.message, "refresh failed");
     return true;
   });
+  // The worker keeps the list it received last, and only that one.
+  const held = ["a.ts", "b.ts"];
+  watch.worker.refusal = new Error("cannot be cloned");
+  await assert.rejects(watch.topology.refresh(true, held), /cannot be cloned/);
+  watch.worker.refusal = undefined;
+  watch.worker.posted.length = 0;
+  for (const files of [held, held, undefined, held, [...held], held]) {
+    const applied = watch.topology.refresh(true, files);
+    watch.worker.accept();
+    await applied;
+  }
+  assert.deepEqual(
+    watch.worker.posted.map(
+      (request) => request.method === "refresh" && request.programFiles,
+    ),
+    [held, "unchanged", undefined, "unchanged", held, held],
+  );
   watch.topology.endBuild();
   const ended = Date.now();
   for (const [name, changedAt] of [
