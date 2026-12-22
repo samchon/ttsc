@@ -65,7 +65,8 @@ func TestCheckLoadedProgramLintsOnlyFilesItAffects(t *testing.T) {
       return map[shimtspath.PathKey]struct{}{}, true
     },
   }
-  if _, err := state.CheckLoadedProgram(first.tsProgram, first.parsed, first.checker, osvfs.FS(), args, history); err != nil {
+  // The updated Program has no checker until its owner asks for one.
+  if _, err := state.CheckLoadedProgram(first.tsProgram, first.parsed, first.ruleChecker(), osvfs.FS(), args, history); err != nil {
     t.Fatal(err)
   }
   if got := recorder.take(); !slices.Equal(got, []string{"a.ts"}) {
