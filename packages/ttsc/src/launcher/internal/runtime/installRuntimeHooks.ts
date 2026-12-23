@@ -111,7 +111,7 @@ export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
     return;
   }
   assertNodeRuntimeSupport();
-  // Probed before the runtime's hooks exist, so nothing the probes load is
+  // Probed before the runtime's hooks exist, so nothing the probe resolves is
   // served or recorded as an input of the program.
   nativeRequireResolveHooks =
     RuntimeLoaderCapabilities.requireResolveConsultsHooks();
@@ -119,7 +119,6 @@ export function installRuntimeHooks(options: RuntimeHookOptions = {}): void {
     resolveCommonJsRequest,
     !nativeRequireResolveHooks,
   );
-  RuntimeLoaderCapabilities.commonJsNamespaceCarriesModuleExports();
   // Error stacks use the served source maps. This supported switch is applied
   // only after the required public loader capabilities have been established.
   if (typeof process.setSourceMapsEnabled === "function") {

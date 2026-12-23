@@ -53,14 +53,6 @@ function become(root: string): void {
   // The unit loader maps error stacks. The runtime has to ask for that itself.
   process.setSourceMapsEnabled(false);
 
-  // The runtime asks Node about the shape of a module it ships as JavaScript.
-  const shipped = registerHooks({
-    resolve: (specifier, context, next) =>
-      next(
-        specifier.replace(/\/interopProbe\.js$/, "/interopProbe.ts"),
-        context,
-      ),
-  });
   for (const extension of [".ts", ".tsx", ".cts", ".mts"])
     delete runtime.extensions[extension];
   if (
@@ -76,7 +68,6 @@ function become(root: string): void {
       onDependencyCompile: (tsconfig) => registered.compileDependency(tsconfig),
     });
   } else installRuntimeHooks();
-  shipped.deregister();
   loader.hooks.deregister();
 
   // The last registered hooks run first, so every compile of the runtime

@@ -57,7 +57,12 @@ export namespace CommonJsRuntimeSource {
    * createRequire returns the same source-aware callable used by served
    * CommonJS modules; Node's original exports and module cache are untouched.
    *
-   * @evidence contracts/common.md#principled-implementation The load hook supplies this module body and bypasses only its own native import. A process-owned symbol supplies the shared facade without assigning a foreign property.
+   * The hook serves this module to `require` as well. Its `module.exports`
+   * export gives such a caller the API itself, as Node's own does. Without that
+   * export Node would hand out the namespace and build a facade for it, where
+   * Node 24 can abort.
+   *
+   * @evidence contracts/common.md#principled-implementation The load hook supplies this module body and bypasses only its own native import. A process-owned symbol supplies the shared facade without assigning a foreign property, and Node's documented export name gives it to a require.
    * @evidence contracts/common.md#clear-and-simple-design CommonJS and ESM module API consumers share one facade and one require construction policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The facade is an owned callable view, not a replacement of Node's builtin exports or private resolver.
    * @evidence contracts/common.md#meaningful-documentation The native comment states its private URL, delegation and unchanged native ownership.
@@ -69,7 +74,7 @@ export namespace CommonJsRuntimeSource {
   export function moduleSource(): { url: string; source: string } {
     return {
       url: MODULE_URL,
-      source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${JSON.stringify(`globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`)}); export const createRequire=owned.createRequire; export const Module=owned; export default owned;`,
+      source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${JSON.stringify(`globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`)}); export const createRequire=owned.createRequire; export const Module=owned; export default owned; export { owned as "module.exports" };`,
     };
   }
 
@@ -99,7 +104,7 @@ export namespace CommonJsRuntimeSource {
       if (
         moduleApiAdapted &&
         (specifier === "node:module" || specifier === "module") &&
-        (loaded === NativeModule || loaded?.default === moduleFacade)
+        loaded === NativeModule
       )
         return moduleFacade;
       return loaded;

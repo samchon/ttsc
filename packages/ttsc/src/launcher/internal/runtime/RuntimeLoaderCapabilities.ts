@@ -9,26 +9,25 @@ import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals
 import { TrustedPreloadGraph } from "../../../internal/TrustedPreloadGraph";
 
 /**
- * What this runtime's module loader does on its own, read by asking it rather
- * than by its version.
+ * What this runtime's module loader does on its own.
  *
  * The ttsx runtime serves TypeScript through `module.registerHooks`, the
- * supported customization API. How far that API reaches, and how the loader
- * shapes a CommonJS module imported from ESM, differ between Node releases in
- * both directions, so this helper instance memoizes actual public-API probes.
- * Main-thread temporary hooks deregister afterwards; the separate worker owns
- * its hooks until termination. The runtime installer invokes these before its
- * own hooks exist, so nothing they load is recorded as an input of the
- * program.
+ * supported customization API. How far that API reaches differs between Node
+ * releases in both directions, so this helper instance memoizes actual
+ * public-API probes. The shape of an imported CommonJS module is documented by
+ * version and is not asked. Main-thread temporary hooks deregister afterwards;
+ * the separate worker owns its hooks until termination. The runtime installer
+ * asks about `require.resolve` before its own hooks exist, so nothing that
+ * probe loads is recorded as an input of the program.
  *
- * @evidence contracts/common.md#principled-implementation Public loader probes observe the actual require.resolve, namespace and hooked-import behavior instead of deriving it from a release number; each boolean selects the runtime path matching that observed capability.
- * @evidence contracts/common.md#clear-and-simple-design One namespace owns three independent lazy capability answers and their private probes, keeping loader adaptation choices with the hook consumer.
+ * @evidence contracts/common.md#principled-implementation Public loader probes observe the actual require.resolve and hooked-import behavior, which no documented version range settles; the documented namespace shape follows the version.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace owns three independent capability answers and two private probes, keeping loader adaptation choices with the hook consumer.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Temporary registerHooks/deregister boundaries are supported customization, not private-loader mutation; the worker tests a real ESM-to-CommonJS path rather than a fixture version table.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain why loader differences require observation and describe each affected behavior; worker comments distinguish synchronous require from the probed import path.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain which loader differences require observation and describe each affected behavior; worker comments distinguish synchronous require from the probed import path.
  * @evidence contracts/portability.md#os-neutral-implementation Native filenames become URLs through pathToFileURL and workers use Node APIs; no shell quoting, separator substitution or OS-name case rule implements the probes.
- * @evidence contracts/performance.md#efficient-algorithms Three memoized probe paths delegate native resolution/module loading or Worker initialization; input path text, loader work and startup latency are not bounded by the fixed probe count. Atomics waits at most ten seconds after worker construction; that wait is not a bound on constructor or teardown latency.
+ * @evidence contracts/performance.md#efficient-algorithms Two memoized probe paths delegate native resolution or Worker initialization; input path text, loader work and startup latency are not bounded by the fixed probe count. Atomics waits at most ten seconds after worker construction; that wait is not a bound on constructor or teardown latency.
  * @evidence contracts/performance.md#reuse-equivalent-work Completed booleans serve this helper instance under the installer's stable native-loader premise; arbitrary later external hook changes are not re-probed. Propagated exceptions leave initialization unset; worker construction/failure/no-answer paths can instead memoize conservative false.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Three booleans remain with this helper instance. Main-thread temporary hooks deregister in finally; the probe namespace/cache belongs to Node. Worker termination is requested asynchronously after the answer wait, so completed teardown and release of its hooks/streams are not certified by return.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Two booleans remain with this helper instance. Main-thread temporary hooks deregister in finally. Worker termination is requested asynchronously after the answer wait, so completed teardown and release of its hooks/streams are not certified by return.
  */
 export namespace RuntimeLoaderCapabilities {
   /**
@@ -58,18 +57,28 @@ export namespace RuntimeLoaderCapabilities {
    * `module.exports` export beside `default` and the statically detected
    * names.
    *
-   * @evidence contracts/common.md#principled-implementation Importing the side-effect-free CommonJS probe through public hooks observes whether the actual ESM namespace contains module.exports, so facade shape follows the running loader.
-   * @evidence contracts/common.md#clear-and-simple-design The accessor exposes only the namespace capability, with source construction and temporary hooks isolated in its private probe.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A real namespace is inspected rather than fabricating the export from a Node version or modifying CommonJS globals.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes module.exports from default and static names, which is the fact facade callers need.
-   * @evidence contracts/portability.md#os-neutral-implementation path.join and pathToFileURL preserve native probe filenames and URL spelling; no hand-built file URL assumes drive or separator syntax.
-   * @evidence contracts/performance.md#efficient-algorithms One hooked importer delegates native CommonJS/ESM loading and namespace-key enumeration, including native path text and loader work; later calls read this helper-instance memo.
-   * @evidence contracts/performance.md#reuse-equivalent-work The namespace convention is stable for the running loader, so the cached boolean is shared by all facades; failed probing propagates rather than guessing the convention.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The temporary hook deregisters in finally. The helper retains its boolean; Node owns the probe CommonJS/ESM cache entries, which are not explicitly evicted here.
+   * Node documents the export as added in 23.0.0, by a semver-major change that
+   * no 22 release takes over (nodejs/node#53848), so the version is the whole
+   * answer.
+   *
+   * WARNING: do not ask Node by a module. A `require` of an ES module that has
+   * a default export and no `module.exports` export makes Node build a facade
+   * for it, and Node 24 can abort there. Every process paid that risk.
+   *
+   * @param version The Node version, as `process.versions.node` spells it.
+   * @evidence contracts/common.md#principled-implementation Node's documented history names the release that added the export, and a semver-major change stays out of the older line.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison of the major version; no module, hook or stored answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The comparison states Node's documented contract; no single release is excepted, and an abort is neither retried nor hidden.
+   * @evidence contracts/common.md#meaningful-documentation The prose says why the version suffices and why a module must not be asked.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The version is the same on every operating system.
+   * @evidence contracts/performance.md#efficient-algorithms One number is read from a short text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The comparison costs no more than a kept answer.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The function retains nothing.
    */
-  export function commonJsNamespaceCarriesModuleExports(): boolean {
-    moduleExportsKey ??= probeModuleExportsKey();
-    return moduleExportsKey;
+  export function commonJsNamespaceCarriesModuleExports(
+    version: string = process.versions.node,
+  ): boolean {
+    return Number.parseInt(version, 10) >= 23;
   }
 
   /**
@@ -251,7 +260,6 @@ export namespace RuntimeLoaderCapabilities {
   }
 
   let requireResolve: boolean | undefined;
-  let moduleExportsKey: boolean | undefined;
   let hookedCommonJsRequire: boolean | undefined;
   let probeTraceOrdinal = 0;
 
@@ -338,38 +346,6 @@ export namespace RuntimeLoaderCapabilities {
       probe.deregister();
     }
     return consulted;
-  }
-
-  function probeModuleExportsKey(): boolean {
-    const module = path.join(__dirname, "interopProbe.js");
-    const importer = path.join(
-      __dirname,
-      `.ttsc-interop-probe-${process.pid}.mjs`,
-    );
-    const importerUrl = pathToFileURL(importer).href;
-    const probe = registerHooks({
-      resolve(specifier, context, nextResolve) {
-        return specifier === importer || specifier === importerUrl
-          ? { shortCircuit: true, url: importerUrl }
-          : nextResolve(specifier, context);
-      },
-      load(url, context, nextLoad) {
-        return url === importerUrl
-          ? {
-              format: "module",
-              shortCircuit: true,
-              source: `import * as namespace from ${JSON.stringify(pathToFileURL(module).href)};\nexport default Object.keys(namespace);\n`,
-            }
-          : nextLoad(url, context);
-      },
-    });
-    // A probe that fails says nothing about the shape, so it is not guessed.
-    try {
-      const keys = (require(importer) as { default: unknown }).default;
-      return Array.isArray(keys) && keys.includes("module.exports");
-    } finally {
-      probe.deregister();
-    }
   }
 }
 

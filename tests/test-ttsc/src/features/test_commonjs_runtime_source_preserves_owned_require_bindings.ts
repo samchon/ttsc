@@ -139,9 +139,10 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
     assert.throws(() => api.createRequire("relative.cjs"), {
       code: "ERR_INVALID_ARG_VALUE",
     });
-    // The runtime's hooks answer the same request with a served module, whose
-    // namespace a program must not get in place of the API. The address names no
-    // extension, for which the unit loader would read a file.
+    // The runtime's hooks answer the same request with a served module. A
+    // require must get the API and no namespace, for which Node would build a
+    // facade and can abort. The address names no extension, for which the unit
+    // loader would read a file.
     const { source } = CommonJsRuntimeSource.moduleSource();
     const served = "ttsc:served-module";
     const hooks = registerHooks({
@@ -155,7 +156,7 @@ export function test_commonjs_runtime_source_preserves_owned_require_bindings():
           : next(address, context),
     });
     try {
-      assertIdentical(native("module").default, api, "the served default");
+      assertIdentical(native("module"), api, "the served module");
       assertIdentical(owned("module"), api, "in place of the served one");
     } finally {
       hooks.deregister();
