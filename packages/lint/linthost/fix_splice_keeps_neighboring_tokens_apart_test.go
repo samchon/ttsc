@@ -16,7 +16,8 @@ import (
 //  2. Run each rule whose replacement can begin or end with a word over source
 //     that leaves no space for it, beside the spaced form that needs none.
 //  3. Put a redundant cast at the start of a statement, an arrow body and a
-//     default export, where its operand would read as something else.
+//     default export, where its operand would read as something else, and a
+//     concatenation after an unterminated line, which a template would tag.
 //  4. Put a comment inside each replaced range, and beside it.
 //
 // @evidence contracts/testing.md#behavioral-verification Each rule runs through the engine, and the fix or the suggestion is applied to the source and compared whole.
@@ -51,6 +52,7 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     restricted = "typescript/no-restricted-types"
     condition  = "unicorn/prefer-simple-condition-first"
     solid      = "solid/imports"
+    template   = "prefer-template"
     ternary    = "no-unneeded-ternary"
     constraint = "typescript/no-unnecessary-type-constraint"
     number     = "unicorn/prefer-number-properties"
@@ -111,6 +113,9 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     {solid, "import Solid, { /* why */ render } from \"solid-js\";\n", "", ""},
     {solid, "import /* why */ { render } from \"solid-js\";\nimport { hydrate } from \"solid-js/web\";\n", "", ""},
     {solid, "import { createEffect, render /* why */ } from \"solid-js\";\n", "import { render } from \"solid-js/web\";\nimport { createEffect /* why */ } from \"solid-js\";\n", ""},
+
+    {template, "foo\n\"a\" + b", "", ""},
+    {template, "foo;\n\"a\" + b", "foo;\n`a${\"\" + (b)}`", ""},
 
     {ternary, "const v = a ? true /* why */ : false;", "const v = !!a;", "Simplify the conditional, discarding the comment inside it."},
     {ternary, "const v = a // why\n  ? false : true;", "const v = !a;", "Simplify the conditional, discarding the comment inside it."},

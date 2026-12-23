@@ -1717,7 +1717,8 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
     return
   }
   editPos := shimscanner.SkipTrivia(src, node.Pos())
-  if editPos < 0 || editPos >= node.End() {
+  // After an unterminated line, a template literal would tag that line.
+  if editPos < 0 || editPos >= node.End() || spliceChangesStatementStart(src, node, editPos, template) {
     ctx.Report(node, message)
     return
   }
