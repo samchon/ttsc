@@ -256,36 +256,29 @@ func (noThisBeforeSuper) Check(ctx *Context, node *shimast.Node) {
 // has a non-empty `extends` heritage clause. Base classes (no extends)
 // are skipped — `this` is legal before any super call there.
 func classExtendsAnother(class *shimast.Node) bool {
-  var clauses []*shimast.Node
+  return superclassExpression(class) != nil
+}
+
+// superclassExpression returns the expression a class extends, without its type
+// arguments, or nil.
+func superclassExpression(class *shimast.Node) *shimast.Node {
+  var clauses *shimast.NodeList
   switch class.Kind {
   case shimast.KindClassDeclaration:
-    decl := class.AsClassDeclaration()
-    if decl == nil || decl.HeritageClauses == nil {
-      return false
-    }
-    clauses = decl.HeritageClauses.Nodes
+    clauses = class.AsClassDeclaration().HeritageClauses
   case shimast.KindClassExpression:
-    expr := class.AsClassExpression()
-    if expr == nil || expr.HeritageClauses == nil {
-      return false
-    }
-    clauses = expr.HeritageClauses.Nodes
-  default:
-    return false
+    clauses = class.AsClassExpression().HeritageClauses
   }
-  for _, clause := range clauses {
-    if clause == nil {
-      continue
-    }
-    hc := clause.AsHeritageClause()
-    if hc == nil || hc.Token != shimast.KindExtendsKeyword {
-      continue
-    }
-    if hc.Types != nil && len(hc.Types.Nodes) > 0 {
-      return true
+  if clauses == nil {
+    return nil
+  }
+  for _, clause := range clauses.Nodes {
+    heritage := clause.AsHeritageClause()
+    if heritage.Token == shimast.KindExtendsKeyword && heritage.Types != nil && len(heritage.Types.Nodes) != 0 {
+      return heritage.Types.Nodes[0].AsExpressionWithTypeArguments().Expression
     }
   }
-  return false
+  return nil
 }
 
 // walkConstructorBody walks every descendant of body, skipping into

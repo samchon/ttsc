@@ -412,7 +412,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject ASCII control characters (`\x00`–`\x1F`) inside regular expression
-   * literals. Constructor strings passed to `RegExp` are not inspected.
+   * literals and in the pattern strings passed to `RegExp`.
    *
    * They render invisibly in source and almost always indicate an accidental
    * paste or a missed `\t` / `\n` escape.
@@ -1000,6 +1000,9 @@ export interface ITtscLintCoreRules {
    * Reject comparing a value to itself (`x === x`). Use `Number.isNaN(x)` to
    * test for `NaN`.
    *
+   * Unlike upstream, two calls (`next() === next()`) are accepted, because each
+   * may return another value.
+   *
    * @reference https://eslint.org/docs/latest/rules/no-self-compare
    */
   "no-self-compare"?: TtscLintRuleSetting;
@@ -1063,8 +1066,12 @@ export interface ITtscLintCoreRules {
   "no-this-before-super"?: TtscLintRuleSetting;
 
   /**
-   * Reject syntactically recognized literal throw operands such as strings and
-   * numbers. This rule does not type-check every thrown value as an Error.
+   * Reject throwing an expression whose syntax shows that it is no Error, such
+   * as a string, a number or `import()`. This rule does not type-check every
+   * thrown value as an Error.
+   *
+   * Unlike upstream, `throw this` is accepted, because `this` is an Error in a
+   * class that extends one.
    *
    * @reference https://eslint.org/docs/latest/rules/no-throw-literal
    */
@@ -1398,7 +1405,8 @@ export interface ITtscLintCoreRules {
   "prefer-template"?: TtscLintRuleSetting;
 
   /**
-   * Require an explicit radix argument for `parseInt(str, radix)`.
+   * Require an explicit radix argument for `parseInt(str, radix)`. A radix
+   * written as a literal must be an integer from 2 to 36.
    *
    * An explicit radix states the intended base without relying on parseInt's
    * decimal/hex prefix inference.

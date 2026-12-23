@@ -693,7 +693,7 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
     a.addProblem(node, "Unexpected `super` in isolated function. Function is isolated because: "+reason+".")
     return
   case shimast.KindClassDeclaration, shimast.KindClassExpression:
-    a.contextWalk(unicornIsolatedFunctionsExtendsExpression(node), reason)
+    a.contextWalk(superclassExpression(node), reason)
     for _, member := range unicornIsolatedFunctionsClassMembers(node) {
       if name := member.Name(); name != nil && name.Kind == shimast.KindComputedPropertyName {
         a.contextWalk(name, reason)
@@ -719,41 +719,6 @@ func (a *unicornIsolatedFunctionsAnalysis) contextWalk(node *shimast.Node, reaso
     a.contextWalk(child, reason)
     return false
   })
-}
-
-// unicornIsolatedFunctionsExtendsExpression returns the runtime `extends`
-// expression of a class, or nil. Type arguments and `implements` clauses are
-// type-only and stay out of the context walk, mirroring upstream's superClass
-// handling.
-func unicornIsolatedFunctionsExtendsExpression(class *shimast.Node) *shimast.Node {
-  var clauses *shimast.NodeList
-  switch class.Kind {
-  case shimast.KindClassDeclaration:
-    declaration := class.AsClassDeclaration()
-    if declaration != nil {
-      clauses = declaration.HeritageClauses
-    }
-  case shimast.KindClassExpression:
-    expression := class.AsClassExpression()
-    if expression != nil {
-      clauses = expression.HeritageClauses
-    }
-  }
-  if clauses == nil {
-    return nil
-  }
-  for _, clause := range clauses.Nodes {
-    heritage := clause.AsHeritageClause()
-    if heritage == nil || heritage.Token != shimast.KindExtendsKeyword ||
-      heritage.Types == nil || len(heritage.Types.Nodes) == 0 {
-      continue
-    }
-    withArguments := heritage.Types.Nodes[0].AsExpressionWithTypeArguments()
-    if withArguments != nil {
-      return withArguments.Expression
-    }
-  }
-  return nil
 }
 
 func unicornIsolatedFunctionsClassMembers(class *shimast.Node) []*shimast.Node {

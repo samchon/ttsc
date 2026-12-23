@@ -60,6 +60,11 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
     {"no-control-regex", "f(/\x01/, /a\tb/);", []string{"/\x01/", "/a\tb/"}},
     {"no-control-regex", "f(/\\u{1}/u, /\\u{00001f}/v);", []string{"/\\u{1}/u", "/\\u{00001f}/v"}},
     {"no-control-regex", "f(/\\x1g/, /\\u001g/, /\\x1/, /\\u{1}/, /\\u{20}/u, /\\x20/, /\\\\x1f/, /\\t\\n/);", nil},
+    {"no-control-regex", "new RegExp('\\\\x1f'); RegExp('\\x1f', flags); globalThis.RegExp('\\\\u{1}', 'u');", []string{"'\\\\x1f'", "'\\x1f'", "'\\\\u{1}'"}},
+    {"no-control-regex", "new RegExp('\\\\t'); RegExp(pattern); RegExp(); RegExp('\\\\u{1}'); new Other('\\\\x1f'); f('\\\\x1f'); { const RegExp = f; RegExp('\\\\x1f'); }", nil},
+    // Only the plugin reports a raw character behind a backslash.
+    {"no-control-regex", "f(/\\\t/);", nil},
+    {"regexp/no-control-character", "f(/\\\t/, /\\x1f/, /\\t/); new RegExp('\\\\x1f');", []string{"/\\\t/", "/\\x1f/"}},
 
     {"no-prototype-builtins", "(o.hasOwnProperty)(k);", []string{"(o.hasOwnProperty)(k)"}},
     {"no-prototype-builtins", "o['isPrototypeOf'](k);", []string{"o['isPrototypeOf'](k)"}},

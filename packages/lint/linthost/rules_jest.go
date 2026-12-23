@@ -261,23 +261,30 @@ func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, func(chain []string) bool {
     return isJestTestCall(chain) || isJestHookCall(chain)
   }, func(_ *shimast.Node, call *shimast.CallExpression, chain []string) {
-    callback := jestCallbackArg(call)
-    if callback == nil {
+    // Jest counts the parameters, whatever their names are. A row of a table
+    // comes before the callback.
+    argument, row := 1, 0
+    if isJestHookCall(chain) {
+      argument = 0
+    } else if jestChainHas(chain, "each") {
+      // A template gives its row as one object. An array gives each column a
+      // parameter, so the source does not tell the callback of Jest from one.
+      if stripParens(call.Expression).Kind != shimast.KindTaggedTemplateExpression {
+        return
+      }
+      row = 1
+    }
+    callback := jestCallArgument(call, argument)
+    if callback == nil || !isFunctionLikeKind(callback) {
       return
     }
     parameters := callback.Parameters()
-    if jestChainHas(chain, "each") {
-      // A template gives its row as one object. An array gives each column a
-      // parameter, so the source does not tell the callback of Jest from one.
-      if stripParens(call.Expression).Kind != shimast.KindTaggedTemplateExpression || len(parameters) == 0 {
-        return
-      }
+    // `this` only types the function.
+    if len(parameters) != 0 && jestParameterName(parameters[0]) == "this" {
       parameters = parameters[1:]
     }
-    for _, param := range parameters {
-      if jestParameterName(param) == "done" {
-        ctx.Report(param, "Avoid Jest done callbacks. Return a promise or use async/await.")
-      }
+    if len(parameters) == row+1 {
+      ctx.Report(parameters[row], "Avoid Jest done callbacks. Return a promise or use async/await.")
     }
   })
 }
@@ -415,7 +422,7 @@ func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    if !isTestTitle(jestCallArgument(call, 0)) {
+    if title := jestCallArgument(call, 0); title != nil && !isTestTitle(title) {
       ctx.Report(node, "Jest test title must be a non-empty string.")
     }
   })

@@ -2221,6 +2221,8 @@ console.log(x);
 
 Reject comparing a value to itself (`x === x`). Use `Number.isNaN(x)` to test for `NaN`.
 
+Unlike upstream, two calls (`next() === next()`) are accepted, because each may return another value.
+
 Example:
 
 ```ts
@@ -2347,6 +2349,8 @@ class UsesThisFirst extends Base {
 ### `no-throw-literal`
 
 Reject throwing an expression that is never an Error, such as `throw "boom"`, `throw "code " + n` or `throw { code: 1 }`.
+
+Unlike upstream, `throw this` is accepted, because `this` is an Error in a class that extends one.
 
 Example:
 
@@ -2989,7 +2993,7 @@ const s = "hi " + name + "!";
 
 ### `radix`
 
-Require an explicit radix argument for `parseInt(str, radix)`.
+Require an explicit radix argument for `parseInt(str, radix)`. A radix written as a literal must be an integer from 2 to 36.
 
 Without it, `"0123"` parses as decimal or octal depending on the engine.
 

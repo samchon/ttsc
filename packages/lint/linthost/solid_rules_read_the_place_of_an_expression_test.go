@@ -32,8 +32,8 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
   rows := []ruleRow{
     {"solid/jsx-no-undef", "class A {} import B = N.B; const { C, d: [D] } = x; function F({ G }) { return <><A /><B /><C /><D /><F /><G /><H></H><I.J /><k /></>; }", []string{"<H>"}},
 
-    {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map(function () {}) : null}</a>; <a>{(xs?.map((x) => x))}</a>; <a>{xs.map((x) => x) ?? d}</a>;", []string{"xs.map((x) => <b />)", "xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)", "xs.map((x) => x)"}},
-    {"solid/prefer-for", "<a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>;", nil},
+    {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{xs.map(function () {})}</>; <a>{(xs?.map((x) => x))}</a>;", []string{"xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)"}},
+    {"solid/prefer-for", "<>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map((x) => <b />) : null}</a>; <a>{xs.map((x) => x) ?? d}</a>; <a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>;", nil},
 
     {"solid/prefer-show", "<a>{b && <c />}</a>; <>{(b && (<c>d</c>))}</>; <a>{b ? <c /> : <d />}</a>; <a>{b ? 'e' : <></>}</a>; <a>{b && content}</a>; <a>{b ? f : 1}</a>;", []string{"b && <c />", "b && (<c>d</c>)", "b ? <c /> : <d />", "b ? 'e' : <></>", "b && content", "b ? f : 1"}},
     {"solid/prefer-show", "<a b={c && <d />} />; <a>{b || <c />}</a>; <a>{b ?? <c />}</a>; <a>{b && 'c'}</a>; <a>{b ? 1 : undefined}</a>; <a>{b && c()}</a>; <a>{b}</a>; <a>{/* c */}</a>;", nil},
@@ -52,12 +52,16 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/no-innerhtml", "<a innerHTML={b} />; <A innerHTML='b' />; <a dangerouslySetInnerHTML={{ __html: b }} />; <a innerText={b} />;", []string{"innerHTML={b}", "innerHTML='b'", "dangerouslySetInnerHTML={{ __html: b }}"}},
     {"solid/event-handlers", "<a onclick={b} />; <a onClick={b} />; <a on:click={b} />; <a on={b} />; <A onclick={b} />;", []string{"onclick={b}"}},
     {"solid/no-array-handlers", "<a onClick={[b, c]} />; <a on:click={([b])} />; <A onClick={[b]} />; <a onClick={b} />; <a class={[b]} />; <a onClick />;", []string{"onClick={[b, c]}", "on:click={([b])}"}},
-    {"solid/jsx-no-duplicate-props", "<a b='1' attr:b='2' prop:B='3' c='4' {...d} />; <a b /> ; <A b='1' b='2'></A>;", []string{"attr:b='2'", "prop:B='3'", "b='2'"}},
+    {"solid/jsx-no-duplicate-props", "<a b='1' attr:b='2' prop:B='3' c='4' {...d} />; <a b /> ; <A b='1' b='2'></A>; <a onClick={e} on:click={f} />; <a g='5' {...{ g: 6 }} />;", []string{"b='2'", "on:click={f}", "g: 6"}},
+    {"solid/jsx-no-duplicate-props", "<a innerHTML={b}>c</a>; <a children={b} textContent={c} />; <a innerHTML={b} />; <a>c</a>;", []string{"<a innerHTML={b}>", "<a children={b} textContent={c} />"}},
     {"solid/jsx-no-script-url", "<a href='JavaScript:b' />; <a src=' java\tscr\nipt:c' />; <A to={'javascript:d'} />; <a href={(`javascript:e`)} />; <a href='/javascript:f' />; <a href={g} />; <a href />;", []string{"href='JavaScript:b'", "src=' java\tscr\nipt:c'", "to={'javascript:d'}", "href={(`javascript:e`)}"}},
+    // A prop of a component is the component's own, so `className` can be right.
     {"solid/no-react-specific-props", "<a className='b' />; <a htmlFor='b' />; <a key='b' />; <A className='b' htmlFor='c' key='d' />; <a class='b' for='c' />;", []string{"className='b'", "htmlFor='b'", "key='b'"}},
     {"solid/no-unknown-namespaces", "<a custom:b />; <a style:b='1' />; <a class:b />; <A on:b={c} />; <a b />;", []string{"custom:b", "style:b='1'", "class:b", "on:b={c}"}},
     {"solid/prefer-classlist", "<a class={cn({ b })} />; <a className={classnames(({ b }))} />; <a class={clsx({ b })} />; <a class={clsx({ b })} classList={c} />; <a class={cn('b')} />; <a class={cn({ b }, c)} />; <a class={x.cn({ b })} />; <a title={cn({ b })} />;", []string{"class={cn({ b })}", "className={classnames(({ b }))}", "class={clsx({ b })}"}},
-    {"solid/no-proxy-apis", "new Proxy({}, {}); Proxy.revocable({}, {}); mergeProps(a); new Map(); Proxy; x.revocable();", []string{"new Proxy({}, {})", "Proxy.revocable({}, {})", "mergeProps(a)"}},
+    {"solid/no-proxy-apis", "new Proxy({}, {}); Proxy.revocable({}, {}); mergeProps(a); new Map(); Proxy; x.revocable();", []string{"new Proxy({}, {})", "Proxy.revocable({}, {})"}},
+    {"solid/no-proxy-apis", "import { mergeProps } from 'solid-js'; const own = {}, made = a, later = () => b; mergeProps(props, nextProps, {}, own, made, later, () => c, ...d);", []string{"made", "later", "() => c", "...d"}},
+    {"solid/no-proxy-apis", "<a {...b.c} {...d()} {...e} />;", []string{"b.c", "d()"}},
     {"solid/self-closing-comp", "<a></a>; <b> </b>; <C>\n  </C>; <d>\u00a0\n</d>; <e>{}</e>; <f>g</f>; <h />; <></>;", []string{"<a>", "<C>"}},
     {"solid/style-prop", "<a style='b: c' />; <a style={'b: d'} />; <a style={`b: ${c}`} />; <a style={{ fontSize: 1 }} />; <a style={b} />; <a style />; <a css='b: c' />;", []string{"style='b: c'", "style={'b: d'}", "style={`b: ${c}`}", "fontSize"}},
     {"solid/style-prop", "<a style={{ width: 1, height: 2, margin: 3, 'padding': 4, 'border-width': 5, 'font-size': 6 }} />; <a style={{ width: 0, height: '1px', opacity: 7, '--myWidth': 8, [b]: 9, ...c, padding }} />;", []string{"1", "2", "3", "4", "5", "6"}},

@@ -462,30 +462,52 @@ type noControlRegex struct{}
 
 func (noControlRegex) Name() string { return "no-control-regex" }
 func (noControlRegex) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+  return []shimast.Kind{
+    shimast.KindRegularExpressionLiteral,
+    shimast.KindCallExpression,
+    shimast.KindNewExpression,
+  }
 }
 func (noControlRegex) Check(ctx *Context, node *shimast.Node) {
-  src := nodeText(ctx.File, node)
-  if regexContainsControl(src) {
+  var pattern, flags string
+  if node.Kind == shimast.KindRegularExpressionLiteral {
+    parts, ok := parseRegexpLiteralParts(ctx, node)
+    if !ok {
+      return
+    }
+    pattern, flags = parts.pattern, parts.flags
+  } else {
+    arguments := globalRegExpArguments(ctx, node)
+    if len(arguments) == 0 {
+      return
+    }
+    // A regular expression literal in this place answers for itself.
+    node = stripParens(arguments[0])
+    pattern = stringLiteralText(node)
+    if len(arguments) > 1 {
+      flags = stringLiteralText(stripParens(arguments[1]))
+    }
+  }
+  if regexContainsControl(pattern, flags) {
     ctx.Report(node, "Unexpected control character(s) in regular expression.")
   }
 }
 
-// regexContainsControl reports whether the regex source text src contains a
-// literal control character (U+0000–U+001F) or a \xNN, \uNNNN or, in Unicode
-// mode, \u{N} escape of one. A tab written as \t is wanted; a raw one is not. An
-// escape without its digits spells the letter.
-func regexContainsControl(src string) bool {
-  unicodeMode := strings.ContainsAny(src[strings.LastIndexByte(src, '/')+1:], "uv")
+// regexContainsControl reports whether pattern contains a literal control
+// character (U+0000–U+001F) or a \xNN, \uNNNN or, in Unicode mode, \u{N} escape
+// of one. A tab written as \t is wanted; a raw one is not. An escape without its
+// digits spells the letter, and a backslash before a raw character hides it.
+func regexContainsControl(pattern, flags string) bool {
+  unicodeMode := strings.ContainsAny(flags, "uv")
   isControl := func(digits string) bool {
     value, err := strconv.ParseUint(digits, 16, 32)
     return err == nil && value < 0x20
   }
-  for i := 0; i < len(src); i++ {
-    c := src[i]
-    if c == '\\' && i+1 < len(src) {
-      rest := src[i+2:]
-      switch src[i+1] {
+  for i := 0; i < len(pattern); i++ {
+    c := pattern[i]
+    if c == '\\' && i+1 < len(pattern) {
+      rest := pattern[i+2:]
+      switch pattern[i+1] {
       case 'x':
         if len(rest) >= 2 && isControl(rest[:2]) {
           return true

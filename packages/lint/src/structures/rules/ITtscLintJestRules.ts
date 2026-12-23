@@ -69,8 +69,12 @@ export interface ITtscLintJestRules {
   "jest/no-disabled-tests"?: TtscLintRuleSetting;
 
   /**
-   * Reject `done` callback parameters in Jest tests and hooks. The columns of
-   * `test.each(table)` are not inspected.
+   * Reject `done` callback parameters in Jest tests and hooks. Jest passes the
+   * callback to a function with one parameter, so the number of parameters
+   * decides and not the name. A `this` parameter does not count.
+   *
+   * In a `test.each` template the second parameter is the callback. The columns
+   * of `test.each(table)` are not inspected.
    *
    * The callback style predates async/await and makes error propagation easy to
    * miss — forgetting `done()` hangs the test until timeout. Use
@@ -208,7 +212,11 @@ export interface ITtscLintJestRules {
 
   /**
    * Require non-empty Jest test and `describe` titles. A title that a template
-   * or a concatenation with a text completes at run time passes.
+   * or a concatenation with a text completes at run time passes. A variable, a
+   * property, a call and a concatenation without a text are reported.
+   *
+   * Unlike upstream, a text inside parentheses counts, as in
+   * `a + ("b" + c)`, because grouping does not remove it.
    *
    * Empty titles produce unreadable failure output and break filter-by-name
    * flags like `--testNamePattern`.

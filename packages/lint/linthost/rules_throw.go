@@ -29,6 +29,9 @@ func couldBeError(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindIdentifier:
     return !readsUndefined(node)
+  case shimast.KindCallExpression:
+    // `import()` always gives a Promise.
+    return node.Expression().Kind != shimast.KindImportKeyword
   case shimast.KindTemplateExpression,
     shimast.KindObjectLiteralExpression,
     shimast.KindArrayLiteralExpression,

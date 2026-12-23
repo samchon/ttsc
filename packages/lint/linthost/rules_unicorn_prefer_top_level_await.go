@@ -131,7 +131,7 @@ func unicornNamesAsyncFunction(ctx *Context, name *shimast.Node) bool {
 // isPlainAsyncFunction reports whether node is an async function whose call
 // returns a promise, not a generator.
 func isPlainAsyncFunction(node *shimast.Node) bool {
-  return isFunctionLikeKind(node) && hasAsyncModifier(node) && !requireAwaitIsAsyncGenerator(node)
+  return isFunctionLikeKind(node) && hasAsyncModifier(node) && !isGeneratorFunction(node)
 }
 
 func init() {

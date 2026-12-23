@@ -23,9 +23,6 @@ func (r reactRule) Visits() []shimast.Kind {
       shimast.KindBinaryExpression,
       shimast.KindPrefixUnaryExpression,
       shimast.KindPostfixUnaryExpression,
-      shimast.KindDeleteExpression,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
     }
   case "no-unescaped-entities":
     return []shimast.Kind{shimast.KindJsxText}
@@ -88,17 +85,12 @@ func checkReactJSXKey(ctx *Context, node *shimast.Node) {
 
 func checkReactJSXNoDuplicateProps(ctx *Context, node *shimast.Node) {
   info := reactJSXElementFromNode(node)
-  seen := map[string]*shimast.Node{}
+  seen := map[string]bool{}
   for _, attr := range info.attrs {
-    name := strings.ToLower(attr.name)
-    if name == "" {
-      continue
-    }
-    if prev := seen[name]; prev != nil {
+    if seen[attr.name] {
       ctx.Report(attr.node, "No duplicate props allowed.")
-      continue
     }
-    seen[name] = attr.node
+    seen[attr.name] = true
   }
 }
 
@@ -172,11 +164,8 @@ func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    if expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) || reactIsConstructorThisStateInitialization(node) {
-      return
-    }
-    // The assignment around a pattern reports the target of a default in it.
-    if isDestructuringAssignmentTarget(node) {
+    // A `=` inside a pattern gives a default and is no assignment.
+    if !isAssignmentOperator(expr.OperatorToken.Kind) || isDestructuringAssignmentTarget(node) {
       return
     }
     target = expr.Left
@@ -188,16 +177,48 @@ func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
     target = expr.Operand
   case shimast.KindPostfixUnaryExpression:
     target = node.AsPostfixUnaryExpression().Operand
-  case shimast.KindDeleteExpression:
-    target = node.AsDeleteExpression().Expression
-  case shimast.KindForInStatement, shimast.KindForOfStatement:
-    target = node.AsForInOrOfStatement().Initializer
   }
-  forEachAssignmentTarget(target, func(written *shimast.Node) {
-    if reactIsThisStateAccess(written) {
-      ctx.Report(written, "Do not mutate this.state directly.")
+  if reactIsThisStateAccess(target) && reactOwnsMountedState(node) {
+    ctx.Report(target, "Do not mutate this.state directly.")
+  }
+}
+
+// reactOwnsMountedState reports whether the state that node writes belongs to a
+// component that may be mounted. A constructor fills it before that, except in
+// a callback, which can run later.
+func reactOwnsMountedState(node *shimast.Node) bool {
+  inCall := false
+  for cur := node.Parent; cur != nil; cur = cur.Parent {
+    switch cur.Kind {
+    case shimast.KindCallExpression:
+      inCall = true
+    case shimast.KindConstructor:
+      if !inCall {
+        return false
+      }
+    case shimast.KindClassDeclaration, shimast.KindClassExpression:
+      return reactIsComponentClass(cur)
+    case shimast.KindObjectLiteralExpression:
+      if _, parent := outsideWrappers(cur); parent != nil && parent.Kind == shimast.KindCallExpression {
+        call := parent.AsCallExpression()
+        if callCalleeName(call) == "createReactClass" || reactIsNamedPropertyCall(call, "createReactClass") {
+          return true
+        }
+      }
     }
-  })
+  }
+  return false
+}
+
+// reactIsComponentClass reports whether a class extends React's `Component` or
+// `PureComponent`.
+func reactIsComponentClass(class *shimast.Node) bool {
+  base := unwrapReferenceExpression(superclassExpression(class))
+  name := identifierText(base)
+  if object, member, ok := reactPropertyAccessParts(base); ok && identifierText(object) == "React" {
+    name = member
+  }
+  return name == "Component" || name == "PureComponent"
 }
 
 func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
@@ -211,19 +232,31 @@ func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoIsMounted(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
+  object, method, ok := reactPropertyAccessParts(node.Expression())
+  if object = unwrapReferenceExpression(object); !ok || method != "isMounted" || object.Kind != shimast.KindThisKeyword {
     return
   }
-  if callCalleeName(call) == "isMounted" || reactIsNamedPropertyCall(call, "isMounted") {
-    ctx.Report(node, "Do not use isMounted.")
+  // Only a method can stand for one of a component.
+  for cur := node.Parent; cur != nil; cur = cur.Parent {
+    switch cur.Kind {
+    case shimast.KindMethodDeclaration, shimast.KindGetAccessor, shimast.KindSetAccessor, shimast.KindConstructor, shimast.KindPropertyAssignment:
+      ctx.Report(node, "Do not use isMounted.")
+      return
+    }
   }
 }
 
 func checkReactNoStringRefs(ctx *Context, node *shimast.Node) {
   info := reactJSXElementFromNode(node)
   attr, ok := reactFindJSXAttr(info.attrs, "ref")
-  if ok && attr.known && attr.value != "" {
+  if !ok {
+    return
+  }
+  value := attr.node.AsJsxAttribute().Initializer
+  if expression := reactJSXAttrExpression(attr); expression != nil {
+    value = stripParens(expression)
+  }
+  if value != nil && value.Kind == shimast.KindStringLiteral {
     ctx.Report(attr.node, "String refs are deprecated.")
   }
 }
@@ -253,9 +286,10 @@ func checkReactButtonHasType(ctx *Context, node *shimast.Node) {
     return
   }
   if !attr.known {
+    // The type of the prop holds an expression to the three values.
     return
   }
-  switch strings.ToLower(strings.TrimSpace(attr.value)) {
+  switch attr.value {
   case "button", "submit", "reset":
     return
   }
@@ -751,6 +785,11 @@ func reactIteratorIndexName(ctx *Context, node *shimast.Node) string {
   if fn == nil || !reactIsMapCallback(ctx, fn) {
     return ""
   }
+  // `Array.from` counts the elements it makes, which often have no other key.
+  _, parent := outsideWrappers(fn)
+  if reactIsNamedPropertyCall(parent.AsCallExpression(), "from") {
+    return ""
+  }
   params := fn.Parameters()
   if len(params) < 2 {
     return ""
@@ -805,21 +844,6 @@ func reactIsExactThisState(node *shimast.Node) bool {
   }
   object := unwrapReferenceExpression(member.object)
   return object != nil && object.Kind == shimast.KindThisKeyword
-}
-
-func reactIsConstructorThisStateInitialization(node *shimast.Node) bool {
-  if !reactIsExactThisState(node.AsBinaryExpression().Left) {
-    return false
-  }
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindConstructor {
-      return true
-    }
-    if isFunctionLikeKind(cur) && cur.Kind != shimast.KindConstructor {
-      return false
-    }
-  }
-  return false
 }
 
 func reactVoidDOMElement(tag string) bool {

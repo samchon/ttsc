@@ -488,10 +488,12 @@ func (storybookPreferPascalCase) Check(ctx *Context, node *shimast.Node) {
     return
   }
   for _, story := range storybookNamedExports(ctx.File) {
-    if story.Name == "" || strings.HasPrefix(story.Name, "_") || !storybookIsStoryExport(story.Name, filters) {
+    // Only a variable declares the name here that a report can ask to change.
+    if story.Node.Parent.Kind != shimast.KindVariableDeclaration ||
+      strings.HasPrefix(story.Name, "_") || !storybookIsStoryExport(story.Name, filters) {
       continue
     }
-    if !storybookIsPascalCase(story.Name) {
+    if first := story.Name[0]; first < 'A' || first > 'Z' {
       ctx.Report(story.Node, "The story should use PascalCase notation: "+story.Name+".")
     }
   }
@@ -882,7 +884,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.IsTypeOnly || decl.ModuleSpecifier != nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
         continue
       }
       named := decl.ExportClause.AsNamedExports()
@@ -973,7 +975,7 @@ func storybookRegexpPattern(literal string) string {
 }
 
 func storybookIsStoryExport(name string, filters storybookStoryFiltersInfo) bool {
-  if name == "" || name == "__namedExportsOrder" || strings.HasPrefix(name, "_") {
+  if name == "" || name == "__namedExportsOrder" {
     return false
   }
   if filters.Include != nil && !storybookDescriptorsMatch(filters.Include, name) {
@@ -1265,14 +1267,6 @@ func storybookNameFromExport(name string) string {
     fields[i] = string(runes)
   }
   return strings.Join(fields, " ")
-}
-
-func storybookIsPascalCase(name string) bool {
-  if name == "" {
-    return false
-  }
-  first := rune(name[0])
-  return first >= 'A' && first <= 'Z' && !strings.ContainsAny(name, "-_ ")
 }
 
 func storybookAddonEntries(ctx *Context) []storybookAddonEntry {

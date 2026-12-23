@@ -13,6 +13,7 @@ import (
 
 // noConfusingNonNullAssertion: `a! == b` and `a! in b` read ambiguously. So
 // does every left side that ends with the assertion, as in `a + b! == c`.
+// `a! != b` does not, because it can only be read as it is meant.
 type noConfusingNonNullAssertion struct{}
 
 func (noConfusingNonNullAssertion) Name() string { return "typescript/no-confusing-non-null-assertion" }
@@ -24,8 +25,6 @@ func (noConfusingNonNullAssertion) Check(ctx *Context, node *shimast.Node) {
   switch expr.OperatorToken.Kind {
   case shimast.KindEqualsEqualsToken,
     shimast.KindEqualsEqualsEqualsToken,
-    shimast.KindExclamationEqualsToken,
-    shimast.KindExclamationEqualsEqualsToken,
     shimast.KindEqualsToken,
     shimast.KindInKeyword,
     shimast.KindInstanceOfKeyword:
@@ -696,11 +695,11 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
 // consistentTypeImports: `import { Foo } from "./types"` where Foo is
 // only used as a type → `import type { Foo } from "./types"`.
 //
-// The file must use a name of the import as a type and none of its names as a
-// value. A re-export counts as a value, because the syntax does not tell what
-// it passes on. So does the type of a decorated signature, which
-// `emitDecoratorMetadata` reads at run time, and a name that JSX of the file may
-// have as its factory.
+// The file must use a name of the import as a type and not as a value. A type
+// beside a value in one import is reported too, by its name. A re-export counts
+// as a value, because the syntax does not tell what it passes on. So does the
+// type of a decorated signature, which `emitDecoratorMetadata` reads at run
+// time, and a name that JSX of the file may have as its factory.
 type consistentTypeImports struct{}
 
 func (consistentTypeImports) Name() string { return "typescript/consistent-type-imports" }
@@ -717,16 +716,19 @@ func (consistentTypeImports) Check(ctx *Context, node *shimast.Node) {
     return // already `import type`.
   }
   uses := importedNameUses(ctx)
-  used := false
-  for _, name := range importedValueNames(clause) {
-    use := uses[name]
-    if use.value {
-      return
+  names := importedValueNames(clause)
+  var types []string
+  for _, name := range names {
+    if use := uses[name]; use.typed && !use.value {
+      types = append(types, name)
     }
-    used = used || use.typed
   }
-  if used {
+  switch len(types) {
+  case 0:
+  case len(names):
     ctx.Report(node, "All imports in the declaration are only used as types. Use `import type`.")
+  default:
+    ctx.Report(node, "Imports only used as types: "+strings.Join(types, ", ")+". Use `import type`.")
   }
 }
 

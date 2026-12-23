@@ -26,8 +26,8 @@ import (
 //
 // The walker stops at nested function-like boundaries so an
 // `await` inside an inner non-async closure does not count toward the
-// outer function. Async generators are exempt — they satisfy the
-// async-keyword contract through `yield`. So is an empty function.
+// outer function. An async generator is exempt when it yields a promise or
+// delegates to an async iterable, and an empty function always is.
 type requireAwait struct{}
 
 func (requireAwait) Name() string { return "typescript/require-await" }
@@ -50,9 +50,6 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
   if !hasAsyncModifier(node) {
     return
   }
-  if requireAwaitIsAsyncGenerator(node) {
-    return
-  }
   body := node.Body()
   // An empty function stands in for one that awaits elsewhere.
   if body == nil || body.Kind == shimast.KindBlock && len(body.Statements()) == 0 {
@@ -61,7 +58,7 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
   if requireAwaitBodyHasAwait(body) {
     return
   }
-  if requireAwaitReturnsThenable(ctx, body) {
+  if requireAwaitHandsOnThenable(ctx, body) {
     return
   }
   startPos := keywordStart(ctx.File, node, "async")
@@ -72,12 +69,9 @@ func (requireAwait) Check(ctx *Context, node *shimast.Node) {
   ctx.ReportRange(startPos, startPos+len("async"), "Async function has no `await` expression.")
 }
 
-// requireAwaitIsAsyncGenerator reports whether node is `async function*`,
-// `async *method`, or the function-expression form thereof. Async
-// generators are exempted by typescript-eslint: the generator's `yield`
-// expressions express the suspend points and the rule would otherwise
-// fire on every `async function*` that does not also `await`.
-func requireAwaitIsAsyncGenerator(node *shimast.Node) bool {
+// isGeneratorFunction reports whether node is a `function*`, a `*method`, or the
+// function-expression form thereof.
+func isGeneratorFunction(node *shimast.Node) bool {
   switch node.Kind {
   case shimast.KindFunctionDeclaration:
     return node.AsFunctionDeclaration().AsteriskToken != nil
@@ -272,32 +266,37 @@ func init() {
   Register(onlyThrowError{})
 }
 
-// requireAwaitReturnsThenable reports whether the function body hands a
-// thenable back to its caller.
+// requireAwaitHandsOnThenable reports whether the function body hands a
+// thenable to its caller.
 //
 // Upstream exempts these deliberately: `async function f() { return g() }`
 // marks the async contract for callers and forwards the inner promise, which
-// is a use of `async` rather than a leftover from a refactor. The walk stops at
-// nested function-like scopes for the same reason the await walk does — an
-// inner closure's `return` belongs to that closure.
+// is a use of `async` rather than a leftover from a refactor. A generator does
+// the same when it yields a promise, which only an async one awaits, or
+// delegates to an async iterable. The walk stops at nested function-like scopes
+// for the same reason the await walk does — an inner closure's `return` belongs
+// to that closure.
 //
 // A concise arrow body (`async () => g()`) is the returned expression itself
 // rather than a block, and is classified directly.
-func requireAwaitReturnsThenable(ctx *Context, body *shimast.Node) bool {
+func requireAwaitHandsOnThenable(ctx *Context, body *shimast.Node) bool {
   if body.Kind != shimast.KindBlock {
     return requireAwaitExpressionIsThenable(ctx, body)
   }
   return anyOfFunctionBody(body, func(n *shimast.Node) bool {
-    return n.Kind == shimast.KindReturnStatement && n.Expression() != nil &&
-      requireAwaitExpressionIsThenable(ctx, n.Expression())
+    if n.Kind != shimast.KindReturnStatement && n.Kind != shimast.KindYieldExpression || n.Expression() == nil {
+      return false
+    }
+    if n.Kind == shimast.KindYieldExpression && n.AsYieldExpression().AsteriskToken != nil {
+      source := n.Expression()
+      return hasCallableWellKnownSymbolProperty(ctx.Checker, source, ctx.Checker.GetTypeAtLocation(source), "asyncIterator")
+    }
+    return requireAwaitExpressionIsThenable(ctx, n.Expression())
   })
 }
 
-// requireAwaitExpressionIsThenable classifies one returned expression with the
-// same awaitability test `await-thenable` uses, so the two rules agree on what
-// counts as a promise. Anything the classifier does not rule out entirely is
-// treated as thenable: the exemption must not depend on proving a union is
-// thenable in every branch.
+// requireAwaitExpressionIsThenable reports whether a part of the type of expr
+// is thenable. An `any` tells of no promise, so it exempts nothing.
 func requireAwaitExpressionIsThenable(ctx *Context, expr *shimast.Node) bool {
-  return classifyPromiseAwaitability(ctx.Checker, expr, ctx.Checker.GetTypeAtLocation(expr)) != promiseAwaitabilityNever
+  return isThenableAtLocation(ctx.Checker, expr, ctx.Checker.GetTypeAtLocation(expr))
 }

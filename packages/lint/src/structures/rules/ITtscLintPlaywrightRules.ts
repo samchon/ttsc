@@ -343,6 +343,10 @@ export interface ITtscLintPlaywrightRules {
    * Require non-empty Playwright test and `describe` titles. A title that a
    * template or a concatenation with a text completes at run time passes. So
    * does a variable or a property, unless it is a `const` with an invalid title.
+   * A call and a concatenation without a text are reported.
+   *
+   * Unlike upstream, a text inside parentheses counts, as in
+   * `a + ("b" + c)`, because grouping does not remove it.
    *
    * Empty titles produce unreadable reports and break filter-by-name flags like
    * `--grep`.

@@ -275,7 +275,9 @@ test("bare", () => {
 
 ### `vitest/valid-title`
 
-Require non-empty Vitest test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes.
+Require non-empty Vitest test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes. A variable, a property, a call and a concatenation without a text are reported.
+
+Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`, because grouping does not remove it.
 
 Empty titles produce unreadable failure output and break filter-by-name flags.
 

@@ -693,18 +693,35 @@ func (s *solidState) reportJSXNoUndef(ctx *Context) {
 
 func (s *solidState) reportDuplicateProps(ctx *Context) {
   for _, opening := range s.jsxOpenings {
-    attrs := solidOpeningAttributes(opening)
-    seen := map[string]*shimast.Node{}
-    for _, attr := range attrs {
-      name := solidJSXAttrName(attr)
-      if name == "" {
-        continue
+    seen := map[string]bool{}
+    solidEachProp(opening, func(name string, node *shimast.Node) {
+      // Solid lowers the name of an event, and reads `on:click` as one too.
+      if strings.HasPrefix(name, "on") {
+        name = strings.ToLower(name)
+        for _, namespace := range []string{"on:", "oncapture:"} {
+          if event, ok := strings.CutPrefix(name, namespace); ok {
+            name = "on" + event
+          }
+        }
       }
-      key := strings.ToLower(strings.TrimPrefix(strings.TrimPrefix(name, "attr:"), "prop:"))
-      if prev := seen[key]; prev != nil {
-        ctx.Report(attr, "Duplicate JSX props are not allowed.")
+      if seen[name] {
+        ctx.Report(node, "Duplicate JSX props are not allowed.")
       }
-      seen[key] = attr
+      seen[name] = true
+    })
+    contents := 0
+    for _, held := range []bool{
+      seen["children"],
+      seen["innerHTML"],
+      seen["textContent"],
+      opening.Kind == shimast.KindJsxOpeningElement && len(opening.Parent.Children().Nodes) != 0,
+    } {
+      if held {
+        contents++
+      }
+    }
+    if contents > 1 {
+      ctx.Report(opening, "Give a JSX element its content in one way: children, `innerHTML` or `textContent`.")
     }
   }
 }
@@ -730,6 +747,7 @@ func (s *solidState) reportReactSpecificProps(ctx *Context) {
     if !solidAttrOnDOM(attr) {
       continue
     }
+    // A component may have a `className` of its own, which a rename would break.
     switch solidJSXAttrName(attr) {
     case "className":
       ctx.ReportFix(
@@ -761,11 +779,11 @@ func (s *solidState) reportReactSpecificProps(ctx *Context) {
 // without offering a rename or deletion. It does not prove that the DOM cannot
 // expose a `key` attribute.
 //
-// Returns nil when the name token cannot be located, which downgrades the
-// caller to a plain diagnostic.
+// Returns nil when the name token cannot be located or the element already has
+// a prop of the new name, which downgrades the caller to a plain diagnostic.
 func solidAttrRenameEdits(file *shimast.SourceFile, attrNode *shimast.Node, name string) []TextEdit {
   attr := attrNode.AsJsxAttribute()
-  if attr == nil {
+  if attr == nil || solidOpeningHasAttr(attrNode.Parent.Parent, name) {
     return nil
   }
   pos, end := tokenRange(file, attr.Name())
@@ -863,10 +881,69 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
     if call == nil {
       continue
     }
-    if readsGlobalMember(ctx, call.Expression, "Proxy", "revocable") || s.callName(call) == "mergeProps" {
+    if readsGlobalMember(ctx, call.Expression, "Proxy", "revocable") {
       ctx.Report(node, "Avoid Proxy-based Solid APIs.")
     }
+    if s.callsSolid(call, "mergeProps") && call.Arguments != nil {
+      for _, argument := range call.Arguments.Nodes {
+        if solidMergesThroughProxy(ctx, argument) {
+          ctx.Report(argument, "`mergeProps` makes a Proxy of a function or an unknown object.")
+        }
+      }
+    }
   }
+  // Solid spreads the value of a call or a member through a Proxy, to track it.
+  for _, spread := range s.jsxSpreads {
+    walkDescendants(spread, func(child *shimast.Node) {
+      switch child.Kind {
+      case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression, shimast.KindCallExpression:
+        ctx.Report(child, "A call or a member in a JSX spread makes Solid use a Proxy.")
+      }
+    })
+  }
+}
+
+// callsSolid reports whether call calls the export name of a Solid module.
+func (s *solidState) callsSolid(call *shimast.CallExpression, name string) bool {
+  callee := stripParens(call.Expression)
+  if local := identifierText(callee); local != "" {
+    return s.solidImport[local] == name
+  }
+  return callee.Kind == shimast.KindPropertyAccessExpression &&
+    identifierText(callee.Name()) == name &&
+    isSolidModuleSource(s.importedFrom[identifierText(callee.Expression())])
+}
+
+// solidMergesThroughProxy reports whether `mergeProps` needs a Proxy for an
+// argument: a function, or a value whose origin the file does not show. A name
+// with `props` in it stands for the props of a component, which need none.
+func solidMergesThroughProxy(ctx *Context, argument *shimast.Node) bool {
+  if argument.Kind == shimast.KindSpreadElement {
+    return true
+  }
+  value := stripParens(argument)
+  for seen := map[*shimast.Node]bool{}; value.Kind == shimast.KindIdentifier && !seen[value]; {
+    seen[value] = true
+    binding := lexicalScopesOf(ctx, value).bindingOf(value)
+    if binding == nil {
+      break
+    }
+    if solidIsFunction(binding.declaration) {
+      return true
+    }
+    switch binding.declaration.Kind {
+    case shimast.KindClassDeclaration, shimast.KindImportClause, shimast.KindImportSpecifier, shimast.KindNamespaceImport:
+      return false
+    case shimast.KindVariableDeclaration:
+      initializer := binding.declaration.Initializer()
+      if initializer != nil && binding.declaration.Name() == binding.name && !securityFactsOf(ctx).writes(ctx, binding) {
+        value = stripParens(initializer)
+      }
+    }
+  }
+  name := identifierText(value)
+  return solidIsFunction(value) ||
+    name != "" && !strings.Contains(name, "props") && !strings.Contains(name, "Props")
 }
 
 func (s *solidState) reportPreferClassList(ctx *Context) {
@@ -876,7 +953,7 @@ func (s *solidState) reportPreferClassList(ctx *Context) {
       continue
     }
     // An attribute stands in the attribute list of its element.
-    if attr.Parent != nil && solidOpeningHasAttr(attr.Parent.Parent, "classList") {
+    if solidOpeningHasAttr(attr.Parent.Parent, "classList") {
       continue
     }
     expr := solidJSXAttrExpression(attr)
@@ -901,10 +978,12 @@ func (s *solidState) reportPreferFor(ctx *Context) {
     if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
       continue
     }
-    if !solidCallPropertyName(call, "map") || !solidRendersAsChild(node) || !solidIsFunction(stripParens(call.Arguments.Nodes[0])) {
+    if !solidCallPropertyName(call, "map") || !solidIsFunction(stripParens(call.Arguments.Nodes[0])) {
       continue
     }
-    ctx.Report(node, "Use Solid's <For> component for rendering lists.")
+    if _, parent := outsideWrappers(node); parent != nil && parent.Kind == shimast.KindJsxExpression && solidIsChildExpression(parent) {
+      ctx.Report(node, "Use Solid's <For> component for rendering lists.")
+    }
   }
 }
 
@@ -953,34 +1032,6 @@ func solidIsChildExpression(container *shimast.Node) bool {
     return false
   }
   return container.Parent.Kind == shimast.KindJsxElement || container.Parent.Kind == shimast.KindJsxFragment
-}
-
-// solidRendersAsChild reports whether the value of node becomes a child of an
-// element, directly or as an arm of a condition.
-func solidRendersAsChild(node *shimast.Node) bool {
-  for {
-    child, parent := outsideWrappers(node)
-    if parent == nil {
-      return false
-    }
-    switch parent.Kind {
-    case shimast.KindJsxExpression:
-      return solidIsChildExpression(parent)
-    case shimast.KindConditionalExpression:
-      if parent.AsConditionalExpression().Condition == child {
-        return false
-      }
-    case shimast.KindBinaryExpression:
-      switch parent.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
-      default:
-        return false
-      }
-    default:
-      return false
-    }
-    node = parent
-  }
 }
 
 func (s *solidState) reportReactivity(ctx *Context) {
@@ -1352,39 +1403,30 @@ func solidJSXAttrName(node *shimast.Node) string {
   return solidJSXNameText(attr.Name())
 }
 
-func solidOpeningAttributes(opening *shimast.Node) []*shimast.Node {
-  if opening == nil {
-    return nil
-  }
-  var attrs *shimast.Node
-  if opening.Kind == shimast.KindJsxOpeningElement {
-    attrs = opening.AsJsxOpeningElement().Attributes
-  } else if opening.Kind == shimast.KindJsxSelfClosingElement {
-    attrs = opening.AsJsxSelfClosingElement().Attributes
-  }
-  if attrs == nil {
-    return nil
-  }
-  jsxAttrs := attrs.AsJsxAttributes()
-  if jsxAttrs == nil || jsxAttrs.Properties == nil {
-    return nil
-  }
-  out := []*shimast.Node{}
-  for _, prop := range jsxAttrs.Properties.Nodes {
-    if prop != nil && prop.Kind == shimast.KindJsxAttribute {
-      out = append(out, prop)
+// solidEachProp visits the attributes of an element by name, and the properties
+// of the object literals that it spreads.
+func solidEachProp(opening *shimast.Node, visit func(name string, node *shimast.Node)) {
+  for _, attribute := range opening.Attributes().Properties() {
+    if attribute.Kind == shimast.KindJsxAttribute {
+      visit(solidJSXAttrName(attribute), attribute)
+      continue
+    }
+    if spread := stripParens(attribute.Expression()); spread != nil && spread.Kind == shimast.KindObjectLiteralExpression {
+      for _, property := range spread.Properties() {
+        if name, known := staticPropertyName(property.Name()); known {
+          visit(name, property)
+        }
+      }
     }
   }
-  return out
 }
 
 func solidOpeningHasAttr(opening *shimast.Node, name string) bool {
-  for _, attr := range solidOpeningAttributes(opening) {
-    if solidJSXAttrName(attr) == name {
-      return true
-    }
-  }
-  return false
+  found := false
+  solidEachProp(opening, func(prop string, _ *shimast.Node) {
+    found = found || prop == name
+  })
+  return found
 }
 
 func solidAttrOnDOM(attr *shimast.Node) bool {

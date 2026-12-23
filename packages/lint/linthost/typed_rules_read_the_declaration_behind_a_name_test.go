@@ -31,6 +31,7 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
   const greeter = "class G { n = 1; greet() { return this.n; } free(this: void) {} static make() {} }\ndeclare const g: G; declare const xs: number[];\n"
   const promise = "declare function p(): Promise<number>;\n"
+  const query = "import { useQuery as use } from '@tanstack/react-query'; declare const flag: boolean, unknown: any; declare function load(): Promise<void>;\n"
   rows := []struct {
     rule, source string
     lines        []int
@@ -154,7 +155,11 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort();", lines: []int{2}},
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort((a, b) => a - b);"},
     {rule: "require-await", source: "async function pointless(): Promise<number> {\n  return 1;\n}\nconst arrow = async () => 1;", lines: []int{1, 4}, texts: []string{"async", "async"}},
-    {rule: "require-await", source: promise + "declare function ag(): AsyncIterable<number>;\nasync function forAwait() { for await (const value of ag()) { value; } }\nasync function returnsPromise() { return p(); }\nasync function forLoop() { for (const _ of [1]) { await p(); } }\nasync function empty() {}\nasync function* generator() { yield 1; }"},
+    {rule: "require-await", source: promise + "declare function ag(): AsyncIterable<number>;\nasync function forAwait() { for await (const value of ag()) { value; } }\nasync function returnsPromise() { return p(); }\nasync function forLoop() { for (const _ of [1]) { await p(); } }\nasync function empty() {}\nasync function either(x: boolean) { return x ? p() : 1; }"},
+    // A generator has to yield a promise or delegate to an async iterable, and an
+    // `any` is not known to be a promise.
+    {rule: "require-await", source: promise + "declare const source: AsyncIterable<number>;\nasync function* promises() { yield p(); }\nasync function* delegates() { yield* source; }\nasync function* empty() {}"},
+    {rule: "require-await", source: "async function* numbers() { yield 1; }\nasync function* items() { yield* [1]; }\nasync function* nothing() { yield; }\nasync function anything(x: any) { return x; }", lines: []int{1, 2, 3, 4}, texts: []string{"async", "async", "async", "async"}},
     {rule: "require-await", source: "declare function open(): AsyncDisposable;\nasync function awaitUsing() { await using file = open(); file; }\nasync function plainUsing(file: Disposable) { using held = file; held; }", lines: []int{3}},
     // An arrow that returns another one does not await what the inner one awaits.
     {rule: "require-await", source: promise + "const outer = async () =>\n  async () => { await p(); };", lines: []int{2}, texts: []string{"async"}},
@@ -190,6 +195,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-includes", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') !== -1;\nfunction f<T extends string[]>(t: T) { return t.indexOf('a') < 0; }", lines: []int{2, 3}},
     {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
     {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
+    // The page of the rule states these two readings of the types, which upstream
+    // does not have: a list that may be missing is one, and a tuple or a union of
+    // string arrays holds strings.
     {rule: "require-array-sort-compare", source: "declare const xs: number[] | undefined;\nxs?.sort();\nfunction f<T extends number[]>(t: T) { t.toSorted(); }", lines: []int{2, 3}},
     // Strings are sorted as strings, which is the default of `ignoreStringArrays`.
     {rule: "require-array-sort-compare", source: "declare const a: string[], b: readonly ('x' | 'y')[], c: [string, 'z'], d: string[] | undefined;\na.sort(); b.toSorted(); c.sort(); d?.sort();\nfunction f<T extends string>(t: T[]) { t.sort(); }"},
@@ -245,6 +253,14 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err: unknown) => {});"},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [any]) => {});\np().then(() => {}, (...args: any[]) => {});", lines: []int{2, 3}, texts: []string{"[any]", "any[]"}},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [unknown]) => {}); p().catch((...args: [reason: unknown]) => {}); p().then(() => {}, (...args: unknown[]) => {});"},
+
+    // The type of a hook tells that it hands a query result on.
+    {rule: "tanstack-query/no-rest-destructuring", source: "type UseQueryResult<T> = { data: T; status: string }; declare function useTodos(): UseQueryResult<1>; declare function useOther(): { data: 1; status: string };\nconst { data, ...rest } = useTodos();\nconst all = useTodos();\nconst copy = { ...all };\nconst { data: own, ...others } = useOther();", lines: []int{2, 4}, texts: []string{"{ data, ...rest }", "...all"}},
+    // One path without a value is enough, since the cache takes no `undefined`.
+    {rule: "tanstack-query/no-void-query-fn", source: query + "use({ queryFn: () => {} });\nuse({ queryFn: async () => { return; } });\nuse({ queryFn: load });\nuse({ queryFn: () => { if (flag) return; return 1; } });\nuse({ queryFn() {} });\n{ const queryFn = load; use({ queryFn }); }", lines: []int{2, 3, 4, 5, 6, 7}, texts: []string{"() => {}", "async () => { return; }", "load", "() => { if (flag) return; return 1; }", "queryFn() {}", "queryFn"}},
+    {rule: "tanstack-query/no-void-query-fn", source: query + "use({ queryFn: () => 1 }); use({ queryFn: async () => null }); use({ queryFn: unknown }); use({ queryFn: () => { load(); throw new Error(); } }); use({ select: () => {} });"},
+    // RTK Query has an option of the same name, which may return nothing.
+    {rule: "tanstack-query/no-void-query-fn", source: "declare const builder: { query(options: object): void };\nbuilder.query({ queryFn: () => {} });"},
   }
 
   // The two ring modules take one name from each other, so it stands for nothing.
@@ -293,7 +309,10 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
 
   engines := map[string]*Engine{}
   for index, row := range rows {
-    rule := "typescript/" + row.rule
+    rule := row.rule
+    if !strings.Contains(rule, "/") {
+      rule = "typescript/" + rule
+    }
     engine := engines[rule]
     if engine == nil {
       if engine, err = newRuleSnapshotEngine(rule, nil); err != nil {

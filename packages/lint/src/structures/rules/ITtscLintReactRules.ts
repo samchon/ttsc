@@ -26,6 +26,9 @@ export interface ITtscLintReactRules {
    * (`"button"`, `"submit"`, `"reset"`) — the HTML default of `"submit"` causes
    * accidental form submissions.
    *
+   * Unlike upstream, an expression such as `type={kind}` is accepted, because
+   * the type of the prop already allows only the three values.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/button-has-type.md
    */
   "react/button-has-type"?: TtscLintRuleSetting;
@@ -94,8 +97,8 @@ export interface ITtscLintReactRules {
   "react/jsx-key"?: TtscLintRuleSetting;
 
   /**
-   * Reject case-folded duplicate JSX prop names on the same element. This is a
-   * source naming policy rather than a runtime overwrite analysis.
+   * Reject a JSX prop name written twice on the same element, where the later
+   * one overwrites the earlier. Names that differ in case are two props.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-duplicate-props.md
    */
@@ -149,6 +152,10 @@ export interface ITtscLintReactRules {
    * Reject `key={index}` patterns inside JSX lists — array index keys reorder
    * incorrectly on insertion.
    *
+   * A string built from the index is reported too: a template, a concatenation,
+   * `String(index)` or `index.toString()`. The rule reads the elements that a
+   * callback of `map` or `flatMap` returns.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md
    */
   "react/no-array-index-key"?: TtscLintRuleSetting;
@@ -186,6 +193,11 @@ export interface ITtscLintReactRules {
    * Reject direct writes to `this.state` outside constructor initialization.
    * Use `this.setState(...)` instead.
    *
+   * An assignment, `++` or `--` is a write, also on a nested member. The rule
+   * reads classes that extend `Component` or `PureComponent` and the argument
+   * of `createReactClass`. A constructor may write the state, but a callback in
+   * it may not.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-direct-mutation-state.md
    */
   "react/no-direct-mutation-state"?: TtscLintRuleSetting;
@@ -202,8 +214,7 @@ export interface ITtscLintReactRules {
   "react/no-find-dom-node"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls with the source callee name `isMounted`, including
-   * `this.isMounted()`; receiver types and class ownership are not resolved.
+   * Reject `this.isMounted()` inside a method of a class or an object.
    *
    * The API is deprecated, and anti-patterns around it usually hide a memory
    * leak in async callbacks; cancel the work in `componentWillUnmount`
@@ -214,7 +225,9 @@ export interface ITtscLintReactRules {
   "react/no-is-mounted"?: TtscLintRuleSetting;
 
   /**
-   * Reject string-form JSX refs (`ref="myInput"`).
+   * Reject JSX refs written as a string literal (`ref="myInput"`). As upstream
+   * does by default, a template literal is accepted. `this.refs` is not
+   * reported, because React allows a component its own since 18.3.
    *
    * The API is legacy, slated for removal, and has well-known issues with
    * static typing, owner tracking, and stale references; use `useRef` or a

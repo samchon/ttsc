@@ -66,7 +66,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/no-unreadable-iife`](#rule-unicorn-no-unreadable-iife): Reject an immediately called arrow whose body is an expression in parentheses.
 - [`unicorn/no-unused-properties`](#rule-unicorn-no-unused-properties): Reject object properties that are never read after definition.
 - [`unicorn/no-useless-collection-argument`](#rule-unicorn-no-useless-collection-argument): Reject useless initializer arguments on collection constructors.
-- [`unicorn/no-useless-error-capture-stack-trace`](#rule-unicorn-no-useless-error-capture-stack-trace): Reject `Error.captureStackTrace(this, constructor)`.
+- [`unicorn/no-useless-error-capture-stack-trace`](#rule-unicorn-no-useless-error-capture-stack-trace): Reject `Error.captureStackTrace(this, MyError)` in the constructor of a built-in error's subclass.
 - [`unicorn/no-useless-fallback-in-spread`](#rule-unicorn-no-useless-fallback-in-spread): Reject `...(x ?? {})` and similar fallbacks.
 - [`unicorn/no-useless-iterator-to-array`](#rule-unicorn-no-useless-iterator-to-array): Reject `iterator.toArray()` where the iterator works directly.
 - [`unicorn/no-useless-length-check`](#rule-unicorn-no-useless-length-check): Reject `arr.length` checks that the iteration method itself already handles.
@@ -87,7 +87,7 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 - [`unicorn/prefer-at`](#rule-unicorn-prefer-at): Prefer `Array#at` / `String#at` over index arithmetic and `charAt`.
 - [`unicorn/prefer-bigint-literals`](#rule-unicorn-prefer-bigint-literals): Prefer `1n` over `BigInt(1)` and `BigInt("1")`.
 - [`unicorn/prefer-blob-reading-methods`](#rule-unicorn-prefer-blob-reading-methods): Prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`.
-- [`unicorn/prefer-class-fields`](#rule-unicorn-prefer-class-fields): Prefer class field declarations over constructor assignments to `this.field = value`.
+- [`unicorn/prefer-class-fields`](#rule-unicorn-prefer-class-fields): Prefer class field declarations over the literal assignments to `this.field` that start a constructor.
 - [`unicorn/prefer-classlist-toggle`](#rule-unicorn-prefer-classlist-toggle): Prefer `Element#classList.toggle(name, condition)` over manual `add` / `remove` branches.
 - [`unicorn/prefer-code-point`](#rule-unicorn-prefer-code-point): Prefer `String#codePointAt` / `String.fromCodePoint` over `charCodeAt` / `fromCharCode`.
 - [`unicorn/prefer-date-now`](#rule-unicorn-prefer-date-now): Prefer `Date.now()` over `new Date().getTime()` / `+new Date()`.
@@ -158,11 +158,11 @@ Rules whose native port is registered but intentionally diagnostic-free are mark
 
 - [`unicorn/better-regex`](#rule-unicorn-better-regex): Rewrite regex literals into shorter, consistent, and safer form.
 - [`unicorn/catch-error-name`](#rule-unicorn-catch-error-name): Enforce a canonical parameter name in `catch` clauses.
-- [`unicorn/custom-error-definition`](#rule-unicorn-custom-error-definition): Require user-defined `Error` subclasses to set `name`, call `super(message)`, and assign their stack correctly.
+- [`unicorn/custom-error-definition`](#rule-unicorn-custom-error-definition): Require the constructor of an `Error` subclass to call `super(...)`.
 - [`unicorn/empty-brace-spaces`](#rule-unicorn-empty-brace-spaces): Reject whitespace inside empty `{}` braces.
 - [`unicorn/error-message`](#rule-unicorn-error-message): Require a non-empty `message` argument.
 - [`unicorn/escape-case`](#rule-unicorn-escape-case): Require consistent case for escape sequences.
-- [`unicorn/expiring-todo-comments`](#rule-unicorn-expiring-todo-comments): Require every `TODO`/`FIXME`/`XXX` comment to declare an expiration date or package version.
+- [`unicorn/expiring-todo-comments`](#rule-unicorn-expiring-todo-comments): Require a `[condition]` in every `TODO`/`FIXME`/`XXX` comment.
 - [`unicorn/explicit-length-check`](#rule-unicorn-explicit-length-check): Require explicit comparison of `.length` / `.size`.
 - [`unicorn/filename-case`](#rule-unicorn-filename-case): Enforce a single case style (kebab / camel / snake / pascal) for source filenames and directory names.
 - [`unicorn/import-style`](#rule-unicorn-import-style): Restrict each module's allowed import styles.
@@ -337,7 +337,7 @@ const template = `Use \${name}, not $\{name}.`;
 
 ### `unicorn/custom-error-definition`
 
-Require user-defined `Error` subclasses to set `name`, call `super(message)`, and assign their stack correctly.
+Require the constructor of a class that extends a built-in error to call `super(...)` itself. The message argument, the `name` and the stack are not checked.
 
 Example:
 
@@ -395,7 +395,7 @@ const s = "\xa9";
 
 ### `unicorn/expiring-todo-comments`
 
-Require every `TODO`/`FIXME`/`XXX` comment to declare an expiration date or package version.
+Require a condition in brackets, such as `[2027-01-01]`, after every `TODO`/`FIXME`/`XXX` marker of a comment. The rule only looks for the `[`: it does not read the date or the package version.
 
 Example:
 
@@ -727,7 +727,7 @@ Example:
 
 ### `unicorn/no-for-loop`
 
-Prefer `for...of` over index-based `for` loops over arrays. A loop that uses the array for more than reading the current element, or that assigns the index, is accepted.
+Prefer `for...of` over index-based `for` loops over arrays. A loop without a block as body, one that uses the array for more than reading the current element, and one that assigns the index are accepted.
 
 Example:
 
@@ -974,7 +974,7 @@ function f(opts = { tag: "default" }) {
 
 ### `unicorn/no-process-exit`
 
-Reject `process.exit()`; throw or return a non-zero status instead. Files with a hashbang, files that load `worker_threads` and handlers of `process.on` / `process.once` are accepted.
+Reject `process.exit()`; throw or return a non-zero status instead. Files with a hashbang, files that load `worker_threads` and handlers of `process.on` / `process.once` are accepted. Unlike upstream, a name imported from the `process` module is read as `process`, because it is that object.
 
 Example:
 
@@ -1017,7 +1017,7 @@ class Utility {
 
 ### `unicorn/no-thenable`
 
-Reject defining a property named `then` on objects, modules, or classes, `await` and Promise resolution accidentally invoke it.
+Reject defining a property named `then` on objects, modules, or classes, `await` and Promise resolution accidentally invoke it. An assignment, `Object.defineProperty` and `Object.fromEntries` define it too.
 
 Example:
 
@@ -1220,7 +1220,7 @@ const s = new Set([]);
 
 ### `unicorn/no-useless-error-capture-stack-trace`
 
-Reject `Error.captureStackTrace(this)` in the constructor of a class that extends a built-in error, which captures the stack already. A second argument other than the class itself removes frames and is accepted.
+Reject `Error.captureStackTrace(this, MyError)` in the constructor of a class that extends a built-in error, which captures the stack already. The second argument must be the class itself, `new.target` or `this.constructor`; a call without it, or with another function, keeps other frames and is accepted.
 
 Example:
 
@@ -1270,6 +1270,8 @@ for (const e of arr.values().toArray()) {
 ### `unicorn/no-useless-length-check`
 
 Reject `arr.length` checks that the iteration method itself already handles.
+
+The rule reports `a.length > 0 && a.some(f)` and `a.length === 0 || a.every(f)`, in either order. A check before `a.forEach(f)` is reported only where nothing reads more than its truth, because the call returns undefined.
 
 Example:
 
@@ -1515,7 +1517,7 @@ reader.readAsArrayBuffer(blob);
 
 ### `unicorn/prefer-class-fields`
 
-Prefer class field declarations over constructor assignments of a literal to `this.field`, unless an earlier statement could tell the difference.
+Prefer class field declarations over the assignments of a literal to `this.field` with which a constructor starts. The first other statement, `super()` included, ends the check.
 
 Example:
 
@@ -2263,7 +2265,7 @@ load().then((value) => console.log(value));
 
 ### `unicorn/prefer-type-error`
 
-Require throwing `TypeError` (not a bare `Error`) when the surrounding `if` is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or several of them.
+Require throwing `TypeError` (not a bare `Error`) when the surrounding `if` is a runtime type check: `typeof`, `instanceof`, a method such as `Array.isArray` or `_.isString`, or several of them. A comparison of `typeof` with `"undefined"` and `instanceof` an error class are accepted.
 
 Example:
 

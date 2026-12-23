@@ -238,12 +238,7 @@ func (vitestValidTitle) Check(ctx *Context, node *shimast.Node) {
   if call == nil || vitestIsNestedCalleeCallNode(node) || !vitestIsAnyTestLikeCall(call) {
     return
   }
-  title := vitestTitleArg(call)
-  if title == nil {
-    ctx.Report(node, "Vitest test and describe calls require a title.")
-    return
-  }
-  if !isTestTitle(title) {
+  if title := vitestTitleArg(call); title != nil && !isTestTitle(title) {
     ctx.Report(title, "Vitest titles must be non-empty strings.")
   }
 }

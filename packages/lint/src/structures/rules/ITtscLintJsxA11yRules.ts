@@ -282,6 +282,9 @@ export interface ITtscLintJsxA11yRules {
    * `<nav role="navigation">` passes, and so does `role="img"` on an image with
    * an empty `alt` or an SVG source.
    *
+   * The native roles are those of HTML-AAM. The table of upstream differs from
+   * it, for instance by taking a number input for a `textbox`.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-redundant-roles.md
    */
   "jsx-a11y/no-redundant-roles"?: TtscLintRuleSetting;

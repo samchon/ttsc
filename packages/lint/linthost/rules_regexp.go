@@ -1049,7 +1049,8 @@ func regexpNodeHasLineAnchor(node regexNode) bool {
 
 func init() {
   Register(regexpSourceRule{name: "regexp/no-control-character", check: func(parts regexpLiteralParts) bool {
-    return regexContainsControl(parts.raw)
+    // This plugin also rejects a raw control character behind a backslash.
+    return regexContainsControl(parts.pattern, parts.flags) || strings.ContainsFunc(parts.pattern, func(r rune) bool { return r < 0x20 })
   }})
   Register(regexpSourceRule{name: "regexp/no-dupe-characters-character-class", check: regexpHasDuplicateClassCharacter})
   Register(regexpSourceRule{name: "regexp/no-empty-alternative", check: regexpHasNode(regexpIsEmptyAlternative)})

@@ -97,6 +97,8 @@ import { createStore } from "solid-js/web";
 
 Reject duplicate JSX props on the same Solid element. Unlike React, Solid silently keeps the first value, so the duplicate is dead code and almost always a typo.
 
+The names of events match in any casing, and `on:click` is `onClick`. An element that takes its content in two ways (JSX children, `children`, `innerHTML`, `textContent`) is reported too.
+
 Example:
 
 ```tsx
@@ -208,7 +210,7 @@ const tree = <div innerHTML={html()} />;
 
 ### `solid/no-proxy-apis`
 
-Reject Solid APIs that rely on ES6 `Proxy` (including `new Proxy`, `Proxy.revocable`, imports from `solid-js/store`, and dynamic spread shapes through `mergeProps`).
+Reject Solid APIs that rely on ES6 `Proxy`: `new Proxy`, `Proxy.revocable`, imports from `solid-js/store`, a call or a member in a JSX spread, and the `mergeProps` arguments that need one. Such an argument is a function, a spread, or a value of unknown origin whose name has no `props` in it.
 
 For shipping to runtimes without `Proxy` support; off by default.
 
@@ -246,9 +248,11 @@ createEffect(() => {}, []);
 
 ### `solid/no-react-specific-props`
 
-Reject React-specific JSX props such as `className` and `htmlFor`, Solid uses `class` and `for`.
+Reject React-specific JSX props such as `className` and `htmlFor` on DOM elements, Solid uses `class` and `for`.
 
-`className` and `htmlFor` are autofixed: the rename is 1:1 and only the name token is rewritten, so the value survives untouched. A string, an expression container, or no value at all stays intact. The `key` arm stays diagnostic-only. A Solid DOM element does not consume `key`, so its resolution is a deletion rather than a rename, and the deletion has to take the surrounding whitespace with it to leave valid JSX.
+Upstream reports them on components too. This rule leaves components alone, because a component may declare a `className` of its own, which the rename would break.
+
+`className` and `htmlFor` are autofixed: the rename is 1:1 and only the name token is rewritten, so the value survives untouched. A string, an expression container, or no value at all stays intact. An element that already has the new name gets no fix. The `key` arm stays diagnostic-only. A Solid DOM element does not consume `key`, so its resolution is a deletion rather than a rename, and the deletion has to take the surrounding whitespace with it to leave valid JSX.
 
 That split is also why the rule carries no diagnostic tag. `Unnecessary` is read once per rule, so tagging it for the `key` arm would fade the two findings that only need renaming.
 
@@ -309,7 +313,7 @@ const tree = <div class={clsx({ active: enabled() })} />;
 
 Replace inline `array.map(item => <JSX />)` with Solid's `<For>` component so the iteration stays keyed and reactive instead of re-creating every child on each update.
 
-Only a list rendered as a child is reported, directly or as an arm of a condition. A `.map()` in an attribute or inside another call is not.
+Only a `.map()` that is itself the child is reported. One in an attribute, inside another call or in an arm of a condition is not.
 
 Example:
 

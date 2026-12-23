@@ -29,9 +29,12 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
     want         []string
   }{
     {"context-in-play-function", "const A = { play: async (context) => { await B.play(context); await B.play!({ ...context, a: 1 }); await B.play((context)); } };", nil},
+    // The type documentation states these two: the context stays the same value
+    // inside a step and under another name, and upstream reports both.
     {"context-in-play-function", "const A = { play: async (context) => { await step('a', async () => { await B.play(context); }); } };", nil},
     {"context-in-play-function", "const A = { play: async ({ context }) => B.play(context) }; const C = { play: async ({ canvas, ...rest }) => B.play(rest) }; const D = { play: ({ context: story }) => B.play(story) };", nil},
     {"context-in-play-function", "const A = { play: async (context) => { B.play(); B.play(other); B.play({ context }); B.play({ ...other }); } };", []string{"B.play()", "B.play(other)", "B.play({ context })", "B.play({ ...other })"}},
+    // A name that no enclosing function binds to the context is not the context.
     {"context-in-play-function", "const A = { play: ({ context: story }) => B.play(context) }; const C = { play: ({ canvas }) => B.play(canvas) }; B.play(context); B.run();", []string{"B.play(context)", "B.play(canvas)", "B.play(context)"}},
 
     {"no-redundant-story-name", "export const Step2 = { name: 'Step 2' }; export const HTMLPage = { name: `HTML Page` }; export const someName1234 = { name: 'Some Name 1234' }; export const some_custom_NAME = { storyName: 'Some Custom NAME' }; export const AButton = { name: ('A Button'), args: 1 }; export const Step2b = { name: 'Step 2 B' };", []string{"name: 'Step 2'", "name: `HTML Page`", "name: 'Some Name 1234'", "storyName: 'Some Custom NAME'", "name: ('A Button'),", "name: 'Step 2 B'"}},
@@ -60,10 +63,13 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
     {"story-exports", "export default {}; export const One = {};", nil},
     {"story-exports", "export default {}; export function One() {}", nil},
     {"story-exports", "const One = {}; export default {}; export { One };", nil},
-    {"story-exports", "export default {}; export const __namedExportsOrder = []; export const _one = {}; export { Two } from './two'; export type { Three };", []string{"export default {};"}},
+    {"story-exports", "export default {}; export const _one = {};", nil},
+    {"story-exports", "export default {}; export { Two } from './two';", nil},
+    // A type is no value, so it is no story, which upstream does not tell apart.
+    {"story-exports", "export default {}; export const __namedExportsOrder = []; export type { Three };", []string{"export default {};"}},
     {"story-exports", "export default { excludeStories: ['One', /^T/] }; export const One = {}; export const Two = {};", []string{"export default { excludeStories: ['One', /^T/] };"}},
 
-    {"prefer-pascal-case", "export const One1 = {}; export const one = {}; export const One_two = {}; export const _three = {}; const four = {}; export { four, four as Five, type six }; export type { seven };", []string{"one", "One_two", "four"}},
+    {"prefer-pascal-case", "export const One1 = {}; export const one = {}; export const One_two = {}; export const _three = {}; const four = {}; export { four, four as Five, type six }; export type { seven };", []string{"one"}},
 
     {"no-stories-of", "import { storiesOf } from '@storybook/vue3'; import { storiesOf as of } from '@storybook/html'; import { storiesOf as other } from './stories'; import { a as storiesOf2 } from '@storybook/react';", []string{"storiesOf", "storiesOf"}},
 

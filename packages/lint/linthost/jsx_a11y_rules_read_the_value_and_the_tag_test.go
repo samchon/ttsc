@@ -636,6 +636,11 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<nav role="navigation" />`,
         `<img alt="" role="img" />`,
         `<img alt="Logo" src="logo.svg" role="img" />`,
+        "<img alt=\"Logo\" src={`${base}/logo.svg`} role=\"img\" />",
+        "<img alt=\"Logo\" src={`logo.svg?v=${version}`} role=\"img\" />",
+        `<img alt="Logo" src={base + "/logo.svg"} role="img" />`,
+        `<section role="region" />`,
+        `<menu role="menu" />`,
       },
     },
     "jsx-a11y/no-static-element-interactions": {
@@ -756,7 +761,9 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
   rules["jsx-a11y/no-static-element-interactions"] = static
 
   redundant := rules["jsx-a11y/no-redundant-roles"]
-  // HTML gives these inputs no role.
+  // The roles are those of HTML-AAM, which the page of the rule names as its
+  // basis. The table of upstream takes a number input for a textbox and a meter
+  // for a progressbar. HTML-AAM gives these inputs no role.
   for _, kind := range strings.Fields("color date datetime-local file month password time week") {
     redundant.accepted = append(redundant.accepted, `<input type="`+kind+`" role="textbox" />`)
   }
@@ -768,6 +775,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
     "input type='radio'": "radio", "input type='range'": "slider", "input type='search'": "searchbox",
     "input type='submit'": "button", "input type='image'": "button", "input type='reset'": "button",
     "input type='button'": "button", "tfoot": "rowgroup", "thead": "rowgroup", "li": "listitem", "main": "main", "meter": "meter", "img alt='Logo' src='logo.png'": "img",
+    "img alt='Logo' src={logo}": "img", "form": "form", "menu": "list", "section aria-label='News'": "region",
     "ol": "list", "option": "option", "output": "status", "progress": "progressbar", "select": "combobox",
     "select multiple": "listbox", "select size='4'": "listbox", "table": "table", "tbody": "rowgroup",
     "td": "cell", "textarea": "textbox", "th": "columnheader", "th scope='row'": "rowheader", "tr": "row",

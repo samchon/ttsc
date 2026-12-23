@@ -310,8 +310,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-empty-file"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `for...of` over index-based `for` loops over arrays. A loop that
-   * uses the array for more than reading the current element is accepted.
+   * Prefer `for...of` over index-based `for` loops over arrays. A loop without
+   * a block as body, or one that uses the array for more than reading the
+   * current element, is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
    */
@@ -452,7 +453,8 @@ export interface ITtscLintUnicornRules {
   /**
    * Reject `process.exit()`; throw or return a non-zero status instead. Files
    * with a hashbang, files that load `worker_threads` and handlers of
-   * `process.on` / `process.once` are accepted.
+   * `process.on` / `process.once` are accepted. Unlike upstream, a name imported
+   * from the `process` module is read as `process`, because it is that object.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-process-exit.md
    */
@@ -584,10 +586,11 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-collection-argument"?: TtscLintRuleSetting;
 
   /**
-   * Reject `Error.captureStackTrace(this)` in the constructor of a class that
-   * extends a built-in error, which captures the stack already. A second
-   * argument must be the class itself, `new.target` or `this.constructor`;
-   * another function removes frames and is accepted.
+   * Reject `Error.captureStackTrace(this, MyError)` in the constructor of a
+   * class that extends a built-in error, which captures the stack already. The
+   * second argument must be the class itself, `new.target` or
+   * `this.constructor`; a call without it, or with another function, keeps other
+   * frames and is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
    */
@@ -756,8 +759,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-blob-reading-methods"?: TtscLintRuleSetting;
 
   /**
-   * Prefer class field declarations over constructor assignments of a literal
-   * to `this.field`, unless an earlier statement could tell the difference.
+   * Prefer class field declarations over the assignments of a literal to
+   * `this.field` with which a constructor starts. The first other statement,
+   * `super()` included, ends the check.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-class-fields.md
    */
@@ -1158,8 +1162,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require throwing `TypeError` (not a bare `Error`) when the surrounding `if`
-   * is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or
-   * several of them.
+   * is a runtime type check: `typeof`, `instanceof`, a method such as
+   * `Array.isArray` or `_.isString`, or several of them. A comparison of
+   * `typeof` with `"undefined"` and `instanceof` an error class are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-type-error.md
    */

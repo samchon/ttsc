@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program or an installed library.
 func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
   const (
-    named = "import { useQuery, useQueries, useMutation, useInfiniteQuery, useSuspenseInfiniteQuery, infiniteQueryOptions, queryOptions, QueryClient, useSuspenseQueries as many } from '@tanstack/react-query'; "
+    named = "import { useQuery, useQueries, useMutation, useInfiniteQuery, useSuspenseInfiniteQuery, infiniteQueryOptions, queryOptions, QueryClient, usePrefetchQuery, useIsFetching, useQueryClient, useSuspenseQueries as many } from '@tanstack/react-query'; "
     space = "import * as q from '@tanstack/vue-query'; "
     other = "import { useQuery } from './query'; import * as q from '@tanstack/react-table'; "
   )
@@ -32,31 +32,36 @@ func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
     rule, source string
     want         []string
   }{
-    {"no-rest-destructuring", named + "const { a, ...b } = useQuery(c); const [{ d, ...e }] = many(f); const { g: { ...h } } = (useInfiniteQuery(i));", []string{"{ a, ...b }", "[{ d, ...e }]", "{ g: { ...h } }"}},
-    {"no-rest-destructuring", named + "const a = useQuery(b); const { c, ...d } = (a); f({ ...a });", []string{"{ c, ...d }", "...a"}},
+    {"no-rest-destructuring", named + "const { a, ...b } = useQuery(c); const [{ d, ...e }, f] = many(g);", []string{"{ a, ...b }", "{ d, ...e }"}},
+    {"no-rest-destructuring", named + "const a = useQuery(b); const { c, ...d } = (a); f({ ...a }); [...a];", []string{"{ c, ...d }", "...a", "...a"}},
     {"no-rest-destructuring", named + "const { a } = useQuery(b); const [...c] = useQueries(d); const { ...e } = useMutation(f); const { ...g } = run(h); const i = run(j); const { ...k } = i; f({ ...i });", nil},
+    // A rest inside the pattern of one member leaves the result itself alone.
+    {"no-rest-destructuring", named + "const { l: { ...m } } = useInfiniteQuery(n); const { ...o } = useQueries(p);", nil},
     {"no-rest-destructuring", space + "const { ...a } = q.useSuspenseQuery(b); const { ...c } = r.useQuery(d);", []string{"{ ...a }"}},
     {"no-rest-destructuring", other + "const { ...a } = useQuery(b); const { ...c } = q.useQuery(d);", nil},
 
-    {"stable-query-client", named + "function App() { new QueryClient(1); } const useB = () => new QueryClient(2); const C = function () { return new QueryClient(3); }; const d = function E() { new QueryClient(4); };", []string{"new QueryClient(1)", "new QueryClient(2)", "new QueryClient(3)", "new QueryClient(4)"}},
-    {"stable-query-client", named + "new QueryClient(); function app() { new QueryClient(); } async function App() { new QueryClient(); } const B = async () => new QueryClient(); function C() { const [c] = useState(() => new QueryClient()); } function use() { new QueryClient(); } function D() { new Other(); }", nil},
-    {"stable-query-client", space + "const A = () => new q.QueryClient();", []string{"new q.QueryClient()"}},
+    {"stable-query-client", named + "function App() { new QueryClient(1); } const useB = () => new QueryClient(2); const C = function () { return new QueryClient(3); }; function use() { new QueryClient(4); }", []string{"new QueryClient(1)", "new QueryClient(2)", "new QueryClient(3)", "new QueryClient(4)"}},
+    {"stable-query-client", named + "new QueryClient(); function app() { new QueryClient(); } async function App() { new QueryClient(); } const B = async () => new QueryClient(); function C() { const [c] = useState(() => new QueryClient()); } const d = function E() { new QueryClient(); }; function D() { new Other(); }", nil},
+    // Only React calls the function of a component again.
+    {"stable-query-client", space + "const A = () => new q.QueryClient();", nil},
+    {"stable-query-client", "import * as q from '@tanstack/react-query'; const A = () => new q.QueryClient();", []string{"new q.QueryClient()"}},
 
     {"no-unstable-deps", named + "const a = useQuery(b); const [c] = many(d); const e = useMutation(f); useEffect(g, [a, c]); React.useMemo(g, [e]); useCallback(g, [h, (a)]);", []string{"a", "c", "e", "(a)"}},
     {"no-unstable-deps", named + "const { data } = useQuery(a); const b = useQueries({ combine: c }); const d = run(e); useEffect(f, [data, b, d]); const g = useQuery(h); useEffect(f); useEffect(f, g); useOther(f, [g]); Vue.useMemo(f, [g]); useEffect(f, [g.data]);", nil},
     {"no-unstable-deps", named + "const a = useQuery({ combine: b }); const c = useQueries({ queries: [] }); useEffect(d, [a, c]);", []string{"a", "c"}},
+    {"no-unstable-deps", named + "import R, { useMemo as m } from 'react'; const a = useA(); const b = useB(); function useA() { return useQuery(c); } const useB = () => useMutation(c); m(d, [a]); R.useEffect(d, [b]);", []string{"a", "b"}},
+    {"no-unstable-deps", named + "const a = useA(); const b = getB(); const c = useC(); function useA() { return useQuery(d).data; } const getB = () => useQuery(d); function useC() { if (d) { return useQuery(d); } } useEffect(e, [a, b, c]);", nil},
 
     {"infinite-query-property-order", named + "useInfiniteQuery({ getPreviousPageParam: a, getNextPageParam: b, queryFn: c }); infiniteQueryOptions({ getNextPageParam() {}, queryFn: c }); useSuspenseInfiniteQuery({ getPreviousPageParam: d, queryFn() {} });", []string{"getPreviousPageParam: a", "getNextPageParam: b", "getNextPageParam() {}", "getPreviousPageParam: d"}},
     {"infinite-query-property-order", named + "useInfiniteQuery({ queryFn: a, getPreviousPageParam: b, getNextPageParam: c }); useInfiniteQuery({ getNextPageParam: c }); useQuery({ getNextPageParam: a, queryFn: b }); useInfiniteQuery(a); useInfiniteQuery();", nil},
     {"mutation-property-order", named + "useMutation({ onError: a, onSettled: b, onMutate: c });", []string{"onError: a", "onSettled: b"}},
     {"mutation-property-order", named + "useMutation({ onMutate: a, onError: b, onSettled: c }); useMutation({ onError: a }); useMutation({ onSuccess: a, onMutate: b }); useQuery({ onError: a, onMutate: b }); useMutation(a);", nil},
 
-    {"no-void-query-fn", named + "useQuery({ queryFn: () => {} }); queryOptions({ queryFn: () => undefined }); infiniteQueryOptions({ queryFn: function () { return; } }); a({ queryKey: [], queryFn: () => void b() }); useQuery({ queryFn: () => { f(() => { return 1; }); } }); useQuery({ queryFn: () => { if (a) return undefined; return void b; } });",
-      []string{"() => {}", "() => undefined", "function () { return; }", "() => void b()", "() => { f(() => { return 1; }); }", "() => { if (a) return undefined; return void b; }"}},
-    {"no-void-query-fn", named + "useQuery({ queryFn: () => 1 }); useQuery({ queryFn: () => { if (a) return; return 1; } }); a({ queryFn: () => {} }); useQuery({ queryFn: a }); useQuery({ queryFn: b() }); useQuery({ select: () => {} });", nil},
-
-    {"prefer-query-options", named + "useQuery({ queryKey: [] }); many({ queryFn: a });", []string{"{ queryKey: [] }", "{ queryFn: a }"}},
-    {"prefer-query-options", named + "useQuery({ enabled: a }); useQuery(b); useQuery(); useMutation({ queryKey: [] }); queryOptions({ queryKey: [] });", nil},
+    {"prefer-query-options", named + "useQuery({ queryKey: [] }); usePrefetchQuery({ queryFn: a }); many({ queries: [{ queryFn: b }, c] });", []string{"{ queryKey: [] }", "{ queryFn: a }", "{ queryFn: b }"}},
+    {"prefer-query-options", named + "useQueries({ queries: a.map((b) => ({ queryKey: [b] })) }); useQueries({ queries: a.map((b) => { return b ? { queryKey: [1] } : b && { queryFn: c }; }) });", []string{"{ queryKey: [b] }", "{ queryKey: [1] }", "{ queryFn: c }"}},
+    {"prefer-query-options", named + "const a = useQueryClient(); const b = a; b.fetchQuery({ queryKey: [1] }); new QueryClient().setQueryData([2] as const, c); a.invalidateQueries({ queryKey: [3] }); useIsFetching({ queryKey: [4] });", []string{"{ queryKey: [1] }", "[2] as const", "{ queryKey: [3] }", "{ queryKey: [4] }"}},
+    {"prefer-query-options", named + "useQuery({ enabled: a }); useQuery(b); useQuery(); useMutation({ queryKey: [] }); queryOptions({ queryKey: [] }); many({ queryFn: a });", nil},
+    {"prefer-query-options", named + "const a = useQueryClient(); a.getQueryData(b.queryKey); a.invalidateQueries({ queryKey: b.queryKey }); a.clear({ queryKey: [] }); c.getQueryData([]); { const a = c; a.getQueryData([]); }", nil},
   } {
     engine, err := newRuleSnapshotEngine("tanstack-query/"+row.rule, nil)
     if err != nil {

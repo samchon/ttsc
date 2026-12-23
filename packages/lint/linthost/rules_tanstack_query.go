@@ -2,19 +2,22 @@ package linthost
 
 import (
   "fmt"
+  "regexp"
   "slices"
   "strings"
-  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type tanstackQueryRule struct {
-  name string
-  run  func(*Context, *shimast.Node)
+  name  string
+  typed bool
+  run   func(*Context, *shimast.Node)
 }
 
 func (r tanstackQueryRule) Name() string           { return "tanstack-query/" + r.name }
+func (r tanstackQueryRule) NeedsTypeChecker() bool { return r.typed }
 func (r tanstackQueryRule) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (r tanstackQueryRule) Check(ctx *Context, node *shimast.Node) {
   if r.run != nil {
@@ -29,6 +32,12 @@ type tanstackImports struct {
 }
 
 func collectTanstackImports(ctx *Context) tanstackImports {
+  return tanstackImportsFrom(ctx, isTanstackQueryModule)
+}
+
+// tanstackImportsFrom collects the names that the file imports from the modules
+// that accepts holds for.
+func tanstackImportsFrom(ctx *Context, accepts func(module string) bool) tanstackImports {
   imports := tanstackImports{
     values:     map[string]string{},
     namespaces: map[string]bool{},
@@ -43,8 +52,7 @@ func collectTanstackImports(ctx *Context) tanstackImports {
     if clause == nil {
       return
     }
-    module := stringLiteralText(decl.ModuleSpecifier)
-    if !isTanstackQueryModule(module) {
+    if !accepts(stringLiteralText(decl.ModuleSpecifier)) {
       return
     }
     if name := identifierText(clause.Name()); name != "" {
@@ -186,150 +194,102 @@ func arrayElements(node *shimast.Node) []*shimast.Node {
   return arr.Elements.Nodes
 }
 
-func bindingPatternHasObjectRest(node *shimast.Node) bool {
-  node = stripParens(node)
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindObjectBindingPattern:
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return false
-    }
-    for _, elementNode := range pattern.Elements.Nodes {
-      if elementNode.Kind != shimast.KindBindingElement {
-        continue
-      }
-      element := elementNode.AsBindingElement()
-      if element == nil {
-        continue
-      }
-      if element.DotDotDotToken != nil {
-        return true
-      }
-      if bindingPatternHasObjectRest(element.Name()) {
-        return true
-      }
-    }
-  case shimast.KindArrayBindingPattern:
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return false
-    }
-    for _, elementNode := range pattern.Elements.Nodes {
-      if elementNode.Kind != shimast.KindBindingElement {
-        continue
-      }
-      element := elementNode.AsBindingElement()
-      if element != nil && bindingPatternHasObjectRest(element.Name()) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func collectBindingIdentifierNames(node *shimast.Node, names map[string]bool, includeObjectPattern bool) {
-  if node == nil {
-    return
-  }
-  if name := identifierText(node); name != "" {
-    names[name] = true
-    return
-  }
-  switch node.Kind {
-  case shimast.KindArrayBindingPattern:
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return
-    }
-    for _, elementNode := range pattern.Elements.Nodes {
-      if elementNode.Kind != shimast.KindBindingElement {
-        continue
-      }
-      element := elementNode.AsBindingElement()
-      if element != nil {
-        collectBindingIdentifierNames(element.Name(), names, includeObjectPattern)
-      }
-    }
-  case shimast.KindObjectBindingPattern:
-    if !includeObjectPattern {
-      return
-    }
-    pattern := node.AsBindingPattern()
-    if pattern == nil || pattern.Elements == nil {
-      return
-    }
-    for _, elementNode := range pattern.Elements.Nodes {
-      if elementNode.Kind != shimast.KindBindingElement {
-        continue
-      }
-      element := elementNode.AsBindingElement()
-      if element != nil {
-        collectBindingIdentifierNames(element.Name(), names, includeObjectPattern)
-      }
-    }
-  }
+// isObjectRestPattern reports whether name is an object pattern with a rest of
+// its own. A rest deeper in it reads one member of the object alone.
+func isObjectRestPattern(name *shimast.Node) bool {
+  return name != nil && name.Kind == shimast.KindObjectBindingPattern &&
+    slices.ContainsFunc(name.AsBindingPattern().Elements.Nodes, func(element *shimast.Node) bool {
+      return element.AsBindingElement().DotDotDotToken != nil
+    })
 }
 
 func runNoRestDestructuring(ctx *Context, root *shimast.Node) {
+  const message = "Object rest destructuring on a TanStack Query result observes all result changes."
   imports := collectTanstackImports(ctx)
-  tracked := map[string]bool{}
-
+  givesResult := func(call *shimast.CallExpression) bool {
+    return isQueryHook(callTanstackName(call, imports)) || returnsQueryResult(ctx, call)
+  }
+  calls := map[string][]*shimast.CallExpression{}
   forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
-    decl := node.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil {
-      return
-    }
-    init := stripParens(decl.Initializer)
+    init, name := stripParens(node.Initializer()), node.Name()
     if init == nil || init.Kind != shimast.KindCallExpression {
       return
     }
     call := init.AsCallExpression()
-    if call == nil {
-      return
-    }
-    name := callTanstackName(call, imports)
-    if !isQueryHook(name) {
-      return
-    }
-    if bindingPatternHasObjectRest(decl.Name()) {
-      ctx.Report(decl.Name(), "Object rest destructuring on a TanStack Query result observes all result changes.")
-      return
-    }
-    if id := identifierText(decl.Name()); id != "" {
-      tracked[id] = true
+    switch {
+    case name.Kind == shimast.KindIdentifier:
+      calls[identifierText(name)] = append(calls[identifierText(name)], call)
+    case isUseQueriesHook(callTanstackName(call, imports)):
+      // The result is a list of results.
+      if name.Kind == shimast.KindArrayBindingPattern {
+        for _, element := range name.AsBindingPattern().Elements.Nodes {
+          if isObjectRestPattern(element.Name()) {
+            ctx.Report(element.Name(), message)
+          }
+        }
+      }
+    case isObjectRestPattern(name) && givesResult(call):
+      ctx.Report(name, message)
     }
   })
 
-  if len(tracked) == 0 {
-    return
+  holdsResult := func(expression *shimast.Node) bool {
+    return slices.ContainsFunc(calls[identifierText(stripParens(expression))], givesResult)
   }
   forEachFileNodeOf(ctx, []shimast.Kind{
     shimast.KindVariableDeclaration,
     shimast.KindSpreadAssignment,
+    shimast.KindSpreadElement,
   }, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindVariableDeclaration:
-      decl := node.AsVariableDeclaration()
-      if decl == nil || decl.Initializer == nil {
-        return
+    if node.Kind == shimast.KindVariableDeclaration {
+      if isObjectRestPattern(node.Name()) && holdsResult(node.Initializer()) {
+        ctx.Report(node.Name(), message)
       }
-      if tracked[identifierText(stripParens(decl.Initializer))] && bindingPatternHasObjectRest(decl.Name()) {
-        ctx.Report(decl.Name(), "Object rest destructuring on a TanStack Query result observes all result changes.")
-      }
-    case shimast.KindSpreadAssignment:
-      spread := node.AsSpreadAssignment()
-      if spread != nil && tracked[identifierText(stripParens(spread.Expression))] {
-        ctx.Report(node, "Spreading a TanStack Query result observes all result changes.")
-      }
+    } else if holdsResult(node.Expression()) {
+      ctx.Report(node, "Spreading a TanStack Query result observes all result changes.")
     }
   })
 }
 
+// queryResultTypes are the names of the types that the query hooks return.
+var queryResultTypes = []string{
+  "UseBaseQueryResult",
+  "UseQueryResult",
+  "UseSuspenseQueryResult",
+  "DefinedUseQueryResult",
+  "UseInfiniteQueryResult",
+  "UseSuspenseInfiniteQueryResult",
+  "DefinedUseInfiniteQueryResult",
+  "QueryObserverResult",
+  "InfiniteQueryObserverResult",
+}
+
+// returnsQueryResult reports whether the declared type of a called function, such
+// as a hook that wraps useQuery, returns a query result.
+func returnsQueryResult(ctx *Context, call *shimast.CallExpression) bool {
+  if ctx.Checker == nil {
+    return false
+  }
+  signatures := ctx.Checker.GetSignaturesOfType(ctx.Checker.GetTypeAtLocation(call.Expression), shimchecker.SignatureKindCall)
+  return slices.ContainsFunc(signatures, func(signature *shimchecker.Signature) bool {
+    return isQueryResultType(ctx.Checker.GetReturnTypeOfSignature(signature))
+  })
+}
+
+func isQueryResultType(t *shimchecker.Type) bool {
+  if t == nil {
+    return false
+  }
+  for _, symbol := range []*shimast.Symbol{shimchecker.Type_getTypeNameSymbol(t), t.Symbol()} {
+    if symbol != nil && slices.Contains(queryResultTypes, symbol.Name) {
+      return true
+    }
+  }
+  return t.Flags()&shimchecker.TypeFlagsUnion != 0 && slices.ContainsFunc(t.Types(), isQueryResultType)
+}
+
 func runStableQueryClient(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(ctx)
+  imports := tanstackImportsFrom(ctx, func(module string) bool { return module == "@tanstack/react-query" })
   forEachFileNode(ctx, shimast.KindNewExpression, func(node *shimast.Node) {
     expr := node.AsNewExpression()
     if expr == nil || newTanstackName(expr, imports) != "QueryClient" {
@@ -355,79 +315,77 @@ func nearestFunction(node *shimast.Node) *shimast.Node {
   return nil
 }
 
+// functionLikeName returns the name of the variable that holds a function, or
+// else the function's own.
 func functionLikeName(node *shimast.Node) string {
-  if node == nil {
-    return ""
+  if _, parent := outsideWrappers(node); parent != nil && parent.Kind == shimast.KindVariableDeclaration {
+    if name := identifierText(parent.Name()); name != "" {
+      return name
+    }
   }
   switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    return identifierText(node.AsFunctionDeclaration().Name())
-  case shimast.KindFunctionExpression:
-    expr := node.AsFunctionExpression()
-    if expr != nil {
-      if name := identifierText(expr.Name()); name != "" {
-        return name
-      }
-    }
-  }
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind != shimast.KindVariableDeclaration {
-      continue
-    }
-    if decl := cur.AsVariableDeclaration(); decl != nil && stripParens(decl.Initializer) == node {
-      return identifierText(decl.Name())
-    }
+  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression:
+    return identifierText(node.Name())
   }
   return ""
 }
 
 func isReactComponentOrHookName(name string) bool {
-  if name == "" {
-    return false
-  }
-  first, _ := utf8FirstRune(name)
-  return unicode.IsUpper(first) || (strings.HasPrefix(name, "use") && len(name) > 3)
-}
-
-func utf8FirstRune(text string) (rune, int) {
-  for i, r := range text {
-    return r, i
-  }
-  return 0, 0
+  return strings.HasPrefix(name, "use") || name != "" && name[0] >= 'A' && name[0] <= 'Z'
 }
 
 func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
   imports := collectTanstackImports(ctx)
-  tracked := map[string]bool{}
-
-  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
-    decl := node.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil {
-      return
+  callsHook := func(node *shimast.Node) bool {
+    if node == nil || node.Kind != shimast.KindCallExpression {
+      return false
     }
-    init := stripParens(decl.Initializer)
-    if init == nil || init.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := init.AsCallExpression()
-    if call == nil {
-      return
-    }
+    call := node.AsCallExpression()
     name := callTanstackName(call, imports)
-    if !isQueryResultHook(name) {
-      return
+    return isQueryResultHook(name) &&
+      (!isUseQueriesHook(name) || objectProperty(firstArgumentObject(call), "combine") == nil)
+  }
+
+  // A hook of the file that returns such a call hands its result on.
+  wrappers := map[string]bool{}
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindFunctionDeclaration,
+    shimast.KindVariableDeclaration,
+  }, func(node *shimast.Node) {
+    fn, name := node, identifierText(node.Name())
+    if node.Kind == shimast.KindVariableDeclaration {
+      fn = stripParens(node.Initializer())
     }
-    if isUseQueriesHook(name) {
-      if arg := firstArgumentObject(call); objectProperty(arg, "combine") != nil {
-        return
-      }
+    if customHookName.MatchString(name) && solidIsFunction(fn) && callsHook(onlyReturnedExpression(fn.Body())) {
+      wrappers[name] = true
     }
-    collectBindingIdentifierNames(decl.Name(), tracked, false)
   })
 
+  tracked := map[string]bool{}
+  forEachFileNode(ctx, shimast.KindVariableDeclaration, func(node *shimast.Node) {
+    init, name := stripParens(node.Initializer()), node.Name()
+    if init == nil || init.Kind != shimast.KindCallExpression ||
+      !callsHook(init) && !wrappers[identifierText(stripParens(init.Expression()))] {
+      return
+    }
+    names := []*shimast.Node{name}
+    if name.Kind == shimast.KindArrayBindingPattern {
+      names = names[:0]
+      for _, element := range name.AsBindingPattern().Elements.Nodes {
+        names = append(names, element.Name())
+      }
+    }
+    for _, name := range names {
+      if text := identifierText(name); text != "" {
+        tracked[text] = true
+      }
+    }
+  })
+
+  react := tanstackImportsFrom(ctx, func(module string) bool { return module == "react" })
   forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
-    if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) < 2 || !isReactDepsHook(call.Expression) {
+    if call.Arguments == nil || len(call.Arguments.Nodes) < 2 || !isReactDepsHook(call.Expression, react) {
       return
     }
     deps := stripParens(call.Arguments.Nodes[1])
@@ -442,21 +400,46 @@ func runNoUnstableDeps(ctx *Context, root *shimast.Node) {
   })
 }
 
-func isReactDepsHook(expr *shimast.Node) bool {
-  if name := identifierText(stripParens(expr)); name == "useEffect" || name == "useCallback" || name == "useMemo" {
-    return true
+// customHookName matches the name of a hook.
+var customHookName = regexp.MustCompile(`^use[A-Z0-9]`)
+
+// onlyReturnedExpression returns the expression that a function body gives, or
+// nil for a block with no return statement of its own or with several.
+func onlyReturnedExpression(body *shimast.Node) *shimast.Node {
+  if body == nil || body.Kind != shimast.KindBlock {
+    return stripParens(body)
   }
+  var returned *shimast.Node
+  for _, stmt := range body.Statements() {
+    if stmt.Kind != shimast.KindReturnStatement {
+      continue
+    }
+    if returned != nil {
+      return nil
+    }
+    returned = stmt
+  }
+  if returned == nil {
+    return nil
+  }
+  return stripParens(returned.Expression())
+}
+
+// isReactDepsHook reports whether expr names a React hook with a dependency
+// array, by its own name, by the name the file imports it as, or as a member of
+// React.
+func isReactDepsHook(expr *shimast.Node, react tanstackImports) bool {
   expr = stripParens(expr)
-  if expr == nil || expr.Kind != shimast.KindPropertyAccessExpression {
-    return false
+  name := tanstackCalleeName(expr, react)
+  if name == "" {
+    name = identifierText(expr)
   }
-  access := expr.AsPropertyAccessExpression()
-  if access == nil {
-    return false
+  if expr.Kind == shimast.KindPropertyAccessExpression {
+    if object := identifierText(expr.Expression()); object == "React" || react.values[object] == "default" {
+      name = identifierText(expr.Name())
+    }
   }
-  name := identifierText(access.Name())
-  return (identifierText(access.Expression) == "React" || identifierText(access.Expression) == "react") &&
-    (name == "useEffect" || name == "useCallback" || name == "useMemo")
+  return name == "useEffect" || name == "useCallback" || name == "useMemo"
 }
 
 func runInfiniteQueryPropertyOrder(ctx *Context, root *shimast.Node) {
@@ -502,22 +485,40 @@ func propertiesBefore(object *shimast.Node, first string, keys ...string) []stri
 }
 
 func runNoVoidQueryFn(ctx *Context, root *shimast.Node) {
-  imports := collectTanstackImports(ctx)
-  forEachFileNode(ctx, shimast.KindPropertyAssignment, func(node *shimast.Node) {
-    prop := node.AsPropertyAssignment()
-    if prop == nil || !namesKey(node.Name(), "queryFn") {
+  // RTK Query has an option of the same name.
+  if ctx.Checker == nil || len(collectTanstackImports(ctx).imports) == 0 {
+    return
+  }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindPropertyAssignment,
+    shimast.KindShorthandPropertyAssignment,
+    shimast.KindMethodDeclaration,
+  }, func(node *shimast.Node) {
+    if node.Parent.Kind != shimast.KindObjectLiteralExpression || !namesKey(node.Name(), "queryFn") {
       return
     }
-    parent := node.Parent
-    if parent == nil || parent.Kind != shimast.KindObjectLiteralExpression {
-      return
+    queryFn := node
+    switch node.Kind {
+    case shimast.KindPropertyAssignment:
+      queryFn = stripParens(node.Initializer())
+    case shimast.KindShorthandPropertyAssignment:
+      queryFn = node.Name()
     }
-    if objectProperty(parent, "queryKey") == nil && !isTanstackOptionsArgument(parent, imports) {
-      return
+    signatures := ctx.Checker.GetSignaturesOfType(ctx.Checker.GetTypeAtLocation(queryFn), shimchecker.SignatureKindCall)
+    if len(signatures) != 0 && mayResolveToNothing(ctx.Checker, ctx.Checker.GetReturnTypeOfSignature(signatures[0])) {
+      ctx.Report(queryFn, "TanStack Query queryFn must return a value.")
     }
-    if functionReturnsOnlyVoid(stripParens(prop.Initializer)) {
-      ctx.Report(prop.Initializer, "TanStack Query queryFn must return a value.")
+  })
+}
+
+// mayResolveToNothing reports whether t, or what its Promise holds, is or
+// includes `void` or `undefined`.
+func mayResolveToNothing(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+  return slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+    if awaited := noUnsafeReturnAwaitedType(checker, part); awaited != part {
+      return mayResolveToNothing(checker, awaited)
     }
+    return part.Flags()&(shimchecker.TypeFlagsVoid|shimchecker.TypeFlagsUndefined) != 0
   })
 }
 
@@ -536,67 +537,129 @@ func isTanstackOptionsArgument(object *shimast.Node, imports tanstackImports) bo
   return isQueryHook(name) || name == "queryOptions" || name == "infiniteQueryOptions"
 }
 
-func functionReturnsOnlyVoid(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  var body *shimast.Node
-  switch node.Kind {
-  case shimast.KindArrowFunction:
-    arrow := node.AsArrowFunction()
-    if arrow == nil {
-      return false
-    }
-    body = arrow.Body
-  case shimast.KindFunctionExpression:
-    body = node.Body()
-  default:
-    return false
-  }
-  body = stripParens(body)
-  if body == nil {
-    return false
-  }
-  if body.Kind != shimast.KindBlock {
-    return isUndefinedLike(body)
-  }
-  hasReturn := false
-  returnsValue := false
-  walkDescendants(body, func(child *shimast.Node) {
-    if child == body || child.Kind != shimast.KindReturnStatement {
-      return
-    }
-    if nearestFunction(child) != node {
-      return
-    }
-    hasReturn = true
-    ret := child.AsReturnStatement()
-    if ret != nil && ret.Expression != nil && !isUndefinedLike(stripParens(ret.Expression)) {
-      returnsValue = true
-    }
-  })
-  return !hasReturn || !returnsValue
-}
-
 func isUndefinedLike(node *shimast.Node) bool {
   return node == nil || readsUndefined(node) || node.Kind == shimast.KindVoidExpression
 }
 
 func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
   imports := collectTanstackImports(ctx)
+  reportOptions := func(object *shimast.Node) {
+    if objectProperty(object, "queryKey") != nil || objectProperty(object, "queryFn") != nil {
+      ctx.Report(object, "Prefer extracting TanStack Query options with queryOptions().")
+    }
+  }
+  reportKey := func(argument, key *shimast.Node) {
+    if key = unwrapReferenceExpression(key); key != nil && key.Kind == shimast.KindArrayLiteralExpression {
+      ctx.Report(argument, "Prefer the queryKey of a queryOptions() result over one written again.")
+    }
+  }
   forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
-    name := callTanstackName(call, imports)
-    if name == "" || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+    if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
       return
     }
-    if isQueryHook(name) {
-      object := firstArgumentObject(call)
-      if objectProperty(object, "queryKey") != nil || objectProperty(object, "queryFn") != nil {
-        ctx.Report(object, "Prefer extracting TanStack Query options with queryOptions().")
+    name := callTanstackName(call, imports)
+    if name == "" {
+      name = tanstackClientMethod(ctx, call, imports)
+    }
+    argument := stripParens(call.Arguments.Nodes[0])
+    switch name {
+    case "useQuery", "useInfiniteQuery", "useSuspenseQuery", "useSuspenseInfiniteQuery",
+      "usePrefetchQuery", "usePrefetchInfiniteQuery",
+      "fetchQuery", "prefetchQuery", "fetchInfiniteQuery", "prefetchInfiniteQuery",
+      "ensureQueryData", "ensureInfiniteQueryData":
+      reportOptions(argument)
+    case "useQueries", "useSuspenseQueries":
+      for _, query := range tanstackListedQueries(objectPropertyValue(argument, "queries")) {
+        reportOptions(query)
       }
+    case "getQueryData", "setQueryData", "getQueryState", "setQueryDefaults", "getQueryDefaults":
+      reportKey(argument, argument)
+    case "useIsFetching", "invalidateQueries", "cancelQueries", "refetchQueries", "removeQueries",
+      "resetQueries", "isFetching", "getQueriesData", "setQueriesData":
+      reportKey(argument, objectPropertyValue(argument, "queryKey"))
     }
   })
+}
+
+// tanstackClientMethod returns the method that a call reads from a query client,
+// or "". A client comes from `useQueryClient()` or `new QueryClient()`, directly
+// or through constants.
+func tanstackClientMethod(ctx *Context, call *shimast.CallExpression, imports tanstackImports) string {
+  callee := stripParens(call.Expression)
+  if callee.Kind != shimast.KindPropertyAccessExpression {
+    return ""
+  }
+  client := unwrapReferenceExpression(callee.Expression())
+  for seen := map[*shimast.Node]bool{}; client != nil && client.Kind == shimast.KindIdentifier && !seen[client]; {
+    seen[client] = true
+    client = unwrapReferenceExpression(constantInitializer(ctx, client))
+  }
+  source := ""
+  if client != nil {
+    switch client.Kind {
+    case shimast.KindCallExpression:
+      source = callTanstackName(client.AsCallExpression(), imports)
+    case shimast.KindNewExpression:
+      source = newTanstackName(client.AsNewExpression(), imports)
+    }
+  }
+  if source != "useQueryClient" && source != "QueryClient" {
+    return ""
+  }
+  return identifierText(callee.Name())
+}
+
+// tanstackListedQueries returns the elements of a `queries` list, or the objects
+// that the callback of a `.map()` makes for it.
+func tanstackListedQueries(list *shimast.Node) []*shimast.Node {
+  list = unwrapReferenceExpression(list)
+  if list == nil {
+    return nil
+  }
+  switch list.Kind {
+  case shimast.KindArrayLiteralExpression:
+    return list.AsArrayLiteralExpression().Elements.Nodes
+  case shimast.KindCallExpression:
+    call := list.AsCallExpression()
+    if solidCallPropertyName(call, "map") && call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
+      if mapper := stripParens(call.Arguments.Nodes[0]); solidIsFunction(mapper) {
+        return returnedObjects(mapper.Body())
+      }
+    }
+  }
+  return nil
+}
+
+// returnedObjects returns the object literals that a function body, or an
+// expression in it, can give.
+func returnedObjects(node *shimast.Node) []*shimast.Node {
+  node = unwrapReferenceExpression(node)
+  if node == nil {
+    return nil
+  }
+  switch node.Kind {
+  case shimast.KindObjectLiteralExpression:
+    return []*shimast.Node{node}
+  case shimast.KindBlock:
+    var objects []*shimast.Node
+    for _, stmt := range node.Statements() {
+      if stmt.Kind == shimast.KindReturnStatement {
+        objects = append(objects, returnedObjects(stmt.Expression())...)
+      }
+    }
+    return objects
+  case shimast.KindConditionalExpression:
+    conditional := node.AsConditionalExpression()
+    return append(returnedObjects(conditional.WhenTrue), returnedObjects(conditional.WhenFalse)...)
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    switch binary.OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
+      return append(returnedObjects(binary.Left), returnedObjects(binary.Right)...)
+    }
+  }
+  return nil
 }
 
 func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
@@ -631,10 +694,10 @@ func runExhaustiveDeps(ctx *Context, root *shimast.Node) {
 func init() {
   Register(tanstackQueryRule{name: "exhaustive-deps", run: runExhaustiveDeps})
   Register(tanstackQueryRule{name: "stable-query-client", run: runStableQueryClient})
-  Register(tanstackQueryRule{name: "no-rest-destructuring", run: runNoRestDestructuring})
+  Register(tanstackQueryRule{name: "no-rest-destructuring", typed: true, run: runNoRestDestructuring})
   Register(tanstackQueryRule{name: "no-unstable-deps", run: runNoUnstableDeps})
   Register(tanstackQueryRule{name: "infinite-query-property-order", run: runInfiniteQueryPropertyOrder})
   Register(tanstackQueryRule{name: "mutation-property-order", run: runMutationPropertyOrder})
-  Register(tanstackQueryRule{name: "no-void-query-fn", run: runNoVoidQueryFn})
+  Register(tanstackQueryRule{name: "no-void-query-fn", typed: true, run: runNoVoidQueryFn})
   Register(tanstackQueryRule{name: "prefer-query-options", run: runPreferQueryOptions})
 }

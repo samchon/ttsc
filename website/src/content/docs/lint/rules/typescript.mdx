@@ -23,7 +23,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-array-delete`](#rule-typescript-no-array-delete): Reject `delete arr[i]` against array elements.
 - [`typescript/no-array-for-each`](#rule-typescript-no-array-for-each): Prefer `for ... of` over `Array.prototype.forEach()`.
 - [`typescript/no-base-to-string`](#rule-typescript-no-base-to-string): Reject string-coercion contexts where `x` has a type.
-- [`typescript/no-extraneous-class`](#rule-typescript-no-extraneous-class): Reject classes that exist purely as a namespace for static members or that are entirely empty.
+- [`typescript/no-extraneous-class`](#rule-typescript-no-extraneous-class): Reject classes without an instance member.
 - [`typescript/no-confusing-non-null-assertion`](#rule-typescript-no-confusing-non-null-assertion): Reject non-null assertions placed where they visually merge with a following operator.
 - [`typescript/no-confusing-void-expression`](#rule-typescript-no-confusing-void-expression): Reject `void X` expressions used in any position.
 - [`typescript/no-deprecated`](#rule-typescript-no-deprecated): Reject references to declarations marked `@deprecated` in their JSDoc.
@@ -253,6 +253,8 @@ The getter form re-runs the body on every read and obscures that the value is fi
 
 Skipped when the class also declares a `set` accessor for the same member name, whose side effects a field cannot reproduce, and when the getter has `override`, because a field cannot override an accessor.
 
+Unlike upstream, a negative number (`-1`) counts as a literal, because it has a literal type as well.
+
 Example:
 
 ```ts
@@ -350,7 +352,7 @@ export { OnlyType };
 
 ### `typescript/consistent-type-imports`
 
-Require imports that only reference types to use `import type {}` so the import has no runtime cost. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
+Require imports that only reference types to use `import type {}` so the import has no runtime cost. A name used only as a type beside a value in one import is reported too. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
 
 Example:
 
@@ -467,9 +469,11 @@ const message = `value: ${plain}`;
 
 ### `typescript/no-extraneous-class`
 
-Reject classes that exist purely as a namespace for static members or that are entirely empty.
+Reject classes without an instance member: those that are empty, hold only static members, or hold nothing but a constructor.
 
 A namespace import or plain functions are clearer than `class Util { static foo() {} }`, the class adds indirection without providing instance behavior.
+
+A class that extends another one is accepted. Unlike upstream, so is one that `implements` an interface, because its instances stand for that interface.
 
 Example:
 
@@ -1563,6 +1567,8 @@ const first = list.filter((s) => s.length > 0)[0];
 
 Prefer a function type over an interface or an object type literal that declares only a single call signature, the function type is shorter and composes better with structural typing.
 
+Unlike upstream, an interface that merges with another declaration of its name is accepted, because a type alias cannot merge.
+
 Example:
 
 ```ts
@@ -1862,6 +1868,8 @@ Without a comparator both methods coerce elements to strings and sort lexically,
 
 Type-aware via the Checker: only fires when the receiver is provably an array or tuple, so user-defined methods named `sort` / `toSorted` on non-array types do not trigger the rule. An array that holds nothing but strings passes.
 
+The Checker decides two cases that upstream leaves out: a list that may be missing (`list?.sort()`) counts as a list, and a tuple or a union of string arrays counts as strings.
+
 Example:
 
 ```ts
@@ -1879,9 +1887,9 @@ Reject `async` functions that have no `await` expression and return no promise.
 
 An async function with no `await` only inflates the return type to `Promise<T>` without doing any asynchronous work; collapse it to a sync function.
 
-Type-aware via the Checker, which upstream uses for the same purpose: a function that returns a promise is accepted without an `await`, because marking it `async` states the contract for callers and forwards the inner promise. A `for await` loop counts as an await; it is spelled as a for-of carrying an await modifier rather than as an await expression.
+Type-aware via the Checker, which upstream uses for the same purpose: a function that returns a promise is accepted without an `await`, because marking it `async` states the contract for callers and forwards the inner promise. A `for await` loop and an `await using` declaration count as an await.
 
-Async generators are accepted as long as they have at least one `yield`.
+An empty function is accepted, and so is an async generator that yields a promise or delegates to an async iterable.
 
 Example:
 

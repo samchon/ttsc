@@ -252,7 +252,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-constant-condition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-constant-condition.ts): rejects constant conditions.
 - [`no-constructor-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-constructor-return.ts): reject `return X;` (with a value) inside a class constructor.
 - [`no-continue`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-continue.ts): rejects `continue` statements.
-- [`no-control-regex`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-control-regex.ts): rejects control characters in regular expressions.
+- [`no-control-regex`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-control-regex.ts): rejects control characters in regular expression literals and `RegExp` strings.
 - [`no-debugger`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-debugger.ts): rejects `debugger` statements.
 - [`no-delete-var`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-delete-var.ts): rejects deleting variables.
 - [`no-dupe-args`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-dupe-args.ts): rejects duplicate function parameters.
@@ -322,7 +322,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-sparse-arrays`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-sparse-arrays.ts): rejects sparse arrays.
 - [`no-template-curly-in-string`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-template-curly-in-string.ts): rejects `${...}` text inside normal strings.
 - [`no-this-before-super`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-this-before-super.ts): reject `this` (or `super.x`) references that precede the first `super()` call in a derived constructor.
-- [`no-throw-literal`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-throw-literal.ts): rejects throwing literals.
+- [`no-throw-literal`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-throw-literal.ts): rejects throwing an expression that is never an Error.
 - [`no-undef-init`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-undef-init.ts): rejects initializing to `undefined`.
 - [`no-undefined`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-undefined.ts): rejects the global `undefined` identifier.
 - [`no-unneeded-ternary`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-unneeded-ternary.ts): rejects redundant ternary expressions.
@@ -357,7 +357,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`prefer-rest-params`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-rest-params.ts): reject reading from `arguments` in a non-arrow function body. Prefer the ES2015 rest-parameter form `(...args)`.
 - [`prefer-spread`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-spread.ts): prefers spread arguments over `.apply`.
 - [`prefer-template`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-template.ts): prefers template literals over string concatenation.
-- [`radix`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/radix.ts): requires a radix argument for `parseInt`.
+- [`radix`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/radix.ts): requires a valid radix argument for `parseInt`.
 - [`require-yield`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/require-yield.ts): requires generator functions to contain `yield`.
 - [`sort-imports`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/sort-imports.ts): reject import specifiers within a single `import` declaration that aren't alphabetically sorted.
 - [`sort-keys`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/sort-keys.ts): reject object-literal property keys that aren't alphabetically sorted.
@@ -399,7 +399,7 @@ Source: [`typescript-eslint`](https://github.com/typescript-eslint/typescript-es
 - [`typescript/no-empty-object-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-empty-object-type.ts): rejects empty object type literals.
 - [`typescript/no-explicit-any`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-explicit-any.ts): rejects explicit `any`.
 - [`typescript/no-extra-non-null-assertion`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-extra-non-null-assertion.ts): rejects repeated non-null assertions.
-- [`typescript/no-extraneous-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/typescript-no-extraneous-class.ts): reject classes that exist purely as a namespace for static members or that are entirely empty.
+- [`typescript/no-extraneous-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/typescript-no-extraneous-class.ts): reject classes without an instance member.
 - [`typescript/no-floating-promises`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-floating-promises.ts): rejects discarded built-in Promises, invalid rejection-handler chains, and Promise-bearing arrays; structural thenables, `void`, async IIFEs, and known-safe calls/types follow the rule's typed options.
 - [`typescript/no-for-in-array`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/typescript-no-for-in-array.ts): reject `for (const k in arr)` where `arr` is statically typed as an array or tuple.
 - [`typescript/no-import-type-side-effects`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-import-type-side-effects/violation.ts): hoists inline `type` modifiers into a single `import type` declaration.
@@ -605,9 +605,9 @@ Source: [`eslint-plugin-solid`](https://github.com/solidjs-community/eslint-plug
 - [`solid/no-array-handlers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-array-handlers.tsx): reject array-form `[handler, data]` event handlers easily confused with React dep arrays.
 - [`solid/no-destructure`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-destructure.tsx): reject destructured component props that lose reactive accessor wiring.
 - [`solid/no-innerhtml`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-innerhtml.tsx): reject `innerHTML` JSX props that bypass the reconciler.
-- [`solid/no-proxy-apis`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-proxy-apis.tsx): reject direct `new Proxy(...)` construction that defeats fine-grained tracking.
+- [`solid/no-proxy-apis`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-proxy-apis.tsx): reject APIs that need `Proxy`: `new Proxy(...)`, `Proxy.revocable`, `solid-js/store`, and the `mergeProps` arguments and JSX spreads that Solid turns into one.
 - [`solid/no-react-deps`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-deps.tsx): reject React-style dependency arrays passed to `createEffect`/`createMemo`/`createComputed`.
-- [`solid/no-react-specific-props`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-specific-props.tsx): reject React-only JSX prop names like `className`, `htmlFor`, and `key`.
+- [`solid/no-react-specific-props`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-specific-props.tsx): reject React-only JSX prop names like `className`, `htmlFor`, and `key` on DOM elements.
 - [`solid/no-unknown-namespaces`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-unknown-namespaces.tsx): reject JSX namespaced attributes outside Solid's known prefixes.
 - [`solid/prefer-classlist`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-prefer-classlist.tsx): prefer the `classList` JSX prop over `clsx`/`classnames` calls.
 - [`solid/prefer-for`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-prefer-for.tsx): prefer the `<For>` component over `Array#map` for JSX list rendering.
@@ -641,7 +641,7 @@ Source: [`eslint-plugin-jest`](https://github.com/jest-community/eslint-plugin-j
 - [`jest/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`jest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-describe-callback.ts): validate the shape of Jest `describe` callbacks.
 - [`jest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-expect.ts): validate `expect(...)` arity and matcher chaining: exactly one argument, terminated by a matcher call, and async matchers properly awaited.
-- [`jest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-title.ts): require non-empty Jest test and `describe` titles.
+- [`jest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-title.ts): require non-empty Jest test and `describe` titles that show their text.
 
 ### Vitest
 
@@ -661,7 +661,7 @@ Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vi
 - [`vitest/prefer-to-have-length`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-prefer-to-have-length.ts): prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-describe-callback.ts): validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-expect.ts): validate `expect(...)` arity and matcher chaining: a value with an optional message, terminated by a matcher call, and async matchers properly awaited.
-- [`vitest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-title.ts): require non-empty Vitest test and `describe` titles.
+- [`vitest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-title.ts): require non-empty Vitest test and `describe` titles that show their text.
 
 ### Testing Library
 
@@ -735,7 +735,7 @@ Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/esl
 - [`playwright/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`playwright/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-describe-callback.ts): validate the shape of Playwright `test.describe` callbacks.
 - [`playwright/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-expect.ts): validate the arguments of `expect(...)`.
-- [`playwright/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-title.ts): require non-empty Playwright test and `describe` titles.
+- [`playwright/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-title.ts): require non-empty Playwright test and `describe` titles, reading a `const` behind a name.
 
 ### Cypress
 
@@ -834,11 +834,11 @@ Source: [`eslint-plugin-unicorn`](https://github.com/sindresorhus/eslint-plugin-
 - [`unicorn/consistent-existence-index-check`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-consistent-existence-index-check.ts): compare a `const` bound to `indexOf` / `lastIndexOf` / `findIndex` / `findLastIndex` against the `-1` sentinel (`=== -1` / `!== -1`) rather than against zero (`< 0`, `>= 0`, `> -1`).
 - [`unicorn/consistent-function-scoping`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-consistent-function-scoping.ts): hoist function declarations, expressions, and (by default) arrows to the highest scope that does not capture an enclosing binding or lexical environment.
 - [`unicorn/consistent-template-literal-escape`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-consistent-template-literal-escape.ts): enforce the `\${` spelling over `$\{` when escaping `${` in template literals.
-- [`unicorn/custom-error-definition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-custom-error-definition.ts): require user-defined `Error` subclasses to set `name`, call `super(message)`, and assign their stack correctly.
+- [`unicorn/custom-error-definition`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-custom-error-definition.ts): require the constructor of an `Error` subclass to call `super(...)`.
 - [`unicorn/empty-brace-spaces`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-empty-brace-spaces.ts): reject whitespace inside empty `{}` braces.
 - [`unicorn/error-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-error-message.ts): require a non-empty `message` argument when constructing a built-in `Error`.
 - [`unicorn/escape-case`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-escape-case.ts): require consistent case for escape sequences (`\xA9` over `\xa9`, `\u00B5` over `\u00b5`).
-- [`unicorn/expiring-todo-comments`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-expiring-todo-comments.ts): require every `TODO`/`FIXME`/`XXX` comment to declare an expiration date or package version.
+- [`unicorn/expiring-todo-comments`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-expiring-todo-comments.ts): require a `[condition]` in every `TODO`/`FIXME`/`XXX` comment.
 - [`unicorn/explicit-length-check`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-explicit-length-check.ts): require explicit comparison of `.length` / `.size` instead of relying on truthy coercion.
 - [`unicorn/filename-case`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-filename-case.ts): enforce a single case style (kebab/camel/snake/pascal) for source filenames and directory names.
 - [`unicorn/import-style`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-import-style.ts): restrict each module's allowed import styles (named only, default only, namespace only); supports per-module `styles` maps, default-table extension, and per-syntax-family check toggles.
@@ -890,7 +890,7 @@ Source: [`eslint-plugin-unicorn`](https://github.com/sindresorhus/eslint-plugin-
 - [`unicorn/no-unreadable-iife`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-unreadable-iife.ts): reject an immediately called arrow whose body is an expression in parentheses.
 - [`unicorn/no-unused-properties`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-unused-properties.ts): reject object properties that are never read after definition.
 - [`unicorn/no-useless-collection-argument`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-collection-argument.ts): reject useless initializer arguments (`new Map([])`, `new Set(undefined)`, `new Set(a ?? [])`) on collection constructors.
-- [`unicorn/no-useless-error-capture-stack-trace`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-error-capture-stack-trace.ts): reject `Error.captureStackTrace(this)` in the constructor of a class that extends a built-in error; a second argument other than the class itself is accepted.
+- [`unicorn/no-useless-error-capture-stack-trace`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-error-capture-stack-trace.ts): reject `Error.captureStackTrace(this, MyError)` in the constructor of a class that extends a built-in error; another function as second argument, or none, is accepted.
 - [`unicorn/no-useless-fallback-in-spread`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-fallback-in-spread.ts): reject empty fallbacks in object spread; array and call-argument spread retain their iterable fallback.
 - [`unicorn/no-useless-iterator-to-array`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-iterator-to-array.ts): reject `iterator.toArray()` where the iterator can be consumed directly (e.g., inside `for...of`).
 - [`unicorn/no-useless-length-check`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-no-useless-length-check.ts): reject an `arr.length` check beside `arr.some()`, `arr.every()` or an `arr.forEach()` whose result nothing reads, which already handle an empty array.
@@ -910,7 +910,7 @@ Source: [`eslint-plugin-unicorn`](https://github.com/sindresorhus/eslint-plugin-
 - [`unicorn/prefer-at`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-at.ts): prefer `Array#at` / `String#at` over index arithmetic and `charAt`.
 - [`unicorn/prefer-bigint-literals`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-bigint-literals.ts): prefer integer bigint literals for safe integer Number operands or exact decimal integer strings; literal spelling requires author normalization.
 - [`unicorn/prefer-blob-reading-methods`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-blob-reading-methods.ts): prefer `Blob#arrayBuffer()` / `Blob#text()` over `FileReader#readAsArrayBuffer` / `readAsText`.
-- [`unicorn/prefer-class-fields`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-class-fields.ts): prefer class field declarations over constructor assignments to `this.field = value`.
+- [`unicorn/prefer-class-fields`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-class-fields.ts): prefer class field declarations over the literal assignments to `this.field` that start a constructor.
 - [`unicorn/prefer-classlist-toggle`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-classlist-toggle.ts): prefer `Element#classList.toggle(name, condition)` over manual `add`/`remove` branches.
 - [`unicorn/prefer-code-point`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-code-point.ts): prefer `String#codePointAt` / `String.fromCodePoint` over `charCodeAt` / `fromCharCode`.
 - [`unicorn/prefer-date-now`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/unicorn-prefer-date-now.ts): prefer Date.now() for zero-argument Date timestamp idioms; explicit constructor arguments are retained.

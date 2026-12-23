@@ -531,27 +531,28 @@ func runPlaywrightValidDescribeCallback(ctx *Context, root *shimast.Node) {
 func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
   forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     title := callArgument(call, 0)
+    if title == nil {
+      return
+    }
     switch {
     case declaresPlaywrightTest(call, chain):
     case isPlaywrightDescribeCall(chain):
-      if title != nil && isFunctionLikeKind(title) {
+      if isFunctionLikeKind(title) {
         // A suite may have no title.
         return
       }
     default:
       return
     }
-    if title != nil && title.Kind == shimast.KindIdentifier {
+    if title.Kind == shimast.KindIdentifier {
       if title = stripParens(constantInitializer(ctx, title)); title == nil {
         return
       }
     }
-    if title != nil {
-      switch title.Kind {
-      case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-        // The source does not tell what the name holds.
-        return
-      }
+    switch title.Kind {
+    case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      // The source does not tell what the name holds.
+      return
     }
     if !isTestTitle(title) {
       ctx.Report(node, "Playwright test title must be a non-empty string.")

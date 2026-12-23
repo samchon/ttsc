@@ -40,10 +40,10 @@ func (noArrayForEach) Check(ctx *Context, node *shimast.Node) {
 // https://typescript-eslint.io/rules/no-extraneous-class/
 //
 // Trigger:
-//   - the class has no `extends` heritage,
-//   - no constructor with a non-empty body or a parameter property, and
-//   - every member is `static`, a static block included (or the class has no
-//     members at all).
+//   - the class has no `extends` or `implements` heritage,
+//   - no constructor with a parameter property, and
+//   - every other member is `static`, a static block included (or the class has
+//     no members at all). A constructor alone is a function.
 type noExtraneousClass struct{}
 
 func (noExtraneousClass) Name() string { return "typescript/no-extraneous-class" }
@@ -62,27 +62,18 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Empty class — prefer a plain function or namespace.")
     return
   }
-  hasInstanceMember := false
-  hasNonTrivialConstructor := false
-  for _, member := range members {
+  hasInstanceMember := slices.ContainsFunc(members, func(member *shimast.Node) bool {
     switch member.Kind {
     case shimast.KindConstructor:
-      if body := member.Body(); body != nil && len(body.Statements()) > 0 {
-        hasNonTrivialConstructor = true
-      }
       // A parameter property is an instance member.
-      hasInstanceMember = hasInstanceMember || slices.ContainsFunc(member.Parameters(), isParameterProperty)
-      continue
+      return slices.ContainsFunc(member.Parameters(), isParameterProperty)
     case shimast.KindClassStaticBlockDeclaration, shimast.KindSemicolonClassElement:
-      continue
+      return false
     }
-    if !hasModifier(member, shimast.KindStaticKeyword) {
-      hasInstanceMember = true
-      break
-    }
-  }
-  if !hasInstanceMember && !hasNonTrivialConstructor {
-    ctx.Report(node, "Class only declares static members — prefer a namespace or top-level functions.")
+    return !hasModifier(member, shimast.KindStaticKeyword)
+  })
+  if !hasInstanceMember {
+    ctx.Report(node, "Class declares no instance members — prefer a namespace or top-level functions.")
   }
 }
 

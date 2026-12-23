@@ -511,20 +511,59 @@ func jsxFirstValidRole(value string) string {
   return ""
 }
 
+// jsxNamesSVG reports whether the text written in the value of an attribute
+// names an SVG file. A template or a concatenation shows the extension even when
+// the folder comes from elsewhere.
+func jsxNamesSVG(node *shimast.Node) bool {
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindJsxExpression:
+    return jsxNamesSVG(unwrapReferenceExpression(node.AsJsxExpression().Expression))
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return strings.Contains(stringLiteralText(node), ".svg")
+  case shimast.KindTemplateExpression:
+    template := node.AsTemplateExpression()
+    if strings.Contains(template.Head.Text(), ".svg") {
+      return true
+    }
+    for _, span := range template.TemplateSpans.Nodes {
+      if strings.Contains(span.AsTemplateSpan().Literal.Text(), ".svg") {
+        return true
+      }
+    }
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    return binary.OperatorToken.Kind == shimast.KindPlusToken &&
+      (jsxNamesSVG(unwrapReferenceExpression(binary.Left)) || jsxNamesSVG(unwrapReferenceExpression(binary.Right)))
+  }
+  return false
+}
+
+// jsxImplicitRole returns the role that HTML-AAM gives the element, or "" when
+// it gives none or this table does not hold the element.
 func jsxImplicitRole(info jsxElementInfo) string {
   switch info.tag {
   case "a", "area":
     if jsxHasAttr(info.attrs, "href") {
       return "link"
     }
-  case "article", "button", "dialog", "main", "meter", "option", "table":
+  case "article", "button", "dialog", "form", "main", "meter", "option", "table":
     return info.tag
+  case "section":
+    // A section without a name is no landmark.
+    if jsxHasLabelAttribute(info) {
+      return "region"
+    }
   case "img":
     // An empty alt takes the image out of the accessibility tree. VoiceOver
     // needs the role on an SVG file.
     alt, hasAlt := jsxKnownAttr(info.attrs, "alt")
-    src, _ := jsxKnownAttr(info.attrs, "src")
-    if hasAlt && !alt.absent && alt.value == "" || strings.Contains(src.value, ".svg") {
+    if hasAlt && !alt.absent && alt.value == "" {
+      return ""
+    }
+    if src := info.attrs["src"]; src.node != nil && jsxNamesSVG(src.node.AsJsxAttribute().Initializer) {
       return ""
     }
     return "img"
@@ -574,7 +613,7 @@ func jsxImplicitRole(info jsxElementInfo) string {
     return "textbox"
   case "nav":
     return "navigation"
-  case "ul", "ol":
+  case "menu", "ul", "ol":
     return "list"
   case "li":
     return "listitem"

@@ -31,6 +31,7 @@ func TestTypeScriptRulesAcceptWhatTheirDocumentationAccepts(t *testing.T) {
     {"class-literal-property-style", "class A { get a() { return 1n; } get [Symbol.toStringTag]() { return 'a'; } get ['b']() { return null; } get #c() { return true; } }", []string{"get a() { return 1n; }", "get [Symbol.toStringTag]() { return 'a'; }", "get ['b']() { return null; }", "get #c() { return true; }"}},
     {"class-literal-property-style", "class A extends B { override get a() { return 1; } get b() { return 1; } set ['b'](c) {} get [d]() { return 1; } set [d](c) {} get #e() { return 1; } set #e(c) {} get f() { return [1]; } }", nil},
     {"class-literal-property-style", "class A { get [b]() { return 1; } set [c](d) {} }", []string{"get [b]() { return 1; }"}},
+    // The page of the rule counts a negative number as a literal against upstream.
     {"class-literal-property-style", "class A { get a() { return ('b'); } get c() { return (-(1)); } get d() { return (e); } }", []string{"get a() { return ('b'); }", "get c() { return (-(1)); }"}},
 
     {"explicit-function-return-type", "const a = { b() {} }; const c: D = { e: 1 }, f = [{ g() {} }]; function h() { return () => 1; } function i() { return { j() {} }; } class K { l() { return function () {}; } }", []string{"b() {}", "g() {}", "function h() { return () => 1; }", "function i() { return { j() {} }; }", "j() {}", "l() { return function () {}; }"}},

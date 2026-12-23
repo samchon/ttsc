@@ -5,9 +5,10 @@
 // with one keyword; `arr.entries()` gives the index where the body needs it.
 //
 // The rule matches a `let i = 0` initializer, an `i < arr.length` condition in
-// either order and an increment by one. It reports only a loop that `for…of`
-// can replace: the body reads `arr[i]`, uses the array for nothing else and
-// assigns neither the element nor the index. The array is not type-checked.
+// either order, an increment by one and a block as body. It reports only a loop
+// that `for…of` can replace: the body reads `arr[i]`, uses the array for nothing
+// else and assigns neither the element nor the index. The array is not
+// type-checked.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
 package linthost
 
@@ -19,7 +20,7 @@ func (unicornNoForLoop) Name() string           { return "unicorn/no-for-loop" }
 func (unicornNoForLoop) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindForStatement} }
 func (unicornNoForLoop) Check(ctx *Context, node *shimast.Node) {
   stmt := node.AsForStatement()
-  if stmt == nil || stmt.Initializer == nil || stmt.Condition == nil || stmt.Incrementor == nil {
+  if stmt.Initializer == nil || stmt.Condition == nil || stmt.Incrementor == nil || stmt.Statement.Kind != shimast.KindBlock {
     return
   }
   index := indexInitializerName(stmt.Initializer)

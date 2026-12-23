@@ -29,6 +29,8 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-self-compare", "class A { #a; #b; f() { return this.#a === this.#a; } }", []string{"this.#a === this.#a"}},
     {"no-self-compare", "class A { #a; #b; f() { return this.#a === this.#b || this.#a === this['#a']; } }", nil},
     {"no-self-compare", "a.b === a['b']; a[b] < a[(b)]; a?.b !== a.b; a[0] == a[0]; null === null;", []string{"a.b === a['b']", "a[b] < a[(b)]", "a?.b !== a.b", "a[0] == a[0]", "null === null"}},
+    // Two calls may return two values, which the page of the rule gives as the
+    // reason to accept them against upstream.
     {"no-self-compare", "a.b === a[b]; a[b] === a[c]; a.b === b; a() === a(); a[b()] === a[b()]; a === (a as T); 1 === '1'; a + a;", nil},
 
     {"no-self-assign", "a &&= a; a ||= a; a ??= a; a.b = a['b']; this.a = (this.a);", []string{"a &&= a", "a ||= a", "a ??= a", "a.b = a['b']", "this.a = (this.a)"}},
@@ -65,8 +67,9 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-throw-literal", "throw a &&= 'b';", []string{"a &&= 'b'"}},
     {"no-throw-literal", "throw 'a' || 'b';", []string{"'a' || 'b'"}},
     {"no-throw-literal", "throw a ? 'b' : 1;", []string{"a ? 'b' : 1"}},
+    // The page of the rule accepts `this` against upstream: it can be an Error.
     {"no-throw-literal", "function f() { throw a; throw a.b; throw a(); throw new A(); throw this; throw a`b`; throw a?.b; throw a!; throw (a as Error); }", nil},
-    {"no-throw-literal", "async function* f() { throw await a; throw yield a; throw import('a'); }", nil},
+    {"no-throw-literal", "async function* f() { throw import('a'); throw await import('a'); throw await a; throw yield a; }", []string{"import('a')"}},
     {"no-throw-literal", "function f() { throw ('a', b); throw a = b; throw a ??= 'b'; throw a ||= 'b'; throw a &&= b; throw 'a' && b; throw a || 'b'; throw 'a' ?? b; throw a ? b : 'c'; }", nil},
 
     {"no-eval", "eval(a); (eval)(a); eval?.(a); (0, eval)(a); globalThis.eval(a); window['eval'](a); global.eval(a);", []string{"eval(a)", "(eval)(a)", "eval?.(a)", "eval", "globalThis.eval(a)", "window['eval'](a)", "global.eval(a)"}},
@@ -127,7 +130,8 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-obj-calls", "Math(); (JSON)(); new Reflect(); Atomics?.(); new Intl(); globalThis.Math();", []string{"Math()", "(JSON)()", "new Reflect()", "Atomics?.()", "new Intl()", "globalThis.Math()"}},
     {"no-obj-calls", "Math.abs(a); new Intl.Collator(); a.JSON();", nil},
     {"radix", "parseInt(a); (parseInt)(a); Number.parseInt(a); Number['parseInt'](a); globalThis.parseInt(a);", []string{"parseInt(a)", "(parseInt)(a)", "Number.parseInt(a)", "Number['parseInt'](a)", "globalThis.parseInt(a)"}},
-    {"radix", "parseInt(); a.parseInt(b); Number.parseFloat(a); parseInt(a, b);", nil},
+    {"radix", "parseInt(); parseInt(a, -10); parseInt(a, +1); parseInt(a, (37));", []string{"parseInt()", "-10", "+1", "37"}},
+    {"radix", "a.parseInt(b); Number.parseFloat(a); parseInt(a, b); parseInt(...a); parseInt(a, ...b); parseInt(a, +10); parseInt(a, -b);", nil},
     {"no-async-promise-executor", "new (Promise)(async () => {});", []string{"async () => {}"}},
     {"use-isnan", "a === Number['NaN']; (NaN) === a;", []string{"a === Number['NaN']", "(NaN) === a"}},
     {"no-undef-init", "let a = (undefined);", []string{"(undefined)"}},
@@ -156,7 +160,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-plusplus", "-a; +a; !a; a += 1; a + +b;", nil},
     {"yoda", "1 === a; (1) === a; 'a' < b; null != a;", []string{"1 === a", "(1) === a", "'a' < b", "null != a"}},
     {"yoda", "1 === 2; a === 1; a === b; 1 + a; 1 === -1; a < -1; -a === b;", nil},
-    {"yoda", "-1 < a; (-(1)) === a; -a === b;", []string{"-1 < a"}},
+    {"yoda", "-1 < a; (-(1)) === a; -a === b;", []string{"-1 < a", "(-(1)) === a"}},
     {"prefer-exponentiation-operator", "Math.pow(a, b); (Math)['pow'](a, b); Math?.pow(a, b);", []string{"Math.pow(a, b)", "(Math)['pow'](a, b)", "Math?.pow(a, b)"}},
     {"prefer-exponentiation-operator", "Math.max(a, b); a.pow(b); pow(a, b); a ** b; Math.pow;", nil},
 

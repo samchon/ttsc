@@ -17,6 +17,6 @@ import "testing"
 // @evidence contracts/testing.md#distinguishing-cases The original reported input remains intact and the adjacent accepted source produces zero findings.
 // @evidence contracts/testing.md#execution-ownership TestReactNoDirectMutationStateReportsStatePropertyWrite is a named Go unit entry operating on TypeScript/TSX ASTs in the shared engine process without a React installation or product child host.
 func TestReactNoDirectMutationStateReportsStatePropertyWrite(t *testing.T) {
-  assertReactRuleFinds(t, "react/no-direct-mutation-state", `class C { update() { this.state.count = 1; } }`, "this.state")
-  assertReactRuleSkips(t, "react/no-direct-mutation-state", "class C { update() { this.setState({ count: 1 }); } }")
+  assertReactRuleFinds(t, "react/no-direct-mutation-state", `class C extends Component { update() { this.state.count = 1; } }`, "this.state")
+  assertReactRuleSkips(t, "react/no-direct-mutation-state", "class C extends Component { update() { this.setState({ count: 1 }); } }")
 }

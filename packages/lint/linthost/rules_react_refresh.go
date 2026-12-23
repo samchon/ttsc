@@ -105,20 +105,19 @@ func newReactRefreshScan(ctx *Context, options onlyExportComponentsOptions, requ
 }
 
 func shouldScanReactRefreshFile(fileName string, checkJS bool) bool {
-  lower := strings.ToLower(fileName)
-  if strings.Contains(lower, ".test.") ||
-    strings.Contains(lower, ".spec.") ||
-    strings.Contains(lower, ".cy.") ||
-    strings.Contains(lower, ".stories.") {
+  if strings.Contains(fileName, ".test.") ||
+    strings.Contains(fileName, ".spec.") ||
+    strings.Contains(fileName, ".cy.") ||
+    strings.Contains(fileName, ".stories.") {
     return false
   }
-  return strings.HasSuffix(lower, ".tsx") ||
-    strings.HasSuffix(lower, ".jsx") ||
-    (checkJS && strings.HasSuffix(lower, ".js"))
+  return strings.HasSuffix(fileName, ".tsx") ||
+    strings.HasSuffix(fileName, ".jsx") ||
+    (checkJS && strings.HasSuffix(fileName, ".js"))
 }
 
 func reactRefreshRequiresReactImport(fileName string, checkJS bool) bool {
-  return checkJS && strings.HasSuffix(strings.ToLower(fileName), ".js")
+  return checkJS && strings.HasSuffix(fileName, ".js")
 }
 
 func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {

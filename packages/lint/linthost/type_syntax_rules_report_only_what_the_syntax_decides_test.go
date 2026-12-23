@@ -50,8 +50,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-require-imports", "import c = a.b; f(require); a.require('b'); require.resolve('a');", nil},
     {"typescript/no-require-imports", "import { createRequire } from 'module'; const require = createRequire(a); require('b');", nil},
 
-    {"typescript/no-confusing-non-null-assertion", "a! == b; a! === b; a! != b; a! !== b; a! = b; a! in b; a! instanceof b; a + b! == c;", []string{"a! == b", "a! === b", "a! != b", "a! !== b", "a! = b", "a! in b", "a! instanceof b", "a + b! == c"}},
-    {"typescript/no-confusing-non-null-assertion", "(a!) == b; a == b!; a! + b; a!.b == c; a! < b; '!' == b;", nil},
+    {"typescript/no-confusing-non-null-assertion", "a! == b; a! === b; a! = b; a! in b; a! instanceof b; a + b! == c;", []string{"a! == b", "a! === b", "a! = b", "a! in b", "a! instanceof b", "a + b! == c"}},
+    {"typescript/no-confusing-non-null-assertion", "a! != b; a! !== b; (a!) == b; a == b!; a! + b; a!.b == c; a! < b; '!' == b;", nil},
 
     {"typescript/no-duplicate-enum-values", "enum A { B = 1, C = (1), D = -1, E = -(1), F = 'a', G = `a`, H = +1 }", []string{"C = (1)", "E = -(1)", "G = `a`", "H = +1"}},
     {"typescript/no-duplicate-enum-values", "enum A { B = 1, C = -1, D = '1', E = f(), F = f(), G, H = -'1', I = '-1' }", nil},
@@ -82,6 +82,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"prefer-for-of", "for (var j = 0; j < a.length; j++) { f(a[j]); } f(j); for (let i = 0; i < a.length; i++) { f(a[i]); i++; }", nil},
 
     {"typescript/prefer-function-type", "interface A { (): void } interface B extends Function { (): void }", []string{"interface A { (): void }", "interface B extends Function { (): void }"}},
+    // The page of the rule accepts a merged interface against upstream: a type
+    // alias cannot merge.
     {"typescript/prefer-function-type", "interface A { (): void; b: 1 } interface B extends C { (): void } interface D { (): void } class D {} interface E { (): void } interface E { f: 1 }", nil},
     {"typescript/prefer-function-type", "function a(b: { (): number }) {} type C = { (): void } | 1;", []string{"{ (): number }", "{ (): void }"}},
     {"typescript/prefer-function-type", "type A = { (): void; b: 1 }; type C = { (): void; (d: 1): void }; type E = { f(): void }; type G = {};", nil},
@@ -96,7 +98,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import { A, type B } from 'a'; class C implements A {} let d: typeof A;", []string{"import { A, type B } from 'a';"}},
     {"typescript/consistent-type-imports", "import { a } from 'a'; import { B } from 'b'; type C = { [a]: 1 }; interface D extends B {}", []string{"import { a } from 'a';", "import { B } from 'b';"}},
     {"typescript/consistent-type-imports", "import { A } from 'a'; import B from 'b'; import 'c'; import type { D } from 'd'; let e: D;", nil},
-    {"typescript/consistent-type-imports", "import { A, B } from 'a'; let c: A; f(B);", nil},
+    {"typescript/consistent-type-imports", "import { A, B } from 'a'; let c: A; f(B);", []string{"import { A, B } from 'a';"}},
+    {"typescript/consistent-type-imports", "import A, { type B } from 'a'; let c: B; f(A);", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; export { A };", nil},
     {"typescript/consistent-type-imports", "import * as a from 'a'; let b: a.C; import d = a.E;", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c() d: A; }", nil},
@@ -127,8 +130,10 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/adjacent-overload-signatures", "declare function a(): void; f(); declare function a(b: 1): void;", []string{"declare function a(b: 1): void;"}},
     {"typescript/adjacent-overload-signatures", "class A { static b(): void; static b(c?) {} b() {} d: 1; static e() {} f: 1; e() {} } declare function a(): void; declare function a(b: 1): void; f();", nil},
 
-    {"typescript/no-extraneous-class", "class A {} class B { static c = 1; static {} ; } class C { constructor() {} }", []string{"class A {}", "class B { static c = 1; static {} ; }", "class C { constructor() {} }"}},
-    {"typescript/no-extraneous-class", "class A { constructor(private b) {} } class B extends A {} class C { static d = 1; e = 1; } class F { constructor() { g(); } }", nil},
+    {"typescript/no-extraneous-class", "class A {} class B { static c = 1; static {} ; } class C { constructor() {} } class D { constructor() { e(); } static f = 1; }", []string{"class A {}", "class B { static c = 1; static {} ; }", "class C { constructor() {} }", "class D { constructor() { e(); } static f = 1; }"}},
+    // The page of the rule accepts `implements` against upstream: the instances
+    // stand for the interface.
+    {"typescript/no-extraneous-class", "class A { constructor(private b) {} } class B extends A {} class C { static d = 1; e = 1; } class F implements G {}", nil},
 
     {"typescript/no-useless-constructor", "class A { constructor() {} } class B { public constructor(_a: string) {} } class C extends A { constructor(...args) { super(...args); } }", []string{"constructor() {}", "public constructor(_a: string) {}", "constructor(...args) { super(...args); }"}},
     {"typescript/no-useless-constructor", "class A { private constructor() {} } class B { protected constructor() {} } class C { constructor(@d() a) {} } class E { constructor(readonly a) {} } class F { constructor() { b(); } }", nil},
@@ -189,7 +194,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"import React from 'r'; let a: React.FC; const b = <div />;", 0},
     {"import * as React from 'r'; let a: React.FC; const b = <></>;", 0},
     {"import { React } from 'r'; let a: React; const b = <div></div>;", 0},
-    {"import { h, A } from 'h'; let a: A; const b = <div />;", 0},
+    {"import { h, A } from 'h'; let a: A; const b = <div />;", 1},
+    {"import { h } from 'h'; const b = <div />;", 0},
     {"import { h } from 'h'; let a: h.JSX.A; const b = <div />;", 0},
     {"import { A } from 'a'; let a: A; const b = <div />;", 1},
     {"import React from 'r'; let a: React.FC;", 1},

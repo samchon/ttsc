@@ -2088,7 +2088,7 @@ func yodaLiteral(node *shimast.Node) bool {
   node = stripParens(node)
   if node != nil && node.Kind == shimast.KindPrefixUnaryExpression {
     prefix := node.AsPrefixUnaryExpression()
-    return prefix.Operator == shimast.KindMinusToken && numericLiteralText(prefix.Operand) != ""
+    return prefix.Operator == shimast.KindMinusToken && numericLiteralText(stripParens(prefix.Operand)) != ""
   }
   return isLiteralExpression(node)
 }

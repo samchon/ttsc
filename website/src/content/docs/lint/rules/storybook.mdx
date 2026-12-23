@@ -74,6 +74,8 @@ Require forwarding the play-function `context` argument when invoking another st
 
 Storybook hangs the canvas, step tracker, and interactions addon off `context`; omitting it leaves the nested call without the runtime hooks it needs to drive the canvas.
 
+The context is the first parameter of any enclosing function. Unlike upstream, the rule accepts a call inside a step and a context destructured under another name, because both pass the same value.
+
 Example:
 
 ```ts
@@ -111,6 +113,8 @@ Require every story file to provide the CSF default export.
 
 Storybook keys all per-file configuration (title, decorators, parameters, component) off that default; files without it are skipped at indexing time.
 
+A CSF4 meta call and an import of `storiesOf` from a Storybook package exempt the file. Unlike upstream, a `storiesOf` of another module is not the Storybook builder and exempts nothing.
+
 Example:
 
 ```ts
@@ -126,7 +130,7 @@ Reject the legacy `|` separator in Storybook story titles (`"Foo|Bar"`).
 
 Storybook 6 standardized on `/` for hierarchy and treats `|` as a literal character, so the title collapses into a single sidebar entry instead of nested folders.
 
-The finding is tagged `Deprecated`, so an editor strikes the `|` separator through: the separator is superseded, not broken, and the story still renders.
+The finding covers the `|` separator and has no `Deprecated` tag.
 
 Example:
 
@@ -183,7 +187,7 @@ Reject `name` metadata on a story when it matches Storybook's auto-derived name 
 
 The explicit value adds boilerplate and drifts from the export when one side is renamed without the other.
 
-The finding is tagged `Unnecessary`, so an editor greys the annotation out. Both shapes the rule reports are covered: the `name` / `storyName` property inside the story object and a standalone `Story.storyName = ...` assignment. The removable range includes a property's trailing comma or an assignment's semicolon, so deleting exactly what is faded leaves valid syntax.
+The rule reports the `name` / `storyName` property inside the story object and a standalone `Story.storyName = ...` assignment. The range includes a property's trailing comma or an assignment's semicolon. The finding has no `Unnecessary` tag.
 
 Example:
 
@@ -232,9 +236,9 @@ export const Primary = {};
 
 Reject the legacy `storiesOf(...)` builder API.
 
-Storybook 7 removed it in favour of CSF default-export metadata; remaining uses block the migration to CSF3 and the modern indexer.
+Storybook 8 removed it in favour of CSF default-export metadata; remaining uses block the migration to CSF3 and the modern indexer.
 
-The finding is tagged `Deprecated`, so an editor strikes the import specifier through. The instruction is to migrate off the builder, not to delete the import and leave the calls below it unresolved.
+The rule reports the import specifier. Unlike upstream, the import must name a Storybook package: a `storiesOf` of another module is not this builder. The finding has no `Deprecated` tag.
 
 Example:
 
@@ -251,11 +255,11 @@ storiesOf("Atoms/Button", module);
 
 ### `storybook/no-title-property-in-meta`
 
-Reject the `title` property in CSF meta when the project uses Storybook's auto-title generation.
+Reject the `title` property in CSF meta. The rule does not check whether the project enables automatic titles.
 
 CSF3 derives the title from the file path, so an explicit `title` is redundant and drifts from the on-disk layout when files are moved.
 
-The finding is tagged `Unnecessary`, so an editor greys the complete removable property out, including its trailing comma when present. Removing exactly the faded range is the resolution and leaves valid object syntax.
+The finding covers the property with its trailing comma and has no `Unnecessary` tag.
 
 Example:
 
@@ -300,7 +304,7 @@ export default {
 
 ### `storybook/prefer-pascal-case`
 
-Require named story exports to use PascalCase.
+Require the name of an exported story variable to start with a capital letter. A name with a leading underscore is not checked.
 
 Storybook derives the displayed story name from the export identifier and inserts spaces at case boundaries, so non-PascalCase exports render with awkward or merged labels in the sidebar.
 
@@ -322,7 +326,7 @@ Require every story file to export at least one named story alongside the defaul
 
 A file with only the default export contributes nothing to the sidebar and usually means a story was deleted but the file was not.
 
-It reads `includeStories` and `excludeStories` as `storybook/prefer-pascal-case` does.
+It reads `includeStories` and `excludeStories` as `storybook/prefer-pascal-case` does. Unlike upstream, an exported type does not count, because it is no value.
 
 Example:
 

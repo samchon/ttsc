@@ -42,7 +42,7 @@ func (unicornNoThenable) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindBinaryExpression:
     assignment := node.AsBinaryExpression()
-    if assignment.OperatorToken.Kind != shimast.KindEqualsToken {
+    if !isAssignmentOperator(assignment.OperatorToken.Kind) {
       return
     }
     target := stripParens(assignment.Left)

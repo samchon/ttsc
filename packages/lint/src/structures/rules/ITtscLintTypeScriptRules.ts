@@ -102,6 +102,9 @@ export interface ITtscLintTypeScriptRules {
    * the setter's side effects cannot be reproduced by a field — and when the
    * getter has `override`, because a field cannot override an accessor.
    *
+   * Unlike upstream, a negative number (`-1`) counts as a literal, because it has
+   * a literal type as well.
+   *
    * @reference https://typescript-eslint.io/rules/class-literal-property-style
    */
   "typescript/class-literal-property-style"?: TtscLintRuleSetting;
@@ -164,8 +167,9 @@ export interface ITtscLintTypeScriptRules {
    * Require imports that only reference types to use `import type {}` so the
    * import has no runtime cost.
    *
-   * Default, namespace and named imports are read alike. An import that the
-   * file does not use, re-exports, or names in a decorated signature is
+   * Default, namespace and named imports are read alike. A name used only as a
+   * type beside a value in one import is reported too. An import that the file
+   * does not use, re-exports, or names in a decorated signature is
    * accepted. In a file with JSX, so is one that may import the JSX factory:
    * `React`, a name without a written use, or one that qualifies a type, as `h`
    * in `h.JSX`.
@@ -246,10 +250,13 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-base-to-string"?: TtscLintRuleSetting;
 
   /**
-   * Reject classes that exist purely as a namespace for static members or that
-   * are entirely empty. A namespace import or plain functions are clearer than
-   * `class Util { static foo() {} }` — the class adds indirection without
-   * providing instance behavior.
+   * Reject classes without an instance member: those that are empty, hold only
+   * static members, or hold nothing but a constructor. A namespace import or
+   * plain functions are clearer than `class Util { static foo() {} }` — the
+   * class adds indirection without providing instance behavior.
+   *
+   * A class that extends another one is accepted. Unlike upstream, so is one that
+   * `implements` an interface, because its instances stand for that interface.
    *
    * @reference https://typescript-eslint.io/rules/no-extraneous-class
    */
@@ -920,6 +927,9 @@ export interface ITtscLintTypeScriptRules {
    * declares only a single call signature — the function type is shorter and
    * composes better with structural typing.
    *
+   * Unlike upstream, an interface that merges with another declaration of its
+   * name is accepted, because a type alias cannot merge.
+   *
    * @reference https://typescript-eslint.io/rules/prefer-function-type
    */
   "typescript/prefer-function-type"?: TtscLintRuleSetting;
@@ -1137,6 +1147,10 @@ export interface ITtscLintTypeScriptRules {
    * `toSorted` on non-array types do not trigger the rule. An array that holds
    * nothing but strings passes.
    *
+   * The Checker decides two cases that upstream leaves out: a list that may be
+   * missing (`list?.sort()`) counts as a list, and a tuple or a union of string
+   * arrays counts as strings.
+   *
    * @reference https://typescript-eslint.io/rules/require-array-sort-compare
    */
   "typescript/require-array-sort-compare"?: TtscLintRuleSetting;
@@ -1147,8 +1161,9 @@ export interface ITtscLintTypeScriptRules {
    *
    * An async function with no `await` only inflates the return type to
    * `Promise<T>` without doing any asynchronous work; collapse it to a sync
-   * function. Async generators and empty functions are accepted. A `for await`
-   * loop and an `await using` declaration count as an await.
+   * function. A `for await` loop and an `await using` declaration count as an
+   * await. An empty function is accepted, and so is an async generator that
+   * yields a promise or delegates to an async iterable.
    *
    * Type-aware via the Checker, which upstream uses for the same purpose: a
    * function that returns a promise is accepted without an `await`, because

@@ -1,21 +1,14 @@
-// unicorn/prefer-class-fields: assigning a primitive literal to
-// `this.<field>` inside a class constructor is a TC39-era pattern that
-// modern class-field declarations now express directly. The class-field
-// form is shorter, makes the field visible at the class level without
-// stepping through the constructor body, and avoids accidentally
-// re-initializing a property that was already declared with a typed
-// declaration.
+// unicorn/prefer-class-fields: a constructor that starts by assigning literals
+// to `this.field` spells by hand what a class field declares. The field is
+// shorter and shows the member at the class level.
 //
-// AST-only: visit `KindConstructor`. For each top-level statement in the
-// constructor body, fire on any `ExpressionStatement` whose expression
-// is an `=` `BinaryExpression` whose LHS is a property access on
-// `this` and whose RHS is a primitive literal (`StringLiteral`,
-// `NumericLiteral`, `KindTrueKeyword`, `KindFalseKeyword`,
-// `KindNullKeyword`). The check is per-assignment, not per-constructor,
-// so a constructor mixing several such assignments reports each one. An
-// assignment is left alone when a statement before it names the field, hands
-// `this` on, calls one of its methods or can return, because the field would
-// have its value earlier.
+// AST-only: read the constructor's statements in order and report each `=` of a
+// literal to a member of `this`. A field takes its value before the whole
+// constructor body, so the first statement of any other form ends the reading,
+// `super()` included. So do a second assignment of the same member, a parameter
+// property of that name and `__proto__`, which may run an inherited setter. A
+// method or an accessor of that name ends it as well, and is reported only as
+// the first assignment.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-class-fields.md
 package linthost
 
@@ -28,112 +21,112 @@ func (unicornPreferClassFields) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindConstructor}
 }
 func (unicornPreferClassFields) Check(ctx *Context, node *shimast.Node) {
-  ctor := node.AsConstructorDeclaration()
-  if ctor == nil || ctor.Body == nil {
+  body := node.AsConstructorDeclaration().Body
+  if body == nil {
     return
   }
-  body := ctor.Body.AsBlock()
-  if body == nil || body.Statements == nil {
-    return
-  }
-  seen := constructorReads{members: map[string]struct{}{}}
+  seen := map[string]bool{"__proto__": true}
   for _, parameter := range node.Parameters() {
-    if parameter.Modifiers() != nil {
-      seen.members[parameterIdentifierName(parameter)] = struct{}{}
+    if name, ok := parameterPropertyName(parameter); ok {
+      seen[name] = true
     }
   }
-  read := 0
-  for index, stmt := range body.Statements.Nodes {
-    if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
+  first := true
+  for _, statement := range body.Statements() {
+    if statement.Kind == shimast.KindEmptyStatement {
       continue
     }
-    exprStmt := stmt.AsExpressionStatement()
-    if exprStmt == nil || exprStmt.Expression == nil {
-      continue
-    }
-    expr := stripParens(exprStmt.Expression)
-    if expr == nil || expr.Kind != shimast.KindBinaryExpression {
-      continue
-    }
-    bin := expr.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil || bin.OperatorToken.Kind != shimast.KindEqualsToken {
-      continue
-    }
-    lhs := stripParens(bin.Left)
-    if lhs == nil || lhs.Kind != shimast.KindPropertyAccessExpression {
-      continue
-    }
-    access := lhs.AsPropertyAccessExpression()
-    if access == nil {
-      continue
-    }
-    receiver := stripParens(access.Expression)
-    if receiver == nil || receiver.Kind != shimast.KindThisKeyword {
-      continue
-    }
-    rhs := stripParens(bin.Right)
-    if !isPrimitiveLiteralForClassField(rhs) {
-      continue
-    }
-    for ; read < index; read++ {
-      seen.add(node, body.Statements.Nodes[read])
-    }
-    if seen.instance {
+    member, ok := unicornLiteralAssignedMember(statement)
+    if !ok || seen[*member.staticKey] {
       return
     }
-    if _, ok := seen.members[shimast.NodeText(access.Name())]; ok {
+    seen[*member.staticKey] = true
+    field, prototype := unicornDeclaredMember(node.Parent, member)
+    if member.private && !field && !prototype || prototype && !first {
+      return
+    }
+    ctx.Report(statement.Expression(), "Prefer class field declarations over constructor assignments to `this.field`.")
+    if prototype {
+      return
+    }
+    first = false
+  }
+}
+
+// unicornLiteralAssignedMember returns the member of `this` that a statement
+// sets to a literal.
+func unicornLiteralAssignedMember(statement *shimast.Node) (referenceMember, bool) {
+  if statement.Kind != shimast.KindExpressionStatement {
+    return referenceMember{}, false
+  }
+  expression := stripParens(statement.Expression())
+  if expression.Kind != shimast.KindBinaryExpression {
+    return referenceMember{}, false
+  }
+  assignment := expression.AsBinaryExpression()
+  if assignment.OperatorToken.Kind != shimast.KindEqualsToken || !unicornIsLiteralValue(assignment.Right) {
+    return referenceMember{}, false
+  }
+  member, ok := referenceMemberParts(stripParens(assignment.Left))
+  return member, ok && member.staticKey != nil && stripParens(member.object).Kind == shimast.KindThisKeyword
+}
+
+// unicornDeclaredMember reports whether the class declares the member as a field
+// of the instance, or in a way that a new field would hide or repeat.
+func unicornDeclaredMember(class *shimast.Node, member referenceMember) (field, prototype bool) {
+  for _, declaration := range class.Members() {
+    name := declaration.Name()
+    if member.private {
+      if name == nil || name.Kind != shimast.KindPrivateIdentifier || shimast.NodeText(name) != *member.staticKey {
+        continue
+      }
+    } else if !namesKey(name, *member.staticKey) {
       continue
     }
-    ctx.Report(expr, "Prefer class field declarations over constructor assignments to `this.field`.")
-  }
-}
-
-// constructorReads is what the statements before an assignment do with the
-// instance. A class field takes its value before all of them, so they must not
-// be able to tell.
-type constructorReads struct {
-  // members are the ones they name by themselves.
-  members map[string]struct{}
-  // instance says that they hand the instance on, or can leave the constructor.
-  instance bool
-}
-
-func (seen *constructorReads) add(constructor, statement *shimast.Node) {
-  walkDescendants(statement, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindReturnStatement:
-      seen.instance = seen.instance || nearestFunction(node) == constructor
-    case shimast.KindSuperKeyword:
-      seen.instance = seen.instance || node.Parent.Kind != shimast.KindCallExpression
-    case shimast.KindThisKeyword:
-      _, parent := outsideWrappers(node)
-      member, ok := referenceMemberParts(parent)
-      if !ok || member.staticKey == nil || isCalleeOfCall(parent) {
-        seen.instance = true
-        return
-      }
-      seen.members[*member.staticKey] = struct{}{}
+    switch {
+    case hasModifier(declaration, shimast.KindStaticKeyword):
+      // A static member shares its name with an instance one, unless private.
+      prototype = prototype || member.private
+    case declaration.Kind == shimast.KindPropertyDeclaration:
+      field = true
+    default:
+      prototype = true
     }
-  })
+  }
+  return field, prototype
 }
 
-// isPrimitiveLiteralForClassField reports whether `node` is one of the
-// primitive-literal kinds that the prefer-class-fields rule treats as
-// "trivially hoistable" to a class field initializer.
-func isPrimitiveLiteralForClassField(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
+// unicornIsLiteralValue reports whether node is a literal, or an array or object
+// of literals alone.
+func unicornIsLiteralValue(node *shimast.Node) bool {
+  node = stripParens(node)
   switch node.Kind {
-  case shimast.KindStringLiteral,
-    shimast.KindNumericLiteral,
-    shimast.KindTrueKeyword,
-    shimast.KindFalseKeyword,
-    shimast.KindNullKeyword,
-    shimast.KindNoSubstitutionTemplateLiteral:
+  case shimast.KindRegularExpressionLiteral:
+    return true
+  case shimast.KindAsExpression, shimast.KindTypeAssertionExpression:
+    return shimast.IsConstAssertion(node) && unicornIsLiteralValue(node.Expression())
+  case shimast.KindSatisfiesExpression, shimast.KindNonNullExpression:
+    return false
+  case shimast.KindArrayLiteralExpression:
+    for _, element := range node.AsArrayLiteralExpression().Elements.Nodes {
+      if element.Kind != shimast.KindOmittedExpression && !unicornIsLiteralValue(element) {
+        return false
+      }
+    }
+    return true
+  case shimast.KindObjectLiteralExpression:
+    for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+      if property.Kind != shimast.KindPropertyAssignment || !unicornIsLiteralValue(property.AsPropertyAssignment().Initializer) {
+        return false
+      }
+      if _, ok := staticPropertyName(property.Name()); !ok {
+        return false
+      }
+    }
     return true
   }
-  return false
+  _, ok := referenceStaticPropertyKey(node)
+  return ok
 }
 
 func init() {

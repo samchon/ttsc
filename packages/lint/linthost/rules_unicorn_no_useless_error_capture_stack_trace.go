@@ -2,10 +2,11 @@
 // captures the stack itself, so a subclass that captures it once more in its own
 // constructor repeats the work.
 //
-// The rule reports `Error.captureStackTrace(this)` in the constructor of a class
-// that extends a built-in error. A second argument must name the class itself, as
-// `MyError`, `new.target` or `this.constructor`: another function removes frames
-// the default capture keeps. Any other object has no stack without the call.
+// The rule reports `Error.captureStackTrace(this, MyError)` in the constructor of
+// a class that extends a built-in error. The second argument must name the class
+// itself, as `MyError`, `new.target` or `this.constructor`: another function
+// removes frames the default capture keeps, and without one the constructor's own
+// frame stays. Any other object has no stack without the call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
 package linthost
 
@@ -21,7 +22,7 @@ func (unicornNoUselessErrorCaptureStackTrace) Visits() []shimast.Kind {
 }
 func (unicornNoUselessErrorCaptureStackTrace) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 ||
+  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 ||
     stripParens(call.Arguments.Nodes[0]).Kind != shimast.KindThisKeyword ||
     !readsGlobalMember(ctx, call.Expression, "Error", "captureStackTrace") {
     return
@@ -33,7 +34,7 @@ func (unicornNoUselessErrorCaptureStackTrace) Check(ctx *Context, node *shimast.
   if scope == nil || scope.Kind != shimast.KindConstructor || !unicornCustomErrorDefinitionExtendsError(ctx, scope.Parent) {
     return
   }
-  if len(call.Arguments.Nodes) > 1 && !unicornNamesOwnClass(ctx, call.Arguments.Nodes[1], scope.Parent) {
+  if !unicornNamesOwnClass(ctx, call.Arguments.Nodes[1], scope.Parent) {
     return
   }
   ctx.Report(node, "Don't call `Error.captureStackTrace(this, ...)` in an `Error` subclass — the default capture already happens.")

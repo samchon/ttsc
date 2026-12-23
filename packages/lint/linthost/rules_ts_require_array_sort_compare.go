@@ -4,7 +4,9 @@
 // `[10, 2, 1].sort()` evaluates to `[1, 10, 2]` — almost never what the
 // caller meant. The fix is to pass `(a, b) => a - b`-style comparator.
 // An array of strings is sorted as written, so it passes, as under the default
-// of upstream's `ignoreStringArrays`.
+// of upstream's `ignoreStringArrays`. Upstream asks for one array type; here the
+// checker also knows a tuple or a union of string arrays as strings, and a list
+// that may be missing (`list?.sort()`) as a list.
 // typescript-eslint:
 // https://typescript-eslint.io/rules/require-array-sort-compare/
 package linthost

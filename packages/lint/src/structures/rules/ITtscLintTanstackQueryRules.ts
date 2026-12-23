@@ -3,9 +3,9 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
 /**
  * TanStack Query rules from `@tanstack/eslint-plugin-query`.
  *
- * Static import and syntax policies for query hooks, query-options factories,
- * and client creation. These checks do not execute TanStack Query or prove its
- * runtime behavior or inferred types.
+ * Static policies for query hooks, query-options factories, and client creation.
+ * `no-rest-destructuring` and `no-void-query-fn` read types; the other rules
+ * read imports and syntax alone. No check executes TanStack Query.
  *
  * @reference https://github.com/TanStack/query/tree/main/packages/eslint-plugin-query
  *
@@ -47,9 +47,10 @@ export interface ITtscLintTanstackQueryRules {
   "tanstack-query/mutation-property-order"?: TtscLintRuleSetting;
 
   /**
-   * Reject rest destructuring and object spreads of recognized query-hook
-   * results, including tracked result variables. Mutation results are outside
-   * this check. It does not observe subscriptions or component renders.
+   * Reject rest destructuring and spreads of query-hook results, directly or
+   * through a variable. The result of another function counts when its declared
+   * type is one of the library's query results. A rest inside the pattern of
+   * one member is accepted, and so are mutation results.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/no-rest-destructuring
    */
@@ -60,18 +61,20 @@ export interface ITtscLintTanstackQueryRules {
    * arrays.
    *
    * The check tracks recognized result variables in direct dependency arrays of
-   * syntactically named `useEffect`, `useMemo`, and `useCallback` calls.
-   * Combined `useQueries` results are exempt; render identity is not measured.
+   * `useEffect`, `useMemo`, and `useCallback` calls. A custom hook of the same
+   * file whose only return is a query-hook call counts as that hook. Combined
+   * `useQueries` results are exempt; render identity is not measured.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/no-unstable-deps
    */
   "tanstack-query/no-unstable-deps"?: TtscLintRuleSetting;
 
   /**
-   * Reject direct `queryFn` function literals whose syntax has no value return,
-   * or whose concise body is `undefined` or a `void` expression.
-   * Nested-function returns do not supply the callback's return. This is not a
-   * checker-based proof of `void`, resolved values, or cache contents.
+   * Reject a `queryFn` whose return type, once awaited, is or includes `void` or
+   * `undefined`, so one path without a value is enough.
+   *
+   * Upstream reads every file. This rule reads only the files that import
+   * TanStack Query, because RTK Query has an option of the same name.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/no-void-query-fn
    */
@@ -81,18 +84,20 @@ export interface ITtscLintTanstackQueryRules {
    * Prefer wrapping query options in the `queryOptions()` helper over inline `{
    * queryKey, queryFn }` literals.
    *
-   * Recognized query hooks with direct object arguments containing `queryKey`
-   * or `queryFn` are reported. The check does not compare keys across calls or
-   * enforce one fetcher per key.
+   * Objects with a `queryKey` or `queryFn` are reported where a query hook, the
+   * `queries` of `useQueries`, or a fetching method of a query client takes
+   * them. The other client methods and `useIsFetching` are reported for a key
+   * written as an array. The check does not compare keys across calls.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/prefer-query-options
    */
   "tanstack-query/prefer-query-options"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized `new QueryClient` expressions whose nearest function is
-   * non-async and has an uppercase-leading or `use`-prefixed name. Async and
-   * anonymous callback boundaries are exempt; render lifetime is not measured.
+   * Reject `new QueryClient` of `@tanstack/react-query` where the nearest
+   * function is non-async and has an uppercase-leading or `use`-prefixed name.
+   * Async and anonymous callback boundaries are exempt; render lifetime is not
+   * measured.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/stable-query-client
    */

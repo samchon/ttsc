@@ -55,6 +55,10 @@ export interface ITtscLintSolidRules {
    * silently keeps the first value, so the duplicate is dead code and almost
    * always a typo.
    *
+   * The names of events match in any casing, and `on:click` is `onClick`. An
+   * element that takes its content in two ways (JSX children, `children`,
+   * `innerHTML`, `textContent`) is reported too.
+   *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-duplicate-props.md
    */
   "solid/jsx-no-duplicate-props"?: TtscLintRuleSetting;
@@ -104,10 +108,11 @@ export interface ITtscLintSolidRules {
   "solid/no-innerhtml"?: TtscLintRuleSetting;
 
   /**
-   * Reject Solid APIs that rely on ES6 `Proxy` (including `new Proxy`,
-   * `Proxy.revocable`, imports from `solid-js/store`, and recognized
-   * `mergeProps` calls regardless of their argument shape). For shipping to
-   * runtimes without `Proxy` support; off by default.
+   * Reject Solid APIs that rely on ES6 `Proxy`: `new Proxy`, `Proxy.revocable`,
+   * imports from `solid-js/store`, a call or a member in a JSX spread, and the
+   * `mergeProps` arguments that need one (a function, a spread, or a value of
+   * unknown origin whose name has no `props` in it). For shipping to runtimes
+   * without `Proxy` support; off by default.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-proxy-apis.md
    */
@@ -133,8 +138,12 @@ export interface ITtscLintSolidRules {
    * Reject React-specific JSX props such as `className` and `htmlFor` — Solid
    * uses `class` and `for`.
    *
+   * Upstream reports them on components too. This rule leaves components alone,
+   * because a component may declare a `className` of its own, which the rename
+   * would break.
+   *
    * The two renames are autofixed by rewriting the name token alone, so the
-   * value survives untouched. The `key` arm stays diagnostic-only; no deletion
+   * value survives untouched, unless the element already has the new name. The `key` arm stays diagnostic-only; no deletion
    * or proof of absent DOM attribute effects is supplied.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-react-specific-props.md
@@ -164,8 +173,8 @@ export interface ITtscLintSolidRules {
   "solid/prefer-classlist"?: TtscLintRuleSetting;
 
   /**
-   * Report `.map()` calls with a function argument rendered as a child of an
-   * element, recommending Solid's `<For>` for reactive list rendering. The
+   * Report `.map()` calls with a function argument that are themselves a child
+   * of an element, recommending Solid's `<For>` for reactive list rendering. The
    * native rule supplies a diagnostic without an automatic rewrite.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/prefer-for.md

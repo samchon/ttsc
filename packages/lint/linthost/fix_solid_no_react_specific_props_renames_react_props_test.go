@@ -14,7 +14,7 @@ import "testing"
 //
 //  1. Fix a `<label>` carrying both React prop names and assert both are
 //     renamed while string, expression, and bare boolean shapes survive.
-//  2. Assert a `key` prop reports without applying any edit.
+//  2. Assert a `key` prop, and a `className` beside a `class`, keep their text.
 //  3. Assert the negative twins stay silent: the same element written with
 //     Solid's own `class` and `for`, and `className` on a component, which is
 //     a real prop name rather than a DOM attribute.
@@ -39,13 +39,14 @@ func TestFixSolidNoReactSpecificPropsRenamesReactProps(t *testing.T) {
     "import { createSignal } from \"solid-js\";\n\nexport const App = () => <label class for />;\n",
   )
 
-  keyed := "import { createSignal } from \"solid-js\";\n\nexport const App = () => <div key=\"k\" />;\n"
-  got, applied := runFixSnapshotFile(t, "solid/no-react-specific-props", "main.tsx", keyed)
-  if applied != 0 {
-    t.Fatalf("key arm applied %d fixes, want 0", applied)
-  }
-  if got != keyed {
-    t.Fatalf("key arm rewrote source:\nwant %q\ngot  %q", keyed, got)
+  for _, kept := range []string{
+    "import { createSignal } from \"solid-js\";\n\nexport const App = () => <div key=\"k\" />;\n",
+    "import { createSignal } from \"solid-js\";\n\nexport const App = () => <div class=\"a\" className=\"b\" />;\n",
+  } {
+    got, applied := runFixSnapshotFile(t, "solid/no-react-specific-props", "main.tsx", kept)
+    if applied != 0 || got != kept {
+      t.Fatalf("%d fixes rewrote %q to %q, want none", applied, kept, got)
+    }
   }
 
   for _, negative := range []string{

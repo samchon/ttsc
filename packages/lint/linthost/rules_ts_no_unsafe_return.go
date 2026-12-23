@@ -96,7 +96,7 @@ func noUnsafeReturnPromisedTypes(checker *shimchecker.Checker, fn *shimast.Node)
       signatures = append(signatures, checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)...)
     }
   }
-  generator := requireAwaitIsAsyncGenerator(fn)
+  generator := isGeneratorFunction(fn)
   var promised []*shimchecker.Type
   for _, signature := range signatures {
     if signature == nil {

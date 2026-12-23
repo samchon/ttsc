@@ -68,10 +68,13 @@ func TestReactRefreshReadsEveryKindOfExport(t *testing.T) {
     {"/virtual/main.test.tsx", "", plain, "", nil},
     {"/virtual/main.spec.tsx", "", plain, "", nil},
     {"/virtual/main.cy.tsx", "", plain, "", nil},
-    {"/virtual/Main.Stories.tsx", "", plain, "", nil},
+    {"/virtual/main.stories.tsx", "", plain, "", nil},
+    {"/virtual/Main.Stories.tsx", "", plain, reactRefreshNamedExportMessage, []string{"a"}},
     {"/virtual/main.js", "", "import R from 'react'; " + plain, "", nil},
     {"/virtual/main.js", `{"checkJS":true}`, "import R from 'react'; " + plain, reactRefreshNamedExportMessage, []string{"a"}},
     {"/virtual/main.js", `{"checkJS":true}`, "import R from 'preact'; " + plain, "", nil},
+    // The option adds `.js` files, as its page states. Upstream makes it take
+    // the `.tsx` files without a React import away.
     {main, `{"checkJS":true}`, plain, reactRefreshNamedExportMessage, []string{"a"}},
   } {
     engine, err := newRuleSnapshotEngine(rule, json.RawMessage(row.options))
