@@ -1,5 +1,3 @@
-import type { UnpluginContextMeta, UnpluginOptions } from "unplugin";
-
 import { openHostWatchBridge } from "../../../../packages/unplugin/src/core/bridge/openHostWatchBridge";
 import { createTtscPluginOptions } from "../../../../packages/unplugin/src/core/createTtscPluginOptions";
 import { farmRecordFallback } from "../../../../packages/unplugin/src/core/farm/farmRecordFallback";
@@ -16,8 +14,8 @@ import { createViteServeInputWatch } from "../../../../packages/unplugin/src/cor
 export function createPluginIn(
   cwd: string,
   options: TtscUnpluginOptions | undefined,
-  meta: UnpluginContextMeta,
-): UnpluginOptions {
+  meta: Parameters<typeof createTtscPluginOptions>[1],
+): ReturnType<typeof createTtscPluginOptions> {
   return createTtscPluginOptions(options, meta, {
     createCache: createTtscTransformCache,
     createServeInputs: createViteServeInputWatch,
