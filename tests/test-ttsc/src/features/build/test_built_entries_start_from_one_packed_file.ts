@@ -215,7 +215,7 @@ export function test_built_entries_start_from_one_packed_file(): void {
     const digest = /\)\(require, module, "([^"]+)"\);/.exec(
       fs.readFileSync(path.join(root, "lib", "pack.js"), "utf8"),
     )![1]!;
-    const shared = () => getEnvironmentData(`ttsc/pack:${digest}`);
+    const sharedText = () => getEnvironmentData(`ttsc/pack:${digest}`);
     for (const [state, bytes] of [
       ["the old text", old],
       ["a part of the text", places],
@@ -230,11 +230,11 @@ export function test_built_entries_start_from_one_packed_file(): void {
       } catch {
         // This thread met an unfinished installation. Later ones must not.
       }
-      assert.equal(shared(), undefined, `${state} was shared`);
+      assert.equal(sharedText(), undefined, `${state} was shared`);
     }
     fs.writeFileSync(text, complete);
     assert.equal(startThread().updated(), "the version installed under it");
-    assert.notEqual(shared(), undefined);
+    assert.notEqual(sharedText(), undefined);
     forgetModules();
     assert.equal(loaded.updated(), "first");
     fs.rmSync(root, { recursive: true });
