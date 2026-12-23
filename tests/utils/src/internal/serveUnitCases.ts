@@ -5,33 +5,28 @@ import { inspect } from "node:util";
 import type { UnitWorkerPool } from "./UnitWorkerPool";
 
 /**
- * Run the case files a pool names until it closes the pipe.
+ * Run the case files a pool names until it names none or closes the pipe.
  *
  * Commands and reports are JSON lines. The next command is read with a blocking
  * read, so between two cases the worker holds no handle of its own: a case
  * whose promise never settles drains the event loop and ends the process, which
  * the pool reports as that case's failure.
  *
- * A refused case can wait without end for what was refused, inside a product
- * that caught the error. It gets one grace period to settle, and then fails.
- *
- * A deed can also be refused after its case was reported, in a timer the case
- * left. Its report cannot be taken back, so the worker fails instead, by name
- * and once its files are done.
+ * A refused deed is reported as it happens, with the case that caused it, also
+ * after that case or the last file. The pool judges it and holds every limit,
+ * because a case can block this thread and every timer in it.
  *
  * @param host The worker's pipe, process and unit guard.
- * @returns Whether the worker may exit normally. After `false` an abandoned
- *   case is still running, so the process has to be ended.
- * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. The import and every case end with one more turn of the event loop, and only then their refused deeds are read; one refused later fails the worker.
- * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused deed are failures of their own, and no outcome is replaced or retried.
- * @evidence contracts/common.md#meaningful-documentation The paragraph states the protocol and why the read blocks.
+ * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. A deed is reported before the error reaches the case, so nothing the case does later can lose it.
+ * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling, limits and refused deeds to UnitWorkerPool.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable and a left exit code are failures of their own, and no outcome is replaced or retried.
+ * @evidence contracts/common.md#meaningful-documentation The paragraphs state the protocol, why the read blocks and why nothing is judged or limited here.
  * @evidence contracts/portability.md#os-neutral-implementation A closed pipe is an empty read on POSIX and an error on Windows, and both end the loop. Case files keep native paths until they become module URLs.
  * @evidence contracts/performance.md#efficient-algorithms Work is linear in the received bytes, the cases and the environment names.
  * @evidence contracts/performance.md#reuse-equivalent-work Modules a case loaded stay loaded for the next file of the same worker; outcomes are never reused.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe and one line per kind of late deed are kept between cases; the host owns the pipe.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe is kept between cases; the host owns the pipe.
  */
-export async function serveUnitCases(host: IHost): Promise<boolean> {
+export async function serveUnitCases(host: IHost): Promise<void> {
   const { state } = host;
   const send = (report: UnitWorkerPool.Report): void => {
     let bytes = Buffer.from(JSON.stringify(report) + "\n");
@@ -40,26 +35,18 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
   const receive = createReceiver(host);
   // Every case starts with the environment the worker started with.
   const environment = { ...state.env };
-  const late = new Set<string>();
-  let serving = true;
-  const failWorker = (message: string): void => {
-    host.print(message);
-    state.exitCode = 1;
-  };
-  const refusedLate = (message: string): void => {
-    if (late.has(message)) return;
-    late.add(message);
-    // The exit code of a worker that still serves is read as the open case's.
-    if (!serving) failWorker(message);
-  };
-  const finish = (): void => {
-    serving = false;
-    for (const message of late) failWorker(message);
-  };
   for (let file = receive(); file !== undefined; file = receive()) {
+    const current = file;
     send({ type: "entered" });
     const directory = state.cwd();
-    const { results, abandoned } = await runFile(host, file, refusedLate);
+    const results = await runFile(host, file, (name) =>
+      host.enterCase(name, (deed) =>
+        send({ type: "refused", file: current, name, deed }),
+      ),
+    );
+    // Node ends the process for a rejection nobody handled once the promises
+    // have settled, and the next blocking read must not come before that.
+    await new Promise((resolve) => setImmediate(resolve));
     restore(state, environment, directory);
     if (state.exitCode) {
       results.push(
@@ -72,35 +59,16 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
       state.exitCode = undefined;
     }
     send({ type: "settled", results });
-    if (abandoned) {
-      finish();
-      return false;
-    }
   }
-  finish();
-  return true;
 }
 
-/**
- * Import one file and invoke each test it exports, in the order of names. An
- * abandoned test ends the file.
- */
+/** Import one file and invoke each test it exports, in the order of names. */
 async function runFile(
   host: IHost,
   file: string,
-  refusedLate: (message: string) => void,
-): Promise<{ results: UnitWorkerPool.IResult[]; abandoned: boolean }> {
+  enter: (name: string) => void,
+): Promise<UnitWorkerPool.IResult[]> {
   const { pid, trace } = host;
-  /** Open a case, and hand over what is refused once it was `close`d. */
-  const open = (name: string, onRefused?: () => void) => {
-    let reported = false;
-    const refusals: () => readonly string[] = host.enterCase(name, () => {
-      if (!reported) onRefused?.();
-      else
-        refusedLate(`${name} tried to ${refusals().at(-1)} after it had ended`);
-    });
-    return { close: () => void (reported = true), refusals };
-  };
   const expected = path.basename(file, ".ts");
   const moduleUrl = pathToFileURL(file).href;
   const importing = trace.begin();
@@ -116,20 +84,14 @@ async function runFile(
       },
     });
   let exports: Record<string, unknown>;
-  const loading = open(expected);
+  enter(expected);
   recordImport("started");
   const imported = host.now();
   try {
-    exports = await throughLastTurn(() => import(moduleUrl));
-    requireNoRefusal(loading.refusals());
+    exports = await import(moduleUrl);
   } catch (error) {
     recordImport("threw", error ?? "undefined");
-    return {
-      results: [fail(host, expected, `Test import failed: ${file}`, error)],
-      abandoned: false,
-    };
-  } finally {
-    loading.close();
+    return [fail(host, expected, `Test import failed: ${file}`, error)];
   }
   recordImport("returned");
   // A case's own time starts after its import, so a slow one is named here.
@@ -137,15 +99,11 @@ async function runFile(
   if (elapsed >= SLOW_IMPORT_MS)
     host.print(`  … ${expected} took ${elapsed.toLocaleString()} ms to import`);
   if (typeof exports[expected] !== "function")
-    return {
-      results: [
-        fail(host, expected, `Missing callable export ${expected} in ${file}`),
-      ],
-      abandoned: false,
-    };
+    return [
+      fail(host, expected, `Missing callable export ${expected} in ${file}`),
+    ];
 
   const results: UnitWorkerPool.IResult[] = [];
-  let abandoned = false;
   for (const [name, run] of Object.entries(exports)) {
     if (!name.startsWith("test_") || typeof run !== "function") continue;
     const data = { writerRuntime: process.version, file, name };
@@ -156,29 +114,10 @@ async function runFile(
         pid,
         data: { ...data, outcome, assertionCoverageCertified: false },
       });
-    let announce!: () => void;
-    const refused = new Promise<void>((resolve) => (announce = resolve));
-    const { close, refusals } = open(name, announce);
-    let ended = false;
-    const overdue = refused.then(host.grace).then(() => {
-      if (ended) return;
-      abandoned = true;
-      throw new Error(
-        `The case did not end after it tried to ${refusals().join(", ")}`,
-      );
-    });
+    enter(name);
     const started = Date.now();
     try {
-      const result = await throughLastTurn(async () => {
-        try {
-          return await Promise.race([run(), overdue]);
-        } finally {
-          // The turn after it must not turn a settled case into an overdue one.
-          ended = true;
-        }
-      });
-      const skipped = result === false;
-      requireNoRefusal(refusals());
+      const skipped = (await run()) === false;
       recordResult(skipped ? "skipped" : "returned");
       results.push({
         name,
@@ -191,33 +130,9 @@ async function runFile(
         ...fail(host, name, `Test failed: ${name} (${file})`, error),
         milliseconds: Date.now() - started,
       });
-    } finally {
-      close();
     }
-    if (abandoned) break;
   }
-  return { results, abandoned };
-}
-
-/**
- * Settle as `work` does, but one turn of the event loop later.
- *
- * What the work left for that turn still belongs to it: a refused deed is
- * collected before the next case opens, and a rejection nobody handled ends the
- * process inside its own case.
- */
-async function throughLastTurn<T>(work: () => Promise<T>): Promise<T> {
-  try {
-    return await work();
-  } finally {
-    await new Promise((resolve) => setImmediate(resolve));
-  }
-}
-
-/** The product may have caught the refusal; the case still fails. */
-function requireNoRefusal(refusals: readonly string[]): void {
-  if (refusals.length)
-    throw new Error(`The case tried to ${refusals.join(", ")}`);
+  return results;
 }
 
 /** Print a failure with every nested cause, and return its result. */
@@ -251,7 +166,7 @@ function restore(
   state.chdir(directory);
 }
 
-/** Read the next file name; `undefined` once the pool closed the pipe. */
+/** Read the next file name; `undefined` once the pool has none for the worker. */
 function createReceiver(host: IHost): () => string | undefined {
   let received: Buffer = Buffer.alloc(0);
   return () => {
@@ -290,12 +205,10 @@ interface IHost {
   /** Milliseconds of a clock, to measure imports. */
   now(): number;
   /**
-   * Open a case for the unit guard; the result lists what it refused, and
-   * `onRefused` hears of each refusal as it happens, also after the case.
+   * Open a case for the unit guard. `onRefused` receives each deed refused to
+   * it as it happens, also after the case.
    */
-  enterCase(name: string, onRefused?: () => void): () => readonly string[];
-  /** Resolves once a refused case had its time to settle. */
-  grace(): Promise<void>;
+  enterCase(name: string, onRefused: (deed: string) => void): void;
   /** Process state that cases may change. */
   state: Pick<NodeJS.Process, "chdir" | "cwd" | "env" | "exitCode">;
   pid: number;

@@ -15,16 +15,19 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *
  * 1. Let one lane meet every end a worker can have, and compare each outcome, its
  *    output, the workers it took and the exact start of each.
- * 2. Refuse the start itself, let a worker end before its first case, and let
- *    one stay after its last.
- * 3. Let two cases wait for each other in a package that has more work than its
+ * 2. Refuse the start itself, and let a worker end before its first case.
+ * 3. Report refused deeds of the running case, of an earlier one during another
+ *    case, and of the last one after the last file. Each names its own case.
+ * 4. Let a case wait after its refused deed, and a worker stay after its last
+ *    file, and require the end of both long before the limit of a case.
+ * 5. Let two cases wait for each other in a package that has more work than its
  *    neighbor, so only two overlapping workers of it finish. The folder above
  *    both workers' folders holds the same entries at every start.
- * 4. Interrupt a run with two hanging workers.
+ * 6. Interrupt a run with two hanging workers.
  *
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
  * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.
- * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. A second name of a temporary variable must not survive.
+ * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. A deed of the running file differs from one of a settled file, and the innocent case beside either keeps its outcome. A second name of a temporary variable must not survive.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_worker_pool_settles_every_case_once(): Promise<void> {
@@ -34,7 +37,13 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   const run = async (
     names: string[],
     behaviors: Record<string, Behavior>,
-    options: { size?: number; owner?: EventEmitter; refused?: boolean } = {},
+    options: {
+      size?: number;
+      owner?: EventEmitter;
+      refused?: boolean;
+      grace?: number;
+      limit?: number;
+    } = {},
   ) => {
     const workers: FakeWorker[] = [];
     const outcomes: string[] = [];
@@ -57,7 +66,8 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         tmpdir: "outer",
         UserProfile: "outer",
       },
-      limit: 200,
+      limit: options.limit ?? 200,
+      grace: options.grace ?? 60_000,
       notice: 50,
       spawn: ((...request: Request) => {
         const worker = new FakeWorker(request, behaviors);
@@ -127,7 +137,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         ),
       test_a_fails_at_the_end: (worker, name) => {
         settled(worker, name);
-        worker.last = 4;
+        worker.end = () => worker.close(4, null);
       },
     },
   );
@@ -204,13 +214,88 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   ]);
   assert.deepEqual(stillborn.broken, []);
 
-  // What the last case left blocks the thread that would end the worker.
-  const stuck = await run(["test_a"], {
-    test_a: (worker, name) => {
-      settled(worker, name);
-      worker.last = undefined;
-    },
+  const refusal = (name: string, deed: string): UnitWorkerPool.Report => ({
+    type: "refused",
+    file: path.join(root, "cases", `${name}.ts`),
+    name,
+    deed,
   });
+  const deeds = await run(
+    ["test_a_swallows", "test_a_leaves", "test_a_is_innocent", "test_a_last"],
+    {
+      test_a_swallows: (worker, name) =>
+        worker.report(
+          { type: "entered" },
+          refusal(name, "start git"),
+          refusal(name, "start go"),
+          {
+            type: "settled",
+            results: [
+              { name, status: "returned", milliseconds: 1 },
+              { name: "test_beside", status: "returned", milliseconds: 1 },
+            ],
+          },
+        ),
+      // An interval of the settled case still runs.
+      test_a_is_innocent: (worker, name) =>
+        worker.report(
+          { type: "entered" },
+          refusal("test_a_leaves", "start git"),
+          refusal("test_a_leaves", "start git"),
+          returned(name),
+        ),
+      test_a_last: (worker, name) => {
+        settled(worker, name);
+        worker.end = () => {
+          worker.report(refusal(name, "start go"));
+          worker.close(0, null);
+        };
+      },
+    },
+  );
+  assert.deepEqual(deeds.outcomes, [
+    "test_a_swallows failed",
+    "test_beside returned",
+    "test_a_leaves returned",
+    "test_a_is_innocent returned",
+    "test_a_last returned",
+  ]);
+  assert.equal(
+    deeds.outputs.get("test_a_swallows"),
+    "<test_a_swallows>test_a_swallows tried to start git, start go\n",
+  );
+  assert.equal(deeds.broken.length, 2, deeds.broken.join("\n"));
+  assert.match(deeds.broken[0]!, /^test_a_leaves tried to start git after/);
+  assert.match(deeds.broken[1]!, /^test_a_last tried to start go after/);
+  assert.equal(deeds.workers.length, 1);
+
+  // Neither waits for the limit of a case: one after its refused deed, and one
+  // whose thread is blocked by what its last case left.
+  const patient = { grace: 200, limit: 60_000 };
+  const refusedWait = await run(
+    ["test_a"],
+    {
+      test_a: (worker, name) =>
+        worker.report({ type: "entered" }, refusal(name, "start git")),
+    },
+    patient,
+  );
+  assert.deepEqual(refusedWait.outcomes, ["test_a failed"]);
+  assert.deepEqual(refusedWait.workers[0]!.signals, ["SIGKILL"]);
+  assert.match(
+    refusedWait.outputs.get("test_a")!,
+    /tried to start git\n.*ran longer than 200 ms after a refused deed/,
+  );
+  const stuck = await run(
+    ["test_a"],
+    {
+      test_a: (worker, name) => {
+        settled(worker, name);
+        worker.end = () => undefined;
+      },
+    },
+    patient,
+  );
   assert.deepEqual(stuck.outcomes, ["test_a returned"]);
   assert.deepEqual(stuck.workers[0]!.signals, ["SIGKILL"]);
   assert.equal(stuck.broken.length, 1, stuck.broken.join("\n"));
@@ -282,8 +367,8 @@ class FakeWorker extends EventEmitter {
   public readonly signals: string[] = [];
   public readonly channel: Duplex;
   public readonly stdio: unknown[];
-  /** Exit code once the pool closed the pipe; undefined for a worker that stays. */
-  public last: number | undefined = 0;
+  /** What the worker does once the pool has no file for it. */
+  public end: () => void = () => this.close(0, null);
   public behave: Behavior;
   private closed = false;
 
@@ -303,13 +388,9 @@ class FakeWorker extends EventEmitter {
       read: () => undefined,
       write: (chunk: Buffer, _encoding, done) => {
         const { file } = JSON.parse(String(chunk)) as UnitWorkerPool.ICommand;
-        const name = path.basename(file, ".ts");
-        if (!this.closed) this.behave(this, name);
+        if (file === undefined) this.end();
+        else if (!this.closed) this.behave(this, path.basename(file, ".ts"));
         done();
-      },
-      final: (done) => {
-        done();
-        if (this.last !== undefined) this.close(this.last, null);
       },
     });
     this.stdio = [null, null, null, this.channel];

@@ -236,6 +236,7 @@ export namespace TestExecutor {
       root,
       environment: owner.env,
       limit: CASE_LIMIT_MS,
+      grace: CASE_GRACE_MS,
       notice: CASE_NOTICE_MS,
       onSettled: (unit, outcomes, output) => {
         settled.set(unit, (settled.get(unit) ?? 0) + 1);
@@ -328,6 +329,8 @@ export namespace TestExecutor {
   // settled. No case starts a process or waits for a clock, so the slowest take
   // seconds, and minutes already prove a hang on a loaded machine.
   const CASE_LIMIT_MS = 120_000;
+  // Nothing useful is left to wait for after a refused deed or the last file.
+  const CASE_GRACE_MS = 30_000;
   const CASE_NOTICE_MS = 30_000;
 
   /** Read repeatable comma-separated filters from the current invocation. */

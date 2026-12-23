@@ -130,10 +130,12 @@ export async function test_test_executor_requires_each_named_case(): Promise<voi
       [path.join("two", "test_two.ts"), two],
     ],
   );
-  const { size, root: runRoot, environment, limit, notice } = healthy.request;
+  const { size, root: runRoot, environment } = healthy.request;
+  const { grace, limit, notice } = healthy.request;
   assert.ok(size >= 1 && size <= 4, String(size));
   assert.deepEqual([runRoot, environment], ["run-root", { OWN: "1" }]);
   assert.ok(notice > 0 && notice < limit && limit <= 120_000);
+  assert.ok(grace > 0 && grace < limit);
 
   for (const [args, names] of [
     [["--include=plain, deep"], ["test_deep", "test_plain"]],

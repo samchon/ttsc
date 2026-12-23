@@ -19,16 +19,15 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next.
- * 4. Let a refused case wait without end, and require its failure and no later
- *    run.
- * 5. Let a case leave a deed for after its report, while the next case runs and
- *    after the last one, and require the worker's failure under its name.
- * 6. End the pipe as POSIX and as Windows do, and fail it in another way.
+ * 4. Let a case leave a deed for after its report, while the next file runs and
+ *    after the last one, and require its own name and file on the report.
+ * 5. End the work by command, end the pipe as POSIX and as Windows do, and fail
+ *    it in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state and the trace, and reads what arrives there. A real record of refusals, of the case's own, tells whose each deed is.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one after the case was reported, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
- * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one after the case was reported, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling, limits, the verdict on a refused deed and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
   const root = path.join(TestProject.tmpdir("ttsc-unit-worker-"), "유닛 #1");
@@ -63,27 +62,14 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
   setImmediate(() => host.start("go build"));
 };
 export const test_swallows_late_then_returns = () => { host.ran.push("after_late"); };`,
-    test_waits: `export const test_waits = () => {
-  host.start("a server");
-  return new Promise(() => {});
-};
-export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     test_leaves: `export const test_leaves = () => {
   host.left = new Promise((resolve) => {
     setImmediate(() => setImmediate(() => { host.start("a leftover"); resolve(); }));
   });
-};
-export const test_leaves_then_waits = async () => {
-  await host.left;
-  host.ran.push("after_left");
 };`,
-    test_leaves_last: `export const test_leaves_last = () => {
-  host.left = new Promise((resolve) => {
-    setImmediate(() => setImmediate(() => {
-      for (let count = 0; count < 2; ++count) host.start("the last");
-      resolve();
-    }));
-  });
+    test_follows: `export const test_follows = async () => {
+  await host.left;
+  host.ran.push("follows");
 };`,
     test_exit_code:
       "export const test_exit_code = () => { host.state.exitCode = 3; };",
@@ -113,16 +99,17 @@ export const test_leaves_then_waits = async () => {
     pathToFileURL(path.join(root, "host.mjs")).href
   )) as { host: Record<string, unknown> };
 
+  /** Serve the files, and then the end command or what the closed pipe does. */
   const serve = async (
     names: string[],
-    end: () => number,
+    closed?: () => number,
   ): Promise<{
     ran: string[];
     entered: string[];
     printed: string[];
     receipts: string[];
-    reports: UnitWorkerPool.Report[];
-    finished: boolean;
+    /** Every report so far, in one line each but for the results of a file. */
+    reports: () => (string | string[])[];
     state: { exitCode: number | undefined };
   }> => {
     const ran: string[] = [];
@@ -150,16 +137,21 @@ export const test_leaves_then_waits = async () => {
       advance: (milliseconds: number) => void (clock += milliseconds),
     });
     let commands: Buffer = Buffer.from(
-      names
-        .map((name) => JSON.stringify({ file: path.join(root, `${name}.ts`) }))
-        .map((line) => `${line}\n`)
+      [
+        ...names.map((name) => ({ file: path.join(root, `${name}.ts`) })),
+        ...(closed ? [] : [{}]),
+      ]
+        .map((command) => `${JSON.stringify(command)}\n`)
         .join(""),
     );
     let written: Buffer = Buffer.alloc(0);
     let invocations = 0;
-    const finished = await serveUnitCases({
+    await serveUnitCases({
       read: (buffer) => {
-        if (!commands.length) return end();
+        if (!commands.length) {
+          assert.ok(closed, "The worker read on after its end command");
+          return closed();
+        }
         const length = commands.copy(buffer, 0, 0, 7);
         commands = commands.subarray(length);
         return length;
@@ -175,7 +167,6 @@ export const test_leaves_then_waits = async () => {
         entered.push(name);
         return enter(name, onRefused);
       },
-      grace: () => new Promise((resolve) => setImmediate(resolve)),
       state,
       pid: 7,
       trace: {
@@ -196,45 +187,69 @@ export const test_leaves_then_waits = async () => {
       entered,
       printed,
       receipts,
-      finished,
       state,
-      reports: written
-        .toString("utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line) as UnitWorkerPool.Report),
+      reports: () =>
+        written
+          .toString("utf8")
+          .split("\n")
+          .filter(Boolean)
+          .map((line) => JSON.parse(line) as UnitWorkerPool.Report)
+          .map((report) => {
+            if (report.type === "entered") return "entered";
+            if (report.type === "settled")
+              return report.results.map(
+                ({ name, status }) => `${name} ${status}`,
+              );
+            const { deed, file, name } = report;
+            assert.equal(path.dirname(file), root);
+            return `${path.basename(file)}: ${name} tried to ${deed}`;
+          }),
     };
   };
 
-  const apart = ["test_leaves", "test_leaves_last", "test_waits"];
+  const apart = ["test_leaves", "test_follows"];
   const names = Object.keys(sources).filter((name) => !apart.includes(name));
-  const all = await serve(names, () => 0);
-  assert.equal(all.finished, true);
+  const all = await serve(names);
   assert.equal(all.state.exitCode, undefined);
-  assert.deepEqual(
-    all.reports.map((report) =>
-      report.type === "entered"
-        ? "entered"
-        : report.results.map(({ name, status }) => `${name} ${status}`),
-    ),
-    [
-      ["test_missing failed"],
-      ["test_misnamed failed"],
-      ["test_noncallable failed"],
-      ["test_import_throws failed"],
-      ["test_import_starts failed"],
-      ["test_import_starts_late failed"],
-      ["test_healthy returned", "test_second returned"],
-      ["test_skips skipped"],
-      ["test_throws failed", "test_throws_then_returns returned"],
-      ["test_swallows failed"],
-      ["test_swallows_late failed", "test_swallows_late_then_returns returned"],
-      ["test_exit_code returned", "test_exit_code failed"],
-      ["test_changes returned"],
-      ["test_observes returned"],
-    ].flatMap((results) => ["entered", results]),
-  );
+  // Each deed is told before the file settles, and the outcome stays the case's.
+  assert.deepEqual(all.reports(), [
+    "entered",
+    ["test_missing failed"],
+    "entered",
+    ["test_misnamed failed"],
+    "entered",
+    ["test_noncallable failed"],
+    "entered",
+    ["test_import_throws failed"],
+    "entered",
+    "test_import_starts.ts: test_import_starts tried to start go version",
+    ["test_import_starts returned"],
+    "entered",
+    "test_import_starts_late.ts: test_import_starts_late tried to start go list",
+    ["test_import_starts_late returned"],
+    "entered",
+    ["test_healthy returned", "test_second returned"],
+    "entered",
+    ["test_skips skipped"],
+    "entered",
+    ["test_throws failed", "test_throws_then_returns returned"],
+    "entered",
+    "test_swallows.ts: test_swallows tried to start go env",
+    "test_swallows.ts: test_swallows tried to start git",
+    ["test_swallows skipped"],
+    "entered",
+    "test_swallows_late.ts: test_swallows_late tried to start go build",
+    ["test_swallows_late returned", "test_swallows_late_then_returns returned"],
+    "entered",
+    ["test_exit_code returned", "test_exit_code failed"],
+    "entered",
+    ["test_changes returned"],
+    "entered",
+    ["test_observes returned"],
+  ]);
   assert.deepEqual(all.ran, [
+    "import_starts",
+    "import_late",
     "healthy",
     "second",
     "then_returns",
@@ -252,12 +267,8 @@ export const test_leaves_then_waits = async () => {
     ["Missing callable export test_misnamed in"],
     ["Missing callable export test_noncallable in"],
     ["Test import failed", "AUTHORED_IMPORT", "AUTHORED_ROOT"],
-    ["Test import failed", "The case tried to start go version"],
-    ["Test import failed", "The case tried to start go list"],
     [`test_healthy took ${(1_500).toLocaleString()} ms to import`],
     ["Test failed: test_throws", "AUTHORED_FAILURE", "AUTHORED_CAUSE"],
-    ["Test failed: test_swallows", "The case tried to start go env, start git"],
-    ["Test failed: test_swallows_late", "The case tried to start go build"],
     ["Test left process.exitCode 3"],
   ];
   assert.equal(all.printed.length, expected.length, all.printed.join("\n"));
@@ -269,53 +280,31 @@ export const test_leaves_then_waits = async () => {
   assert.deepEqual(all.entered.slice(3, 10), [
     "test_import_throws",
     "test_import_starts",
+    "test_import_starts",
+    "test_import_starts_late",
     "test_import_starts_late",
     "test_healthy",
     "test_healthy",
-    "test_second",
-    "test_skips",
   ]);
 
-  // A refused case that waits for an answer fails, and nothing runs beside it.
-  const waiting = await serve(["test_waits", "test_healthy"], () => 0);
-  assert.equal(waiting.finished, false);
-  assert.deepEqual(waiting.ran, []);
-  assert.deepEqual(
-    waiting.reports.map((report) =>
-      report.type === "entered"
-        ? "entered"
-        : report.results.map(({ name, status }) => `${name} ${status}`),
-    ),
-    ["entered", ["test_waits failed"]],
-  );
-  assert.match(
-    waiting.printed.join("\n"),
-    /did not end after it tried to start a server/u,
-  );
-
-  // A deed that comes after its case was reported fails no other case. It fails
-  // the worker, once and by name, also when nothing is served any more.
-  const leaving = await serve(["test_leaves"], () => 0);
-  assert.equal(leaving.finished, true);
-  assert.deepEqual(leaving.ran, ["after_left"]);
-  assert.deepEqual(
-    leaving.reports.flatMap((report) =>
-      report.type === "entered"
-        ? []
-        : report.results.map(({ name, status }) => `${name} ${status}`),
-    ),
-    ["test_leaves returned", "test_leaves_then_waits returned"],
-  );
-  assert.equal(leaving.state.exitCode, 1);
-  assert.deepEqual(leaving.printed, [
-    "test_leaves tried to start a leftover after it had ended",
+  // A deed that comes after its file settled keeps its origin, while another
+  // file runs and also when nothing is served any more.
+  const leftover = "test_leaves.ts: test_leaves tried to start a leftover";
+  const leaving = await serve(["test_leaves", "test_follows"]);
+  assert.deepEqual(leaving.ran, ["follows"]);
+  assert.deepEqual(leaving.reports(), [
+    "entered",
+    ["test_leaves returned"],
+    "entered",
+    leftover,
+    ["test_follows returned"],
   ]);
-  const last = await serve(["test_leaves_last"], () => 0);
-  assert.deepEqual([last.finished, last.state.exitCode], [true, undefined]);
+  const last = await serve(["test_leaves"]);
   await shared.left;
-  assert.equal(last.state.exitCode, 1);
-  assert.deepEqual(last.printed, [
-    "test_leaves_last tried to start the last after it had ended",
+  assert.deepEqual(last.reports(), [
+    "entered",
+    ["test_leaves returned"],
+    leftover,
   ]);
 
   const receipts = await serve(
@@ -348,10 +337,11 @@ export const test_leaves_then_waits = async () => {
   const closing = (code: string) => (): number => {
     throw Object.assign(new Error(`read ${code}`), { code });
   };
-  assert.equal(
-    (await serve(["test_skips"], closing("ECONNRESET"))).reports.length,
-    2,
-  );
+  for (const closed of [() => 0, closing("ECONNRESET")])
+    assert.deepEqual((await serve(["test_skips"], closed)).reports(), [
+      "entered",
+      ["test_skips skipped"],
+    ]);
   await assert.rejects(serve(["test_skips"], closing("EIO")), {
     code: "EIO",
   });
