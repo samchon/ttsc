@@ -41,7 +41,7 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  *
  * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
- * @evidence contracts/testing.md#distinguishing-cases One-shot and watching builds, a watching and a watcherless server, overlapping containers, declared polling, and hosts with and without a cache the plugin answers.
+ * @evidence contracts/testing.md#distinguishing-cases One-shot and watching builds, a watching and a watcherless server, overlapping containers, declared polling, hosts with and without a cache the plugin answers, and a dependency list that is a set beside one whose every question costs a copy.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. The working directory and the environment are parameters, and no process or native watch opens.
  */
 export async function test_host_hooks_open_keep_and_release_the_session_each_host_declares(): Promise<void> {
@@ -568,11 +568,20 @@ async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
           session.calls(),
           only("bridge register 1", "bridge register 1"),
         );
+        // Rspack copies its whole list for each question, so it is read once.
+        let copies = 0;
         for (const fileDependencies of [
-          [session.record],
           new Set([session.record]),
+          {
+            has: () => assert.fail("a question copies the list"),
+            *[Symbol.iterator]() {
+              copies += 1;
+              yield session.record;
+            },
+          },
         ])
           hooks.done!({ compilation: { fileDependencies } });
+        assert.equal(copies, watchMode ? 1 : 0);
         assert.deepEqual(
           session.calls(),
           only("bridge compiled true false", "bridge compiled true false"),
