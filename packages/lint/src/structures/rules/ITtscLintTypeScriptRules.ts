@@ -130,8 +130,8 @@ export interface ITtscLintTypeScriptRules {
    * Reject the redundant pattern where a variable is annotated with a generic
    * type AND the same generic arguments are repeated on the constructor: `const
    * m: Map<K, V> = new Map<K, V>()`. One of the two type-argument lists carries
-   * the binding; stating both is noise. An annotation with another name or other
-   * arguments, such as `ReadonlyMap<K, V>`, is accepted.
+   * the binding; stating both is noise. An annotation with another name or
+   * other arguments, such as `ReadonlyMap<K, V>`, is accepted.
    *
    * @reference https://typescript-eslint.io/rules/consistent-generic-constructors
    */
@@ -164,10 +164,11 @@ export interface ITtscLintTypeScriptRules {
    * Require imports that only reference types to use `import type {}` so the
    * import has no runtime cost.
    *
-   * Default, namespace and named imports are read alike. An import that the file
-   * does not use, re-exports, or names in a decorated signature is accepted. In
-   * a file with JSX, so is one that may import the JSX factory: `React`, a name
-   * without a written use, or one that qualifies a type, as `h` in `h.JSX`.
+   * Default, namespace and named imports are read alike. An import that the
+   * file does not use, re-exports, or names in a decorated signature is
+   * accepted. In a file with JSX, so is one that may import the JSX factory:
+   * `React`, a name without a written use, or one that qualifies a type, as `h`
+   * in `h.JSX`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-imports
    */
@@ -177,9 +178,9 @@ export interface ITtscLintTypeScriptRules {
    * Require function and method declarations with bodies to carry an explicit
    * return-type annotation, including non-exported declarations. Implicit
    * return types let downstream consumers depend on inference details that can
-   * shift with future edits; the explicit annotation pins the contract. A method
-   * of an object literal whose type is written, and a function that only returns
-   * a function with a written return type, are accepted.
+   * shift with future edits; the explicit annotation pins the contract. A
+   * method of an object literal whose type is written, and a function that only
+   * returns a function with a written return type, are accepted.
    *
    * @reference https://typescript-eslint.io/rules/explicit-function-return-type
    */
@@ -236,8 +237,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays,
    * regexes, and any object that overrides `toString` or declares
-   * `Symbol.toPrimitive` are safe. So is an own `valueOf` beside `+`. Plain `{}`
-   * literals, `Record<...>` shapes, and structural interfaces with no
+   * `Symbol.toPrimitive` are safe. So is an own `valueOf` beside `+`. Plain
+   * `{}` literals, `Record<...>` shapes, and structural interfaces with no
    * `toString` member are the ones that produce the useless default string.
    *
    * @reference https://typescript-eslint.io/rules/no-base-to-string
@@ -287,8 +288,8 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. The rule resolves the symbol at each
    * identifier, property access, call, `new`, JSX tag, or destructured name,
    * follows its imports, and reports the reference with the reason the tag
-   * gives. A call is judged by the overload it resolves to. The names of
-   * import and export specifiers and the declaration itself are skipped.
+   * gives. A call is judged by the overload it resolves to. The names of import
+   * and export specifiers and the declaration itself are skipped.
    *
    * @reference https://typescript-eslint.io/rules/no-deprecated
    */
@@ -329,8 +330,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * `{}` matches every non-nullish value and is almost never intended; use
    * `Record<string, unknown>` for a generic object, or `object` for any
-   * non-primitive. `T & {}` is accepted, because it takes `null` and `undefined`
-   * out of `T`.
+   * non-primitive. `T & {}` is accepted, because it takes `null` and
+   * `undefined` out of `T`.
    *
    * @reference https://typescript-eslint.io/rules/no-empty-object-type
    */
@@ -403,9 +404,9 @@ export interface ITtscLintTypeScriptRules {
    * `void` in a union (`string | void`) or as the type of a variable, parameter
    * or property is almost always a confusion with `undefined`.
    *
-   * The type argument of a call, `f<void>()`, is reported. A union may hold `void`
-   * beside `never` and generics of `void`, or as the return type of an overload
-   * implementation.
+   * The type argument of a call, `f<void>()`, is reported. A union may hold
+   * `void` beside `never` and generics of `void`, or as the return type of an
+   * overload implementation.
    *
    * @reference https://typescript-eslint.io/rules/no-invalid-void-type
    */
@@ -436,8 +437,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject signatures that fake a constructor or an instance `new` method —
    * `interface I { new (): I }` (TypeScript treats this as the type of `new
-   * I()` regardless of intent), `interface I { constructor(): void }` and `class
-   * C { new(): C }` without a body.
+   * I()` regardless of intent), `interface I { constructor(): void }` and
+   * `class C { new(): C }` without a body.
    *
    * Use a separate construct signature on a factory type when the intent is
    * "anything callable with `new`".
@@ -665,8 +666,8 @@ export interface ITtscLintTypeScriptRules {
    * strictly different type and is handled by the `prefer-as-const` rule.
    *
    * An assertion that gives its expression a type is accepted: `let mode = "on"
-   * as "on"`, an object literal, or a call that infers its result from it. So is
-   * `x!` on a variable that may be read before its first assignment.
+   * as "on"`, an object literal, or a call that infers its result from it. So
+   * is `x!` on a variable that may be read before its first assignment.
    *
    * Type-aware via the Checker.
    *
@@ -688,11 +689,11 @@ export interface ITtscLintTypeScriptRules {
    * concrete. The call still runs, but every static guarantee the function's
    * signature would otherwise enforce is silently dropped.
    *
-   * Type-aware via the Checker. The rule compares each argument of a call, `new`
-   * or tagged template with its parameter in the resolved signature. `any` may
-   * flow into an `unknown` or `any` parameter. A nested `any` counts, such as a
-   * `Set<any>` for a `Set<string>`, and so does a spread of `any`, `any[]` or a
-   * tuple that holds one.
+   * Type-aware via the Checker. The rule compares each argument of a call,
+   * `new` or tagged template with its parameter in the resolved signature.
+   * `any` may flow into an `unknown` or `any` parameter. A nested `any` counts,
+   * such as a `Set<any>` for a `Set<string>`, and so does a spread of `any`,
+   * `any[]` or a tuple that holds one.
    *
    * @reference https://typescript-eslint.io/rules/no-unsafe-argument
    */
@@ -767,8 +768,8 @@ export interface ITtscLintTypeScriptRules {
    * still resolves at runtime, but the property type is `any` and spreads
    * through the rest of the program.
    *
-   * Type-aware via the Checker. Visits dot access and computed element access. A
-   * chain such as `value.a.b` is reported once, at its first access, and a
+   * Type-aware via the Checker. Visits dot access and computed element access.
+   * A chain such as `value.a.b` is reported once, at its first access, and a
    * computed key of type `any` is reported on the key. `unknown` is not
    * flagged.
    *
@@ -783,9 +784,9 @@ export interface ITtscLintTypeScriptRules {
    * returned value.
    *
    * Type-aware via the Checker. The rule judges each `return` and each arrow
-   * function without a block. The promised type is the annotated return type, or
-   * that of the function type its place expects. A function with neither would
-   * infer the `any`, so it is reported. A nested `any` counts, such as a
+   * function without a block. The promised type is the annotated return type,
+   * or that of the function type its place expects. A function with neither
+   * would infer the `any`, so it is reported. A nested `any` counts, such as a
    * `Set<any>` for a `Set<string>`, and an async function is judged by what its
    * Promise holds.
    *
@@ -821,9 +822,10 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Reject redundant `export {}` declarations in module files.
    *
-   * The file is already a module via its other top-level `import` / `export`. In
-   * an ambient module or namespace, `export {}` hides the declarations that are
-   * not exported, so only another export list or assignment makes it redundant.
+   * The file is already a module via its other top-level `import` / `export`.
+   * In an ambient module or namespace, `export {}` hides the declarations that
+   * are not exported, so only another export list or assignment makes it
+   * redundant.
    *
    * @reference https://typescript-eslint.io/rules/no-useless-empty-export
    */
@@ -928,9 +930,9 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Fires only when the receiver of `indexOf` is
    * provably an array, tuple, or string, and only when the `lib` of the project
-   * declares `includes` for it. The `includes`-style call states the
-   * intent directly and avoids the sentinel-vs-position confusion that comes
-   * with comparing an `indexOf` return value against `-1`.
+   * declares `includes` for it. The `includes`-style call states the intent
+   * directly and avoids the sentinel-vs-position confusion that comes with
+   * comparing an `indexOf` return value against `-1`.
    *
    * @reference https://typescript-eslint.io/rules/prefer-includes
    */
@@ -1083,9 +1085,9 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Fires only when the string-position subject is
    * provably a `string`-like type, and only when the `lib` of the project
-   * declares the methods. The dedicated methods state the intent
-   * directly and avoid the off-by-one arithmetic and regex-anchor pitfalls of
-   * the older shapes.
+   * declares the methods. The dedicated methods state the intent directly and
+   * avoid the off-by-one arithmetic and regex-anchor pitfalls of the older
+   * shapes.
    *
    * @reference https://typescript-eslint.io/rules/prefer-string-starts-ends-with
    */

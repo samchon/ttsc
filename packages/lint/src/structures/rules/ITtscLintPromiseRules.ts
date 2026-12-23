@@ -40,8 +40,8 @@ export interface ITtscLintPromiseRules {
 
   /**
    * Require unreturned promise chains to terminate with `catch()` so unhandled
-   * rejections cannot escape. It must be the last call, since a callback after it
-   * can reject again. Cypress commands pass.
+   * rejections cannot escape. It must be the last call, since a callback after
+   * it can reject again. Cypress commands pass.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-promise/blob/main/docs/rules/catch-or-return.md
    */
@@ -149,9 +149,9 @@ export interface ITtscLintPromiseRules {
   "promise/param-names"?: TtscLintRuleSetting;
 
   /**
-   * Flag calls of `callback()` or `cb()`, last-argument functions beginning with
-   * `err`/`error`, and functions whose last parameter is named `callback` or
-   * `cb`. Event listeners and array methods pass. These are source-name
+   * Flag calls of `callback()` or `cb()`, last-argument functions beginning
+   * with `err`/`error`, and functions whose last parameter is named `callback`
+   * or `cb`. Event listeners and array methods pass. These are source-name
    * heuristics, not invocation type analysis.
    *
    * Intended for codebases that have already migrated their I/O surface to

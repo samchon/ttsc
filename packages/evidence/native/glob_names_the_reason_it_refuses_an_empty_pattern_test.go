@@ -39,16 +39,16 @@ func TestGlobNamesTheReasonItRefusesAnEmptyPattern(t *testing.T) {
     }
   }
   for pattern, reason := range map[string]string{
-    "":              "glob strings must not be empty",
-    " \t":           "glob strings must not be empty",
-    "docs//a.md":    "glob 'docs//a.md' contains an empty path segment",
-    "docs/a//":      "glob 'docs/a//' contains an empty path segment",
-    "../docs/**":    "glob '../docs/**' escapes the project root through '..'",
-    "docs/../a.md":  "glob 'docs/../a.md' escapes the project root through '..'",
-    "!docs/..":      "glob '!docs/..' escapes the project root through '..'",
-    `docs\..\a.md`:  `glob 'docs\..\a.md' escapes the project root through '..'`,
-    "/docs/**":      "glob '/docs/**' is absolute; every files pattern must be project-relative",
-    `\docs\**`:      `glob '\docs\**' is absolute; every files pattern must be project-relative`,
+    "":             "glob strings must not be empty",
+    " \t":          "glob strings must not be empty",
+    "docs//a.md":   "glob 'docs//a.md' contains an empty path segment",
+    "docs/a//":     "glob 'docs/a//' contains an empty path segment",
+    "../docs/**":   "glob '../docs/**' escapes the project root through '..'",
+    "docs/../a.md": "glob 'docs/../a.md' escapes the project root through '..'",
+    "!docs/..":     "glob '!docs/..' escapes the project root through '..'",
+    `docs\..\a.md`: `glob 'docs\..\a.md' escapes the project root through '..'`,
+    "/docs/**":     "glob '/docs/**' is absolute; every files pattern must be project-relative",
+    `\docs\**`:     `glob '\docs\**' is absolute; every files pattern must be project-relative`,
   } {
     if _, err := newGlobSet([]string{pattern, "docs/**"}); err == nil || err.Error() != reason {
       t.Errorf("%q: %v, want %s", pattern, err, reason)

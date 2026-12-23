@@ -33,12 +33,12 @@ func TestAnUnlistableDirectoryIsReportedAtItsCause(t *testing.T) {
   files := map[string]string{
     "documents/requirements/pricing.md":        "## Discounts {#discounts}\n",
     "documents/requirements/private/hidden.md": "## Hidden {#hidden}\n",
-    "api/public.ts":                            "export interface IPublic {}\n",
-    "schema/models/private/hidden.prisma":      "model Hidden {}\n",
-    "project/docs/public.md":                   "## Public {#public}\n",
-    "project/docs/private/hidden.md":           "## Hidden {#hidden}\n",
-    "project/prisma/private/hidden.prisma":     "model Hidden {}\n",
-    "project/src/sale.ts":                      "export interface ISale {}\n",
+    "api/public.ts":                        "export interface IPublic {}\n",
+    "schema/models/private/hidden.prisma":  "model Hidden {}\n",
+    "project/docs/public.md":               "## Public {#public}\n",
+    "project/docs/private/hidden.md":       "## Hidden {#hidden}\n",
+    "project/prisma/private/hidden.prisma": "model Hidden {}\n",
+    "project/src/sale.ts":                  "export interface ISale {}\n",
   }
   for _, scenario := range []struct{ refused, config, want string }{
     {

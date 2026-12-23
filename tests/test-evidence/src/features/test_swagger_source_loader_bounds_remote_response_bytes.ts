@@ -129,10 +129,9 @@ export async function test_swagger_source_loader_bounds_remote_response_bytes():
     pulled: 0,
     cancelled: true,
   });
-  assert.deepEqual(
-    (await run(0, { status: 404 })).problems,
-    ["HTTP 404 response"],
-  );
+  assert.deepEqual((await run(0, { status: 404 })).problems, [
+    "HTTP 404 response",
+  ]);
   assert.deepEqual((await run(limit, {}, late.signal)).problems, [
     "the deadline passed",
   ]);

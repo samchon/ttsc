@@ -29,8 +29,8 @@ interface IProgram {
 }
 
 /**
- * Verifies the program that evaluates an executable banner.config answers for every
- * shape of export, and for every way an evaluation can fail.
+ * Verifies the program that evaluates an executable banner.config answers for
+ * every shape of export, and for every way an evaluation can fail.
  *
  * The driver runs `driver/config_evaluation.cjs` in a Node.js process of its
  * own. The program takes that process and the resolution recorder as
@@ -38,9 +38,12 @@ interface IProgram {
  * `TestConfigLoaderProcess` proves that the driver sends exactly this file and
  * how it reads the answer.
  *
- * 1. Evaluate each export and compare the one JSON answer with its recorded inputs.
- * 2. Evaluate a config that resolves while it runs, and require the order of the recorder's steps.
- * 3. Fail the import, the function, the recorder and the export's shape, and require the reason, the stack and the exit.
+ * 1. Evaluate each export and compare the one JSON answer with its recorded
+ *    inputs.
+ * 2. Evaluate a config that resolves while it runs, and require the order of the
+ *    recorder's steps.
+ * 3. Fail the import, the function, the recorder and the export's shape, and
+ *    require the reason, the stack and the exit.
  * 4. Import a real config file named by the first argument.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored program runs over supplied module namespaces and writes one answer per evaluation: the selected value with the four observations, or the reason with the same observations, its stack on stderr and exit code 1. An outer text stops the unwrapping of defaults, while a default beats a named text.
@@ -117,12 +120,32 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
   const endless: { default?: unknown } = {};
   endless.default = endless;
   const accepted: [string, unknown, unknown][] = [
-      ["a default beside a named text", { text: "named", default: { text: "default" } }, { text: "default" }],
-      ["an outer text over a nested default", { default: { text: "outer", default: { text: "inner" } } }, { text: "outer" }],
-      ["a default below transpiled defaults", { default: { default: { default: { text: "nested" } } } }, { text: "nested" }],
-      ["a module without a default", { text: "named" }, { text: "named" }],
-      ["an async function under a default", { default: { default: async () => ({ text: "called" }) } }, { text: "called" }],
-      ["a function over keys the driver does not read", { default: () => ({ text: "kept", other: 1 }) }, { text: "kept" }],
+    [
+      "a default beside a named text",
+      { text: "named", default: { text: "default" } },
+      { text: "default" },
+    ],
+    [
+      "an outer text over a nested default",
+      { default: { text: "outer", default: { text: "inner" } } },
+      { text: "outer" },
+    ],
+    [
+      "a default below transpiled defaults",
+      { default: { default: { default: { text: "nested" } } } },
+      { text: "nested" },
+    ],
+    ["a module without a default", { text: "named" }, { text: "named" }],
+    [
+      "an async function under a default",
+      { default: { default: async () => ({ text: "called" }) } },
+      { text: "called" },
+    ],
+    [
+      "a function over keys the driver does not read",
+      { default: () => ({ text: "kept", other: 1 }) },
+      { text: "kept" },
+    ],
   ];
   for (const [label, exported, value] of accepted)
     assert.deepEqual(
@@ -190,16 +213,17 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
       "exit 1",
     ]);
   };
-  const shape = 'config file must export an object with a non-empty "text" string';
+  const shape =
+    'config file must export an object with a non-empty "text" string';
   for (const exported of [
-      { default: { other: true } },
-      { default: { text: 1 } },
-      { default: null },
-      { default: undefined },
-      { default: "text" },
-      endless,
-      { default: () => null },
-      { default: () => () => ({ text: "twice" }) },
+    { default: { other: true } },
+    { default: { text: 1 } },
+    { default: null },
+    { default: undefined },
+    { default: "text" },
+    endless,
+    { default: () => null },
+    { default: () => () => ({ text: "twice" }) },
   ])
     await refused(async () => exported, shape, `Error: ${shape}`);
   const thrown = (error: unknown) => async (): Promise<unknown> => {

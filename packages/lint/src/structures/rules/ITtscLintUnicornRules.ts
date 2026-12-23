@@ -50,8 +50,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/better-regex"?: TtscLintRuleOptionsSetting<ITtscLintUnicornBetterRegexRuleOptions>;
 
   /**
-   * Enforce a canonical parameter name (`error`) in `catch` clauses. A name that
-   * ends in `error` or `Error` passes, and so does an unused `_`.
+   * Enforce a canonical parameter name (`error`) in `catch` clauses. A name
+   * that ends in `error` or `Error` passes, and so does an unused `_`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/catch-error-name.md
    */
@@ -253,8 +253,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-array-reduce"?: TtscLintRuleOptionsSetting<ITtscLintUnicornNoArrayReduceRuleOptions>;
 
   /**
-   * Prefer `Array#toReversed` over the mutating `Array#reverse` where the result
-   * is used. A statement `xs.reverse();` is not reported.
+   * Prefer `Array#toReversed` over the mutating `Array#reverse` where the
+   * result is used. A statement `xs.reverse();` is not reported.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-reverse.md
    */
@@ -310,8 +310,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-empty-file"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `for...of` over index-based `for` loops over arrays. A loop that uses
-   * the array for more than reading the current element is accepted.
+   * Prefer `for...of` over index-based `for` loops over arrays. A loop that
+   * uses the array for more than reading the current element is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
    */
@@ -385,9 +385,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-magic-array-flat-depth"?: TtscLintRuleSetting;
 
   /**
-   * Reject the import specifier `default as name` and the export specifier `name
-   * as default`; prefer a default import and `export default`. Re-exports from
-   * another module and type-only exports are accepted.
+   * Reject the import specifier `default as name` and the export specifier
+   * `name as default`; prefer a default import and `export default`. Re-exports
+   * from another module and type-only exports are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-named-default.md
    */
@@ -402,8 +402,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-negated-condition"?: TtscLintRuleSetting;
 
   /**
-   * Reject `!a === b`; require `a !== b` or `!(a === b)`. `!!a === b` and
-   * `(!a) === b` are accepted.
+   * Reject `!a === b`; require `a !== b` or `!(a === b)`. `!!a === b` and `(!a)
+   * === b` are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-negation-in-equality-check.md
    */
@@ -472,7 +472,8 @@ export interface ITtscLintUnicornRules {
    * namespace instead.
    *
    * A class with a base, a decorator, or a `private`, `protected`, `readonly`,
-   * `declare` or `#name` member is accepted, because no object literal has these.
+   * `declare` or `#name` member is accepted, because no object literal has
+   * these.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-static-only-class.md
    */
@@ -525,8 +526,8 @@ export interface ITtscLintUnicornRules {
    * Reject `await` on an expression that cannot be a promise: a literal, a
    * function, a class, JSX, the result of an operator or of another `await`.
    *
-   * Object literals with `then`, spreads, computed keys or a prototype setter are
-   * excluded. Removing `await` can still change scheduling.
+   * Object literals with `then`, spreads, computed keys or a prototype setter
+   * are excluded. Removing `await` can still change scheduling.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-await.md
    */
@@ -584,9 +585,9 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Reject `Error.captureStackTrace(this)` in the constructor of a class that
-   * extends a built-in error, which captures the stack already. A second argument
-   * must be the class itself, `new.target` or `this.constructor`; another function
-   * removes frames and is accepted.
+   * extends a built-in error, which captures the stack already. A second
+   * argument must be the class itself, `new.target` or `this.constructor`;
+   * another function removes frames and is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
    */
@@ -602,9 +603,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-useless-fallback-in-spread"?: TtscLintRuleSetting;
 
   /**
-   * Reject `iterator.toArray()` where the iterator works directly: in `for...of`,
-   * a spread, `yield*`, a call that takes an iterable, and before a method that
-   * iterators have as well.
+   * Reject `iterator.toArray()` where the iterator works directly: in
+   * `for...of`, a spread, `yield*`, a call that takes an iterable, and before a
+   * method that iterators have as well.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-iterator-to-array.md
    */
@@ -652,8 +653,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Report explicit `return undefined` and `return void 0` statements in
-   * functions without a return type. Default initializers and call arguments are
-   * not checked by this rule.
+   * functions without a return type. Default initializers and call arguments
+   * are not checked by this rule.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-undefined.md
    */
@@ -755,8 +756,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-blob-reading-methods"?: TtscLintRuleSetting;
 
   /**
-   * Prefer class field declarations over constructor assignments of a literal to
-   * `this.field`, unless an earlier statement could tell the difference.
+   * Prefer class field declarations over constructor assignments of a literal
+   * to `this.field`, unless an earlier statement could tell the difference.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-class-fields.md
    */
@@ -848,8 +849,9 @@ export interface ITtscLintUnicornRules {
    * Prefer `globalThis` over `window`, `self`, and `global`.
    *
    * A use that depends on the runtime is accepted: `typeof window`, a computed
-   * member, and what only a window or only a worker has, as `window.innerWidth`,
-   * `window.addEventListener("resize", f)` or `self.postMessage(a)`.
+   * member, and what only a window or only a worker has, as
+   * `window.innerWidth`, `window.addEventListener("resize", f)` or
+   * `self.postMessage(a)`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-global-this.md
    */
@@ -950,8 +952,8 @@ export interface ITtscLintUnicornRules {
    * Prefer negative-index lookups (`arr.at(-1)`, `arr.slice(-2)`) over
    * `arr.length - 1` / `arr.length - 2` arithmetic.
    *
-   * The length must belong to the same structural receiver. The indexes are both
-   * arguments of slice/subarray and the first one of splice/toSpliced/at.
+   * The length must belong to the same structural receiver. The indexes are
+   * both arguments of slice/subarray and the first one of splice/toSpliced/at.
    * For offsets larger than length, authors must check their intended bounds
    * because the two spellings can select different positions.
    *
@@ -985,8 +987,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-object-from-entries"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `catch { ... }` over `catch (e) { ... }` when `e`, or every name of a
-   * pattern in its place, is unused.
+   * Prefer `catch { ... }` over `catch (e) { ... }` when `e`, or every name of
+   * a pattern in its place, is unused.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-optional-catch-binding.md
    */
@@ -1011,8 +1013,8 @@ export interface ITtscLintUnicornRules {
   /**
    * Prefer `Reflect.apply(fn, thisArg, args)` over
    * `Function.prototype.apply.call(fn, thisArg, args)` and over
-   * `fn.apply(thisArg, args)`, where `thisArg` is `null` or `this` and `args` an
-   * array literal or `arguments`.
+   * `fn.apply(thisArg, args)`, where `thisArg` is `null` or `this` and `args`
+   * an array literal or `arguments`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-reflect-apply.md
    */
@@ -1044,8 +1046,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-set-has"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Set#size` over `[...set].length` where the file shows that `set` is a
-   * `Set`: by `new Set(...)` or by its type annotation.
+   * Prefer `Set#size` over `[...set].length` where the file shows that `set` is
+   * a `Set`: by `new Set(...)` or by its type annotation.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-set-size.md
    */
@@ -1068,9 +1070,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-single-call"?: TtscLintRuleSetting;
 
   /**
-   * Suggest spread for single-argument `Array.from` calls. An object literal such
-   * as `{ length: 3 }` is ignored, since a spread needs an iterable value. The
-   * type of any other argument is not read, so check that it is iterable.
+   * Suggest spread for single-argument `Array.from` calls. An object literal
+   * such as `{ length: 3 }` is ignored, since a spread needs an iterable value.
+   * The type of any other argument is not read, so check that it is iterable.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-spread.md
    */
@@ -1146,8 +1148,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer top-level `await` over `.then` chains, async IIFEs and bare calls of
-   * an async function of the file in ES modules. A promise that is awaited, kept
-   * in a variable, discarded by `void`, or passed to `Promise.all` and its
+   * an async function of the file in ES modules. A promise that is awaited,
+   * kept in a variable, discarded by `void`, or passed to `Promise.all` and its
    * siblings is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-top-level-await.md
@@ -1156,8 +1158,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Require throwing `TypeError` (not a bare `Error`) when the surrounding `if`
-   * is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or several
-   * of them.
+   * is a runtime type check: `typeof`, `instanceof`, `Array.isArray`, or
+   * several of them.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-type-error.md
    */

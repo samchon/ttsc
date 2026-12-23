@@ -185,8 +185,8 @@ export interface ITtscLintSolidRules {
   /**
    * Report async tracked callbacks, destructuring a binding named `props`, and
    * signal accessors rendered without being called in JSX. A name that shadows
-   * the accessor is not reported. These are the native subset's source patterns,
-   * not complete reactivity analysis.
+   * the accessor is not reported. These are the native subset's source
+   * patterns, not complete reactivity analysis.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */

@@ -92,7 +92,10 @@ export function test_lint_descriptor_tracks_wrapper_config_appearance_and_recove
       fs.writeFileSync(path.join(directory, "named.json"), "{}\n");
     const name = (configFile: unknown) => ({
       ...context,
-      plugin: { transform: "@ttsc/lint", configFile } as Record<string, unknown>,
+      plugin: { transform: "@ttsc/lint", configFile } as Record<
+        string,
+        unknown
+      >,
     });
     assert.deepEqual(factory(name("./named.json")).hostInputs, [
       path.join(wrapper, "named.json"),

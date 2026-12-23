@@ -300,9 +300,7 @@ export function test_lint_config_evaluator_request_and_every_answer(): void {
       [
         ...(ttsx === undefined
           ? []
-          : [
-              path.join(sites[ttsx], "node_modules/ttsc/lib/launcher/ttsx.js"),
-            ]),
+          : [path.join(sites[ttsx], "node_modules/ttsc/lib/launcher/ttsx.js")]),
         ...(compiler === undefined
           ? []
           : [

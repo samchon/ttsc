@@ -106,7 +106,7 @@ func TestWorkspaceSiblingPluginFollowsItsOwnConfigs(t *testing.T) {
     {name: "itself", fail: "circular tsconfig extends detected", files: map[string]string{
       "tsconfig.json": `{"extends":"./tsconfig.json"}`,
     }},
-    {name: "a package further up", want: "outer",files: map[string]string{
+    {name: "a package further up", want: "outer", files: map[string]string{
       "tsconfig.json": `{"extends":"base"}`, "../node_modules/base/tsconfig.json": declares("outer"),
     }},
     {name: "a file of the lint package", want: "local", files: map[string]string{

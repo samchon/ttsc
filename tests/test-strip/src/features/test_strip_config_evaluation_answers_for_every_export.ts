@@ -29,8 +29,8 @@ interface IProgram {
 }
 
 /**
- * Verifies the program that evaluates an executable strip.config answers for every
- * shape of export, and for every way an evaluation can fail.
+ * Verifies the program that evaluates an executable strip.config answers for
+ * every shape of export, and for every way an evaluation can fail.
  *
  * The driver runs `driver/config_evaluation.cjs` in a Node.js process of its
  * own. The program takes that process and the resolution recorder as
@@ -38,9 +38,12 @@ interface IProgram {
  * `TestConfigLoaderProcess` proves that the driver sends exactly this file and
  * how it reads the answer.
  *
- * 1. Evaluate each export and compare the one JSON answer with its recorded inputs.
- * 2. Evaluate a config that resolves while it runs, and require the order of the recorder's steps.
- * 3. Fail the import, the function, the recorder and the export's shape, and require the reason, the stack and the exit.
+ * 1. Evaluate each export and compare the one JSON answer with its recorded
+ *    inputs.
+ * 2. Evaluate a config that resolves while it runs, and require the order of the
+ *    recorder's steps.
+ * 3. Fail the import, the function, the recorder and the export's shape, and
+ *    require the reason, the stack and the exit.
  * 4. Import a real config file named by the first argument.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored program runs over supplied module namespaces and writes one answer per evaluation: the selected value with the four observations, or the reason with the same observations, its stack on stderr and exit code 1. Every default is unwrapped down to the object that has none, and an array is no object here.
@@ -119,13 +122,29 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
   };
   endless.default = endless;
   const accepted: [string, unknown, unknown][] = [
-      ["a default beside named keys", { calls: ["named"], default: { calls: ["default"] } }, { calls: ["default"] }],
-      ["a default below transpiled defaults", { default: { default: { default: { calls: ["nested"] } } } }, { calls: ["nested"] }],
-      ["a module without a default", { calls: ["named"] }, { calls: ["named"] }],
-      ["an empty object", { default: {} }, {}],
-      ["a default that leads to itself", endless, { calls: ["endless"] }],
-      ["an async function under a default", { default: { default: async () => ({ statements: ["debugger"] }) } }, { statements: ["debugger"] }],
-      ["a value JSON writes in its own way", { default: { calls: undefined, toJSON: () => ({ calls: ["json"] }) } }, { calls: ["json"] }],
+    [
+      "a default beside named keys",
+      { calls: ["named"], default: { calls: ["default"] } },
+      { calls: ["default"] },
+    ],
+    [
+      "a default below transpiled defaults",
+      { default: { default: { default: { calls: ["nested"] } } } },
+      { calls: ["nested"] },
+    ],
+    ["a module without a default", { calls: ["named"] }, { calls: ["named"] }],
+    ["an empty object", { default: {} }, {}],
+    ["a default that leads to itself", endless, { calls: ["endless"] }],
+    [
+      "an async function under a default",
+      { default: { default: async () => ({ statements: ["debugger"] }) } },
+      { statements: ["debugger"] },
+    ],
+    [
+      "a value JSON writes in its own way",
+      { default: { calls: undefined, toJSON: () => ({ calls: ["json"] }) } },
+      { calls: ["json"] },
+    ],
   ];
   for (const [label, exported, value] of accepted)
     assert.deepEqual(
@@ -193,14 +212,14 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
       "exit 1",
     ]);
   };
-  const shape = 'strip config file must export an object';
+  const shape = "strip config file must export an object";
   for (const exported of [
-      { default: null },
-      { default: undefined },
-      { default: "calls" },
-      { default: [] },
-      { default: () => null },
-      { default: () => () => ({}) },
+    { default: null },
+    { default: undefined },
+    { default: "calls" },
+    { default: [] },
+    { default: () => null },
+    { default: () => () => ({}) },
   ])
     await refused(async () => exported, shape, `Error: ${shape}`);
   const thrown = (error: unknown) => async (): Promise<unknown> => {

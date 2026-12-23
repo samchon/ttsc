@@ -21,20 +21,20 @@ func TestMarkdownReadsALineByItsOpeningColumns(t *testing.T) {
     level int
     title string
   }{
-    "# A":          {1, "A"},
-    "   ### A":     {3, "A"},
-    "    # A":      {0, ""},
-    "###### A":     {6, "A"},
-    "####### A":    {0, ""},
-    "#A":           {0, ""},
-    "#\tA":         {1, "A"},
-    "# A ##":       {1, "A"},
-    "# A\t#":       {1, "A"},
-    "# A##":        {1, "A##"},
-    "# A {#b} ##":  {1, "A {#b}"},
-    "":             {0, ""},
-    "   ":          {0, ""},
-    "A # B":        {0, ""},
+    "# A":         {1, "A"},
+    "   ### A":    {3, "A"},
+    "    # A":     {0, ""},
+    "###### A":    {6, "A"},
+    "####### A":   {0, ""},
+    "#A":          {0, ""},
+    "#\tA":        {1, "A"},
+    "# A ##":      {1, "A"},
+    "# A\t#":      {1, "A"},
+    "# A##":       {1, "A##"},
+    "# A {#b} ##": {1, "A {#b}"},
+    "":            {0, ""},
+    "   ":         {0, ""},
+    "A # B":       {0, ""},
   } {
     if level, title, found := markdownHeading(line); level != want.level || title != want.title || found != (want.level != 0) {
       t.Errorf("markdownHeading(%q) = %d, %q, %t", line, level, title, found)
@@ -46,13 +46,13 @@ func TestMarkdownReadsALineByItsOpeningColumns(t *testing.T) {
     }
   }
   for title, want := range map[string][2]string{
-    "Title {#x.y:z-1_}":  {"Title", "x.y:z-1_"},
-    "{#x}":               {"", "x"},
-    "Title {#x} more":    {"Title {#x} more", "title-x-more"},
-    "Title {#-x}":        {"Title {#-x}", "title-x"},
-    "-A - B-":            {"-A - B-", "a-b"},
-    "v2.0 \u2163":        {"v2.0 \u2163", "v20-\u2173"},
-    "!?":                 {"!?", ""},
+    "Title {#x.y:z-1_}": {"Title", "x.y:z-1_"},
+    "{#x}":              {"", "x"},
+    "Title {#x} more":   {"Title {#x} more", "title-x-more"},
+    "Title {#-x}":       {"Title {#-x}", "title-x"},
+    "-A - B-":           {"-A - B-", "a-b"},
+    "v2.0 \u2163":       {"v2.0 \u2163", "v20-\u2173"},
+    "!?":                {"!?", ""},
   } {
     if clean, anchor := markdownHeadingIdentity(title); clean != want[0] || anchor != want[1] {
       t.Errorf("markdownHeadingIdentity(%q) = %q, %q, want %q", title, clean, anchor, want)
@@ -71,16 +71,16 @@ func TestMarkdownReadsALineByItsOpeningColumns(t *testing.T) {
     length    int
     remainder string
   }{
-    "```":       {'`', 3, ""},
-    "   ````":   {'`', 4, ""},
-    "~~~ md":    {'~', 3, " md"},
-    "~~~ a`b":   {'~', 3, " a`b"},
-    "``` a`b":   {},
-    "``":        {},
-    "~~":        {},
-    "    ```":   {},
-    "``~":       {},
-    "---":       {},
+    "```":     {'`', 3, ""},
+    "   ````": {'`', 4, ""},
+    "~~~ md":  {'~', 3, " md"},
+    "~~~ a`b": {'~', 3, " a`b"},
+    "``` a`b": {},
+    "``":      {},
+    "~~":      {},
+    "    ```": {},
+    "``~":     {},
+    "---":     {},
   } {
     marker, length, remainder, found := markdownFence(line)
     if marker != want.marker || length != want.length || remainder != want.remainder || found != (want.length != 0) {

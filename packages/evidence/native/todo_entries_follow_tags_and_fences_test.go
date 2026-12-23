@@ -21,14 +21,14 @@ import (
  */
 func TestTodoEntriesFollowTagsAndFences(t *testing.T) {
   for comment, want := range map[string][]string{
-    "/** @todo\tdo it */":                                             {"do it"},
-    "/** @TODO */":                                                    {""},
-    "/** @todos do it */":                                             {},
-    "/** Prose about @todo. */":                                       {},
-    "/**\n * @todo a\n *\n * b\n * @see c\n * d\n * @todo e\n */":     {"a b", "e"},
-    "/**\n * ```\n * @todo no\n * ```\n * @todo yes\n */":             {"yes"},
-    "/**\n * @todo a\n * ```ts\n * @todo no\n *\n * ```\n * b\n */":   {"a ```ts @todo no ``` b"},
-    "/**\r\n * @todo a\r\n * b\r\n */":                                {"a b"},
+    "/** @todo\tdo it */":       {"do it"},
+    "/** @TODO */":              {""},
+    "/** @todos do it */":       {},
+    "/** Prose about @todo. */": {},
+    "/**\n * @todo a\n *\n * b\n * @see c\n * d\n * @todo e\n */":   {"a b", "e"},
+    "/**\n * ```\n * @todo no\n * ```\n * @todo yes\n */":           {"yes"},
+    "/**\n * @todo a\n * ```ts\n * @todo no\n *\n * ```\n * b\n */": {"a ```ts @todo no ``` b"},
+    "/**\r\n * @todo a\r\n * b\r\n */":                              {"a b"},
   } {
     if got := todoEntries(comment); !reflect.DeepEqual(got, want) {
       t.Errorf("%q holds %q, want %q", comment, got, want)

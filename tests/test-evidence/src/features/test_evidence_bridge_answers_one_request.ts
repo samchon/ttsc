@@ -22,14 +22,18 @@ interface IHost {
  * Verifies the program of the evidence bridge answers one request through the
  * loader that the project has installed.
  *
- * The native graph runs `native/bridge.cjs` in a Node.js process of its own. The
- * program takes that process as a parameter, so everything it does is visible
- * here. The Go case `TestEvidenceBridge` proves that the graph sends exactly this
- * file, what it passes and how it reads each end.
+ * The native graph runs `native/bridge.cjs` in a Node.js process of its own.
+ * The program takes that process as a parameter, so everything it does is
+ * visible here. The Go case `TestEvidenceBridge` proves that the graph sends
+ * exactly this file, what it passes and how it reads each end.
  *
- * 1. Ask a loader of an installed package, with a request whose characters are split between chunks, and require what the supplied recorder observed beside the answer.
- * 2. Fail the installation, the loader's name, the request and the loader, and require the reason and the exit code.
- * 3. Require the package to export both loaders under the names the graph asks for.
+ * 1. Ask a loader of an installed package, with a request whose characters are
+ *    split between chunks, and require what the supplied recorder observed
+ *    beside the answer.
+ * 2. Fail the installation, the loader's name, the request and the loader, and
+ *    require the reason and the exit code.
+ * 3. Require the package to export both loaders under the names the graph asks
+ *    for.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored program resolves @ttsc/evidence from the project of its first argument, passes the decoded request to the loader of its second and writes the JSON of the awaited result. Every failure leaves standard output empty, its message on standard error and exit code 1.
  * @evidence contracts/testing.md#independent-expectations The installed loaders are small modules of this case that return or throw literals, and the request is compared as the object that was sent.

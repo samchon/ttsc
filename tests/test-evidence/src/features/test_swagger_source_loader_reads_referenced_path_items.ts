@@ -58,7 +58,10 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
     ["whole.json", /$/u],
     ["refused-0.json", /$/u],
     ["refused-0.json#/paths/~1missing", /$/u],
-    ["ftp://example.com/orders.yaml", /: only local files and http: and https: URLs are supported$/u],
+    [
+      "ftp://example.com/orders.yaml",
+      /: only local files and http: and https: URLs are supported$/u,
+    ],
     ["./absent.yaml", /: ENOENT: .*absent\.yaml'$/u],
   ];
 
@@ -130,7 +133,10 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
       const start = `OpenAPI path '/orders' refers to '${reference}', which names no path item`;
       const { message, digest } = problems[index]!;
       assert.ok(message.startsWith(start), message);
-      assert.match(message.slice(start.length), new RegExp(`^${reason.source}`, "u"));
+      assert.match(
+        message.slice(start.length),
+        new RegExp(`^${reason.source}`, "u"),
+      );
       assert.notEqual(digest, "", reference);
     });
     const absent = path.join(root, "absent.yaml");
@@ -318,7 +324,8 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
         operations: { method: string; path: string; digest: string }[];
       },
       name: string,
-    ): string => document.operations.find((value) => value.path === name)!.digest;
+    ): string =>
+      document.operations.find((value) => value.path === name)!.digest;
 
     const split = await load(
       ["inline.json", "split.json", "back.json", "self.json"],
@@ -363,7 +370,10 @@ export async function test_swagger_source_loader_reads_referenced_path_items(): 
     );
     assert.deepEqual(self!.references, [referred("self.json")]);
 
-    const legacies = await load(["legacy-inline.json", "legacy-split.json"], {});
+    const legacies = await load(
+      ["legacy-inline.json", "legacy-split.json"],
+      {},
+    );
     assert.deepEqual(legacies.problems, []);
     assert.equal(legacies.documents[0]!.operations.length, 2);
     assert.deepEqual(

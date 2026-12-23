@@ -22,7 +22,7 @@ func TestHidingTagsEndWhereEveryTagEnds(t *testing.T) {
   for comment, want := range map[string]string{
     "/** @internal */":                            "@internal",
     "/** @internal\tNot an API. */":               "@internal",
-    "/**\n * A draft.\n *\n * @hidden\tYet.\n */":  "@hidden",
+    "/**\n * A draft.\n *\n * @hidden\tYet.\n */": "@hidden",
     "/**\r\n * @ignore Because.\r\n */":           "@ignore",
     " @ignore\tA Prisma body.":                    "@ignore",
     "/** @hidden\n * @internal\n */":              "@hidden",

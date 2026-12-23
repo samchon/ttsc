@@ -252,10 +252,7 @@ export async function test_lint_config_evaluation_records_what_a_resolution_read
       ],
       read: [
         ...[".js", ".json", ".node"].map((extension) =>
-          create(
-            legacy,
-            `project/nested/node_modules/near/index${extension}`,
-          ),
+          create(legacy, `project/nested/node_modules/near/index${extension}`),
         ),
         // Outside an installation a TypeScript source or declaration answers for
         // the name as well.

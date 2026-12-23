@@ -86,7 +86,9 @@ export async function test_prisma_source_loader_prefers_the_parser_of_the_projec
       await load(
         "envelope",
         parser(
-          JSON.stringify({ message: "\u001b[1;91mno closing brace\u001b[0m\n" }),
+          JSON.stringify({
+            message: "\u001b[1;91mno closing brace\u001b[0m\n",
+          }),
         ),
       ),
       {

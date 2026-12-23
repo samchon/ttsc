@@ -188,7 +188,7 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
   for _, name := range []string{"NODE_PATH", "HOME", "USERPROFILE"} {
     t.Setenv(name, filepath.Join(root, "modules"))
     launch("another "+name, all...)
-    launch("another "+name+" again")
+    launch("another " + name + " again")
   }
 
   for _, options := range []struct {

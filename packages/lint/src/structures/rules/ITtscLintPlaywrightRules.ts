@@ -277,8 +277,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/prefer-to-have-count"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with
-   * `toBe`, `toEqual` or `toStrictEqual`.
+   * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`
+   * with `toBe`, `toEqual` or `toStrictEqual`.
    *
    * The dedicated matcher reports the actual length on failure instead of a
    * bare number mismatch.

@@ -77,7 +77,7 @@ type incrementalCheckSession struct {
   storedBuildInfo, storedState []byte
   prog                         *program
 
-  engine        *Engine
+  engine         *Engine
   configHash     string
   canPersistLint bool
   fileVersions   map[shimtspath.PathKey]string

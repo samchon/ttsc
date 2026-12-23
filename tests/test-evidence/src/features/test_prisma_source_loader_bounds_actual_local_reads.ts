@@ -14,9 +14,8 @@ import { loadPrismaModels } from "../../../../packages/evidence/src/internal/loa
  * interleavings and failures belong only to that opener, not foreign APIs. Each
  * matrix row retains its failure identity and runs independently.
  *
- * 1. Accept a schema of exactly 16 MiB and three-byte short reads,
- *    preserving real model identities and independently framed raw-byte
- *    hashes.
+ * 1. Accept a schema of exactly 16 MiB and three-byte short reads, preserving real
+ *    model identities and independently framed raw-byte hashes.
  * 2. Reject initial oversize and post-stat growth/replacement with at most one
  *    sentinel byte, bounded chunks and the same buffer across short reads.
  * 3. Distinguish not-file, invalid UTF-8, open/stat/read failures and readable

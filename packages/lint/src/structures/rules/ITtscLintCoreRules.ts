@@ -1351,8 +1351,8 @@ export interface ITtscLintCoreRules {
   "prefer-object-spread"?: TtscLintRuleSetting;
 
   /**
-   * Reject every unnamed capturing group `(...)` of a regex literal or of a text
-   * given to `RegExp` — prefer named groups `(?<name>...)`.
+   * Reject every unnamed capturing group `(...)` of a regex literal or of a
+   * text given to `RegExp` — prefer named groups `(?<name>...)`.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-named-capture-group
    */

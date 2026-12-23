@@ -268,8 +268,8 @@ export interface ITtscLintJsxA11yRules {
   "jsx-a11y/no-noninteractive-element-to-interactive-role"?: TtscLintRuleSetting;
 
   /**
-   * Reject a `tabIndex` of zero or more on non-interactive JSX elements that have
-   * no interactive role.
+   * Reject a `tabIndex` of zero or more on non-interactive JSX elements that
+   * have no interactive role.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-noninteractive-tabindex.md
    */

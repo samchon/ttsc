@@ -117,11 +117,7 @@ export const loadPrismaModels = async (
       request.sets.map(async (set) => {
         let digest: string = "";
         try {
-          const read: IReadSet = await readSet(
-            request.root,
-            set.files,
-            open,
-          );
+          const read: IReadSet = await readSet(request.root, set.files, open);
           digest = read.digest;
           return {
             id: set.id,

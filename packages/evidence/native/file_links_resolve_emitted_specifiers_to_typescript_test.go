@@ -42,8 +42,8 @@ func TestFileLinksResolveEmittedSpecifiersToTypeScript(t *testing.T) {
   } {
     t.Run(test.specifier+" to "+test.source, func(t *testing.T) {
       fixture := newFileLinkFixture(t, map[string]string{
-        "review.md":           "## Review\n<!-- @link api/deep/entry.ts#Target.property Reads the field. -->\n",
-        "api/deep/entry.ts":   "export { Target } from '" + test.specifier + "';",
+        "review.md":          "## Review\n<!-- @link api/deep/entry.ts#Target.property Reads the field. -->\n",
+        "api/deep/entry.ts":  "export { Target } from '" + test.specifier + "';",
         "api/" + test.source: "export interface Target { property: number; }",
         "api/" + test.decoy:  "export {};",
       }, `{"claims":[{"type":"markdown","files":["review.md"],"symbol":"h2","reference":{"type":"typescript","root":"api","files":["deep/entry.ts"],"symbol":"property"}}]}`)
