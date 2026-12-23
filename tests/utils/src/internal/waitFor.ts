@@ -83,8 +83,18 @@ export function waitFor(
   });
 }
 
+/**
+ * Pass the milliseconds in turns of one, because a longer timer never ends in a
+ * unit case (`guardUnitTime`). They only space the inspections.
+ */
 function timeout(inspect: () => void, milliseconds: number): () => void {
-  const timer = setTimeout(inspect, milliseconds);
+  const end = performance.now() + milliseconds;
+  const turn = (): NodeJS.Timeout =>
+    setTimeout(() => {
+      if (performance.now() >= end) inspect();
+      else timer = turn();
+    }, 1);
+  let timer = turn();
   return () => clearTimeout(timer);
 }
 

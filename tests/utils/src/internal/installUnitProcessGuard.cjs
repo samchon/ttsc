@@ -1,11 +1,11 @@
 "use strict";
 /**
  * Refuses every process start, every connection off this machine, every write
- * into the checkout, the user's home or a shared temporary folder and every
- * replacement of a timer, the clock, the runtime's identity or a standard
- * stream in this thread. `fetch` is not among them, because `bootTtsc` runs on
- * the globals of a web worker, which its cases have to supply; the connection
- * guard covers the real one.
+ * into the checkout, the user's home or a shared temporary folder, every wait
+ * for time to pass and every replacement of a timer, the clock, the runtime's
+ * identity or a standard stream in this thread. `fetch` is not among them,
+ * because `bootTtsc` runs on the globals of a web worker, which its cases have
+ * to supply; the connection guard covers the real one.
  *
  * `UnitWorkerPool` preloads the module with `--require`, which also runs in
  * every worker thread; `--import` does not reach a thread that evaluates its
@@ -20,7 +20,7 @@
  * Windows, which is short: the pool answers each report of a file at once.
  *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike, and its shared globals.
- * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase and reports with write, and the unit loader's own guard refuses with refuse.
+ * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer, through the helper of that name, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case. A refusal in any thread, and before the first case, reaches the pool.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload, what a thread gets and how a deed without a case is told.
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folders are named by both their given and their physical spelling, which differ on Windows and macOS.
@@ -35,6 +35,7 @@ const { syncBuiltinESMExports } = require("node:module");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
+const timers = require("node:timers");
 const workerThreads = require("node:worker_threads");
 
 const { answerDirectoryCaseQuery } = require("./answerDirectoryCaseQuery.ts");
@@ -42,11 +43,14 @@ const { createUnitRefusals } = require("./createUnitRefusals.ts");
 const { guardUnitConnections } = require("./guardUnitConnections.ts");
 const { guardUnitGlobals } = require("./guardUnitGlobals.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
+const { guardUnitTime } = require("./guardUnitTime.ts");
 const { guardUnitWrites } = require("./guardUnitWrites.ts");
 const { writeUnitReport } = require("./writeUnitReport.ts");
 
-// Cases may replace functions of the builtin modules. The protocol keeps its own.
+// Cases may replace functions of the builtin modules. The protocol keeps its
+// own, and the worker a timer that ends.
 const { writeSync } = fs;
+const { setTimeout: startTimer } = timers;
 // The pool's pipe. The guard's own case gives the threads it starts a file.
 const channel = workerThreads.getEnvironmentData("ttsc-unit-channel") ?? 3;
 const write = (bytes) => writeSync(channel, bytes);
@@ -95,6 +99,22 @@ guardUnitWrites(
   workerThreads.getEnvironmentData(PLACES) ?? places(),
   refuse,
 );
+const { expire: expireTimer, forget: forgetTimers } = guardUnitTime(
+  {
+    timers: globalThis,
+    promises: timers.promises,
+    atomics: Atomics,
+    signals: AbortSignal,
+    mainThread: workerThreads.isMainThread,
+  },
+  refuse,
+);
+Object.assign(timers, {
+  clearInterval,
+  clearTimeout,
+  setInterval,
+  setTimeout,
+});
 guardUnitGlobals(
   [
     [
@@ -105,6 +125,8 @@ guardUnitGlobals(
         `clear${name}`,
       ]),
     ],
+    ["AbortSignal", AbortSignal, ["timeout"]],
+    ["Atomics", Atomics, ["wait"]],
     ["Date", Date, ["now"]],
     ["process", process, ["arch", "execPath", "platform"]],
     ["process.stdout", process.stdout, ["write"]],
@@ -136,6 +158,7 @@ AsyncLocalStorage.snapshot()(() => {
     () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
     () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
     () => (Date.now = Date.now),
+    () => timers.promises.setInterval(2),
   ];
   // Node itself refuses a call without a program, so this replaces no process.
   if (process.execve !== undefined) attempts.push(() => process.execve());
@@ -149,4 +172,15 @@ AsyncLocalStorage.snapshot()(() => {
     throw new Error("The unit guard is not active");
 });
 
-module.exports = { enterCase: enter, refuse, write };
+const enterCase = (name, onRefused) => {
+  forgetTimers();
+  return enter(name, onRefused);
+};
+module.exports = {
+  enterCase,
+  expireTimer,
+  forgetTimers,
+  refuse,
+  startTimer,
+  write,
+};

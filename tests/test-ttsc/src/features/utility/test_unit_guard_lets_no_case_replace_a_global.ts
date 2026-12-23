@@ -59,6 +59,8 @@ export async function test_unit_guard_lets_no_case_replace_a_global(): Promise<v
     "globalThis.clearInterval",
     "globalThis.setImmediate",
     "globalThis.clearImmediate",
+    "AbortSignal.timeout",
+    "Atomics.wait",
     "Date.now",
     "process.arch",
     "process.execPath",

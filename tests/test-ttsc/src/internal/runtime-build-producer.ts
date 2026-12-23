@@ -40,10 +40,7 @@ async function perform(job: IRuntimeBuildJob): Promise<IRuntimeBuildReport> {
   const wait = (name: string): void => {
     const gate = path.join(job.root, `${job.role}-${name}`);
     const cell = new Int32Array(new SharedArrayBuffer(4));
-    for (let turn = 0; !fs.existsSync(gate); turn++) {
-      if (turn > 30_000) throw new Error(`The gate stays closed: ${gate}`);
-      Atomics.wait(cell, 0, 0, 2);
-    }
+    while (!fs.existsSync(gate)) Atomics.wait(cell, 0, 0, 1);
   };
   const run = path.join(job.root, job.role);
   const emitDir = path.join(run, "emit");

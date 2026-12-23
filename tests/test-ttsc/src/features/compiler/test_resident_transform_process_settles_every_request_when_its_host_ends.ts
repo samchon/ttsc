@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 
 import { ResidentTransformProcess } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformProcess";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
@@ -24,7 +25,7 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, written lines, results, signals and listeners are observed.
  * @evidence contracts/testing.md#independent-expectations Literal request files, reply lines, standard error texts and exit codes define every result.
  * @evidence contracts/testing.md#distinguishing-cases A mismatched shape consumes one slot while a malformed line retires the host; each end of a host, a cancellation before the write and one after it, and an obeying and an ignoring host are separate rows.
- * @evidence contracts/testing.md#execution-ownership The case starts no process and waits only for shortened grace periods.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process and ends each grace period itself.
  */
 export async function test_resident_transform_process_settles_every_request_when_its_host_ends(): Promise<void> {
   const open = (program: AuthoredHostProcess.IProgram, grace?: number) => {
@@ -183,7 +184,7 @@ export async function test_resident_transform_process_settles_every_request_when
   ];
   const ledger = new TestFailureLedger();
   for (const [cause, end, grace] of ends)
-    await ledger.rowAsync(String(cause), () => {
+    await ledger.rowAsync(String(cause), async () => {
       // Two requests wait, and the host ends once, at the first of them.
       let ended = false;
       const line = (_: string, host: AuthoredHostProcess): void => {
@@ -191,7 +192,9 @@ export async function test_resident_transform_process_settles_every_request_when
         ended = true;
         end(host);
       };
-      return refuses(open({ line }, grace), cause);
+      const refused = refuses(open({ line }, grace), cause);
+      if (grace !== undefined) await expireTimer(grace);
+      await refused;
     });
   ledger.throwIfFailed("an end of the host lost its cause or a request");
   const verbose = open({
@@ -272,10 +275,7 @@ export async function test_resident_transform_process_settles_every_request_when
   const deaf = open({ deaf: true, ignores: ["SIGTERM"] }, 5);
   deaf.client.dispose();
   assert.deepEqual(deaf.host.signals, ["SIGTERM"]);
-  // The client's own timer does not keep a process alive; this one does.
-  const alive = setInterval(() => {}, 1_000);
-  await new Promise((resolve) => deaf.host.once("exit", resolve));
-  clearInterval(alive);
+  await expireTimer(5);
   assert.deepEqual(deaf.host.signals, ["SIGTERM", "SIGKILL"]);
   echo.client.dispose();
 }

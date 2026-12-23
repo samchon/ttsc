@@ -6,6 +6,7 @@ import { Worker } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 import type {
   IRuntimeBuildJob,
   IRuntimeBuildReport,
@@ -86,13 +87,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
       },
       has,
       open,
-      wait: async (predicate, label) => {
-        const deadline = Date.now() + 60_000;
-        while (!predicate()) {
-          assert.ok(Date.now() <= deadline, `timed out waiting for ${label}`);
-          await new Promise((resolve) => setTimeout(resolve, 2));
-        }
-      },
+      wait: waitFor,
       held: () => {
         const current = locked("current");
         return current !== undefined && fs.existsSync(current);

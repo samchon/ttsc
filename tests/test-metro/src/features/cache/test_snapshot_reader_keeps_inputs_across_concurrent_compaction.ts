@@ -202,12 +202,13 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
     );
 
     // 4. The default reads and pauses meet the same lock, and end without it.
-    // Eight pauses take 40 ms. A system may end a wait early by a clock tick,
-    // so half of it is what tells a wait from none.
+    // The unit guard shortens each of the eight pauses to a millisecond, and a
+    // system may end one early, so half of it is what tells a wait from none. A
+    // slow machine only adds to it.
     fs.mkdirSync(lock);
     const started = performance.now();
     assert.equal(fingerprint.readSnapshotState(root), undefined);
-    assert.ok(performance.now() - started >= 20, "the default pause blocks");
+    assert.ok(performance.now() - started >= 4, "the default pause blocks");
     fs.rmdirSync(lock);
     assert.deepEqual(fingerprint.readSnapshotState(root), expected);
   };

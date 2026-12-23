@@ -84,6 +84,7 @@ export async function test_shared_compile_refutation_excludes_only_the_read_payl
   const waiting = claimSharedCompile(store, identity, state, {
     adopt: true,
     environment: {},
+    pause: () => new Promise((resolve) => setImmediate(resolve)),
     rejectedPublication: read.fingerprint,
   });
   let adopted: Awaited<typeof waiting>;

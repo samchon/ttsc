@@ -4,6 +4,7 @@ import { inspect } from "node:util";
 
 import { ResidentCheckProcessHost } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessHost";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
 
 /**
@@ -25,14 +26,12 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process behind the start function the owner takes; its start request, written lines, results, signals and closing outcome are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one end or one reply line, and the issue decides which ends are an ordinary stop.
  * @evidence contracts/testing.md#distinguishing-cases The same forced end succeeds for a busy host and fails for an idle one. The interrupt code of Windows is an ordinary status elsewhere, and a natural exit during the grace period stays graceful.
- * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process and ends each grace period itself.
  */
 export async function test_resident_check_process_reports_only_an_end_the_stop_did_not_cause(): Promise<void> {
   const open = (
     program: AuthoredHostProcess.IProgram,
     platform: NodeJS.Platform = "linux",
-    // Only a host that must be ended by force meets its grace period. Any other
-    // host ends by itself, however late a loaded machine lets it.
     grace = 60_000,
   ) => {
     const starter = AuthoredHostProcess.starter(program);
@@ -203,14 +202,18 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     if (props.when === "asked") host.exit(props.end);
     await Promise.all([closing, owed]);
   };
-  const forced = async (busy: boolean): Promise<NodeJS.Signals[]> => {
-    // The same period also bounds the close that follows the kill.
-    const { owner, host } = open({ deaf: true }, "linux", 100);
+  // Each host that must be ended by force has a period of its own, which the
+  // case ends. Any other host ends by itself, and no period ends for it.
+  const forced = async (
+    busy: boolean,
+    grace: number,
+  ): Promise<NodeJS.Signals[]> => {
+    const { owner, host } = open({ deaf: true }, "linux", grace);
     const owed = busy
       ? assert.rejects(owner.request("x\n"), /disposed/)
       : undefined;
     const closing = Promise.all([owner.close(), owner.close(), owed]);
-    await closing;
+    await Promise.all([closing, expireTimer(grace)]);
     return host.signals;
   };
   await Promise.all([
@@ -243,8 +246,8 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
       stop({ when: "before", end: 2, busy: true, text: "panic: boom\n" }),
       /^Error: panic: boom$/,
     ),
-    forced(true).then((signals) => assert.deepEqual(signals, ["SIGKILL"])),
-    assert.rejects(forced(false), /required forced termination/),
+    forced(true, 100).then((signals) => assert.deepEqual(signals, ["SIGKILL"])),
+    assert.rejects(forced(false, 200), /required forced termination/),
   ]);
   const broken = open({
     line: (_, host) => host.stdin.destroy(new Error("write EPIPE")),
@@ -262,10 +265,14 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   // 4. A host that nothing ends is never reported as closed.
   const immortal = open({ deaf: true, ignores: ["SIGKILL"] }, "linux", 5);
   const unclosed = /did not close after termination/;
-  await Promise.all([
+  const refusals = Promise.all([
     assert.rejects(immortal.owner.close(), unclosed),
     assert.rejects(immortal.owner.waitForExit(), unclosed),
   ]);
+  await expireTimer(5);
+  assert.deepEqual(immortal.host.signals, ["SIGKILL"]);
+  await expireTimer(5);
+  await refusals;
   assert.equal(immortal.host.held, false, "and keeps no process alive");
   assert.equal(immortal.host.stdout.destroyed, true);
 }

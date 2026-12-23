@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
 import { viewResponse } from "../../../../packages/graph/src/internal/viewResponse";
@@ -170,9 +169,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       const visitor = net.connect(Number(new URL(url).port), "127.0.0.1");
       visitor.on("error", () => undefined);
       try {
-        const left = new Promise<string>((resolve) =>
-          visitor.once("close", () => resolve("ended")),
-        );
+        const left = new Promise((resolve) => visitor.once("close", resolve));
         // The answer to the first request proves the second one arrived.
         const answered = new Promise((resolve) =>
           visitor.once("data", resolve),
@@ -182,13 +179,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
         );
         await answered;
         held(signal)[0]!();
-        assert.equal(
-          await Promise.race([
-            left,
-            setTimeout(5_000, "still open", { ref: false }),
-          ]),
-          "ended",
-        );
+        await left;
       } finally {
         visitor.destroy();
       }

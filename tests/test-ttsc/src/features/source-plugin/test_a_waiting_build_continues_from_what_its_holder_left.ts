@@ -56,7 +56,7 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
       "a build, and nothing else, renews its lock",
     );
 
-    // 4. The thread sleeps for five seconds between two renewals.
+    // 4. The unit guard lets no time pass between two renewals of the thread.
     const lock = path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock");
     const lease = acquireDependencyBuildLock(lock);
     assert.ok(lease);
@@ -65,15 +65,10 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
     LockHolder.sustain(lock, lease.generation);
     await waitFor(() => fs.statSync(signs).mtimeMs > 1_000, "a renewal");
     const thread = threads.at(-1)!;
-    const exited = new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => resolve(false), 4_000);
-      thread.once("exit", () => {
-        clearTimeout(timer);
-        resolve(true);
-      });
-    });
+    const exited = new Promise((resolve) => thread.once("exit", resolve));
     assert.equal(releaseDependencyBuildLock(lock, lease), true);
-    assert.equal(await exited, true, "the release wakes the thread");
+    // Nothing but the release wakes the thread, so the case hangs without it.
+    await exited;
   } finally {
     process.off("worker", record);
   }

@@ -206,7 +206,7 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
   // Here this process stands for a later one that received the holder's pid.
   // Linux tells them apart by the start time, the others by the file only the
   // holder kept open.
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const turn = new Int32Array(new SharedArrayBuffer(4));
   for (const protocol of ["plugin", "dependency"] as const) {
     const lock = path.join(root, `reused-${protocol}.lock`);
     const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
@@ -225,12 +225,8 @@ export function test_build_locks_deny_a_second_acquisition_until_the_live_holder
     const past = new Date(Date.now() - 60_000);
     fs.utimesSync(signs, past, past);
     const before = fs.statSync(signs).mtimeMs;
-    const deadline = performance.now() + 30_000;
     LockHolder.sustain(directory, lease.generation);
-    while (fs.statSync(signs).mtimeMs === before) {
-      assert.ok(performance.now() < deadline, "no sign of life was renewed");
-      Atomics.wait(sleeper, 0, 0, 10);
-    }
+    while (fs.statSync(signs).mtimeMs === before) Atomics.wait(turn, 0, 0, 1);
     LockHolder.sustain(directory, lease.generation, () =>
       assert.fail("the signs are renewed already"),
     );

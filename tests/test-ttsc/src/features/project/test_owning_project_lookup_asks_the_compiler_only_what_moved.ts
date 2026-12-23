@@ -6,6 +6,7 @@ import path from "node:path";
 import { resolveOwningProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/resolveOwningProjectConfig";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { passClock } from "../../../../utils/src/internal/passClock";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
@@ -91,7 +92,7 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   };
 
   // A file that changed after the question is asked for again.
-  while (Date.now() <= fs.statSync(module).ctimeMs);
+  passClock(fs.statSync(module).ctimeMs);
 
   // 1. A config that declares no reference owns its files.
   const configs: NonNullable<Props["configs"]> = new Map();
@@ -191,7 +192,7 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   });
   assert.equal(kept.physical, physical);
   const created = path.join(root, "src", "created.ts");
-  while (Date.now() <= kept.takenAt);
+  passClock(kept.takenAt);
   fs.writeFileSync(created, "export const created = 1;\n");
   const late = lookup({ expansions, file: created });
   assert.equal(late.owner, library);
@@ -281,7 +282,7 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
         expansions: new Map(),
       };
       // A file that changed after the question is asked for again.
-      while (Date.now() <= fs.statSync(created).ctimeMs);
+      passClock(fs.statSync(created).ctimeMs);
       const first = lookup(run);
       assert.equal(first.owner, library);
       assert.equal(first.asked.length, width + 3);

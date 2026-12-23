@@ -28,9 +28,10 @@ import { waitPastFileTimeSlack } from "./waitPastFileTimeSlack";
  * A whole watch whose surroundings the test authors.
  *
  * The loop, the topology, its port and the workspace watch are the real ones.
- * File events, builds, signals and the parent's channel are supplied, so every
- * order they can arrive in is authored. A step ends when the watch answers the
- * parent's settle request, which also says how many builds there were.
+ * File events, builds, signals, the wait of a batch and the parent's channel are
+ * supplied, so every order they can arrive in is authored. A step ends when the
+ * watch answers the parent's settle request, which also says how many builds
+ * there were.
  */
 export namespace AuthoredWatchLoop {
   /** One opened watch. */
@@ -209,7 +210,16 @@ export namespace AuthoredWatchLoop {
       };
     };
     let delegate!: ConstructorParameters<typeof WorkspaceProjectWatch>[1];
+    let topology!: AsyncWatchTopology;
     const edges: Edges = {
+      // No time passes. A batch ends once the topology has told every change
+      // it was given before, so a slow machine cannot split one.
+      delay: (start) =>
+        setTimeout(() => {
+          void topology.whenIdle().then(start, () => {
+            // The watch closed, or its thread was lost.
+          });
+        }, 0),
       hold: (signal, listener) => {
         signals.set(signal, listener);
         return () => void signals.delete(signal);
@@ -231,7 +241,7 @@ export namespace AuthoredWatchLoop {
         },
       }),
       topology: (options, callbacks) =>
-        new AsyncWatchTopology(options, callbacks, shared.connect),
+        (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),
       workspace: (options, callbacks) => {
         delegate = callbacks;
         return new WorkspaceProjectWatch(options, callbacks);

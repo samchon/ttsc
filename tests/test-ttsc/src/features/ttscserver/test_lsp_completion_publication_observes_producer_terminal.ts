@@ -5,6 +5,7 @@ import { setImmediate } from "node:timers/promises";
 
 import { LspCompletionPublication } from "../../../../utils/src/LspCompletionPublication";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
  * Verifies initial completion readiness follows the producer's actual terminal.
@@ -137,6 +138,7 @@ export async function test_lsp_completion_publication_observes_producer_terminal
         10,
       );
       fs.appendFileSync(writer, "\n");
+      await expireTimer(10);
       await pending;
     }),
   );

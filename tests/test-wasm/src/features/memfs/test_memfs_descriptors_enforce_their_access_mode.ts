@@ -1,6 +1,7 @@
 import { TestValidator } from "@nestia/e2e";
 import { type IWasmExecFS, createMemFS } from "@ttsc/wasm";
 
+import { passClock } from "../../../../utils/src/internal/passClock";
 import {
   callMutation,
   expectFsError,
@@ -60,8 +61,7 @@ export const test_memfs_descriptors_enforce_their_access_mode =
       "a",
     );
     const readOnlyMtime = await fstatMtime(host.fs, readOnly);
-    while (Date.now() <= readOnlyMtime)
-      await new Promise((resolve) => setTimeout(resolve, 1));
+    passClock(readOnlyMtime);
     TestValidator.equals(
       "a read-only descriptor rejects ftruncate without moving its cursor",
       {

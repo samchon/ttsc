@@ -35,7 +35,8 @@ export function createUnitRefusals(
     name: string,
     onRefused?: (deed: string, stack: string) => void,
   ): () => readonly string[];
-  refuse(deed: string): never;
+  /** `asked` is the stack of the code that asked, if it is not the caller. */
+  refuse(deed: string, asked?: string): never;
 } {
   const running = new AsyncLocalStorage<ICase>();
   return {
@@ -50,12 +51,12 @@ export function createUnitRefusals(
       });
       return () => refusals;
     },
-    refuse: (deed) => {
+    refuse: (deed, asked) => {
       const own = running.getStore();
       const error = new Error(
         `A unit case must not ${deed}${own ? `: ${own.name}` : ""}`,
       );
-      (own?.tell ?? announce)(deed, String(error.stack));
+      (own?.tell ?? announce)(deed, asked ?? String(error.stack));
       throw error;
     },
   };

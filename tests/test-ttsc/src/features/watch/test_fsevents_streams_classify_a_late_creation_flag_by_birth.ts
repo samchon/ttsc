@@ -5,7 +5,7 @@ import path from "node:path";
 import { FseventsStreams } from "../../../../../packages/ttsc/src/launcher/internal/watch/FseventsStreams";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
-import { waitFor } from "../../../../utils/src/internal/waitFor";
+import { passClock } from "../../../../utils/src/internal/passClock";
 import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
 
 /**
@@ -38,12 +38,7 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
     fs.writeFileSync(older, "export const older = 1;\n");
     // The volume stamps a birth and Node's clock the opening. On Windows either
     // can run behind the other, so the case waits until both agree on the order.
-    const born = fs.lstatSync(older).birthtimeMs;
-    await waitFor(
-      () => Date.now() > born,
-      "Node's clock passes the birth of the older file",
-      { turns: 300 },
-    );
+    passClock(fs.lstatSync(older).birthtimeMs);
     const binding = new FakeFseventsBinding();
     const registry = new FseventsStreams(binding);
     const events: Array<[string, string | null]> = [];
@@ -63,11 +58,7 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
       ]);
 
       const opened = BigInt(Date.now()) * 1_000_000n;
-      await waitFor(
-        () => nextFilesystemTick(path.dirname(root)) > opened,
-        "the volume's clock passes the opening of the stream",
-        { turns: 300 },
-      );
+      while (nextFilesystemTick(path.dirname(root)) <= opened);
       const newer = path.join(root, "newer.ts");
       fs.writeFileSync(newer, "export const newer = 1;\n");
       if (fs.lstatSync(newer).birthtimeMs > 0) {

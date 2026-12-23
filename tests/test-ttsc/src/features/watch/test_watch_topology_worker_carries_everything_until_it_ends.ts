@@ -8,6 +8,7 @@ import type { WatchMembershipAnswer } from "../../../../../packages/ttsc/src/lau
 import type { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
 import { openWatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/openWatchTopology";
+import { passClock } from "../../../../utils/src/internal/passClock";
 
 /**
  * Verifies both ends of the watch's worker channel pass on every option, event,
@@ -280,7 +281,7 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   ] as const) {
     tell.onInputChange(edit);
     assert.equal(await readSince(revision - 1), last, "an edit moves nothing");
-    while (Date.now() <= last) await turn();
+    passClock(last);
     const moved = Date.now();
     port.posted.length = 0;
     move();

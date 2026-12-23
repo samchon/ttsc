@@ -8,6 +8,7 @@ import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/intern
 import { GoBuildCacheCoordination } from "../../../../../packages/ttsc/src/plugin/internal/source/GoBuildCacheCoordination";
 import { withGoBuildCacheLease } from "../../../../../packages/ttsc/src/plugin/internal/source/withGoBuildCacheLease";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies cancelled cache work still completes its own lease.
@@ -18,7 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Pre-cancellation refuses unmanaged callbacks. Cancellation at actual managed callback completion removes its published record; normal results and callback errors preserve their outcomes. A worker blocked by a real maintenance record cancels after its lease directory is observed, removes its own records and preserves the independent maintenance owner bytes.
  * @evidence contracts/testing.md#independent-expectations A finished or cancelled payload must leave no active build record, while a separate maintenance owner remains active until its own finish. Literal return identity, original callback error identity and AbortError distinguish successful work, failure and cancellation.
  * @evidence contracts/testing.md#distinguishing-cases Unmanaged pre-abort and normal work, managed callback cancellation, managed callback failure, subsequent successful reuse and maintenance contention exercise both branches and scope restoration without a Go build.
- * @evidence contracts/testing.md#execution-ownership One temporary root owns actual cache records and one source worker. The observation interval is always cleared, the worker's exit is joined before maintenance finishes, and tracked heartbeat retirements are joined before returning. No process is started; test_go_build_cache_heartbeat_starts_and_ends_with_its_task owns the refreshers.
+ * @evidence contracts/testing.md#execution-ownership One temporary root owns actual cache records and one source worker. The observation always ends, the worker's exit is joined before maintenance finishes, and tracked heartbeat retirements are joined before returning. No process is started; test_go_build_cache_heartbeat_starts_and_ends_with_its_task owns the refreshers.
  */
 export async function test_gobuildcachelease_cancellation_finishes_its_owned_record(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-cancellable-go-lease-");
@@ -101,26 +102,20 @@ export async function test_gobuildcachelease_cancellation_finishes_its_owned_rec
     );
   const maintenanceBytes = fs.readFileSync(maintenance.file);
   const workerCancel = new SharedArrayBuffer(4);
-  let observation: ReturnType<typeof setInterval> | undefined;
+  const observation = new AbortController();
   let exited: Promise<number> | undefined;
   try {
-    const entered = new Promise<void>((resolve, reject) => {
-      observation = setInterval(() => {
-        try {
-          if (
-            fs.existsSync(
-              path.join(
-                contendedRoot,
-                GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
-              ),
-            )
-          )
-            resolve();
-        } catch (error) {
-          reject(error);
-        }
-      }, 10);
-    });
+    const entered = waitFor(
+      () =>
+        fs.existsSync(
+          path.join(
+            contendedRoot,
+            GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
+          ),
+        ),
+      "the worker publishes its lease",
+      { signal: observation.signal },
+    );
     const worker = new Worker(
       `const { parentPort, workerData } = require('node:worker_threads');
        (async () => {
@@ -184,7 +179,7 @@ export async function test_gobuildcachelease_cancellation_finishes_its_owned_rec
     );
     assert.deepEqual(fs.readFileSync(maintenance.file), maintenanceBytes);
   } finally {
-    clearInterval(observation);
+    observation.abort();
     Atomics.store(new Int32Array(workerCancel), 0, 1);
     Atomics.notify(new Int32Array(workerCancel), 0);
     if (exited !== undefined) await exited;

@@ -38,8 +38,8 @@ import { scheduleWatchBuild } from "./scheduleWatchBuild";
  * @param options The parsed command line.
  * @param checkOnly Whether no build of this watch may write output.
  * @param buildFile Build the one named file, for a watch of a single file.
- * @param edges The watchers, build owners, signals and process this watch works
- *   through; the real ones by default.
+ * @param edges The watchers, build owners, signals, process and timer this watch
+ *   works through; the real ones by default.
  * @returns The status known so far, which is a failure only when nothing could
  *   be started.
  * @evidence contracts/common.md#principled-implementation A cycle's report stands only at the membership revision it began with, and everything heard meanwhile requests the next cycle; the marker follows the registration of the cycle's inputs.
@@ -330,7 +330,7 @@ export function runWatch(
     const elapsed =
       rerunRequestedAt === undefined ? 0 : performance.now() - rerunRequestedAt;
     rerunRequestedAt = undefined;
-    timer = scheduleWatchBuild(timer, startRun, elapsed);
+    timer = scheduleWatchBuild(timer, startRun, elapsed, edges.delay);
   };
 
   const close = (): Promise<void> => {
@@ -699,6 +699,9 @@ type Options = ReturnType<typeof parseTtscBuildArgs>;
 
 /** What a watch works through. */
 type WatchEdges = {
+  /** Start the timer that ends a batch of changes. */
+  delay: (start: () => void, milliseconds: number) => NodeJS.Timeout;
+
   /** Hear a termination signal until the returned function is called. */
   hold: typeof HeldTerminationSignals.hold;
 
@@ -741,6 +744,7 @@ type OutputStream = {
 };
 
 const NATIVE_EDGES: WatchEdges = {
+  delay: setTimeout,
   hold: HeldTerminationSignals.hold,
   host: process,
   pool: () => new ResidentCheckProcessPool(),

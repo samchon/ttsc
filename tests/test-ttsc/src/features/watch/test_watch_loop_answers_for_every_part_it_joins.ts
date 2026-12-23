@@ -66,21 +66,10 @@ export async function test_watch_loop_answers_for_every_part_it_joins(): Promise
     ...certainty(root),
     ...ends(root),
   ]) {
-    let deadline: NodeJS.Timeout | undefined;
     try {
-      await Promise.race([
-        row(),
-        new Promise<never>((_, reject) => {
-          deadline = setTimeout(
-            () => reject(new Error("the watch never answered")),
-            10_000,
-          );
-        }),
-      ]);
+      await row();
     } catch (cause) {
       failures.push(new Error(name, { cause }));
-    } finally {
-      clearTimeout(deadline);
     }
   }
   if (failures.length !== 0)
@@ -761,6 +750,8 @@ function open(root: string, parts: Parts = {}) {
       return result.status;
     },
     {
+      // A batch ends with the turn of its first change.
+      delay: (start) => setTimeout(start, 0),
       hold: (signal, listener) => {
         if (refuses(signal)) throw new Error("refused");
         signals.set(signal, listener);

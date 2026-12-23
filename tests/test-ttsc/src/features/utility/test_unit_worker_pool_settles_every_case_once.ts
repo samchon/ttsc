@@ -8,6 +8,7 @@ import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
  * Verifies the unit worker pool settles every case once, whatever happens to
@@ -23,7 +24,7 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *    its own case or none. Let one of an earlier case end the worker, and
  *    require the innocent file's own outcome.
  * 3. Let a case wait after its refused deed, and a worker stay after its last
- *    file, and require the end of both long before the limit of a case.
+ *    file, and require the end of both by the shorter limit.
  * 4. Let two cases wait for each other in a package that has more work than its
  *    neighbor, so only two overlapping workers of it finish. The folder above
  *    both workers' folders holds the same entries at every start. Then
@@ -32,7 +33,7 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
  * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.
  * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. The same end of a worker's first file and of a later one differ. A deed of the running file differs from one of a settled file and from one without a case, and the innocent case beside each keeps its outcome, also when the deed ends the worker. A second name of a temporary variable must not survive.
- * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder, and the case ends each limit itself. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_worker_pool_settles_every_case_once(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-unit-worker-pool-");
@@ -139,7 +140,9 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         settled(worker, name);
         worker.behave = () => worker.close(5, null);
       },
-      test_a_hangs: () => undefined,
+      test_a_hangs: () => {
+        void expireTimer(50).then(() => expireTimer(200));
+      },
       test_a_leaves_two_results: (worker, name) =>
         worker.report({
           type: "settled",
@@ -336,8 +339,10 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   const refusedWait = await run(
     ["test_a"],
     {
-      test_a: (worker, name) =>
-        worker.report(refusal(name, "start git")),
+      test_a: (worker, name) => {
+        worker.report(refusal(name, "start git"));
+        void expireTimer(200);
+      },
     },
     patient,
   );
@@ -352,7 +357,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     {
       test_a: (worker, name) => {
         settled(worker, name);
-        worker.end = () => undefined;
+        worker.end = () => void expireTimer(200);
       },
     },
     patient,

@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,3 +18,27 @@ await TestExecutor.main(
       location: path.join(directory, "src", "features"),
     })),
 );
+refuseClockLoops();
+
+// The unit guard ends no timer by time, but it cannot see a loop that asks the
+// clock whether to go on. `passClock` is the one such loop, and it waits for the
+// order of two clocks, not for a period.
+function refuseClockLoops() {
+  const { status, stdout, stderr } = spawnSync(
+    "git",
+    [
+      "grep", "-nE",
+      String.raw`(while|for) *\(.*(\.now\(\)|hrtime)`,
+      "--", "*.ts", "*.cjs", "*.mjs",
+      ":(exclude)test-e2e/", ":(exclude)utils/src/internal/passClock.ts",
+    ],
+    { cwd: tests, encoding: "utf8" },
+  );
+  if (status === 1) return;
+  console.error(
+    status === 0
+      ? `A unit case must not wait for real time:\n${stdout}`
+      : `The search for clock loops in unit cases failed: ${stderr}`,
+  );
+  process.exitCode = 1;
+}
