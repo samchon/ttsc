@@ -18,12 +18,12 @@ import { packWorkspacePackage } from "../../../../internal/packWorkspacePackage"
  *
  * 1. Extract the packed adapter and open the prepared or freshly packed peer.
  * 2. Link the adapter dependency and verify the consumer's peer resolution.
- * 3. Load the runtime adapter as ESM and CommonJS using the published peer export
- *    map for ttsc.
+ * 3. Load every documented entry as ESM and as CommonJS, using the published peer
+ *    export map for ttsc.
  * 4. Compile NodeNext and Bundler consumers with TypeScript-Go, and NodeNext and
  *    Node10 consumers with the legacy compiler, and assert every one succeeds.
  *
- * @evidence contracts/testing.md#behavioral-verification Node loads the packed Rolldown adapter in both module kinds using the published peer export map. Extracted package consumers compile with TypeScript-Go NodeNext/Bundler and legacy NodeNext/Node10.
+ * @evidence contracts/testing.md#behavioral-verification Node loads all thirteen packed entries in both module kinds using the published peer export map, so an entry that is not exported, or whose runtime file was not built, fails here. Extracted package consumers compile with TypeScript-Go NodeNext/Bundler and legacy NodeNext/Node10.
  * @evidence contracts/testing.md#independent-expectations Independent compiler acceptance against installed declarations is behavioral oracle; skipLibCheck limits library-body checking.
  * @evidence contracts/testing.md#distinguishing-cases ESM/CJS consumers, two compiler families, modern resolver conditions and Node10 deep import.
  * @evidence contracts/testing.md#execution-ownership The packaging.unplugin-declarations boundary passes its selected project and native compiler.
@@ -126,11 +126,11 @@ void options;
   for (const [moduleKind, program] of [
     [
       "module",
-      'import adapter from "@ttsc/unplugin/rolldown"; if (typeof adapter !== "function") process.exitCode = 1;',
+      `for (const entry of ${JSON.stringify(ENTRIES)}) await import(entry);`,
     ],
     [
       "commonjs",
-      'const adapter = require("@ttsc/unplugin/rolldown"); if (typeof (adapter.default ?? adapter) !== "function") process.exitCode = 1;',
+      `for (const entry of ${JSON.stringify(ENTRIES)}) require(entry);`,
     ],
   ] as const) {
     const result = TestProject.spawn(
@@ -167,6 +167,23 @@ void options;
     );
   }
 }
+
+/** Every documented entry, which the consumers below import by name as well. */
+const ENTRIES = [
+  "@ttsc/unplugin",
+  "@ttsc/unplugin/api",
+  "@ttsc/unplugin/bun",
+  "@ttsc/unplugin/bun-register",
+  "@ttsc/unplugin/esbuild",
+  "@ttsc/unplugin/farm",
+  "@ttsc/unplugin/next",
+  "@ttsc/unplugin/rolldown",
+  "@ttsc/unplugin/rollup",
+  "@ttsc/unplugin/rspack",
+  "@ttsc/unplugin/turbopack",
+  "@ttsc/unplugin/vite",
+  "@ttsc/unplugin/webpack",
+];
 
 function linkPackageDependency(
   consumer: string,
