@@ -8,6 +8,7 @@ import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtsc
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
+import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
 import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import type { ResidentCheckResult } from "../ResidentCheckResult";
@@ -174,8 +175,8 @@ export class ResidentCheckWatchSession {
    * @param pool Processes the watch shares among its sessions. A check host
    *   that declares `residentCheckProjects` leases its process there, so every
    *   project of the watch with the same host and environment shares one
-   *   process; without a pool, or for any other host, the session starts
-   *   dedicated processes.
+   *   process. Any other host gets a dedicated process, which the pool starts
+   *   too; without a pool the session starts it itself.
    * @param edges Answers in place of the programs every cycle would start.
    */
   public constructor(
@@ -1247,8 +1248,7 @@ export class ResidentCheckWatchSession {
         cwd: command.cwd,
         env: command.env,
       };
-      host =
-        this.edges?.resident?.(options) ?? new ResidentCheckProcess(options);
+      host = this.startDedicated(options);
       this.processes.set(key, host);
       this.compilerHostKey = key;
     }
@@ -1293,6 +1293,17 @@ export class ResidentCheckWatchSession {
       return undefined;
     }
     return reply;
+  }
+
+  /** Start a process only this session uses, by way of the pool if it has one. */
+  private startDedicated(
+    options: ResidentCheckProcessOptions,
+  ): ResidentCheckProcessPool.Process {
+    return (
+      this.edges?.resident?.(options) ??
+      this.pool?.start(options) ??
+      new ResidentCheckProcess(options)
+    );
   }
 
   /** End the compiler host, whose state no longer describes the outputs. */
@@ -1375,9 +1386,7 @@ export class ResidentCheckWatchSession {
               options,
               props.args.slice(1),
             )
-          : undefined) ??
-        this.edges?.resident?.(options) ??
-        new ResidentCheckProcess(options);
+          : undefined) ?? this.startDedicated(options);
       this.processes.set(key, resident);
     }
     let result: TtscBuildResult | Fallback;

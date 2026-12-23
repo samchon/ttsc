@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { type Interface, createInterface } from "node:readline";
-import { parentPort, workerData } from "node:worker_threads";
+import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
 import { HostProcessStart } from "./HostProcessStart";
@@ -269,6 +269,65 @@ export class ResidentCheckProcessHost {
    */
   public waitForExit(): Promise<void> {
     return this.exited;
+  }
+
+  /**
+   * Own the host that the first command on `port` names, until it has ended.
+   *
+   * The port closes after the receipt of the host's end. A port retired before
+   * it named a host owned no child, so it closes without a receipt. A port that
+   * its other side closes retires the host.
+   *
+   * @param port The client's end of the protocol.
+   * @param start Start the host's process.
+   * @evidence contracts/common.md#principled-implementation The receipt follows the host's actual close, and a port without a host has nothing to certify.
+   * @evidence contracts/common.md#clear-and-simple-design One handler maps each command to the host's own operation; the thread entry only supplies its port and start operation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Joining and strict status are reported apart, and a host that cannot start fails the thread instead of answering.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states when the port closes, with and without a host.
+   * @evidence contracts/portability.md#os-neutral-implementation Messages carry the commands; the start operation and the host deal with the platform.
+   * @evidence contracts/performance.md#efficient-algorithms Each command costs constant work beside the host's own.
+   * @evidence contracts/performance.md#reuse-equivalent-work One host answers every request of its port.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Closing the port releases its listeners and, with them, the thread.
+   */
+  public static serve(
+    port: Pick<MessagePort, "close" | "on" | "postMessage">,
+    start: StartHostProcess,
+  ): void {
+    const reply = (message: ResidentCheckProcessProtocol.Reply): void =>
+      port.postMessage(message);
+    let host: ResidentCheckProcessHost | undefined;
+    port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
+      if (command.kind === "start") {
+        const started = new ResidentCheckProcessHost(command.options, start);
+        host = started;
+        void started.waitForExit().then(
+          async () => {
+            let closeError: Error | undefined;
+            try {
+              await started.close();
+            } catch (error) {
+              closeError = asError(error);
+            }
+            reply({ kind: "terminal", closeError });
+            port.close();
+          },
+          (joinError: Error) => {
+            reply({ kind: "terminal", joinError, closeError: joinError });
+            port.close();
+          },
+        );
+      } else if (command.kind === "retire") {
+        if (host === undefined) port.close();
+        else host.dispose();
+      } else {
+        const { id } = command;
+        void host!.request(command.line).then(
+          (result) => reply({ kind: "result", id, result }),
+          (error: Error) => reply({ kind: "error", id, error }),
+        );
+      }
+    });
+    port.on("close", () => host?.dispose());
   }
 
   private rejectExit: ((error: Error) => void) | undefined;
@@ -579,52 +638,8 @@ function asError(error: unknown): Error {
 // Every retirement observation stays on this loop. Moving only timers to a
 // worker would still let a parent-side verdict overtake pending exit and pipe
 // events, and treating worker exit as child close would lose descendant safety.
-if (parentPort !== null) {
-  const port = parentPort;
-  const host = new ResidentCheckProcessHost(
-    (workerData as { options: ResidentCheckProcessOptions }).options,
+if (parentPort !== null)
+  ResidentCheckProcessHost.serve(
+    parentPort,
     HostProcessStart.alone(HostProcessStart.lock),
   );
-  port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
-    if (command.kind === "retire") host.dispose();
-    else
-      void host.request(command.line).then(
-        (result) =>
-          port.postMessage({
-            kind: "result",
-            id: command.id,
-            result,
-          } satisfies ResidentCheckProcessProtocol.Reply),
-        (error: Error) =>
-          port.postMessage({
-            kind: "error",
-            id: command.id,
-            error,
-          } satisfies ResidentCheckProcessProtocol.Reply),
-      );
-  });
-  port.once("close", () => host.dispose());
-  void host.waitForExit().then(
-    async () => {
-      let closeError: Error | undefined;
-      try {
-        await host.close();
-      } catch (error) {
-        closeError = asError(error);
-      }
-      port.postMessage({
-        kind: "terminal",
-        closeError,
-      } satisfies ResidentCheckProcessProtocol.Reply);
-      port.close();
-    },
-    (joinError: Error) => {
-      port.postMessage({
-        kind: "terminal",
-        joinError,
-        closeError: joinError,
-      } satisfies ResidentCheckProcessProtocol.Reply);
-      port.close();
-    },
-  );
-}

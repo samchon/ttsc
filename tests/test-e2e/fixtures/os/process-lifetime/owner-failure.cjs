@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
   const { ResidentCheckProcess } = await import(moduleURL);
   const owner = new ResidentCheckProcess({
     binary: process.execPath,
-    args: ["-e", "process.stdin.resume();process.stdin.on('end',()=>process.exit(0));", mode],
+    args: ["-e", "process.stdin.resume();process.stdin.on('end',()=>process.exit(0));"],
     cwd: process.cwd(),
     env: process.env,
   });

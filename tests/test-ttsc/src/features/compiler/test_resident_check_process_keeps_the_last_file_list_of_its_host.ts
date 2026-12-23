@@ -24,7 +24,7 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * 6. Retire the client, and require a later request to be refused and the client
  *    of the next host to claim nothing.
  *
- * @evidence contracts/testing.md#behavioral-verification The production client runs against an owner thread behind the start function it takes; the posted lines and the resolved results are observed.
+ * @evidence contracts/testing.md#behavioral-verification The production client runs against the owner thread it is given; the posted lines and the resolved results are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
  * @evidence contracts/testing.md#distinguishing-cases A failed load without a list keeps the held one, a refused list ends it, and an answer that means a list the client lost carries none.
  * @evidence contracts/testing.md#execution-ownership The case starts no process and no thread.
@@ -33,7 +33,7 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   const thread = new OwnerThread();
   const client = new ResidentCheckProcess(
     { args: [], binary: "/host", cwd: "/x", env: {} },
-    () => thread as never,
+    thread as never,
   );
   const first = ["/x/a.ts"];
   const second = ["/x/a.ts", "/x/b.ts"];
@@ -122,7 +122,7 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
   const next = new OwnerThread();
   const restarted = new ResidentCheckProcess(
     { args: [], binary: "/host", cwd: "/x", env: {} },
-    () => next as never,
+    next as never,
   );
   const reply = restarted.request({});
   const request = next.take();

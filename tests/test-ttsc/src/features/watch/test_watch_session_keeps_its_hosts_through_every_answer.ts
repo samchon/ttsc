@@ -47,7 +47,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    plugins up again, whatever changed.
  * 10. Report a file a transform plugin read: every lane has it watched.
  * 11. Offer a pool: the check host that serves several projects is asked for
- *     there, with its identity and project, and no other host is.
+ *     there, with its identity and project, and no other host is. The pool
+ *     starts every dedicated host too.
  * 12. Use a cached plugin: every cycle records the use, and a removed binary loads
  *     the plugins again.
  * 13. Let a one-shot check name a workspace project: the watch checks it, for a
@@ -119,7 +120,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     );
   const open = (
     plugins: ITtscLoadedNativePlugin[],
-    pool?: ResidentCheckProcessPool,
+    pool?: Pick<ResidentCheckProcessPool, "acquire">,
   ) => {
     log.length = 0;
     const replies = new Map<string, Reply[]>();
@@ -220,7 +221,15 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
         };
       },
     };
-    const session = new ResidentCheckWatchSession(pool, edges);
+    // A session with a pool has every host started there.
+    const { resident, ...rest } = edges;
+    const session =
+      pool === undefined
+        ? new ResidentCheckWatchSession(undefined, edges)
+        : new ResidentCheckWatchSession(
+            { ...pool, start: resident } as ResidentCheckProcessPool,
+            rest,
+          );
     const cycle = async (
       change: Parameters<ResidentCheckWatchSession["run"]>[1],
       options: RunBuildOptions = {},
@@ -690,7 +699,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     }
   }
 
-  // 11. Only a check host that serves several projects is taken from the pool.
+  // 11. Only a check host that serves several projects is shared in the pool.
   const taken: {
     key: string | undefined;
     options: ResidentCheckProcessOptions;
@@ -707,10 +716,7 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     ...host,
     capabilities: { ...host.capabilities, residentCheckProjects: true },
   });
-  const leasing = open(
-    [shares(lint), audit, shares(compile)],
-    pool as ResidentCheckProcessPool,
-  );
+  const leasing = open([shares(lint), audit, shares(compile)], pool);
   const lastUsed = path.join(base, ".last-used");
   try {
     await leasing.cycle({}, { emit: true });

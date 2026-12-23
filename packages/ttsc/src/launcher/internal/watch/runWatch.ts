@@ -47,7 +47,7 @@ import { scheduleWatchBuild } from "./scheduleWatchBuild";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence never stands for idleness: a settle request is answered from the state of every owner. A shutdown failure is reported, not dropped.
  * @evidence contracts/common.md#meaningful-documentation The prose states when the call returns, what joins which build and what closing waits for.
  * @evidence contracts/portability.md#os-neutral-implementation Signals and the parent channel come from the process edge, and messages name paths through the physical path resolver.
- * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds.
+ * @evidence contracts/performance.md#efficient-algorithms A cycle costs its build and the reconciliation of its report; changes are merged as sets, so their number does not multiply builds. The first host's owner thread starts beside the registration, so the first build does not wait for it.
  * @evidence contracts/performance.md#reuse-equivalent-work One session keeps the resident hosts across cycles, the delegated projects share its processes, and a build's Program answers the watch's membership instead of a listing.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Closing releases the timer, the channel listeners, the watchers, the sessions and the process pool, whichever of them fails, and at last the signals. One listener per output stream stays until the process ends, since a write can fail after all of it.
  */
@@ -296,6 +296,9 @@ export function runWatch(
           host.stdout.write(`[ttsc] ${marker}\n`);
           ++completedBuilds;
         }
+        // A cycle that started no host needs no thread for one. The pool's
+        // close joins it.
+        void residentCheckProcesses.dismiss();
         running = false;
       }
     }
@@ -595,6 +598,9 @@ export function runWatch(
     onTopologyChange: () => trigger(undefined, true),
   });
   const start = async (): Promise<void> => {
+    // This thread only waits for the registration, so the thread that will own
+    // the first build's host starts beside it.
+    if (resident !== undefined) residentCheckProcesses.prepare();
     // The first build reads every directory after this registration and
     // reports its membership, which answers the root project in place of a
     // listing before and after it, as tsc's watch reads its first Program

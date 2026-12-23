@@ -24,7 +24,8 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * termination of unrelated descendants. Abrupt process exit can still interrupt
  * cleanup.
  *
- * One worker serves one child across requests. Messages copy serialized request
+ * One worker serves one child across requests. It can be opened ahead of its
+ * child, since the child's options are the first message to it. Messages copy serialized request
  * and reply bytes; pending request count and reply size have no fixed cap.
  * Retirement rejects pending callers immediately and joins its worker after the
  * terminal receipt. The client retains the Worker object.
@@ -40,12 +41,11 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed parent deadline, worker exit, signal attempt or exit code fabricates a joined child; unknown worker failure rejects joining.
  * @evidence contracts/common.md#meaningful-documentation Native prose documents the blocking hazard, inherited-pipe authority, disposal, failure effects and unbounded request population.
  * @evidence contracts/portability.md#os-neutral-implementation Node loads a sibling worker using the current source or emitted extension and inherited loader arguments; the host uses native executable argv and pipes without shell commands.
- * @evidence contracts/performance.md#efficient-algorithms Serialization and structured cloning visit message bytes; a request-id map gives constant-time settlement without scanning earlier requests. Worker startup and one thread per active child are additional costs; no speedup is claimed.
+ * @evidence contracts/performance.md#efficient-algorithms Serialization and structured cloning visit message bytes; a request-id map gives constant-time settlement without scanning earlier requests. Worker startup and one thread per active child are additional costs; a caller that opens the worker ahead waits only for the child.
  * @evidence contracts/performance.md#reuse-equivalent-work One worker and child serve the startup-selected check process across FIFO requests; each request remains effectful and receives its own result.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The client owns one worker and one resolver pair per pending request. Results or retirement remove resolvers; joining waits for the terminal receipt and worker exit. Unexpected worker failure rejects callers and joining and removes worker liveness. Request count and bytes are uncapped, and the client object retains its Worker reference.
  */
 export class ResidentCheckProcess {
-  private readonly worker: OwnerThread;
   /** The last usable file list the host sent, by the project it was sent for. */
   private readonly programFiles = new Map<string, readonly string[]>();
   private readonly pending = new Map<
@@ -67,21 +67,21 @@ export class ResidentCheckProcess {
   private rejectExit!: (error: Error) => void;
 
   /**
-   * Start the owner thread, which starts the host.
+   * Have an owner thread start the host.
    *
    * @param options How to start the host.
-   * @param start Start one owner thread; the default starts a real one.
+   * @param worker The owner thread, which owns no host yet; a new one by
+   *   default.
    */
   public constructor(
     options: ResidentCheckProcessOptions,
-    start: (options: ResidentCheckProcessOptions) => OwnerThread = startOwner,
+    private readonly worker: OwnerThread = ResidentCheckProcess.open(),
   ) {
     this.exited = new Promise<void>((resolve, reject) => {
       this.resolveExit = resolve;
       this.rejectExit = reject;
     });
     void this.exited.catch(() => {});
-    this.worker = start(options);
     this.worker.on("message", (reply: ResidentCheckProcessProtocol.Reply) => {
       if (this.terminal) return;
       if (reply.kind === "terminal") {
@@ -117,6 +117,41 @@ export class ResidentCheckProcess {
       else if (this.joinError === undefined) this.resolveExit();
       else this.rejectExit(this.joinError);
     });
+    this.post({
+      kind: "start",
+      options: {
+        ...options,
+        args: [...options.args],
+        env: { ...options.env },
+      },
+    });
+  }
+
+  /**
+   * Open an owner thread without a host. It loads what it needs and waits for
+   * the client it is given to. A caller that opens one ahead must hear its
+   * errors until then, and retires it when no client took it.
+   *
+   * @returns The thread.
+   * @evidence contracts/common.md#principled-implementation The thread depends on no host, so its start needs nothing a build has yet to resolve.
+   * @evidence contracts/common.md#clear-and-simple-design The one place that starts an owner thread, for a client that needs one at once and for a caller that opens one ahead.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The thread starts no process by itself, and its failure stays an event for whoever holds it.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states what the thread does until a client takes it and what its holder owes.
+   * @evidence contracts/portability.md#os-neutral-implementation Node loads the sibling module by the current source or emitted extension.
+   * @evidence contracts/performance.md#efficient-algorithms One thread start, whose duration the caller spends on other work when it opens the thread ahead.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each host needs an owner thread of its own.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The thread belongs to the caller, which hands it to a client or retires it.
+   */
+  public static open(): OwnerThread {
+    return new Worker(
+      workerModuleUrl(
+        path.join(
+          __dirname,
+          `ResidentCheckProcessHost${path.extname(__filename)}`,
+        ),
+      ),
+      { workerData: HostProcessStart.handOn({}) },
+    );
   }
 
   /**
@@ -153,15 +188,7 @@ export class ResidentCheckProcess {
       const id = ++this.ordinal;
       const release = payload.release === true;
       this.pending.set(id, { project, release, resolve, reject });
-      try {
-        this.worker.postMessage({
-          kind: "request",
-          id,
-          line,
-        } satisfies ResidentCheckProcessProtocol.Command);
-      } catch (error) {
-        this.workerFailed(asError(error));
-      }
+      this.post({ kind: "request", id, line });
     });
   }
 
@@ -180,13 +207,7 @@ export class ResidentCheckProcess {
   public dispose(): void {
     if (this.failure !== undefined) return;
     this.fail(new Error("ttsc: resident check host disposed"));
-    try {
-      this.worker.postMessage({
-        kind: "retire",
-      } satisfies ResidentCheckProcessProtocol.Command);
-    } catch (error) {
-      this.workerFailed(asError(error));
-    }
+    this.post({ kind: "retire" });
   }
 
   /**
@@ -242,6 +263,15 @@ export class ResidentCheckProcess {
     return result;
   }
 
+  /** Send one command; an owner that cannot take it has failed. */
+  private post(command: ResidentCheckProcessProtocol.Command): void {
+    try {
+      this.worker.postMessage(command);
+    } catch (error) {
+      this.workerFailed(asError(error));
+    }
+  }
+
   private fail(error: Error): void {
     this.failure ??= error;
     this.programFiles.clear();
@@ -261,26 +291,6 @@ export class ResidentCheckProcess {
 
 /** What the client uses of its owner thread. */
 type OwnerThread = Pick<Worker, "on" | "once" | "postMessage" | "unref">;
-
-function startOwner(options: ResidentCheckProcessOptions): OwnerThread {
-  return new Worker(
-    workerModuleUrl(
-      path.join(
-        __dirname,
-        `ResidentCheckProcessHost${path.extname(__filename)}`,
-      ),
-    ),
-    {
-      workerData: HostProcessStart.handOn({
-        options: {
-          ...options,
-          args: [...options.args],
-          env: { ...options.env },
-        },
-      }),
-    },
-  );
-}
 
 function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));

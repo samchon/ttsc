@@ -1,3 +1,4 @@
+import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckResult } from "./ResidentCheckResult";
 
 /**
@@ -17,18 +18,22 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
 export namespace ResidentCheckProcessProtocol {
   /**
    * Parent commands preserve request order before the terminal retire command.
-   * Request lines were serialized by the caller before admission.
+   * The first command names the host to start, so an owner can be opened before
+   * its host is known. An owner retired without one ends without a receipt,
+   * since it owned no child. Request lines were serialized by the caller before
+   * admission.
    *
-   * @evidence contracts/common.md#principled-implementation A discriminant separates serialized request admission from terminal retirement; numeric identifiers correlate independent callers.
-   * @evidence contracts/common.md#clear-and-simple-design Two command variants express the only supported parent operations without duplicating native shutdown state.
+   * @evidence contracts/common.md#principled-implementation A discriminant separates the host's start, serialized request admission and terminal retirement; numeric identifiers correlate independent callers.
+   * @evidence contracts/common.md#clear-and-simple-design Three command variants express the only supported parent operations without duplicating native shutdown state.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Commands carry actual caller data and retirement intent rather than fabricated native results.
-   * @evidence contracts/common.md#meaningful-documentation Native prose explains ordering and serialized-line admission.
+   * @evidence contracts/common.md#meaningful-documentation Native prose explains ordering, the retirement of an owner without a host and serialized-line admission.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The data declaration performs no filesystem, path or process operation.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A command type selects no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A command type performs no reusable work.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration owns no live queue, worker or native handle.
    */
   export type Command =
+    | { kind: "start"; options: ResidentCheckProcessOptions }
     | { kind: "request"; id: number; line: string }
     | { kind: "retire" };
 
