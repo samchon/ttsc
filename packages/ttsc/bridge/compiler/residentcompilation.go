@@ -55,26 +55,51 @@ type ResidentCompilationOptions struct {
   Start func(options *ResidentCompilationOptions, disk innervfs.FS) ResidentProcess
 }
 
-// ResidentProcess is the tsc process one compile stands for: its surroundings
-// and upstream's command functions.
+// ResidentProcess is the tsc process one compile stands for: its clock, what it
+// has read and upstream's command functions.
 //
 // @evidence contracts/common.md#principled-implementation The methods are those of a tsc process that a compile asks; what upstream's command does with a Program stays upstream's.
 // @evidence contracts/common.md#clear-and-simple-design One interface separates the held Program from the command around it.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Neither side restates a step of the other.
-// @evidence contracts/common.md#meaningful-documentation The type and each method that is no plain accessor say what they stand for.
+// @evidence contracts/common.md#meaningful-documentation The type and each method say what they stand for.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type declares methods.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The type declares methods.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A compile holds its process only until it returns.
 type ResidentProcess interface {
-  FS() innervfs.FS
-  DefaultLibraryPath() tspath.RootedDirectoryPath
-  GetCurrentDirectory() tspath.RootedDirectoryPath
+  // Now is the clock of the process.
+  //
+  // @evidence contracts/common.md#principled-implementation Every step is timed by the one clock that upstream's statistics read.
+  // @evidence contracts/common.md#clear-and-simple-design One reading without arguments.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts The clock is asked; no time is carried over from another compile.
+  // @evidence contracts/common.md#meaningful-documentation The comment says whose clock it is.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The implementation reads the clock.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method declares one reading.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work A clock reading is not reused.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A time holds nothing.
   Now() time.Time
   // ExtendedConfigs holds the extended configs that this process has read.
+  //
+  // @evidence contracts/common.md#principled-implementation It is upstream's own cache type, which the config parser and the compiler host both ask.
+  // @evidence contracts/common.md#clear-and-simple-design One accessor of one cache.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts No config text is kept beside the cache.
+  // @evidence contracts/common.md#meaningful-documentation The comment says what the cache holds and for whom.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation Upstream keys the cache by its own paths.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms The method returns a held value.
+  // @evidence contracts/performance.md#reuse-equivalent-work A config that several configs extend is parsed once for each compile.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The cache ends with the process, so a later compile reads the configs again.
   ExtendedConfigs() innertsoptions.ExtendedConfigCache
   // Emit checks and writes the Program, and returns tsc's exit status and what
   // tsc prints.
+  //
+  // @evidence contracts/common.md#principled-implementation The implementation calls the function that upstream's command calls.
+  // @evidence contracts/common.md#clear-and-simple-design One record in, and tsc's two results out.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts Status and text are upstream's and are not derived from the diagnostics here.
+  // @evidence contracts/common.md#meaningful-documentation The comment names both results.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation The Program writes through the filesystem it was given.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms Upstream owns the check and the emit.
+  // @evidence contracts/performance.md#reuse-equivalent-work The view in the record answers for files that did not change.
+  // @evidence contracts/performance.md#bound-retention-and-release-resources The record and the output end with the compile.
   Emit(ctx context.Context, emit ResidentEmit) (status int, output string)
 }
 
@@ -245,7 +270,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   disk := cachedvfs.From(c.options.FS)
   defer disk.DisableAndClearCache()
   process := c.options.Start(&c.options, disk)
-  host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, process.DefaultLibraryPath(), process.ExtendedConfigs(), nil, nil)}
+  host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, tspath.RootedDirectoryPathFromAbsolute(c.options.LibraryDirectory), process.ExtendedConfigs(), nil, nil)}
 
   // --diagnostics prints a line for each step that took time. An update reads no
   // config and prints none for it.
@@ -254,7 +279,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   program, loaded := c.follow(ctx, change, host)
   if program == nil {
     started = process.Now()
-    if !c.configure(process) {
+    if !c.configure(disk, process.ExtendedConfigs()) {
       return ResidentCompilationResult{Declined: true}
     }
     emit.ConfigTime = since()
@@ -455,9 +480,8 @@ func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
 
 // configure parses the command and its config as upstream's command does. It
 // returns false for a command that is declined.
-func (c *ResidentCompilation) configure(process ResidentProcess) bool {
-  disk := process.FS()
-  command := innertsoptions.ParseCommandLine(c.options.Args, disk, process.GetCurrentDirectory())
+func (c *ResidentCompilation) configure(disk innervfs.FS, extended innertsoptions.ExtendedConfigCache) bool {
+  command := innertsoptions.ParseCommandLine(c.options.Args, disk, tspath.RootedDirectoryPathFromAbsolute(c.options.CurrentDirectory))
   options := command.CompilerOptions()
   if len(command.Errors) != 0 || options.Project == "" || len(command.FileNames()) != 0 || !servesOptions(options) {
     return c.decline()
@@ -478,7 +502,7 @@ func (c *ResidentCompilation) configure(process ResidentProcess) bool {
     raw.Set("compilerOptions", given)
   }
   key := disk.CaseSensitivity().PathKey(config.AsPath())
-  parsed, fatal := innertsoptions.GetParsedCommandLineOfConfigFilePath(config, key, options, raw, innertsoptions.NewDefaultParseConfigHost(disk), process.ExtendedConfigs())
+  parsed, fatal := innertsoptions.GetParsedCommandLineOfConfigFilePath(config, key, options, raw, innertsoptions.NewDefaultParseConfigHost(disk), extended)
   if len(fatal) != 0 {
     return false
   }

@@ -660,7 +660,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       if len(project.disk.asked) != 0 {
         t.Errorf("the rest did %q", project.disk.asked)
       }
-      rested, settled, replacements := project.host.Held()
+      rested, settled, replacements := HeldProgram(project.host)
       // The next compile would compare the same generation again.
       if !settled {
         t.Error("the rest forgot that the changes were compared")
@@ -932,7 +932,7 @@ func newResidentProject(t *testing.T, args []string) *residentProject {
 
 // program is the Program the resident compile holds.
 func (p *residentProject) program() *Program {
-  held, _, _ := p.host.Held()
+  held, _, _ := HeldProgram(p.host)
   return held
 }
 
