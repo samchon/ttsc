@@ -4,6 +4,10 @@ name: go-cache
 # TypeScript units beside it. A pull request can read master's caches and its
 # own, never another pull request's, so without these its first test run
 # compiles the whole compiler and every test source on every system.
+#
+# GitHub keeps 10 GB for the repository and evicts what was read longest ago. No
+# workflow stores pnpm's packages: they took 3 GB of it, which evicted these
+# snapshots, and pnpm downloads them as fast as the cache restored them.
 on:
   push:
     branches: [master]
@@ -47,7 +51,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-          cache: pnpm
       - uses: actions/setup-go@v7
         id: go
         with:
