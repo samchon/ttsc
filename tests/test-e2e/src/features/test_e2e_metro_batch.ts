@@ -1339,10 +1339,13 @@ async function runResidentLoaderPool(): Promise<void> {
                 true,
                 "the actual nearer candidate is observed before it appears",
               );
+              // The descriptor makes and removes it after the resolver answered.
+              // An answer that contradicts the first readings is a unit's row:
+              // `test_resolution_inputs_name_every_file_a_resolver_could_choose`.
               assert.equal(
                 proven(selectionNearer),
-                false,
-                "a nearer candidate that came and went cannot retain absence proof",
+                true,
+                "a nearer candidate that came and went after the choice changes no answer",
               );
             }
             const allowedRoots = (
