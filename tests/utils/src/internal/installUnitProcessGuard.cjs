@@ -131,18 +131,22 @@ syncBuiltinESMExports();
 // In a context of its own, so that nothing started later belongs to this check.
 AsyncLocalStorage.snapshot()(() => {
   const refusals = enter("the runner");
-  for (const attempt of [
+  const attempts = [
     () => childProcess.spawnSync("ttsc-unit-guard"),
     () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
     () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
     () => (Date.now = Date.now),
-  ])
+  ];
+  // Node itself refuses a call without a program, so this replaces no process.
+  if (process.execve !== undefined) attempts.push(() => process.execve());
+  for (const attempt of attempts)
     try {
       attempt();
     } catch {
       // Expected; an unguarded attempt would only miss its target.
     }
-  if (refusals().length !== 4) throw new Error("The unit guard is not active");
+  if (refusals().length !== attempts.length)
+    throw new Error("The unit guard is not active");
 });
 
 module.exports = { enterCase: enter, refuse, write };
