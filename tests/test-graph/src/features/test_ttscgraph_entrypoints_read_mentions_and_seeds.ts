@@ -10,8 +10,8 @@ import { type IGraphScene, createSceneGraph } from "../internal/resolverGraph";
  *    compare every mention with what it resolved to.
  * 2. Give one mention a lower rank than a hit and require it to lead the
  *    neighborhood.
- * 3. Exceed the hit, the seed and the reference limit by one, and compare one full
- *    neighborhood.
+ * 3. Exceed the hit, the seed and the reference limit, require each cut to be
+ *    marked, and compare one full neighborhood.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runEntrypoints over the real memory index answers every row through its public mentions, hits, neighborhood, truncation mark and next action.
  * @evidence contracts/testing.md#independent-expectations Handles and ids are written by hand from the question and the authored declarations.
@@ -74,7 +74,7 @@ export function test_ttscgraph_entrypoints_read_mentions_and_seeds(): void {
   });
   for (const [count, limit, hits, seeds, truncated] of [
     [7, undefined, 4, 3, true],
-    [7, 0, 1, 1, undefined],
+    [7, 0, 1, 1, true],
     [7, 9, 6, 3, true],
     [3, undefined, 3, 3, undefined],
   ] as const) {

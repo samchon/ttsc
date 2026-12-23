@@ -84,7 +84,7 @@ export function runEntrypoints(
   }
   for (const hit of hits) addSeed(graph.node(hit.id));
 
-  let truncated = seeds.length > MAX_SEEDS;
+  let truncated = lookupResult.truncated === true || seeds.length > MAX_SEEDS;
   const neighborhood: ITtscGraphEntrypoints.INeighborhood[] = [];
   for (const seed of seeds.slice(0, MAX_SEEDS)) {
     const outgoing = refs(graph, graph.outgoing(seed.id), "to", neighborLimit);
