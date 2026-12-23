@@ -596,7 +596,9 @@ async function assertCompilers(ledger: TestFailureLedger): Promise<void> {
         assert.deepEqual(session.calls(), [], "one bridge closes once");
         assert.equal(session.project.cache.size, 1, "the lease outlives it");
       } catch (cause) {
-        ledger.add(new Error(`${framework}, watching: ${watchMode}`, { cause }));
+        ledger.add(
+          new Error(`${framework}, watching: ${watchMode}`, { cause }),
+        );
       } finally {
         session.project.release();
       }
