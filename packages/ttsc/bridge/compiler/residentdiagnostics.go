@@ -87,7 +87,7 @@ import (
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next generation's wrapper is built, and its checkers until then or until a resting host exchanges the Program; pending global changes hold path keys and hashes only, and the table of importers ends with the comparison that reads it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next generation's wrapper is built, and its checkers until then or until a resting host exchanges the Program; pending global changes hold path keys and hashes only.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
   // previous one and before any file is checked. Nothing the state owns reaches
@@ -878,7 +878,6 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
   if ctx.Err() != nil {
     return false
   }
-  snapshot.releaseImporters()
   for path, before := range s.globals {
     if info, ok := snapshot.fileInfos.Load(path); !ok || info.Signature() != before {
       s.restart = true
@@ -956,7 +955,7 @@ type incrementalSnapshot struct {
 // is absent or has another type is a compiler this file was not updated for,
 // which stops the first use instead of reading unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, importers, importersOnce, signature, diagnostics, buildInfoEmitPending uintptr
+  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -975,10 +974,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
   layout.semanticDiagnostics = field(snapshot, "semanticDiagnosticsPerFile", diagnosticsMap).Offset
   layout.emitDiagnostics = field(snapshot, "emitDiagnosticsPerFile", diagnosticsMap).Offset
   layout.changedFiles = field(snapshot, "changedFilesSet", reflect.TypeFor[collections.SyncSet[tspath.PathKey]]()).Offset
-  references := field(snapshot, "referencedMap", nil)
-  layout.references = references.Offset
-  layout.importers = field(references.Type, "referencedBy", reflect.TypeFor[importersByFile]()).Offset
-  layout.importersOnce = field(references.Type, "referenceBy", reflect.TypeFor[sync.Once]()).Offset
+  layout.references = field(snapshot, "referencedMap", nil).Offset
   layout.buildInfoEmitPending = field(snapshot, "buildInfoEmitPending", reflect.TypeFor[atomic.Bool]()).Offset
   layout.signature = field(reflect.TypeFor[incremental.FileInfo](), "signature", reflect.TypeFor[string]()).Offset
   layout.diagnostics = field(reflect.TypeFor[incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName](), "diagnostics", reflect.TypeFor[[]*innerast.Diagnostic]()).Offset
@@ -1006,24 +1002,6 @@ func (incrementalSnapshot) signature(info *incremental.FileInfo) *string {
 // references addresses the snapshot's reference map.
 func (s incrementalSnapshot) references() unsafe.Pointer {
   return unsafe.Add(s.pointer, incrementalLayout().references)
-}
-
-// importersByFile is the reference map read backwards.
-type importersByFile = map[tspath.PathKey]*collections.Set[tspath.PathKey]
-
-// importers addresses the snapshot's own importersByFile. Upstream makes it at
-// the first question for the importers of a file.
-func (s incrementalSnapshot) importers() *importersByFile {
-  return (*importersByFile)(unsafe.Add(s.references(), incrementalLayout().importers))
-}
-
-// releaseImporters drops the importers of every file once the changes of the
-// snapshot are compared. Only that comparison follows importers, and the next
-// generation asks its own references, so the table would stay for nothing. It is
-// made again if somebody asks. No comparison may run meanwhile.
-func (s incrementalSnapshot) releaseImporters() {
-  *s.importers() = nil
-  *(*sync.Once)(unsafe.Add(s.references(), incrementalLayout().importersOnce)) = sync.Once{}
 }
 
 // restart returns the snapshot to the state of a first generation: no stored
