@@ -21,19 +21,19 @@ import webpack from "../../../../../packages/unplugin/src/webpack";
  * same line. An entry copied from another bundler compiles, and its host then
  * calls hooks the plugin does not have.
  *
- * 1. Create the plugin of each entry that returns its hooks, and require the hooks
- *    that only its own bundler calls.
+ * 1. Create the plugin of each entry that returns its hooks, and require the row of
+ *    hooks that no other entry has.
  * 2. Apply the webpack and Rspack plugins to a compiler, and require the transform
  *    loader of that host.
  * 3. Require the Next entry and the root to hand out the wrapper and the adapters.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the default export of each entry as a bundler config does and reads the hooks and the module rule it hands to the host.
- * @evidence contracts/testing.md#independent-expectations The hook names are those the hosts document: esbuild's setup, Vite's configureServer, Rollup's cached-module question, Farm's updateModules. The loader folders are unplugin's, one per host.
+ * @evidence contracts/testing.md#independent-expectations The hook names are those the hosts document: esbuild's setup, the configureServer of Vite and Farm 2, Rollup's cached-module question, Farm's updateModules. The loader folders are unplugin's, one per host.
  * @evidence contracts/testing.md#distinguishing-cases Every entry is told from each of the others by the whole row of hooks, and webpack from Rspack by the loader. The entries of Bun, its preload, Turbopack and the API are called by the units of those adapters.
  * @evidence contracts/testing.md#execution-ownership One source unit with a compiler of plain hooks. No bundler, compiler or watcher starts, and each compiler releases its cache by its own shutdown.
  */
 export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void {
-  // 1. The hooks one bundler calls.
+  // 1. The hooks that tell the bundlers apart.
   const hooks = [
     "setup",
     "configureServer",
@@ -50,7 +50,7 @@ export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void 
     ],
     ["rollup", rollup(), ["shouldTransformCachedModule", "closeWatcher"]],
     ["rolldown", rolldown(), ["closeWatcher"]],
-    ["farm", farm(), ["updateModules"]],
+    ["farm", farm(), ["configureServer", "updateModules"]],
   ] as const)
     assert.deepEqual(hooks.filter((hook) => hook in plugin), expected, name);
 
