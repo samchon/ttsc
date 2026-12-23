@@ -24,8 +24,9 @@ import (
 //  2. Resolve rules for an ordinary source file and for both ignored shapes.
 //  3. Assert the source file gets base + local rules while the ignored files
 //     resolve to Ignored=true with no rules at all.
-//  4. Preserve the original .next, next-env and main source inputs through resolver-to-Engine execution.
-//  5. Require only the main no-var/no-console pair, then remove ignores to expose both previously suppressed findings.
+//  4. Run the original .next, next-env and main sources through resolver and
+//     Engine. Require only the main no-var/no-console pair, then remove ignores
+//     to expose both previously suppressed findings.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadConfigResolver resolves both base no-var/error and local no-console/error for ordinary source, while generated and env.d.ts paths are ignored with an empty rule map; the exact Next-shaped sources yield only ordinary main no-var/no-console errors, with no ignored-file findings and recovered rule-execution errors rejected.
 // @evidence contracts/testing.md#independent-expectations Top-level ignores without files exclude a source from inherited as well as local config entries; independently authored path patterns and rule maps supply expected inclusion and exclusion.

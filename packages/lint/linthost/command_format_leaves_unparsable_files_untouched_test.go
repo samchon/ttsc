@@ -47,9 +47,9 @@ func (breakingFormatRule) Check(ctx *publicrule.Context, node *shimast.Node) {
 //  2. Where that leaves an error, require the same text without a walk. Where it
 //     leaves other valid syntax, require every remaining token.
 //  3. Let a rule's own edit make the error, or drop a comment, and require the
-//     original text and a report. A contributor's rule may drop it.
-//  4. Let a rule panic, and require the edits of the other rules.
-//  5. Publish the three files. Require exit code 2 and a report that names each,
+//     original text and a report. A contributor's rule may drop it. Let a rule
+//     panic, and require the edits of the other rules.
+//  4. Publish the three files. Require exit code 2 and a report that names each,
 //     in the editor too.
 //
 // @evidence contracts/testing.md#behavioral-verification The command's per-file formatter decides the text, and its outcome gives the exit code and the report.

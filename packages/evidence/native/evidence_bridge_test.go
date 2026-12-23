@@ -27,9 +27,8 @@ import (
  *
  *  1. Load two sources of each kind and compare the one process they ask with its literal request.
  *  2. Load again and require the answer from memory. Load a graph without either kind and require no process.
- *  3. End the process in every other way, and require the reason, a failed inventory and a new attempt afterwards.
- *  4. Let a process outlive its time and write past its limit, and require the limits both bridges carry.
- *  5. Check one graph with both kinds, and let the registered bridge refuse an absent program.
+ *  3. End the process in every other way, and require the reason, a failed inventory and a new attempt afterwards. Let a process outlive its time and write past its limit, and require the limits both bridges carry.
+ *  4. Check one graph with both kinds, and let the registered bridge refuse an absent program.
  *
  * @evidence contracts/testing.md#behavioral-verification Both inventory loaders run the program of bridge.cjs once with the project as directory and argument, their loader's name, and the JSON request before the recorder on standard input. A success is remembered, and nothing else is: a missing Node.js, a silent or explained exit, a signal, unreadable output, a timeout and an overflow each name their reason in one diagnostic.
  * @evidence contracts/testing.md#independent-expectations The command, the request bytes and every message are literals. Only the texts of the program and of the recorder are read from their owners.

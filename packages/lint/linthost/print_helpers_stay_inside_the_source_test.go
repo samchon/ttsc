@@ -14,10 +14,8 @@ import (
 //  2. Ask for a blank line between offsets with two breaks, one break and none.
 //  3. Look for a comment and copy a node, with the whole source and with one cut
 //     short of the node.
-//  4. Ask whether nodes span lines, a list misses an entry and which indentation
-//     holds without a tab width.
-//  5. Look for the brackets of type arguments, with and without a list.
-//  6. Make a context without a width and one with it.
+//  4. Ask whether nodes span lines, a list misses an entry, type arguments have
+//     brackets, and what holds without a tab width or a print width.
 //
 // @evidence contracts/testing.md#behavioral-verification The values the printers put together are compared, and a missed bound would panic.
 // @evidence contracts/testing.md#independent-expectations The offsets are counted by hand in the literal sources.

@@ -16,11 +16,11 @@ import (
 // generation, and stays without one while no such rule runs.
 //
 //  1. Lint a file with a rule that reads no types, then with one that does.
-//  2. Acquire the Program again, as a later verb would.
-//  3. Edit another file and lint the first one again, whose findings stand.
-//  4. Run a project rule that declines the checker over the edited Program, then
+//     Acquire the Program again, as a later verb would.
+//  2. Edit another file and lint the first one again, whose findings stand.
+//  3. Run a project rule that declines the checker over the edited Program, then
 //     one that reads it twice.
-//  5. Remember a generation with an error, update past it and put it back. Its
+//  4. Remember a generation with an error, update past it and put it back. Its
 //     checker and its report return with it.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident cache, its update and real lint cycles decide when the Program holds a checker.

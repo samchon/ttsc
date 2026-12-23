@@ -16,10 +16,9 @@ import (
 // (samchon/ttsc#1945).
 //
 // 1. Write package.json with one declared Storybook addon dependency, plain and then with a byte order mark.
-// 2. Parse .storybook/main.ts containing one declared addon and one absent addon.
-// 3. Assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
-// 4. List addons by subpath, object, path and ignored name, and assert only the absent package is reported.
-// 5. Name another manifest by a path relative to the project, which declares the absent addon only.
+// 2. Parse .storybook/main.ts containing one declared addon and one absent addon, and assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
+// 3. List addons by subpath, object, path and ignored name, and assert only the absent package is reported.
+// 4. Name another manifest by a path relative to the project, which declares the absent addon only.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine.Run resolves the nearest fixture package manifest and reports only missing addon-essentials, keeping manifest-declared addon-links clean.
 // @evidence contracts/testing.md#independent-expectations The authored devDependencies contains addon-links only; addon-essentials is independently absent, which determines the exact annotated rule/severity/line.

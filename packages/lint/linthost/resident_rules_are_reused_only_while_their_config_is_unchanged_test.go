@@ -22,15 +22,15 @@ import (
 // reads that as the project's own answer. So the reuse is validated against the
 // config file's contents rather than trusted for the daemon's life.
 //
-//  1. Install a resident memo and load a project's rules through it.
-//  2. Ask again unchanged and require no additional resolver load.
-//  3. Rewrite the configuration and require another resolver load.
-//  4. Send the client invalidate control and require the memo to survive it.
-//  5. Ask about a second project and require it to load on its own.
-//  6. Require a configuration that moved during the evaluation to be recorded
+//  1. Load a project's rules through a resident memo. Ask again unchanged and
+//     require no additional resolver load, then rewrite the configuration and
+//     require another.
+//  2. Send the client invalidate control and require the memo to survive it. Ask
+//     about a second project and require it to load on its own.
+//  3. Require a configuration that moved during the evaluation to be recorded
 //     as nothing at all, and one that shares the load's start instant to be
 //     recorded normally.
-//  7. Disable caching and require two loads for two unchanged JSON requests.
+//  4. Disable caching and require two loads for two unchanged JSON requests.
 //
 // @evidence contracts/testing.md#behavioral-verification Resident JSON resolution avoids additional loads while configuration is unchanged, reloads after edits, survives client invalidation, separates projects and rejects snapshots whose files postdate the supplied start instant. Explicit cache opt-out forces two loads for two unchanged requests.
 // @evidence contracts/testing.md#independent-expectations Authored configuration rewrites and project keys specify literal load counts, not returned resolver identity comparisons. Supplied current/past/file-modification instants independently specify the snapshot time boundary; no expected digest is copied from the memo.

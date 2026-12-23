@@ -14,12 +14,12 @@ import (
 // alone, so an editor reported "exit 2" where the one-shot verb reported why,
 // such as a missing URI argument.
 //
-//  1. Send lsp-execute-command with no arguments, then an unknown verb.
-//  2. Assert each reply carries only its own request's stderr text, which the
-//     daemon's stderr also receives.
-//  3. Send a static verb and assert its successful reply carries no error.
-//  4. Write past the reply limit and assert the text is cut and marked.
-//  5. Ask for the inputs of a project whose base config is broken, twice, then
+//  1. Send lsp-execute-command with no arguments, then an unknown verb. Assert
+//     each reply carries only its own request's stderr text, which the daemon's
+//     stderr also receives.
+//  2. Send a static verb and assert its successful reply carries no error.
+//  3. Write past the reply limit and assert the text is cut and marked.
+//  4. Ask for the inputs of a project whose base config is broken, twice, then
 //     repair only that base and require a complete answer.
 //
 // @evidence contracts/testing.md#behavioral-verification The in-process serve handler answers real request lines; the decoded replies and the daemon's stderr are the observed behavior.

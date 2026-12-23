@@ -16,8 +16,7 @@ import (
 //  1. Refer to a missing file, and require the refusal once and then from memory.
 //  2. Write the file, edit it, and require one process for each.
 //  3. Ask for the same bytes in another directory.
-//  4. Refer to a URL too, and require that no cycle stands for the next.
-//  5. Refuse what the URL serves, and require one process for each cycle until it is repaired.
+//  4. Refer to a URL too, and require that no cycle stands for the next. Refuse what the URL serves, and require one process for each cycle until it is repaired.
 //
 // @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over files in memory with a supplied bridge that reports the bytes it read. Each step counts the Checks and the processes.
 // @evidence contracts/testing.md#independent-expectations The step says whether the referred file moved, and that alone decides whether a process is due.

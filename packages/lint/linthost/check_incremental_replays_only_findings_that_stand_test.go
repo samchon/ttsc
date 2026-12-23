@@ -41,24 +41,21 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 // state left the state of the check before beside newer build information.
 //
 //  1. Check files with a syntax finding, a typed one, an unknown directive, an
-//     uninstalled addon and an import no file answers.
-//  2. Repeat unchanged and with another output directory, and require the same
-//     report without linting the settled files. The unchanged check leaves the
-//     files of the state as they are.
-//  3. Move only what the observed rules read: a manifest, and an import target
+//     uninstalled addon and an import no file answers. Repeat unchanged and with
+//     another output directory, and require the same report without linting the
+//     settled files. The unchanged check leaves the files of the state as they
+//     are.
+//  2. Move only what the observed rules read: a manifest, and an import target
 //     the Program never holds.
-//  4. Change an exported type while a typed rule panics on its reader, then
-//     check again without the panic. A directive of the reader, whose text did
-//     not move, keeps suppressing.
-//  5. Change it back in a check that withholds its state, then check again.
-//  6. Move the type in a check that cannot replace the build information, whose
-//     place a directory takes meanwhile, and move it back over the old one.
-//  7. Move the type beside a syntax error of another file, repair the error,
-//     move the type back beside the error, and undo both. The compiler compares
-//     nothing in a check with the error.
-//  8. Change nothing but an option of a rule.
-//  9. Require that a config without a complete proof of its files gets no key
-//     under which a check could save its findings.
+//  3. Move an exported type there and back through checks that leave no complete
+//     state: a typed rule panics on its reader, the state is withheld, a
+//     directory takes the place of the build information, or another file has a
+//     syntax error, beside which the compiler compares nothing. Check again after
+//     each. A directive of the reader, whose text did not move, keeps
+//     suppressing.
+//  4. Change nothing but an option of a rule. Require that a config without a
+//     complete proof of its files gets no key under which a check could save its
+//     findings.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
 // @evidence contracts/testing.md#independent-expectations The sources, the manifest and the disk of each step decide which rules have something to report.

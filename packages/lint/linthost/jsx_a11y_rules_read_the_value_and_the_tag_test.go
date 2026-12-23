@@ -14,11 +14,10 @@ import (
 // computed attribute, a component and an expression child can each bring what
 // the rule misses, while `null`, `undefined` and a comment bring nothing.
 //
-//  1. Parse a component that returns one element.
-//  2. Run one rule over it.
-//  3. Expect silence from every element of the accepted list.
-//  4. Expect one finding, its message and its place from every other element.
-//  5. Expect a list here for every registered rule of the family.
+//  1. Parse a component that returns one element, and run one rule over it.
+//  2. Expect silence from every element of the accepted list.
+//  3. Expect one finding, its message and its place from every other element.
+//  4. Expect a list here for every registered rule of the family.
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngine.Run judges each parsed element with one enabled rule, and the finding count, severity, message and start are compared.
 // @evidence contracts/testing.md#independent-expectations Accepted and rejected elements follow HTML, WAI-ARIA 1.2, the values React leaves out, the defaults of eslint-plugin-jsx-a11y, and the documented conservative reading of unknown values.

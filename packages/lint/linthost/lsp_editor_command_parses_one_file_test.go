@@ -14,17 +14,16 @@ import (
 // project file, parses only the edited document on each pass, and restores
 // the resident program when the cascade fails.
 //
-//  1. Fix no-var and prefer-const in a project with twenty other files.
-//  2. Require zero copied files, zero full loads, and one parsed file per
-//     writing pass. The disk text stays the original var declaration, and the
-//     daemon holds the very generation the command borrowed (#2567).
-//  3. Run a rule that never stops editing. The command fails and the resident
-//     document is the original text again.
-//  4. Run a rule whose edit gives the document a syntax error. The editor
-//     receives no edit.
-//  5. Enable a rule without a cache scope, whose command needs a temporary copy
+//  1. Fix no-var and prefer-const in a project with twenty other files. Require
+//     zero copied files, zero full loads, and one parsed file per writing pass.
+//     The disk text stays the original var declaration, and the daemon holds the
+//     very generation the command borrowed (#2567).
+//  2. Run a rule that never stops editing. The command fails and the resident
+//     document is the original text again. Run a rule whose edit gives the
+//     document a syntax error. The editor receives no edit.
+//  3. Enable a rule without a cache scope, whose command needs a temporary copy
 //     of the project. The daemon loads the project's rules once around it.
-//  6. Fix with a rule that reads types, whose checker returns with the borrowed
+//  4. Fix with a rule that reads types, whose checker returns with the borrowed
 //     generation. Save the document while the same command runs again, and
 //     require the saved text.
 //

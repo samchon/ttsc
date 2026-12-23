@@ -16,13 +16,13 @@ import (
 // the same engines (samchon/ttsc#1945).
 //
 //  1. `engines.node ">=18"` -> `array-from-async` still needed -> silent.
-//  2. `engines.node "22"` -> redundant -> report.
-//  3. `engines.node "22"` behind a byte order mark -> redundant -> report.
-//  4. Change the engines within one cycle: the files of the directory keep the
-//     first answer, and the next cycle reads the new one.
-//  5. Ask within one cycle for two directories, two option scopes and two
-//     working directories. Each keeps its own answer.
-//  6. Rewrite the usage statistics a query reads. The next cycle follows them.
+//  2. `engines.node "22"`, plain and behind a byte order mark -> redundant ->
+//     report.
+//  3. Change the engines within one cycle: the files of the directory keep the
+//     first answer, and the next cycle reads the new one. Ask within one cycle
+//     for two directories, two option scopes and two working directories. Each
+//     keeps its own answer.
+//  4. Rewrite the usage statistics a query reads. The next cycle follows them.
 //
 // @evidence contracts/testing.md#behavioral-verification The rule resolves the fixture-root package engines when neither explicit targets nor Browserslist configuration exists, exercising the real fallback through array-from-async.
 // @evidence contracts/testing.md#independent-expectations Authored expected outcomes use the feature boundary where Node >=18 includes runtimes needing Array.fromAsync whereas Node 22 already provides it.

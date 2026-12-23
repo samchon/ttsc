@@ -151,7 +151,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
     t.Fatalf("model edit checked=%d (cold=%d)", modelEdit.checkedFiles, cold.checkedFiles)
   }
 
-  // 4. Editing unrelated leaf.ts while consumer.ts is unchanged still reports TS2322 in consumer.ts.
+  // Editing unrelated leaf.ts while consumer.ts is unchanged still reports TS2322 in consumer.ts.
   write("src/leaf.ts", "export function leaf(): number { const x = 3; return x; }\n")
   stillBroken := run("still-broken")
   if stillBroken.status == 0 || !strings.Contains(stillBroken.stderr, "TS2322") || !strings.Contains(stillBroken.stderr, "consumer.ts") {
@@ -168,28 +168,28 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
     t.Fatalf("repaired check failed: status=%d stderr=%s", repaired.status, repaired.stderr)
   }
 
-  // 5. Global augmentation edit rechecks the whole project.
+  // Global augmentation edit rechecks the whole project.
   write("src/global.d.ts", "declare global { interface GlobalIncrementalMarker { tag: string; } }\nexport {};\n")
   globalEdit := run("global-edit")
   if globalEdit.status != 0 || globalEdit.checkedFiles != cold.checkedFiles {
     t.Fatalf("global augmentation expected full check (%d), got status=%d checked=%d", cold.checkedFiles, globalEdit.status, globalEdit.checkedFiles)
   }
 
-  // 6. Lint config change relints all 5 user files.
+  // Lint config change relints all 5 user files.
   write("lint.config.json", `{"rules":{"no-var":"warn","typescript/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
   configEdit := run("config-edit")
   if configEdit.status != 0 || configEdit.lintedFiles != 5 {
     t.Fatalf("lint config edit expected linted=5, got status=%d linted=%d", configEdit.status, configEdit.lintedFiles)
   }
 
-  // 7. Compiler option change rechecks and relints the whole project.
+  // Compiler option change rechecks and relints the whole project.
   write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":false,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
   optionEdit := run("option-edit")
   if optionEdit.status != 0 || optionEdit.checkedFiles != cold.checkedFiles || optionEdit.lintedFiles != 5 {
     t.Fatalf("option edit expected full check=%d lint=5, got status=%d checked=%d linted=%d", cold.checkedFiles, optionEdit.status, optionEdit.checkedFiles, optionEdit.lintedFiles)
   }
 
-  // 8. Corrupt build information causes a complete check and lint.
+  // Corrupt build information causes a complete check and lint.
   if err := os.WriteFile(filepath.Join(incDir, "check.tsbuildinfo"), []byte("{not valid json"), 0o644); err != nil {
     t.Fatal(err)
   }
@@ -198,7 +198,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
     t.Fatalf("corrupt buildinfo expected full check=%d lint=5, got status=%d checked=%d linted=%d", cold.checkedFiles, corrupt.status, corrupt.checkedFiles, corrupt.lintedFiles)
   }
 
-  // 9. A barrel whose target moved changes what its importers see, although
+  // 4. A barrel whose target moved changes what its importers see, although
   // neither the barrel nor an importer changed (samchon/ttsc#2222).
   write("src/provider.ts", "export function load(): number { return 1; }\n")
   write("src/barrel.ts", "export * from './provider';\n")

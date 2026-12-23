@@ -13,13 +13,13 @@ import (
 //  1. Format a project with an unformatted, a formatted and a broken file. The
 //     second command reads the first two and parses only the broken one, whose
 //     errors it has to print again.
-//  2. Edit one file. Only that file and the broken one are parsed.
-//  3. Give one file the settled text of another. It is parsed, as its name can
-//     decide its format.
-//  4. Add a lint rule. Every answer counts. Change a format option. None does.
-//  5. Run under a generated config that stands for the user's. It uses the
+//  2. Edit one file. Only that file and the broken one are parsed. Give one file
+//     the settled text of another. It is parsed, as its name can decide its
+//     format.
+//  3. Add a lint rule. Every answer counts. Change a format option. None does.
+//     Run under a generated config that stands for the user's. It uses the
 //     answers of the user's config.
-//  6. Damage the stored answers, then give them another build's header. Each
+//  4. Damage the stored answers, then give them another build's header. Each
 //     time every file is parsed again.
 //
 // @evidence contracts/testing.md#behavioral-verification The format command runs through its own entry on real files, and its work record counts the files it knew, parsed, walked and wrote in each run.

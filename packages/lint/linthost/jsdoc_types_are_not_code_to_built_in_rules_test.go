@@ -21,12 +21,12 @@ import (
 // finding there blames text that is no code, and a fix would rewrite it.
 //
 //  1. Load a JavaScript file whose only types stand in JSDoc comments, and the
-//     same types written as TypeScript, into one Program.
-//  2. Lint both with rules that visit a type, a declaration or an assertion.
-//  3. In JavaScript, require only the finding of the code inside a cast and those
+//     same types written as TypeScript, into one Program. Lint both with rules
+//     that visit a type, a declaration or an assertion.
+//  2. In JavaScript, require only the finding of the code inside a cast and those
 //     of a contributor rule, which still receives the copied types.
-//  4. In TypeScript, require every rule to report.
-//  5. Repeat with a rule that takes options and walks the file by itself.
+//  3. In TypeScript, require every rule to report.
+//  4. Repeat with a rule that takes options and walks the file by itself.
 //
 // @evidence contracts/testing.md#behavioral-verification The real parser copies the comment types and the real Engine dispatches the registered rules with the Program's checker over both files; complete rule and line lists are compared.
 // @evidence contracts/testing.md#independent-expectations JavaScript has no type annotation, so typescript-eslint, whose syntax tree holds none for a comment, reports none; the authored line of each annotation defines the TypeScript findings.

@@ -50,10 +50,10 @@ func (externalStateProjectRule) Check(ctx *publicrule.ProjectContext) {
 // Program identity or an editor actually applying the replacement.
 //
 //  1. Compare a failing cold publication with the first resident publication.
-//  2. Rewrite only the external file and classify it as external.
-//  3. Recompute without a document URI and assert an empty replacement.
-//  4. Create, change, and delete Swagger data with cold/resident equivalence.
-//  5. Break the tsconfig. The project verb publishes nothing, and a document
+//  2. Rewrite only the external file and classify it as external. Recompute
+//     without a document URI and assert an empty replacement.
+//  3. Create, change, and delete Swagger data with cold/resident equivalence.
+//  4. Break the tsconfig. The project verb publishes nothing, and a document
 //     request answers with an empty document and no project publication.
 //
 // @evidence contracts/testing.md#behavioral-verification Resident project diagnostics replace prior failing findings with empty results after external-only changes without a document URI and retain cold parity across Swagger create/change/delete.

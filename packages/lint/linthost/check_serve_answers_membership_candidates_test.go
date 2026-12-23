@@ -31,8 +31,8 @@ import (
 //     create an included folder. Each answers `moved`. A relative path answers
 //     `unknown`.
 //  4. After an edit that keeps the Program's imports and one that adds a missing
-//     import, the new lookup is known too.
-//  5. Every answer leaves the Program load count where the check left it.
+//     import, the new lookup is known too. Every answer leaves the Program load
+//     count where the check left it.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each question line after real checks over files on disk; the answers and the telemetry of the next check are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations TypeScript's documented resolution order fixes which authored path precedes another: `.ts` before `.d.ts`, the nearest node_modules first, every entry of node_modules/@types, and `include` for roots.
@@ -197,7 +197,7 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
   write(outside, "export {};\n")
   expect("the edit's missing import", membershipMoved, outside)
 
-  // 5. Questions loaded nothing.
+  // Questions loaded nothing.
   if last := request(serveCheckRequest{}); last.Telemetry.ProgramLoads != second.Telemetry.ProgramLoads || last.Telemetry.ProgramUpdates != second.Telemetry.ProgramUpdates {
     t.Fatalf("a question moved the Program: %#v after %#v", last.Telemetry, second.Telemetry)
   }

@@ -21,11 +21,10 @@ import (
 //  3. Fill the editor's store to its limit and add one more text. A command's
 //     store, whose texts are the files of one project, has no limit.
 //  4. Save. The file holds what the command met, not what it only read. An
-//     unchanged store writes nothing.
-//  5. Save beside stores and staging files of every age. An unchanged store only
-//     records its use. A changed one removes what is past its age, never itself,
-//     a younger file or a folder. A file in place of the directory stays, and
-//     nothing is written through a link there.
+//     unchanged store writes nothing. Save beside stores and staging files of
+//     every age. An unchanged store only records its use. A changed one removes
+//     what is past its age, never itself, a younger file or a folder. A file in
+//     place of the directory stays, and nothing is written through a link there.
 //
 // @evidence contracts/testing.md#behavioral-verification The store and the per-file formatter run themselves; the identities, the remembered texts and the bytes on disk are what later commands read.
 // @evidence contracts/testing.md#independent-expectations What decides a formatted text is known from the formatter's inputs. The number of texts and the digest size give each expected size.

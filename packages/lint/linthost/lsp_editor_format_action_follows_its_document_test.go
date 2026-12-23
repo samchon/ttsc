@@ -12,13 +12,12 @@ import (
 // and without a lint config.
 //
 //  1. Give TypeScript four spaces and TSX two, and serve one formatted file of
-//     each language in turn. Neither gets a format action.
-//  2. Give TSX four spaces too. The next request offers the action for the TSX
-//     file alone.
-//  3. Repeat both steps in a project that gained a lint config. Two requests
-//     with equal defaults share one engine.
-//  4. Without a lint config, a request for lint actions alone still fails.
-//  5. Configure a `format` block, then change it. Each block decides alone.
+//     each language in turn. Neither gets a format action. Give TSX four spaces
+//     too. The next request offers the action for the TSX file alone.
+//  2. Repeat that in a project that gained a lint config. Two requests with
+//     equal defaults share one engine.
+//  3. Without a lint config, a request for lint actions alone still fails.
+//  4. Configure a `format` block, then change it. Each block decides alone.
 //
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine over one resident daemon and reads the offered format commands of two documents while their language settings change.
 // @evidence contracts/testing.md#independent-expectations The authored indentation of each file and the authored tab size of its language decide every answer.

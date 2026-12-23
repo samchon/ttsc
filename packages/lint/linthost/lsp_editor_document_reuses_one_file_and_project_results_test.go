@@ -50,15 +50,15 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 //     on all three files both times. A code-action request that accepts lint
 //     and format kinds, and a third diagnostics request, run neither again.
 //  2. Edit sibling.ts. The project rule runs again and the document finding
-//     stays main.ts's no-var diagnostic.
-//  3. Create and rewrite the external file the project rule reads, reported as
-//     an invalidation and as a changed external input. Each report runs the
-//     rule again; the project-only verb, the hints of a save and the graph's
-//     artifacts repeat that result without a run.
-//  4. Send main.ts's unsaved text with the var removed. The diagnostic follows
+//     stays main.ts's no-var diagnostic. Create and rewrite the external file
+//     the project rule reads, reported as an invalidation and as a changed
+//     external input. Each report runs the rule again; the project-only verb,
+//     the hints of a save and the graph's artifacts repeat that result without a
+//     run.
+//  3. Send main.ts's unsaved text with the var removed. The diagnostic follows
 //     the overlay, the file on disk still has var, and a repeat of that
 //     overlay does not run the cache-scoped rule again.
-//  5. Enable a contributor format rule and ask for every code action, before
+//  4. Enable a contributor format rule and ask for every code action, before
 //     and after an edit of the external file. Each request offers the lint fix
 //     and runs the project rule once.
 //

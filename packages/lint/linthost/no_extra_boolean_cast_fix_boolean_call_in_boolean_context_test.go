@@ -13,11 +13,9 @@ import "testing"
 // is not reported, and a call with two arguments is reported but never edited
 // because the second argument is not part of the conversion.
 //
-// 1. Snapshot `if (Boolean(x))` source.
-// 2. Apply `no-extra-boolean-cast` fix.
-// 3. Assert the result strips the `Boolean(...)` wrapper.
-// 4. Assert `const b = Boolean(x);` stays unreported.
-// 5. Assert `if (Boolean(x, y))` reports with neither a fix nor a suggestion.
+// 1. Apply the `no-extra-boolean-cast` fix to `if (Boolean(x))` and assert the result strips the `Boolean(...)` wrapper.
+// 2. Assert `const b = Boolean(x);` stays unreported.
+// 3. Assert `if (Boolean(x, y))` reports with neither a fix nor a suggestion.
 //
 // @evidence contracts/testing.md#behavioral-verification Removes Boolean(x) only where if already coerces x to boolean.
 // @evidence contracts/testing.md#independent-expectations ECMAScript if performs ToBoolean; authored if(x) preserves branching and all function body/use text.

@@ -13,13 +13,13 @@ import (
 // functions, read getters or throw. The rule-wide Unnecessary classification
 // cannot establish safe deletion for all of those reported expressions.
 //
-//  1. Report a `createEffect` dependency array and assert no tags.
-//  2. Assert the reported range is the array literal alone, not the whole call.
-//  3. Prove aliased and namespace Solid imports retain the same classification.
-//  4. Keep a same-named local helper, shadowed named and namespace imports, and
+//  1. Report a `createEffect` dependency array and assert no tags. The reported
+//     range is the array literal alone, not the whole call.
+//  2. Prove aliased and namespace Solid imports retain the same classification.
+//  3. Keep a same-named local helper, shadowed named and namespace imports, and
 //     a similarly named custom module silent, so only the exact Solid binding
-//     inherits the tag.
-//  5. Assert the negative twin `solid/no-react-specific-props` reports both
+//     is reported.
+//  4. Assert the negative twin `solid/no-react-specific-props` reports both
 //     `className` and `key` with no tags at all.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual engine reports the exact dependency-array span with no tags. Calls, getter reads, spread calls and throwing expressions retain that untagged range; React-specific prop reports also remain untagged.

@@ -17,12 +17,11 @@ import (
 // this test does not certify an auditor or a plugin's reflection output.
 //
 //  1. Load a fixture with a generic class `Box<T>` and a reference
-//     `Box<string>`.
-//  2. Obtain the declaration's type parameters and the reference's concrete
-//     arguments through the exposed shim surface.
-//  3. Build a simple mapper and assert `T[]` becomes `string[]`.
-//  4. Compose two mappers and assert `[A, B]` becomes `[number, boolean]`.
-//  5. Assert the wrappers' explicit nil-input return and identity contracts.
+//     `Box<string>`, and obtain the declaration's type parameters and the
+//     reference's concrete arguments through the exposed shim surface.
+//  2. Build a simple mapper and assert `T[]` becomes `string[]`.
+//  3. Compose two mappers and assert `[A, B]` becomes `[number, boolean]`.
+//  4. Assert the wrappers' explicit nil-input return and identity contracts.
 //
 // @evidence contracts/testing.md#behavioral-verification Real generic constructor types instantiate T[] as string[] with a simple mapper and [A,B] as [number,boolean] with composed mappers. Nil mapper preserves the original type; nil source, target, checker/type and unsupported mapper composition boundaries retain their explicit return contracts.
 // @evidence contracts/testing.md#independent-expectations Source-authored Holder references Box<string> and Pair<number,boolean> define the two literal expected type strings. Identity expectations for nil mapper and a missing first mapper are separate wrapper contracts, not a second instantiation used as an oracle.

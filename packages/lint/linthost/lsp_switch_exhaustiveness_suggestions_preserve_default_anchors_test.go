@@ -12,11 +12,11 @@ import (
 // recognized defaults.
 //
 //  1. Offer a unique-symbol case before a real default, but never through
-//     source.fixAll.ttsc.
-//  2. Offer a namespace-qualified enum case before an inline comment default.
-//  3. Fill an empty switch using safe bracket syntax for a quoted enum member.
-//  4. Add a required default after the last real clause of an open switch.
-//  5. Execute each command-backed suggestion and re-check the resulting source
+//     source.fixAll.ttsc. Offer a namespace-qualified enum case before an inline
+//     comment default.
+//  2. Fill an empty switch using safe bracket syntax for a quoted enum member.
+//  3. Add a required default after the last real clause of an open switch.
+//  4. Execute each command-backed suggestion and re-check the resulting source
 //     through the real lint command to require clean compiler/rule diagnostics.
 //
 // @evidence contracts/testing.md#behavioral-verification Command-backed switch suggestions preserve unique-symbol/default and enum/comment anchors, use safe quoted-member syntax, fill empty switches and re-check rewritten sources.

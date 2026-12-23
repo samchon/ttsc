@@ -15,12 +15,12 @@ import "testing"
 // memory unless the caller initializes it. This test checks edits, not allocation.
 //
 //  1. Report `new Buffer(input)` and assert three suggestions, each removing
-//     `new`, rewriting the callee, and leaving the argument list intact.
-//  2. Assert no automatic edit is applied, so `ttsc fix` leaves the call.
-//  3. Assert a comment between `new` and `Buffer` survives every suggestion.
-//  4. Assert no suggestion where removing `new` leaves a line break between
+//     `new`, rewriting the callee, and leaving the argument list intact. No
+//     automatic edit is applied, so `ttsc fix` leaves the call.
+//  2. Assert a comment between `new` and `Buffer` survives every suggestion.
+//  3. Assert no suggestion where removing `new` leaves a line break between
 //     `return` and the call.
-//  5. Assert the negative twins stay silent: a literal argument, which the
+//  4. Assert the negative twins stay silent: a literal argument, which the
 //     rule exempts, and a different constructor.
 //
 // @evidence contracts/testing.md#behavioral-verification The Buffer rule offers exactly from/alloc/allocUnsafe suggestions and no autofix, preserving arguments and intervening comments.
