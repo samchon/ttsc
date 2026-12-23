@@ -216,8 +216,11 @@ export namespace TestLint {
      */
     sourcePath?: string;
 
-    /** Optional nonexistent or empty disposable root under the OS temp dir. */
+    /** Optional missing or empty disposable root under `temporaryParent`. */
     projectRoot?: string;
+
+    /** Folder that holds temporary projects; the system's by default. */
+    temporaryParent?: string;
 
     /**
      * Explicit immutable producer reuse; source/cache mutation cases use
@@ -335,7 +338,7 @@ export namespace TestLint {
    * immediately.
    *
    * Targets are validated before writes. A caller-supplied root must be empty
-   * and strictly below the native temp root. Preparation failure attempts to
+   * and strictly below the temporary folder. Preparation failure attempts to
    * remove its partial tree; cleanup errors can replace the original failure.
    *
    * @evidence contracts/common.md#principled-implementation Validated portable targets and disposable roots are established before writing; real config/source files and package links form the actual lint consumer.
@@ -357,6 +360,7 @@ export namespace TestLint {
       pluginConfig,
       extraSources,
       linkNodeModules,
+      temporaryParent = os.tmpdir(),
     } = options;
     const linkedNodeModules = resolveLinkedNodeModules(linkNodeModules);
     const mainSourcePath = resolveMainSourcePath(
@@ -370,11 +374,14 @@ export namespace TestLint {
       writesGeneratedLintConfig: rules !== undefined,
     });
     if (projectRoot !== undefined) {
-      assertDisposableProjectRoot(projectRoot);
+      assertDisposableProjectRoot(projectRoot, temporaryParent);
     }
     const tmpdir =
       projectRoot ??
-      TestProject.tmpdir(`ttsc-lint-case-${sanitizeForFsName(name)}-`);
+      TestProject.tmpdir(
+        `ttsc-lint-case-${sanitizeForFsName(name)}-`,
+        temporaryParent,
+      );
     try {
       // The tsconfig plugin entry never carries rules: it is empty, or
       // optionally names a config file via `configFile`. When a test uses the
@@ -669,8 +676,11 @@ export namespace TestLint {
     );
   }
 
-  function assertDisposableProjectRoot(projectRoot: string): void {
-    const tempRoot = path.resolve(os.tmpdir());
+  function assertDisposableProjectRoot(
+    projectRoot: string,
+    temporaryParent: string,
+  ): void {
+    const tempRoot = path.resolve(temporaryParent);
     const resolved = path.resolve(projectRoot);
     const canonicalTempRoot = realpathWithMissingSuffix(tempRoot);
     const tempRoots = new Set([tempRoot, canonicalTempRoot]);
