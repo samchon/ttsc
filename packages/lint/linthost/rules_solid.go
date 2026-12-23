@@ -2,6 +2,8 @@ package linthost
 
 import (
   "cmp"
+  "regexp"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -30,7 +32,7 @@ func (r solidRule) Visits() []shimast.Kind {
 }
 func (r solidRule) Check(ctx *Context, node *shimast.Node) {
   state := solidStateOf(ctx)
-  if !state.hasSolid && r.name != "jsx-no-undef" {
+  if !state.hasSolid {
     return
   }
   switch r.name {
@@ -80,11 +82,12 @@ func (r solidRule) Check(ctx *Context, node *shimast.Node) {
 type solidState struct {
   hasSolid bool
 
-  imports      []*shimast.Node
-  calls        []*shimast.Node
-  newExprs     []*shimast.Node
-  variables    []*shimast.Node
-  functions    []*shimast.Node
+  imports   []*shimast.Node
+  calls     []*shimast.Node
+  newExprs  []*shimast.Node
+  variables []*shimast.Node
+  // components holds the functions that are components, in source order.
+  components   []*shimast.Node
   returns      []*shimast.Node
   jsxAttrs     []*shimast.Node
   jsxOpenings  []*shimast.Node
@@ -94,6 +97,9 @@ type solidState struct {
   importedFrom map[string]string
   solidImport  map[string]string
   solidSymbols map[string]*shimast.Symbol
+  // namespaces holds the names of the namespaces at the top of the file, with
+  // the ambient ones that the scopes leave out.
+  namespaces map[string]bool
   // signals holds the declared name of each signal accessor.
   signals map[*shimast.Node]bool
 }
@@ -119,17 +125,20 @@ func collectSolidState(ctx *Context) *solidState {
     importedFrom: map[string]string{},
     solidImport:  map[string]string{},
     solidSymbols: map[string]*shimast.Symbol{},
+    namespaces:   map[string]bool{},
     signals:      map[*shimast.Node]bool{},
   }
   if ctx == nil || ctx.File == nil {
     return state
   }
   for _, stmt := range ctx.File.Statements.Nodes {
-    if stmt == nil || stmt.Kind != shimast.KindImportDeclaration {
-      continue
+    switch stmt.Kind {
+    case shimast.KindImportDeclaration:
+      state.imports = append(state.imports, stmt)
+      state.collectImport(ctx, stmt)
+    case shimast.KindModuleDeclaration:
+      state.namespaces[identifierText(stmt.Name())] = true
     }
-    state.imports = append(state.imports, stmt)
-    state.collectImport(ctx, stmt)
   }
   nodes := fileNodesOf(ctx)
   state.calls = nodes.ofKind(shimast.KindCallExpression)
@@ -146,12 +155,22 @@ func collectSolidState(ctx *Context) *solidState {
   }, func(opening *shimast.Node) {
     state.jsxOpenings = append(state.jsxOpenings, opening)
   })
+  // JSX belongs to the innermost function around it.
+  rendering := map[*shimast.Node]bool{}
   forEachFileNodeOf(ctx, []shimast.Kind{
-    shimast.KindFunctionDeclaration,
-    shimast.KindFunctionExpression,
-    shimast.KindArrowFunction,
-  }, func(function *shimast.Node) {
-    state.functions = append(state.functions, function)
+    shimast.KindJsxElement,
+    shimast.KindJsxSelfClosingElement,
+    shimast.KindJsxFragment,
+  }, func(element *shimast.Node) {
+    if fn := nearestFunction(element); fn != nil && !rendering[fn] {
+      rendering[fn] = true
+      if solidMayBeComponent(fn) {
+        state.components = append(state.components, fn)
+      }
+    }
+  })
+  slices.SortFunc(state.components, func(left, right *shimast.Node) int {
+    return cmp.Compare(left.Pos(), right.Pos())
   })
   for _, variable := range state.variables {
     state.collectSignal(variable)
@@ -283,15 +302,12 @@ func (s *solidState) reportImports(ctx *Context) {
     }
     for _, specNode := range named.Elements.Nodes {
       spec := specNode.AsImportSpecifier()
-      imported := ""
-      if spec != nil {
-        imported = solidImportName(spec.PropertyName)
-        if imported == "" {
-          imported = identifierText(spec.Name())
-        }
-      }
+      imported := cmp.Or(solidImportName(spec.PropertyName), identifierText(spec.Name()))
       correct := solidPreferredSource(imported)
-      if correct == "" || correct == source {
+      if clause.IsTypeOnly() || spec.IsTypeOnly {
+        correct = solidPreferredTypeSource(imported)
+      }
+      if correct == "" || correct == source || source == "solid-js" && solidMovedToCore(imported) {
         continue
       }
       message := "Import `" + imported + "` from `" + correct + "`."
@@ -606,87 +622,169 @@ func solidQuotedTextRange(file *shimast.SourceFile, node *shimast.Node) (int, in
 }
 
 func (s *solidState) reportNoDestructure(ctx *Context) {
-  for _, fn := range s.functions {
-    if !solidFunctionHasJSX(fn) || functionIsInsideJSX(fn) || len(fn.Parameters()) != 1 {
+  for _, fn := range s.components {
+    if len(fn.Parameters()) != 1 {
       continue
     }
     param := fn.Parameters()[0].AsParameterDeclaration()
-    if param != nil && param.Name() != nil && param.Name().Kind == shimast.KindObjectBindingPattern {
+    if param.DotDotDotToken == nil && param.Initializer == nil &&
+      param.Name().Kind == shimast.KindObjectBindingPattern {
       ctx.Report(param.Name(), "Destructuring component props breaks Solid reactivity; use property access instead.")
     }
   }
 }
 
 func (s *solidState) reportComponentsReturnOnce(ctx *Context) {
-  for _, fn := range s.functions {
-    if !solidFunctionHasJSX(fn) || functionIsInsideJSX(fn) || !solidFunctionLooksComponent(fn) {
-      continue
+  returns := map[*shimast.Node][]*shimast.Node{}
+  for _, ret := range s.returns {
+    if fn := nearestFunction(ret); fn != nil {
+      returns[fn] = append(returns[fn], ret)
     }
-    returns := solidReturnsInFunction(fn)
-    if len(returns) <= 1 {
-      continue
+  }
+  for _, fn := range s.components {
+    last := solidLastReturn(fn)
+    for _, ret := range returns[fn] {
+      if ret != last {
+        ctx.Report(ret, "Solid components run once; move early return conditions inside JSX.")
+      }
     }
-    for _, ret := range returns[:len(returns)-1] {
-      ctx.Report(ret, "Solid components run once; move early return conditions inside JSX.")
-    }
-    last := returns[len(returns)-1].AsReturnStatement()
     if last == nil {
       continue
     }
-    if value := stripParens(last.Expression); solidIsConditional(value) {
+    if value := stripParens(last.Expression()); solidIsConditional(value) {
       ctx.Report(value, "Move conditional component returns inside JSX.")
     }
   }
 }
 
+// solidLastReturn returns the return statement that ends a function body, past
+// the declarations behind it, or nil.
+func solidLastReturn(fn *shimast.Node) *shimast.Node {
+  body := fn.Body()
+  if body == nil || body.Kind != shimast.KindBlock {
+    return nil
+  }
+  for _, statement := range slices.Backward(body.Statements()) {
+    switch statement.Kind {
+    case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindVariableStatement,
+      shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration,
+      shimast.KindEnumDeclaration, shimast.KindModuleDeclaration:
+      continue
+    case shimast.KindReturnStatement:
+      return statement
+    }
+    return nil
+  }
+  return nil
+}
+
+// solidHTMLTag matches a tag in a string. The name can be any, because a custom
+// element is HTML too.
+var solidHTMLTag = regexp.MustCompile(`(?i)<(?:!doctype\s+html|[a-z])[^>]*>`)
+
 func (s *solidState) reportInnerHTML(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    name := solidJSXAttrName(attr)
-    if name == "innerHTML" || name == "dangerouslySetInnerHTML" {
-      ctx.Report(attr, "Avoid innerHTML in Solid JSX.")
+    switch solidJSXAttrName(attr) {
+    case "dangerouslySetInnerHTML":
+      ctx.Report(attr, "Solid has no `dangerouslySetInnerHTML`; use `innerHTML`.")
+    case "innerHTML":
+      html, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+      switch opening := attr.Parent.Parent; {
+      case kind != "string":
+        ctx.Report(attr, "Avoid innerHTML in Solid JSX.")
+      case !solidHTMLTag.MatchString(html):
+        ctx.Report(attr, "The string of `innerHTML` holds no HTML; use `innerText`.")
+      case solidHasChildren(opening):
+        ctx.Report(opening, "`innerHTML` overwrites the children of its element.")
+      }
     }
   }
 }
 
+// solidEventNames holds the name that Solid gives each common event, by its
+// lowercase form.
+var solidEventNames = func() map[string]string {
+  names := map[string]string{"ondoubleclick": "onDblClick"}
+  for _, name := range strings.Fields(`
+    onAnimationEnd onAnimationIteration onAnimationStart onBeforeInput onBlur onChange onClick onContextMenu
+    onCopy onCut onDblClick onDrag onDragEnd onDragEnter onDragExit onDragLeave onDragOver onDragStart onDrop
+    onError onFocus onFocusIn onFocusOut onGotPointerCapture onInput onInvalid onKeyDown onKeyPress onKeyUp
+    onLoad onLostPointerCapture onMouseDown onMouseEnter onMouseLeave onMouseMove onMouseOut onMouseOver
+    onMouseUp onPaste onPointerCancel onPointerDown onPointerEnter onPointerLeave onPointerMove onPointerOut
+    onPointerOver onPointerUp onReset onScroll onSelect onSubmit onToggle onTouchCancel onTouchEnd onTouchMove
+    onTouchStart onTransitionEnd onWheel
+  `) {
+    names[strings.ToLower(name)] = name
+  }
+  return names
+}()
+
+// solidHandlerName matches a prop that Solid takes for an event handler.
+var solidHandlerName = regexp.MustCompile(`^on[a-zA-Z]`)
+
 func (s *solidState) reportEventHandlers(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    if !solidAttrOnDOM(attr) {
+    name := identifierText(attr.Name())
+    if !solidAttrOnDOM(attr) || !solidHandlerName.MatchString(name) {
       continue
     }
-    name := solidJSXAttrName(attr)
-    if len(name) > 2 && strings.HasPrefix(name, "on") && name[2] >= 'a' && name[2] <= 'z' {
-      ctx.Report(attr, "Use Solid event handler casing such as onClick or the on: namespace.")
+    _, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+    if attr.AsJsxAttribute().Initializer == nil || kind == "string" || kind == "number" {
+      ctx.Report(attr, "Solid renders this value as an attribute, not as an event handler; name it `attr:"+name+"` if that is meant.")
+      continue
+    }
+    if standard := solidEventNames[strings.ToLower(name)]; standard != "" {
+      if standard != name {
+        ctx.Report(attr, "Name this event handler `"+standard+"`.")
+      }
+    } else if name[2] >= 'a' && name[2] <= 'z' {
+      ctx.Report(attr, "Use Solid event handler casing such as onClick, or `attr:"+name+"` for an attribute.")
     }
   }
 }
 
 func (s *solidState) reportArrayHandlers(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    if !solidAttrOnDOM(attr) {
+    if name := solidJSXAttrName(attr); !solidAttrOnDOM(attr) ||
+      !solidHandlerName.MatchString(name) && !strings.HasPrefix(name, "on:") {
       continue
     }
-    name := solidJSXAttrName(attr)
-    if !(strings.HasPrefix(name, "on") || strings.HasPrefix(name, "on:")) {
-      continue
-    }
-    expr := solidJSXAttrExpression(attr)
-    if expr != nil && expr.Kind == shimast.KindArrayLiteralExpression {
+    if handler := solidTrace(ctx, solidJSXAttrExpression(attr)); handler != nil &&
+      handler.Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(attr, "Passing an array as an event handler is type-unsafe.")
     }
   }
 }
 
 func (s *solidState) reportJSXNoUndef(ctx *Context) {
-  if !s.hasSolid {
-    return
+  defined := func(name *shimast.Node) bool {
+    text := identifierText(name)
+    return text == "" || s.namespaces[text] || lexicalScopesOf(ctx, name).bindingOf(name) != nil
   }
   for _, opening := range s.jsxOpenings {
-    tag := solidJSXOpeningTag(opening)
-    if tag == "" || solidIsDOMTag(tag) || strings.Contains(tag, ".") {
+    tag := opening.TagName()
+    if solidIsDOMTag(identifierText(tag)) {
       continue
     }
-    if !ctx.reactDeclaredNames()[tag] {
+    // `<A.B>` reads the name A.
+    for tag.Kind == shimast.KindPropertyAccessExpression {
+      tag = tag.Expression()
+    }
+    if defined(tag) {
+      continue
+    }
+    switch identifierText(tag) {
+    case "Show", "For", "Index", "Switch", "Match":
+      ctx.Report(opening, "Import `"+identifierText(tag)+"` from `solid-js`.")
+    default:
       ctx.Report(opening, "JSX component is not defined.")
+    }
+  }
+  for _, attr := range s.jsxAttrs {
+    // `use:a` calls the directive that the name a stands for.
+    if name := attr.Name(); name.Kind == shimast.KindJsxNamespacedName &&
+      identifierText(name.AsJsxNamespacedName().Namespace) == "use" && !defined(name.Name()) {
+      ctx.Report(attr, "Custom directive is not defined.")
     }
   }
 }
@@ -712,9 +810,10 @@ func (s *solidState) reportDuplicateProps(ctx *Context) {
     contents := 0
     for _, held := range []bool{
       seen["children"],
-      seen["innerHTML"],
-      seen["textContent"],
-      opening.Kind == shimast.KindJsxOpeningElement && len(opening.Parent.Children().Nodes) != 0,
+      // HTML reads the lowercase names as well.
+      seen["innerHTML"] || seen["innerhtml"],
+      seen["textContent"] || seen["textcontent"],
+      solidHasChildren(opening),
     } {
       if held {
         contents++
@@ -728,19 +827,24 @@ func (s *solidState) reportDuplicateProps(ctx *Context) {
 
 func (s *solidState) reportScriptURLs(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    value := solidJSXAttrString(attr)
-    if value == "" {
+    if identifierText(attr.Name()) == "" {
       continue
     }
-    normalized := strings.ToLower(strings.TrimLeft(value, " \t\r\n"))
-    normalized = strings.ReplaceAll(normalized, "\n", "")
-    normalized = strings.ReplaceAll(normalized, "\r", "")
-    normalized = strings.ReplaceAll(normalized, "\t", "")
-    if strings.HasPrefix(normalized, "javascript:") {
+    value, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+    if kind != "string" {
+      continue
+    }
+    // A URL starts behind the spaces and control characters, and a line break or
+    // a tab in it does not count.
+    value = strings.TrimLeftFunc(value, func(r rune) bool { return r <= ' ' })
+    value = solidURLBreaks.Replace(value)
+    if len(value) >= len("javascript:") && strings.EqualFold(value[:len("javascript:")], "javascript:") {
       ctx.Report(attr, "Do not use javascript: URLs in JSX.")
     }
   }
 }
+
+var solidURLBreaks = strings.NewReplacer("\n", "", "\r", "", "\t", "")
 
 func (s *solidState) reportReactSpecificProps(ctx *Context) {
   for _, attr := range s.jsxAttrs {
@@ -801,7 +905,8 @@ func (s *solidState) reportUnknownNamespaces(ctx *Context) {
       continue
     }
     namespace := name[:idx]
-    if !solidAttrOnDOM(attr) {
+    // `<A.B>` can be an element as well as a component.
+    if tag := identifierText(attr.Parent.Parent.TagName()); tag != "" && !solidIsDOMTag(tag) {
       ctx.Report(attr, "Namespaced props have no effect on Solid components.")
       continue
     }
@@ -821,10 +926,11 @@ func (s *solidState) reportReactDeps(ctx *Context) {
     if name != "createEffect" && name != "createMemo" {
       continue
     }
-    first := stripParens(call.Arguments.Nodes[0])
-    second := stripParens(call.Arguments.Nodes[1])
-    if solidIsFunction(first) && len(first.Parameters()) == 0 && second != nil && second.Kind == shimast.KindArrayLiteralExpression {
-      ctx.Report(second, "Solid automatically tracks dependencies; remove React-style dependency arrays.")
+    callback := solidTrace(ctx, call.Arguments.Nodes[0])
+    dependencies := call.Arguments.Nodes[1]
+    if solidIsFunction(callback) && len(callback.Parameters()) == 0 &&
+      solidTrace(ctx, dependencies).Kind == shimast.KindArrayLiteralExpression {
+      ctx.Report(stripParens(dependencies), "Solid automatically tracks dependencies; remove React-style dependency arrays.")
     }
   }
 }
@@ -921,29 +1027,103 @@ func solidMergesThroughProxy(ctx *Context, argument *shimast.Node) bool {
   if argument.Kind == shimast.KindSpreadElement {
     return true
   }
-  value := stripParens(argument)
-  for seen := map[*shimast.Node]bool{}; value.Kind == shimast.KindIdentifier && !seen[value]; {
-    seen[value] = true
-    binding := lexicalScopesOf(ctx, value).bindingOf(value)
-    if binding == nil {
-      break
-    }
-    if solidIsFunction(binding.declaration) {
-      return true
-    }
-    switch binding.declaration.Kind {
-    case shimast.KindClassDeclaration, shimast.KindImportClause, shimast.KindImportSpecifier, shimast.KindNamespaceImport:
-      return false
-    case shimast.KindVariableDeclaration:
-      initializer := binding.declaration.Initializer()
-      if initializer != nil && binding.declaration.Name() == binding.name && !securityFactsOf(ctx).writes(ctx, binding) {
-        value = stripParens(initializer)
-      }
-    }
-  }
+  value := solidTrace(ctx, argument)
   name := identifierText(value)
   return solidIsFunction(value) ||
     name != "" && !strings.Contains(name, "props") && !strings.Contains(name, "Props")
+}
+
+// solidTrace follows a name through the variables that nothing writes to again.
+// It returns the value behind it, or the function, class or import that declares
+// it, or else the last name it reached.
+func solidTrace(ctx *Context, node *shimast.Node) *shimast.Node {
+  seen := map[*shimast.Node]bool{}
+  for {
+    node = unwrapReferenceExpression(node)
+    if node == nil || node.Kind != shimast.KindIdentifier || seen[node] {
+      return node
+    }
+    seen[node] = true
+    binding := lexicalScopesOf(ctx, node).bindingOf(node)
+    if binding == nil {
+      return node
+    }
+    switch binding.declaration.Kind {
+    case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression,
+      shimast.KindClassDeclaration, shimast.KindClassExpression,
+      shimast.KindImportClause, shimast.KindImportSpecifier, shimast.KindNamespaceImport,
+      shimast.KindImportEqualsDeclaration:
+      return binding.declaration
+    case shimast.KindVariableDeclaration:
+      initializer := binding.declaration.Initializer()
+      if initializer == nil || binding.declaration.Name() != binding.name || securityFactsOf(ctx).writes(ctx, binding) {
+        return node
+      }
+      node = initializer
+    default:
+      return node
+    }
+  }
+}
+
+// solidConstant returns the primitive that an expression spells, with its kind:
+// a literal, a template or a concatenation of such values, and a name that
+// stands for one. It evaluates no call and no arithmetic.
+func solidConstant(ctx *Context, node *shimast.Node) (value, kind string, ok bool) {
+  return solidConstantWithin(ctx, node, map[*shimast.Node]bool{})
+}
+
+// solidConstantWithin evaluates one part of a constant. The values in progress
+// are open, and one that needs itself, as in `var a = a + "b"`, is no constant.
+func solidConstantWithin(ctx *Context, node *shimast.Node, open map[*shimast.Node]bool) (value, kind string, ok bool) {
+  node = solidTrace(ctx, node)
+  if node == nil || open[node] {
+    return "", "", false
+  }
+  open[node] = true
+  defer delete(open, node)
+  switch node.Kind {
+  case shimast.KindTemplateExpression:
+    template := node.AsTemplateExpression()
+    value = template.Head.Text()
+    for _, span := range template.TemplateSpans.Nodes {
+      part, _, known := solidConstantWithin(ctx, span.Expression(), open)
+      if !known {
+        return "", "", false
+      }
+      value += part + span.AsTemplateSpan().Literal.Text()
+    }
+    return value, "string", true
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    if binary.OperatorToken.Kind != shimast.KindPlusToken {
+      return "", "", false
+    }
+    left, leftKind, leftKnown := solidConstantWithin(ctx, binary.Left, open)
+    right, rightKind, rightKnown := solidConstantWithin(ctx, binary.Right, open)
+    if !leftKnown || !rightKnown || leftKind != "string" && rightKind != "string" {
+      return "", "", false
+    }
+    return left + right, "string", true
+  case shimast.KindPrefixUnaryExpression:
+    prefix := node.AsPrefixUnaryExpression()
+    if prefix.Operator != shimast.KindMinusToken && prefix.Operator != shimast.KindPlusToken {
+      return "", "", false
+    }
+    value, kind, ok = solidConstantWithin(ctx, prefix.Operand, open)
+    if !ok || kind != "number" {
+      return "", "", false
+    }
+    if prefix.Operator == shimast.KindMinusToken && value != "0" {
+      if positive, negative := strings.CutPrefix(value, "-"); negative {
+        value = positive
+      } else {
+        value = "-" + value
+      }
+    }
+    return value, kind, true
+  }
+  return referencePrimitiveValue(node)
 }
 
 func (s *solidState) reportPreferClassList(ctx *Context) {
@@ -993,7 +1173,10 @@ func (s *solidState) reportPreferShow(ctx *Context) {
     if expr == nil || expr.Expression == nil {
       continue
     }
-    inner := stripParens(expr.Expression)
+    inner := unwrapReferenceExpression(expr.Expression)
+    if inner.Kind == shimast.KindArrowFunction {
+      inner = unwrapReferenceExpression(inner.Body())
+    }
     if solidIsChildExpression(node) && solidShowsConditionally(inner) {
       ctx.Report(inner, "Use Solid's <Show> component for conditional JSX.")
     }
@@ -1084,144 +1267,45 @@ func (s *solidState) reportStyleProp(ctx *Context) {
       continue
     }
     expr := solidJSXAttrExpression(attr)
-    if solidJSXAttrString(attr) != "" || expr != nil && expr.Kind == shimast.KindTemplateExpression {
+    if expr == nil {
+      continue
+    }
+    switch expr.Kind {
+    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateExpression:
       ctx.Report(attr, "Use an object for Solid style props instead of a string.")
       continue
-    }
-    if expr == nil || expr.Kind != shimast.KindObjectLiteralExpression {
+    case shimast.KindObjectLiteralExpression:
+    default:
       continue
     }
-    obj := expr.AsObjectLiteralExpression()
-    if obj == nil || obj.Properties == nil {
-      continue
-    }
-    for _, propNode := range obj.Properties.Nodes {
-      if propNode == nil || propNode.Kind != shimast.KindPropertyAssignment {
+    for _, property := range expr.AsObjectLiteralExpression().Properties.Nodes {
+      key := property.Name()
+      if key == nil {
         continue
       }
-      prop := propNode.AsPropertyAssignment()
-      if prop == nil {
-        continue
+      name, known := staticPropertyName(key)
+      if !known && key.Kind == shimast.KindComputedPropertyName {
+        name, _, known = solidConstant(ctx, key.Expression())
       }
-      name, _ := staticPropertyName(prop.Name())
       // A custom property is case-sensitive and keeps the case of its name.
-      if !strings.HasPrefix(name, "--") && strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
-        ctx.Report(prop.Name(), "Use kebab-case CSS property names in Solid style objects.")
+      if !known || strings.HasPrefix(name, "--") {
+        continue
       }
-      if solidNumericLiteralNonZero(prop.Initializer) && solidLengthStyleName(name) {
-        ctx.Report(prop.Initializer, "Numeric Solid style values need explicit units.")
+      if strings.ContainsAny(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+        ctx.Report(key, "Use kebab-case CSS property names in Solid style objects.")
+        continue
+      }
+      value := key
+      if property.Kind == shimast.KindPropertyAssignment {
+        value = property.Initializer()
+      } else if property.Kind != shimast.KindShorthandPropertyAssignment {
+        continue
+      }
+      if number, kind, _ := solidConstant(ctx, value); kind == "number" && number != "0" && solidTakesLength(name) {
+        ctx.Report(value, "Numeric Solid style values need explicit units.")
       }
     }
   }
-}
-
-// reportValidateJSXNesting flags JSX elements nested in HTML-illegal ways.
-//
-// The HTML parsing algorithm aborts certain nestings (a `<p>` inside another
-// `<p>`, a `<div>` inside `<p>`, an anchor inside an anchor, an interactive
-// inside `<button>`) and silently restructures the DOM at runtime, so the
-// rendered tree never matches the JSX. The baseline subset matches the
-// upstream `solid/validate-jsx-nesting` rule's HTML5 phrasing-content and
-// interactive-content checks; anything more nuanced (transparent content
-// models, table-section sequencing) is left to the upstream rule.
-//
-// For each container element of interest the rule scans descendants until it
-// crosses into another function boundary, and reports each forbidden child at
-// the offending element so the diagnostic points at the inner tag rather than
-// the outer container.
-func (s *solidState) reportValidateJSXNesting(ctx *Context) {
-  for _, opening := range s.jsxOpenings {
-    // The parent of a self-closing element is the element around it.
-    if opening.Kind != shimast.KindJsxOpeningElement {
-      continue
-    }
-    parentTag := solidJSXOpeningTag(opening)
-    forbidden := solidJSXForbiddenChildren(parentTag)
-    if len(forbidden) == 0 {
-      continue
-    }
-    container := opening.Parent
-    if container == nil || container.Kind != shimast.KindJsxElement {
-      continue
-    }
-    elem := container.AsJsxElement()
-    if elem == nil || elem.Children == nil {
-      continue
-    }
-    for _, child := range elem.Children.Nodes {
-      solidWalkJSXChildren(child, func(child *shimast.Node) {
-        childOpening := solidJSXChildOpening(child)
-        if childOpening == nil {
-          return
-        }
-        childTag := solidJSXOpeningTag(childOpening)
-        if !forbidden[childTag] {
-          return
-        }
-        ctx.Report(childOpening, "JSX <"+childTag+"> cannot be nested inside <"+parentTag+">.")
-      })
-    }
-  }
-}
-
-// solidJSXForbiddenChildren returns the set of HTML tag names that may not
-// appear as descendants of the given container tag. A capitalized tag names a
-// component, whose elements the file does not show.
-func solidJSXForbiddenChildren(parent string) map[string]bool {
-  switch parent {
-  case "p":
-    return map[string]bool{
-      "div": true, "p": true, "table": true, "form": true,
-      "ul": true, "ol": true, "dl": true, "hr": true,
-      "pre": true, "blockquote": true,
-    }
-  case "a":
-    return map[string]bool{"a": true}
-  case "button":
-    return map[string]bool{
-      "button": true, "input": true,
-      "select": true, "textarea": true,
-    }
-  }
-  return nil
-}
-
-// solidJSXChildOpening returns the opening node of a JSX child if the child
-// is itself a JSX element. Self-closing elements are their own opening node;
-// element/fragment containers expose the opening through `OpeningElement`.
-func solidJSXChildOpening(node *shimast.Node) *shimast.Node {
-  if node == nil {
-    return nil
-  }
-  switch node.Kind {
-  case shimast.KindJsxElement:
-    elem := node.AsJsxElement()
-    if elem == nil {
-      return nil
-    }
-    return elem.OpeningElement
-  case shimast.KindJsxSelfClosingElement:
-    return node
-  }
-  return nil
-}
-
-// solidWalkJSXChildren visits every JSX-descendant of node, stopping at
-// function boundaries so the outer container does not own JSX rendered inside
-// a nested component. JSX expression containers are entered so JSX returned
-// from `{cond ? <a /> : <b />}` is still inspected.
-func solidWalkJSXChildren(node *shimast.Node, visit func(*shimast.Node)) {
-  if node == nil {
-    return
-  }
-  visit(node)
-  if solidIsFunction(node) {
-    return
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    solidWalkJSXChildren(child, visit)
-    return false
-  })
 }
 
 func (s *solidState) callName(call *shimast.CallExpression) string {
@@ -1255,70 +1339,35 @@ func solidImportName(node *shimast.Node) string {
   return stringLiteralText(node)
 }
 
-func solidFunctionName(node *shimast.Node) string {
-  if node == nil {
-    return ""
+// solidMayBeComponent reports whether a function that holds JSX is a component,
+// by its name and by its place. A lowercase name is a helper, a function in a JSX
+// container is a render prop, and one given to a call is a callback, unless the
+// call wraps a component as `Hoc(() => <a />)` does. A function without a name
+// can be a component.
+func solidMayBeComponent(fn *shimast.Node) bool {
+  child, parent := outsideWrappers(fn)
+  name := ""
+  if solidIsFunction(fn) {
+    name = identifierText(fn.Name())
   }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    decl := node.AsFunctionDeclaration()
-    if decl != nil {
-      return identifierText(decl.Name())
-    }
-  case shimast.KindFunctionExpression:
-    // Without a name of its own it takes the name of its variable.
-    if name := identifierText(node.AsFunctionExpression().Name()); name != "" {
-      return name
-    }
+  if name == "" && parent.Kind == shimast.KindVariableDeclaration {
+    name = identifierText(parent.Name())
   }
-  if node.Parent != nil && node.Parent.Kind == shimast.KindVariableDeclaration {
-    return identifierText(node.Parent.AsVariableDeclaration().Name())
+  if solidIsDOMTag(name) {
+    return false
   }
-  return ""
-}
-
-func solidFunctionLooksComponent(node *shimast.Node) bool {
-  name := solidFunctionName(node)
-  return name != "" && name[0] >= 'A' && name[0] <= 'Z'
-}
-
-func solidFunctionHasJSX(node *shimast.Node) bool {
-  found := false
-  walkDescendants(node, func(child *shimast.Node) {
-    if child != nil && (child.Kind == shimast.KindJsxElement || child.Kind == shimast.KindJsxSelfClosingElement || child.Kind == shimast.KindJsxFragment) {
-      found = true
-    }
-  })
-  return found
-}
-
-func functionIsInsideJSX(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindJsxExpression {
+  switch parent.Kind {
+  case shimast.KindJsxExpression:
+    return false
+  case shimast.KindCallExpression:
+    callee := parent.Expression()
+    if callee == child {
       return true
     }
+    wrapper := identifierText(stripParens(callee))
+    return wrapper != "" && wrapper[0] >= 'A' && wrapper[0] <= 'Z'
   }
-  return false
-}
-
-func solidReturnsInFunction(node *shimast.Node) []*shimast.Node {
-  body := node.Body()
-  if body == nil {
-    return nil
-  }
-  returns := []*shimast.Node{}
-  walkDescendants(body, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindReturnStatement {
-      return
-    }
-    for cur := child.Parent; cur != nil && cur != body; cur = cur.Parent {
-      if solidIsFunction(cur) {
-        return
-      }
-    }
-    returns = append(returns, child)
-  })
-  return returns
+  return true
 }
 
 func solidIsFunction(node *shimast.Node) bool {
@@ -1347,60 +1396,27 @@ func solidIsConditional(node *shimast.Node) bool {
     return true
   }
   if node.Kind == shimast.KindBinaryExpression {
-    expr := node.AsBinaryExpression()
-    return expr != nil && expr.OperatorToken != nil &&
-      (expr.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken || expr.OperatorToken.Kind == shimast.KindBarBarToken)
+    switch node.AsBinaryExpression().OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      return true
+    }
   }
   return false
 }
 
-func solidJSXOpeningTag(node *shimast.Node) string {
-  if node == nil {
-    return ""
+// solidJSXAttrName returns the name of a JSX attribute, with its namespace.
+func solidJSXAttrName(attr *shimast.Node) string {
+  name := attr.Name()
+  if name.Kind == shimast.KindJsxNamespacedName {
+    return identifierText(name.AsJsxNamespacedName().Namespace) + ":" + identifierText(name.Name())
   }
-  switch node.Kind {
-  case shimast.KindJsxOpeningElement:
-    open := node.AsJsxOpeningElement()
-    if open != nil {
-      return solidJSXNameText(open.TagName)
-    }
-  case shimast.KindJsxSelfClosingElement:
-    open := node.AsJsxSelfClosingElement()
-    if open != nil {
-      return solidJSXNameText(open.TagName)
-    }
-  }
-  return ""
+  return identifierText(name)
 }
 
-func solidJSXNameText(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  if name := identifierText(node); name != "" {
-    return name
-  }
-  if node.Kind == shimast.KindPropertyAccessExpression {
-    access := node.AsPropertyAccessExpression()
-    left := solidJSXNameText(access.Expression)
-    right := identifierText(access.Name())
-    if left != "" && right != "" {
-      return left + "." + right
-    }
-  }
-  if node.Kind == shimast.KindJsxNamespacedName {
-    ns := node.AsJsxNamespacedName()
-    return identifierText(ns.Namespace) + ":" + identifierText(ns.Name())
-  }
-  return ""
-}
-
-func solidJSXAttrName(node *shimast.Node) string {
-  attr := node.AsJsxAttribute()
-  if attr == nil {
-    return ""
-  }
-  return solidJSXNameText(attr.Name())
+// solidHasChildren reports whether anything stands between the tags of an
+// element.
+func solidHasChildren(opening *shimast.Node) bool {
+  return opening.Kind == shimast.KindJsxOpeningElement && len(opening.Parent.Children().Nodes) != 0
 }
 
 // solidEachProp visits the attributes of an element by name, and the properties
@@ -1429,13 +1445,10 @@ func solidOpeningHasAttr(opening *shimast.Node, name string) bool {
   return found
 }
 
+// solidAttrOnDOM reports whether an attribute stands on an element of the DOM.
+// The tags `<a.b>` and `<a:b>` do not tell.
 func solidAttrOnDOM(attr *shimast.Node) bool {
-  for cur := attr.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindJsxOpeningElement || cur.Kind == shimast.KindJsxSelfClosingElement {
-      return solidIsDOMTag(solidJSXOpeningTag(cur))
-    }
-  }
-  return false
+  return solidIsDOMTag(identifierText(attr.Parent.Parent.TagName()))
 }
 
 func solidJSXAttrExpression(attrNode *shimast.Node) *shimast.Node {
@@ -1452,17 +1465,10 @@ func solidJSXAttrExpression(attrNode *shimast.Node) *shimast.Node {
   return stripParens(attr.Initializer)
 }
 
-// solidJSXAttrString returns the string a JSX attribute holds, written as a
-// plain value or inside a container.
-func solidJSXAttrString(attrNode *shimast.Node) string {
-  return stringLiteralText(solidJSXAttrExpression(attrNode))
-}
-
+// solidCallPropertyName reports whether call calls the member called name, as
+// `a.name()` or as `a["name"]()`.
 func solidCallPropertyName(call *shimast.CallExpression, name string) bool {
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return false
-  }
-  return identifierText(call.Expression.AsPropertyAccessExpression().Name()) == name
+  return readsStaticMember(stripParens(call.Expression), name)
 }
 
 // solidJSXChildrenEmpty reports whether the children render nothing. JSX drops
@@ -1483,20 +1489,16 @@ func solidJSXChildrenEmpty(file *shimast.SourceFile, children []*shimast.Node) b
   return true
 }
 
-func solidNumericLiteralNonZero(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindNumericLiteral {
+var solidLengthName = regexp.MustCompile(`\b(?:width|height|margin|padding|border-width|font-size)\b`)
+
+// solidTakesLength reports whether a CSS property needs a unit on a number.
+func solidTakesLength(name string) bool {
+  switch name {
+  case "line-height", "stroke-width", "border-image-width", "mask-border-width":
+    // A bare number is a factor or a user unit here.
     return false
   }
-  text := numericLiteralText(node)
-  return text != "" && text != "0"
-}
-
-func solidLengthStyleName(name string) bool {
-  switch strings.ToLower(name) {
-  case "width", "height", "margin", "padding", "border-width", "font-size":
-    return true
-  }
-  return false
+  return solidLengthName.MatchString(name)
 }
 
 func solidPreferredSource(name string) string {
@@ -1511,19 +1513,50 @@ func solidPreferredSource(name string) string {
   return ""
 }
 
+// solidPreferredTypeSource returns the module that exports a type of Solid.
+func solidPreferredTypeSource(name string) string {
+  switch name {
+  case "MountableElement":
+    return "solid-js/web"
+  case "Store", "StoreNode", "SetStoreFunction":
+    return "solid-js/store"
+  case "Signal", "Accessor", "Setter", "Resource", "ResourceActions", "ResourceOptions", "ResourceReturn",
+    "ResourceFetcher", "InitializedResourceReturn", "Component", "VoidProps", "VoidComponent", "ParentProps",
+    "ParentComponent", "FlowProps", "FlowComponent", "ValidComponent", "ComponentProps", "Ref", "MergeProps",
+    "SplitProps", "Context", "JSX", "ResolvedChildren", "MatchProps":
+    return "solid-js"
+  }
+  return ""
+}
+
+// solidMovedToCore reports whether Solid 2 exports the name from `solid-js`.
+func solidMovedToCore(name string) bool {
+  switch name {
+  case "createStore", "reconcile", "Store", "StoreNode", "SetStoreFunction":
+    return true
+  }
+  return false
+}
+
 func isSolidSource(source string) bool {
   return source == "solid-js" || source == "solid-js/web" || source == "solid-js/store"
 }
 
+// isSolidModuleSource reports whether source is a package of Solid or an entry
+// point of one. Solid 2 splits the last two off.
 func isSolidModuleSource(source string) bool {
-  return source == "solid-js" || strings.HasPrefix(source, "solid-js/")
+  for _, name := range []string{"solid-js", "@solidjs/web", "@solidjs/signals"} {
+    if source == name || strings.HasPrefix(source, name+"/") {
+      return true
+    }
+  }
+  return false
 }
 
+// solidIsDOMTag reports whether a name starts in lowercase, as a DOM element
+// does and a component does not.
 func solidIsDOMTag(name string) bool {
-  if name == "" {
-    return false
-  }
-  return name[0] >= 'a' && name[0] <= 'z'
+  return name != "" && name[0] >= 'a' && name[0] <= 'z'
 }
 
 func solidKnownNamespace(namespace string) bool {

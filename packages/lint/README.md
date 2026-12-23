@@ -592,21 +592,21 @@ Source: [`@next/eslint-plugin-next`](https://github.com/vercel/next.js/tree/cana
 
 ### Solid
 
-Solid TSX rules. Solid components compile to fine-grained reactivity, so patterns that look correct in React (destructuring props, calling `useEffect`-style hooks with array deps) silently break reactivity in Solid. AST-only, high-confidence Solid patterns after a Solid import is present.
+Solid TSX rules. Solid components compile to fine-grained reactivity, so patterns that look correct in React (destructuring props, calling `useEffect`-style hooks with array deps) silently break reactivity in Solid. The rules judge only files that import from a Solid package.
 
 Source: [`eslint-plugin-solid`](https://github.com/solidjs-community/eslint-plugin-solid).
 
-- [`solid/components-return-once`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-components-return-once.tsx): reject early returns inside Solid components that break the once-only setup contract.
-- [`solid/event-handlers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-event-handlers.tsx): reject lowercase string event handlers that are forwarded as plain attributes.
+- [`solid/components-return-once`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-components-return-once.tsx): reject early and conditional returns inside Solid components that break the once-only setup contract.
+- [`solid/event-handlers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-event-handlers.tsx): reject event handlers with a name that Solid does not use, or with a value that it renders as an attribute.
 - [`solid/imports`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-imports.tsx): require Solid APIs to be imported from their canonical modules.
 - [`solid/jsx-no-duplicate-props`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-jsx-no-duplicate-props.tsx): reject duplicate JSX attributes on the same element.
-- [`solid/jsx-no-script-url`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-jsx-no-script-url.tsx): reject `javascript:` URLs on JSX `href`/`src` literals.
-- [`solid/jsx-no-undef`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-jsx-no-undef.tsx): reject JSX component tags with no in-scope binding.
+- [`solid/jsx-no-script-url`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-jsx-no-script-url.tsx): reject `javascript:` URLs in JSX attributes.
+- [`solid/jsx-no-undef`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-jsx-no-undef.tsx): reject JSX component tags and `use:` directives with no in-scope binding.
 - [`solid/no-array-handlers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-array-handlers.tsx): reject array-form `[handler, data]` event handlers easily confused with React dep arrays.
 - [`solid/no-destructure`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-destructure.tsx): reject destructured component props that lose reactive accessor wiring.
-- [`solid/no-innerhtml`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-innerhtml.tsx): reject `innerHTML` JSX props that bypass the reconciler.
+- [`solid/no-innerhtml`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-innerhtml.tsx): reject `innerHTML` JSX props whose value is no constant HTML.
 - [`solid/no-proxy-apis`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-proxy-apis.tsx): reject APIs that need `Proxy`: `new Proxy(...)`, `Proxy.revocable`, `solid-js/store`, and the `mergeProps` arguments and JSX spreads that Solid turns into one.
-- [`solid/no-react-deps`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-deps.tsx): reject React-style dependency arrays passed to `createEffect`/`createMemo`/`createComputed`.
+- [`solid/no-react-deps`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-deps.tsx): reject React-style dependency arrays passed to `createEffect` and `createMemo`.
 - [`solid/no-react-specific-props`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-react-specific-props.tsx): reject React-only JSX prop names like `className`, `htmlFor`, and `key` on DOM elements.
 - [`solid/no-unknown-namespaces`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-no-unknown-namespaces.tsx): reject JSX namespaced attributes outside Solid's known prefixes.
 - [`solid/prefer-classlist`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-prefer-classlist.tsx): prefer the `classList` JSX prop over `clsx`/`classnames` calls.
@@ -614,8 +614,8 @@ Source: [`eslint-plugin-solid`](https://github.com/solidjs-community/eslint-plug
 - [`solid/prefer-show`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-prefer-show.tsx): prefer the `<Show>` component over `cond && <JSX />` conditionals.
 - [`solid/reactivity`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-reactivity.tsx): flag bare signal accessors that break fine-grained reactivity tracking.
 - [`solid/self-closing-comp`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-self-closing-comp.tsx): require empty JSX components to use the self-closing form.
-- [`solid/style-prop`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-style-prop.tsx): reject camelCased CSS keys in JSX `style` object literals.
-- [`solid/validate-jsx-nesting`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-validate-jsx-nesting.tsx): reject JSX nestings that the HTML parser would silently restructure at runtime, `<p>` cannot contain block-level children, `<a>` cannot contain another `<a>`, and `<button>` cannot contain other interactive elements.
+- [`solid/style-prop`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-style-prop.tsx): reject string styles, camelCased CSS keys and lengths without a unit in JSX `style`.
+- [`solid/validate-jsx-nesting`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/solid-validate-jsx-nesting.tsx): reject an element right inside another one that the HTML parser does not keep there, such as a block in `<p>`, `<a>` in `<a>` or `<button>` in `<button>`.
 
 ### Jest
 

@@ -8,6 +8,13 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  * array deps) silently break reactivity in Solid. This family captures the
  * common Solid-only pitfalls.
  *
+ * The rules judge only a file that imports from `solid-js`, `@solidjs/web` or
+ * `@solidjs/signals`, because other JSX frameworks read the same props in
+ * another way. They take no options and behave as upstream's defaults. Where a
+ * rule reads a value, it looks through parentheses, type assertions and the
+ * variables that nothing writes to again, but evaluates no call and no
+ * arithmetic. Only `imports` and `no-react-specific-props` offer a fix.
+ *
  * @reference https://github.com/solidjs-community/eslint-plugin-solid
  *
  * @evidence contracts/common.md#principled-implementation Optional solid identifiers use severity-only settings because this native family exposes no rule options decoder; its public shape does not promise upstream option objects.
@@ -17,18 +24,23 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintSolidRules {
   /**
-   * For recognized JSX component functions with multiple returns, report all
-   * but the last and a conditional expression in the last return. A single
-   * conditional return is not rejected by this native check.
+   * Report every return of a component but the one that ends it, and a
+   * condition in that last return. A component runs once, so a return that
+   * depends on a condition never changes.
+   *
+   * A component is a function that holds JSX, unless its name starts in
+   * lowercase, it stands in a JSX container, or it is passed to a call whose
+   * name does not start in uppercase.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/components-return-once.md
    */
   "solid/components-return-once"?: TtscLintRuleSetting;
 
   /**
-   * Report DOM event handler names whose first letter after `on` is lowercase,
-   * such as `onclick`, so they can use `onClick` or an `on:` namespace. The
-   * native check does not validate the complete casing or handler value type.
+   * Report an event handler of a DOM element whose name is not the one Solid
+   * uses, such as `onclick` or `onDoubleClick`, and one whose value is a
+   * string, a number or missing, which Solid renders as an attribute. Name such
+   * an attribute `attr:onclick`.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/event-handlers.md
    */
@@ -40,6 +52,11 @@ export interface ITtscLintSolidRules {
    * one to where it belongs, joining an existing import from that entry when
    * the file already has one. The diagnostic names the symbol and its entry
    * point.
+   *
+   * A type-only import is judged by the types that Solid exports. `solid-js` is
+   * right for `createStore`, `reconcile` and their types too, because Solid 2
+   * exports them there. `SplitProps` is recognized, which upstream's table
+   * misspells.
    *
    * Autofixable. A specifier that stands alone has its declaration's module
    * specifier rewritten; one with siblings, or one beside a default binding, is
@@ -64,8 +81,8 @@ export interface ITtscLintSolidRules {
   "solid/jsx-no-duplicate-props"?: TtscLintRuleSetting;
 
   /**
-   * Reject `javascript:` URLs in Solid JSX attributes (`href`, `src`, ...) —
-   * they evaluate the suffix as code in the page context and are a
+   * Reject `javascript:` URLs in the JSX attributes without a namespace (`href`,
+   * `src`, ...) — they evaluate the suffix as code in the page context and are a
    * long-standing XSS vector.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-script-url.md
@@ -73,18 +90,19 @@ export interface ITtscLintSolidRules {
   "solid/jsx-no-script-url"?: TtscLintRuleSetting;
 
   /**
-   * Reject bare JSX component names absent from the file's collected
-   * declaration and import names. Member tags are skipped; this is not lexical
-   * resolution.
+   * Reject a component, the first name of a member tag such as `<A.B>`, and the
+   * directive of `use:name` when nothing in scope declares them.
+   *
+   * A name that stands only for a type is undefined here, unlike upstream,
+   * because rendering it throws at run time.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-undef.md
    */
   "solid/jsx-no-undef"?: TtscLintRuleSetting;
 
   /**
-   * Report array literals passed as Solid DOM event handlers. This source
-   * policy does not distinguish Solid's handler-and-data tuple from other array
-   * values.
+   * Report an array passed as the event handler of a DOM element. Solid calls
+   * the first item with the second, but no type ties the two together.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-array-handlers.md
    */
@@ -94,14 +112,21 @@ export interface ITtscLintSolidRules {
    * Reject destructured Solid component props — destructuring breaks reactivity
    * by reading the property eagerly.
    *
+   * A component is what `components-return-once` takes for one, with a single
+   * parameter. A default value for the whole parameter is not reported.
+   *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-destructure.md
    */
   "solid/no-destructure"?: TtscLintRuleSetting;
 
   /**
-   * Reject `innerHTML` and `dangerouslySetInnerHTML` JSX attributes, including
-   * static strings, because they bypass ordinary text escaping. The native rule
-   * does not expose upstream's `allowStatic` option.
+   * Reject `innerHTML` unless its value is a constant string of HTML, and
+   * `dangerouslySetInnerHTML`, which Solid does not have. A constant string
+   * without a tag should be `innerText`, and one beside JSX children overwrites
+   * them.
+   *
+   * Any tag makes a string HTML. Upstream knows the tags by name and so rejects
+   * a string of custom elements.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-innerhtml.md
    */
@@ -113,6 +138,9 @@ export interface ITtscLintSolidRules {
    * `mergeProps` arguments that need one (a function, a spread, or a value of
    * unknown origin whose name has no `props` in it). For shipping to runtimes
    * without `Proxy` support; off by default.
+   *
+   * Unlike upstream, it also reads `globalThis.Proxy` and the `mergeProps` of a
+   * namespace import, which are the same functions.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-proxy-apis.md
    */
@@ -127,8 +155,9 @@ export interface ITtscLintSolidRules {
    * this rule therefore puts the whole run on the checker path.
    *
    * The native check requires two arguments, a parameterless function and an
-   * array literal. Findings remain untagged: evaluating the array can have
-   * effects, so safe deletion is not proven.
+   * array, each written there or behind a name. Unlike upstream, it also reads
+   * the primitives of a namespace import. Findings remain untagged: evaluating
+   * the array can have effects, so safe deletion is not proven.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-react-deps.md
    */
@@ -143,8 +172,9 @@ export interface ITtscLintSolidRules {
    * would break.
    *
    * The two renames are autofixed by rewriting the name token alone, so the
-   * value survives untouched, unless the element already has the new name. The `key` arm stays diagnostic-only; no deletion
-   * or proof of absent DOM attribute effects is supplied.
+   * value survives untouched. An element that already has the new name gets no
+   * fix. The `key` arm stays diagnostic-only; no deletion or proof of absent DOM
+   * attribute effects is supplied.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-react-specific-props.md
    */
@@ -165,6 +195,9 @@ export interface ITtscLintSolidRules {
    * Report `class={cn({ ... })}` / `clsx(...)` / `classnames(...)` calls so
    * callers can use the reactive `classList={{ ... }}` prop. The native rule
    * supplies a diagnostic without an automatic rewrite.
+   *
+   * An element that already has `classList` is left alone. Upstream looks for
+   * `classlist` there, a name that Solid does not have.
    *
    * Deprecated and off by default upstream.
    *
@@ -187,6 +220,9 @@ export interface ITtscLintSolidRules {
    * style policy; the native rule supplies a diagnostic without an automatic
    * rewrite.
    *
+   * An `undefined` arm does not count, unlike upstream, because it shows
+   * nothing.
+   *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/prefer-show.md
    */
   "solid/prefer-show"?: TtscLintRuleSetting;
@@ -194,8 +230,10 @@ export interface ITtscLintSolidRules {
   /**
    * Report async tracked callbacks, destructuring a binding named `props`, and
    * signal accessors rendered without being called in JSX. A name that shadows
-   * the accessor is not reported. These are the native subset's source
-   * patterns, not complete reactivity analysis.
+   * the accessor is not reported.
+   *
+   * This is a small part of the upstream rule, whose analysis of tracked scopes
+   * is not ported.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */
@@ -211,19 +249,25 @@ export interface ITtscLintSolidRules {
   "solid/self-closing-comp"?: TtscLintRuleSetting;
 
   /**
-   * Report uppercase letters in explicit `style={{...}}` property names and
-   * nonzero numeric literals for recognized dimensioned property names, plus
-   * literal string style values. The check does not validate all CSS names or
-   * infer the types of arbitrary value expressions.
+   * Report a string as `style`, uppercase letters in the keys of
+   * `style={{...}}`, and a nonzero number for a property that needs a unit.
+   *
+   * Upstream also rejects names that CSS does not know. The type of Solid's
+   * `style` prop lists the known ones, so the compiler does that here. Upstream
+   * asks for a unit on `line-height`, `stroke-width`, `border-image-width` and
+   * `mask-border-width` as well, which take a bare number.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/style-prop.md
    */
   "solid/style-prop"?: TtscLintRuleSetting;
 
   /**
-   * Reject JSX nestings that the HTML parser would silently restructure at
-   * runtime — `<p>` cannot contain block-level children, `<a>` cannot contain
-   * another `<a>`, and `<button>` cannot contain other interactive elements.
+   * Reject an element right inside another one that the HTML parser does not
+   * keep there: a block in `<p>`, `<a>` in `<a>`, `<button>` in `<button>`, or
+   * a `<tr>` without a `<tbody>`. The DOM then differs from the JSX.
+   *
+   * A pair that the parser keeps is no finding even where HTML forbids it, as
+   * `<input>` in `<button>`.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/validate-jsx-nesting.md
    */

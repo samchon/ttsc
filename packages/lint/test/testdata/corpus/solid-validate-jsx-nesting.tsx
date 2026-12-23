@@ -20,11 +20,11 @@ const b = (
   </a>
 );
 
-// Positive: <button> cannot contain <input>.
+// Positive: <button> cannot contain another <button>.
 const c = (
   <button>
     {/* expect: solid/validate-jsx-nesting error */}
-    <input />
+    <button />
   </button>
 );
 

@@ -53,6 +53,7 @@ func TestSolidNoReactDepsTagsDependencyArrayUnnecessary(t *testing.T) {
     "import { createMemo as memo } from \"solid-js\";\n\nmemo(() => 1, [first]);\n",
     "import * as Solid from \"solid-js\";\n\nSolid.createEffect(() => {}, [first]);\n",
     "import * as Solid from \"solid-js/universal\";\n\nSolid.createEffect(() => {}, [first]);\n",
+    "import { createEffect } from \"solid-js\";\n\nconst run = () => {}, dependencies = [first];\ncreateEffect(run, dependencies);\n",
   } {
     _, _, importedFindings := runRuleFindingsSnapshot(t, "solid/no-react-deps", imported, nil)
     if len(importedFindings) != 1 ||

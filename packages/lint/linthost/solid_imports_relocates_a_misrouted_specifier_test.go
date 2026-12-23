@@ -13,11 +13,11 @@ import "testing"
 // description promises to avoid.
 //
 // The authored type-only declaration remains type-only after relocation, so
-// its render binding is not turned into a runtime import. These source oracles
-// do not compile or emit the results or establish every use is a TS1361 error.
+// its type is not turned into a runtime import. These source oracles do not
+// compile or emit the results or establish every use is a TS1361 error.
 //
-// @evidence contracts/testing.md#behavioral-verification assertFixSnapshot exercises the actual engine and fixer to verify six named fix cases relocate render into solid-js/web and preserve sibling/default/type bindings; the assertions below retain the observable identity of every expected result.
-// @evidence contracts/testing.md#independent-expectations Solid module ownership puts render in solid-js/web; literal whole-source expected strings establish the required relocation and retained syntax independently of the fixer.
+// @evidence contracts/testing.md#behavioral-verification assertFixSnapshot exercises the actual engine and fixer to verify six named fix cases relocate a specifier into solid-js/web and preserve sibling/default/type bindings; the assertions below retain the observable identity of every expected result.
+// @evidence contracts/testing.md#independent-expectations Solid module ownership puts render and MountableElement in solid-js/web; literal whole-source expected strings establish the required relocation and retained syntax independently of the fixer.
 // @evidence contracts/testing.md#distinguishing-cases Sole/sibling/default/type-only imports and existing destinations cover in-place, split and merge edits; the mismatch test owns destinations of the wrong import kind.
 // @evidence contracts/testing.md#execution-ownership TestSolidImportsRelocatesAMisroutedSpecifier owns the explicit variants below as one discoverable Go unit entry; its parsed-source engine and fixer calls execute in the shared process without a Solid installation or native product host.
 func TestSolidImportsRelocatesAMisroutedSpecifier(t *testing.T) {
@@ -58,8 +58,8 @@ func TestSolidImportsRelocatesAMisroutedSpecifier(t *testing.T) {
     },
     {
       "a type-only declaration synthesizes a type-only one",
-      "import type { createEffect, render } from \"solid-js\";\nJSON.stringify({} as { a: typeof createEffect; b: typeof render });\n",
-      "import type { render } from \"solid-js/web\";\nimport type { createEffect } from \"solid-js\";\nJSON.stringify({} as { a: typeof createEffect; b: typeof render });\n",
+      "import type { Accessor, MountableElement } from \"solid-js\";\nJSON.stringify({} as Accessor<MountableElement>);\n",
+      "import type { MountableElement } from \"solid-js/web\";\nimport type { Accessor } from \"solid-js\";\nJSON.stringify({} as Accessor<MountableElement>);\n",
     },
   } {
     t.Run(tc.name, func(t *testing.T) {
