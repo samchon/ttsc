@@ -56,6 +56,9 @@ export namespace unpluginState {
   /**
    * This user's state directory, outside the project.
    *
+   * @param projectRoot Project whose tree the directory must not lie in.
+   * @param temporaries The system temporary directories to select from; those
+   *   of this process and platform by default.
    * @throws When no temporary directory can be used.
    * @evidence contracts/common.md#principled-implementation The shared selector picks the temporary directory for every owner of private state.
    * @evidence contracts/common.md#clear-and-simple-design The selected parent joined with the user's name.
@@ -66,9 +69,12 @@ export namespace unpluginState {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A changed temporary directory asks for a new answer.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
-  export function userDirectory(projectRoot: string): string {
+  export function userDirectory(
+    projectRoot: string,
+    temporaries?: Iterable<string>,
+  ): string {
     return path.join(
-      systemTempOutsideProject(projectRoot),
+      systemTempOutsideProject(projectRoot, [], temporaries),
       userDirectoryName(),
     );
   }

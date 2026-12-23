@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { unpluginState } from "../../../../../packages/ttsc/src/internal/unpluginState";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
@@ -21,7 +22,8 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  *    builds and the files.
  * 2. Clean with a project-wide Go cache directory and with the user's own cache
  *    inside the named directory. The prepared binary must stay.
- * 3. Clean the project, then clean again with nothing left.
+ * 3. Clean the project and what bundler sessions kept for it in the temporary
+ *    directory of the account, then clean again with nothing left.
  *
  * @evidence contracts/testing.md#behavioral-verification The command dispatcher runs whole over a real project and cache; the reported paths are read back from disk.
  * @evidence contracts/testing.md#independent-expectations The binary's bytes, the number of builds and the reports are written out here.
@@ -41,6 +43,9 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
       "host/main.go": "package main\n",
       "plugins/host.cjs": "// host\n",
     }),
+  );
+  const temporary = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-prepare-temporary-"),
   );
   const file = (name: string): string => path.join(root, ...name.split("/"));
   fs.mkdirSync(file("node_modules"));
@@ -96,6 +101,7 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
           ...environment,
         },
         run: (command) => go.run(command),
+        temporary,
       },
     );
     return { builds, status, stderr, stdout };
@@ -157,9 +163,27 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
   kept("a directory with the user's Go cache stays");
 
   // 3. Clean.
+  const user = path.join(temporary, unpluginState.userDirectoryName());
+  const kinds = [
+    path.join(unpluginState.fallbackHostDirectory(user, root), "records"),
+    path.join(
+      user,
+      unpluginState.COMPILES,
+      `${unpluginState.compilePrefix(root)}.json`,
+    ),
+  ];
+  for (const kind of kinds) {
+    fs.mkdirSync(path.dirname(kind), { recursive: true });
+    fs.writeFileSync(kind, "{}");
+  }
   const cleaned = ttsc(["clean"]);
   assert.equal(cleaned.status, 0, cleaned.stderr);
   assert.equal(fs.existsSync(binary), false);
+  assert.deepEqual(
+    kinds.filter((kind) => fs.existsSync(kind)),
+    [],
+    "the state of the user is that of the given temporary directory",
+  );
   const removed = [...cleaned.stdout.matchAll(/^ttsc: removed (.+)$/gm)].map(
     ([, name]) => path.resolve(root, name!),
   );
@@ -168,7 +192,10 @@ export function test_prepare_builds_what_clean_removes_and_neither_goes_further(
     cleaned.stdout,
   );
   for (const directory of removed)
-    assert.ok(directory.startsWith(cache + path.sep), directory);
+    assert.ok(
+      [cache, user].some((owned) => directory.startsWith(owned + path.sep)),
+      directory,
+    );
   assert.equal(fs.existsSync(file("host/main.go")), true);
   assert.equal(
     ttsc(["clean"]).stdout,

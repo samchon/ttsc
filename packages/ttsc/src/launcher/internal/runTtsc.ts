@@ -15,6 +15,7 @@ import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { cleanCompilerCaches } from "../../internal/cleanCompilerCaches";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
+import { unpluginState } from "../../internal/unpluginState";
 import { legacyGlobalCacheTargets } from "../../plugin/internal/source/legacyGlobalCacheTargets";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
@@ -200,6 +201,9 @@ function runClean(argv: readonly string[], output: ICommandHost): number {
     // Someone who upgraded gets the disk of the pre-0.17 machine-global cache
     // back.
     others: () => legacyGlobalCacheTargets(environment, directories),
+    userDirectory:
+      directories &&
+      ((root) => unpluginState.userDirectory(root, [directories.tmpdir()])),
   });
   if (removed.length === 0 && kept.length === 0) {
     output.stdout.write(
@@ -575,6 +579,9 @@ interface ICommandHost extends IOutput {
   /** The environment that selects caches and the tools of `prepare`. */
   environment?: NodeJS.ProcessEnv;
 
-  /** The account's directories, where earlier releases kept their caches. */
+  /**
+   * The account's directories, where earlier releases kept their caches and the
+   * bundler adapters keep the state of the user.
+   */
   directories?: Pick<typeof os, "homedir" | "tmpdir">;
 }

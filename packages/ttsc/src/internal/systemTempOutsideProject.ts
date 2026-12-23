@@ -28,6 +28,10 @@ import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
  * owner of private state shares one placement policy instead of failing or
  * turning its state off. The call throws only when that is unavailable too.
  *
+ * @param projectRoot Project whose tree the directory must not lie in.
+ * @param additionalProjectRoots Other project trees to stay outside of.
+ * @param temporaries The system temporary directories to consider, in order;
+ *   those of this process and platform by default.
  * @evidence contracts/common.md#principled-implementation Both sides are physically resolved. Supplied project roots, a marked invocation directory and project markers along the temp ancestry, worktree and workspace boundaries included, block placement for every candidate, including the Windows account temp supplied independently of USERPROFILE. Only the OS account home's own markers are exempt. The ignored installation cache is the one project location the #1888 policy admits.
  * @evidence contracts/common.md#clear-and-simple-design One selector serves every owner of private state, with the installation directory as its last candidate. Each caller owns any required mkdir, payload and cleanup below the returned physical path.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The function never creates a missing TEMP. The only directory inside a project it returns is the physically verified private directory below `node_modules`.
@@ -40,11 +44,16 @@ import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 export function systemTempOutsideProject(
   projectRoot: string,
   additionalProjectRoots: readonly string[] = [],
+  temporaries?: Iterable<string>,
 ): string {
-  for (const candidate of systemTempOutsideProject.candidates(projectRoot, [
-    ...additionalProjectRoots,
-    ...systemTempOutsideProject.invocationRoot(process.cwd()),
-  ]))
+  for (const candidate of systemTempOutsideProject.candidates(
+    projectRoot,
+    [
+      ...additionalProjectRoots,
+      ...systemTempOutsideProject.invocationRoot(process.cwd()),
+    ],
+    temporaries,
+  ))
     return candidate.directory;
   throw new Error(
     `ttsc: no existing system temporary directory outside ${projectRoot}`,
