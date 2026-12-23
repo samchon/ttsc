@@ -90,7 +90,8 @@ func checkAwaitThenableExpression(ctx *Context, node *shimast.Node) {
   }
   message := "Unexpected `await` of a non-Promise (non-\"Thenable\") value."
   // Match upstream's suggestion exactly: delete the keyword token while
-  // preserving all trivia between it and the operand.
+  // preserving all trivia between it and the operand. Only `+await+x` needs
+  // a space in its place.
   startPos, _ := tokenRange(ctx.File, node)
   awaitEnd := startPos + len("await")
   if startPos < 0 || awaitEnd > expr.Expression.Pos() {
@@ -101,7 +102,7 @@ func checkAwaitThenableExpression(ctx *Context, node *shimast.Node) {
     node,
     message,
     "Remove unnecessary `await`.",
-    TextEdit{Pos: startPos, End: awaitEnd, Text: ""},
+    TextEdit{Pos: startPos, End: awaitEnd, Text: spliceText(ctx.File.Text(), startPos, awaitEnd, "")},
   )
 }
 

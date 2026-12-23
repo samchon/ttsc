@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Each rule runs through the engine, and the fix or the suggestion is applied to the source and compared whole.
 // @evidence contracts/testing.md#independent-expectations ECMAScript's tokenization and automatic semicolon insertion decide where a space or a report without a fix is needed.
 // @evidence contracts/testing.md#distinguishing-cases Each unsafe source has a neighbor that keeps the plain edit, so neither a blanket space nor a blanket refusal passes.
-// @evidence contracts/testing.md#execution-ownership Sources stay in memory. Only the two rules that resolve a global load a Program.
+// @evidence contracts/testing.md#execution-ownership Sources stay in memory. Only the rules that resolve a global or a type load a Program.
 func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
   for _, tc := range []struct{ before, after, text, want string }{
     {"return", "?1:2", "x", " x"},
@@ -47,6 +47,7 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     cast       = "no-extra-boolean-cast"
     dot        = "dot-notation"
     asConst    = "typescript/prefer-as-const"
+    await      = "typescript/await-thenable"
     restricted = "typescript/no-restricted-types"
     condition  = "unicorn/prefer-simple-condition-first"
     solid      = "solid/imports"
@@ -116,6 +117,9 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     {ternary, "const v = (a /* why */) ? true : false;", "const v = !!(a /* why */);", ""},
     {ternary, "function f() { return(a)?true:true; }", "function f() { return true; }", ""},
     {ternary, "function f() { return (a)?true:true; }", "function f() { return true; }", ""},
+
+    {await, "async function f() { return +await+1; }", "async function f() { return + +1; }", "Remove unnecessary `await`."},
+    {await, "async function f() { return -await+1; }", "async function f() { return -+1; }", "Remove unnecessary `await`."},
 
     {constraint, "type F = <A extends /* why */ unknown>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},
     {constraint, "type F = <A /* why */ extends any>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},
