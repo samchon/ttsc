@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 
+import { detachText } from "../../../internal/detachText";
 import { readJsonFile } from "../project/readJsonFile";
 
 /**
@@ -33,7 +34,7 @@ export namespace SourceImports {
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
    * @evidence contracts/performance.md#efficient-algorithms One reading and one pass per pattern.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The text is dropped on return.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy and refers to no part of it.
    */
   export function read(file: string): Imports {
     let text: string;
@@ -53,7 +54,7 @@ export namespace SourceImports {
     const located = (specifier: string): string =>
       /^\.{1,2}(?:\/|$)/.test(specifier)
         ? path.resolve(directory, specifier)
-        : specifier;
+        : detachText(specifier);
     const bindings = new Set<string>();
     const effects = new Set<string>();
     for (const [, keyword, call, , specifier] of text.matchAll(IMPORT))
@@ -62,9 +63,11 @@ export namespace SourceImports {
       );
     const references = new Set<string>();
     for (const [, kind, , name] of text.matchAll(REFERENCE))
-      references.add(kind === "path" ? path.resolve(directory, name!) : name!);
+      references.add(
+        kind === "path" ? path.resolve(directory, name!) : detachText(name!),
+      );
     for (const [, name] of text.matchAll(JSX_SOURCE))
-      references.add(`${name}/jsx-runtime`);
+      references.add(`${detachText(name!)}/jsx-runtime`);
     return {
       bindings: [...bindings],
       effects: [...effects],

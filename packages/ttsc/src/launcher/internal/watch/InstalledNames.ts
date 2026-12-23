@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { detachText } from "../../../internal/detachText";
+
 /**
  * Tell which packages the Program's installed members can look for
  * (samchon/ttsc#2595).
@@ -21,7 +23,7 @@ import path from "node:path";
  * @evidence contracts/portability.md#os-neutral-implementation Names are compared in lower case, which can only keep one package more.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each text, then one lookup per member and asked name.
  * @evidence contracts/performance.md#reuse-equivalent-work A member is read again only when its fingerprint moved.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The names of present members are kept, not their text, until `forget`.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The names of present members are kept until `forget`, as copies that refer to no part of a text.
  */
 export class InstalledNames {
   private texts = new Map<string, Text>();
@@ -117,7 +119,10 @@ function namesIn(file: string): ReadonlySet<string> | undefined {
     return undefined;
   }
   const names = new Set<string>();
-  for (const match of text.matchAll(QUOTED)) names.add(match[2]!.toLowerCase());
+  for (const match of text.matchAll(QUOTED)) {
+    const name = match[2]!.toLowerCase();
+    if (!names.has(name)) names.add(detachText(name));
+  }
   return names;
 }
 
