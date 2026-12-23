@@ -688,7 +688,7 @@ func (s *solidState) reportInnerHTML(ctx *Context) {
     case "dangerouslySetInnerHTML":
       ctx.Report(attr, "Solid has no `dangerouslySetInnerHTML`; use `innerHTML`.")
     case "innerHTML":
-      html, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+      html, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
       switch opening := attr.Parent.Parent; {
       case kind != "string":
         ctx.Report(attr, "Avoid innerHTML in Solid JSX.")
@@ -728,7 +728,7 @@ func (s *solidState) reportEventHandlers(ctx *Context) {
     if !solidAttrOnDOM(attr) || !solidHandlerName.MatchString(name) {
       continue
     }
-    _, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+    _, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
     if attr.AsJsxAttribute().Initializer == nil || kind == "string" || kind == "number" {
       ctx.Report(attr, "Solid renders this value as an attribute, not as an event handler; name it `attr:"+name+"` if that is meant.")
       continue
@@ -749,7 +749,7 @@ func (s *solidState) reportArrayHandlers(ctx *Context) {
       !solidHandlerName.MatchString(name) && !strings.HasPrefix(name, "on:") {
       continue
     }
-    if handler := solidTrace(ctx, solidJSXAttrExpression(attr)); handler != nil &&
+    if handler := tracedValue(ctx, solidJSXAttrExpression(attr)); handler != nil &&
       handler.Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(attr, "Passing an array as an event handler is type-unsafe.")
     }
@@ -830,7 +830,7 @@ func (s *solidState) reportScriptURLs(ctx *Context) {
     if identifierText(attr.Name()) == "" {
       continue
     }
-    value, kind, _ := solidConstant(ctx, solidJSXAttrExpression(attr))
+    value, kind, _ := constantValue(ctx, solidJSXAttrExpression(attr))
     if kind != "string" {
       continue
     }
@@ -926,10 +926,10 @@ func (s *solidState) reportReactDeps(ctx *Context) {
     if name != "createEffect" && name != "createMemo" {
       continue
     }
-    callback := solidTrace(ctx, call.Arguments.Nodes[0])
+    callback := tracedValue(ctx, call.Arguments.Nodes[0])
     dependencies := call.Arguments.Nodes[1]
     if solidIsFunction(callback) && len(callback.Parameters()) == 0 &&
-      solidTrace(ctx, dependencies).Kind == shimast.KindArrayLiteralExpression {
+      tracedValue(ctx, dependencies).Kind == shimast.KindArrayLiteralExpression {
       ctx.Report(stripParens(dependencies), "Solid automatically tracks dependencies; remove React-style dependency arrays.")
     }
   }
@@ -1027,103 +1027,10 @@ func solidMergesThroughProxy(ctx *Context, argument *shimast.Node) bool {
   if argument.Kind == shimast.KindSpreadElement {
     return true
   }
-  value := solidTrace(ctx, argument)
+  value := tracedValue(ctx, argument)
   name := identifierText(value)
   return solidIsFunction(value) ||
     name != "" && !strings.Contains(name, "props") && !strings.Contains(name, "Props")
-}
-
-// solidTrace follows a name through the variables that nothing writes to again.
-// It returns the value behind it, or the function, class or import that declares
-// it, or else the last name it reached.
-func solidTrace(ctx *Context, node *shimast.Node) *shimast.Node {
-  seen := map[*shimast.Node]bool{}
-  for {
-    node = unwrapReferenceExpression(node)
-    if node == nil || node.Kind != shimast.KindIdentifier || seen[node] {
-      return node
-    }
-    seen[node] = true
-    binding := lexicalScopesOf(ctx, node).bindingOf(node)
-    if binding == nil {
-      return node
-    }
-    switch binding.declaration.Kind {
-    case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression,
-      shimast.KindClassDeclaration, shimast.KindClassExpression,
-      shimast.KindImportClause, shimast.KindImportSpecifier, shimast.KindNamespaceImport,
-      shimast.KindImportEqualsDeclaration:
-      return binding.declaration
-    case shimast.KindVariableDeclaration:
-      initializer := binding.declaration.Initializer()
-      if initializer == nil || binding.declaration.Name() != binding.name || securityFactsOf(ctx).writes(ctx, binding) {
-        return node
-      }
-      node = initializer
-    default:
-      return node
-    }
-  }
-}
-
-// solidConstant returns the primitive that an expression spells, with its kind:
-// a literal, a template or a concatenation of such values, and a name that
-// stands for one. It evaluates no call and no arithmetic.
-func solidConstant(ctx *Context, node *shimast.Node) (value, kind string, ok bool) {
-  return solidConstantWithin(ctx, node, map[*shimast.Node]bool{})
-}
-
-// solidConstantWithin evaluates one part of a constant. The values in progress
-// are open, and one that needs itself, as in `var a = a + "b"`, is no constant.
-func solidConstantWithin(ctx *Context, node *shimast.Node, open map[*shimast.Node]bool) (value, kind string, ok bool) {
-  node = solidTrace(ctx, node)
-  if node == nil || open[node] {
-    return "", "", false
-  }
-  open[node] = true
-  defer delete(open, node)
-  switch node.Kind {
-  case shimast.KindTemplateExpression:
-    template := node.AsTemplateExpression()
-    value = template.Head.Text()
-    for _, span := range template.TemplateSpans.Nodes {
-      part, _, known := solidConstantWithin(ctx, span.Expression(), open)
-      if !known {
-        return "", "", false
-      }
-      value += part + span.AsTemplateSpan().Literal.Text()
-    }
-    return value, "string", true
-  case shimast.KindBinaryExpression:
-    binary := node.AsBinaryExpression()
-    if binary.OperatorToken.Kind != shimast.KindPlusToken {
-      return "", "", false
-    }
-    left, leftKind, leftKnown := solidConstantWithin(ctx, binary.Left, open)
-    right, rightKind, rightKnown := solidConstantWithin(ctx, binary.Right, open)
-    if !leftKnown || !rightKnown || leftKind != "string" && rightKind != "string" {
-      return "", "", false
-    }
-    return left + right, "string", true
-  case shimast.KindPrefixUnaryExpression:
-    prefix := node.AsPrefixUnaryExpression()
-    if prefix.Operator != shimast.KindMinusToken && prefix.Operator != shimast.KindPlusToken {
-      return "", "", false
-    }
-    value, kind, ok = solidConstantWithin(ctx, prefix.Operand, open)
-    if !ok || kind != "number" {
-      return "", "", false
-    }
-    if prefix.Operator == shimast.KindMinusToken && value != "0" {
-      if positive, negative := strings.CutPrefix(value, "-"); negative {
-        value = positive
-      } else {
-        value = "-" + value
-      }
-    }
-    return value, kind, true
-  }
-  return referencePrimitiveValue(node)
 }
 
 func (s *solidState) reportPreferClassList(ctx *Context) {
@@ -1285,7 +1192,7 @@ func (s *solidState) reportStyleProp(ctx *Context) {
       }
       name, known := staticPropertyName(key)
       if !known && key.Kind == shimast.KindComputedPropertyName {
-        name, _, known = solidConstant(ctx, key.Expression())
+        name, _, known = constantValue(ctx, key.Expression())
       }
       // A custom property is case-sensitive and keeps the case of its name.
       if !known || strings.HasPrefix(name, "--") {
@@ -1301,7 +1208,7 @@ func (s *solidState) reportStyleProp(ctx *Context) {
       } else if property.Kind != shimast.KindShorthandPropertyAssignment {
         continue
       }
-      if number, kind, _ := solidConstant(ctx, value); kind == "number" && number != "0" && solidTakesLength(name) {
+      if number, kind, _ := constantValue(ctx, value); kind == "number" && number != "0" && solidTakesLength(name) {
         ctx.Report(value, "Numeric Solid style values need explicit units.")
       }
     }
