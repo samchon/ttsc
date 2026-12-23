@@ -310,9 +310,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-empty-file"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `for...of` over index-based `for` loops over arrays. A loop without
-   * a block as body, or one that uses the array for more than reading the
-   * current element, is accepted.
+   * Prefer `for...of` over index-based `for` loops over arrays, also where the
+   * loop keeps the length, as in `let i = 0, n = xs.length`. A loop without a
+   * block as body, one that uses the array for more than reading the current
+   * element, and one that assigns the index or the kept length are accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
    */
@@ -484,7 +485,11 @@ export interface ITtscLintUnicornRules {
   /**
    * Reject defining a property named `then` on objects, modules, or classes —
    * `await` and Promise resolution accidentally invoke it. An assignment,
-   * `Object.defineProperty` and `Object.fromEntries` define it too.
+   * `Object.defineProperty` and `Object.fromEntries` define it too, and a
+   * computed key counts when it is a name for the text `"then"`.
+   *
+   * Unlike upstream, an exported `enum then` and `export * as then` count,
+   * because `await import()` resolves a namespace that has the name from them.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-thenable.md
    */

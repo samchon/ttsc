@@ -168,11 +168,16 @@ export interface ITtscLintTypeScriptRules {
    * import has no runtime cost.
    *
    * Default, namespace and named imports are read alike. A name used only as a
-   * type beside a value in one import is reported too. An import that the file
-   * does not use, re-exports, or names in a decorated signature is
-   * accepted. In a file with JSX, so is one that may import the JSX factory:
-   * `React`, a name without a written use, or one that qualifies a type, as `h`
-   * in `h.JSX`.
+   * type beside a value in one import is reported too, and so is a type written
+   * as `import("a").B`. An import that the file does not use or re-exports is
+   * accepted. So is one with import attributes that holds only types, because a
+   * type import may not have them.
+   *
+   * The rule does not read the compiler options, so two forms pass that upstream
+   * decides by them. The type of a decorated signature counts as a value, where
+   * upstream skips every import of a file that emits decorator metadata. In a
+   * file with JSX, an import that may be the JSX factory passes: `React`, a name
+   * without a written use, or one that qualifies a type, as `h` in `h.JSX`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-imports
    */
@@ -924,8 +929,9 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Prefer a function type over an interface or an object type literal that
-   * declares only a single call signature — the function type is shorter and
-   * composes better with structural typing.
+   * declares only a single call or construct signature — the function type is
+   * shorter and composes better with structural typing. A signature without a
+   * return type is accepted.
    *
    * Unlike upstream, an interface that merges with another declaration of its
    * name is accepted, because a type alias cannot merge.
@@ -1144,12 +1150,12 @@ export interface ITtscLintTypeScriptRules {
    * lexically, so `[10, 2, 1].sort()` returns `[1, 10, 2]` — almost never the
    * intent. Type-aware via the Checker: only fires when the receiver is
    * provably an array or tuple, so user-defined methods named `sort` /
-   * `toSorted` on non-array types do not trigger the rule. An array that holds
-   * nothing but strings passes.
+   * `toSorted` on non-array types do not trigger the rule. An array or a tuple
+   * that holds nothing but strings passes.
    *
    * The Checker decides two cases that upstream leaves out: a list that may be
-   * missing (`list?.sort()`) counts as a list, and a tuple or a union of string
-   * arrays counts as strings.
+   * missing (`list?.sort()`) counts as a list, and a union of string arrays
+   * counts as strings.
    *
    * @reference https://typescript-eslint.io/rules/require-array-sort-compare
    */

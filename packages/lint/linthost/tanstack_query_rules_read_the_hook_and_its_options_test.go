@@ -37,8 +37,11 @@ func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
     {"no-rest-destructuring", named + "const { a } = useQuery(b); const [...c] = useQueries(d); const { ...e } = useMutation(f); const { ...g } = run(h); const i = run(j); const { ...k } = i; f({ ...i });", nil},
     // A rest inside the pattern of one member leaves the result itself alone.
     {"no-rest-destructuring", named + "const { l: { ...m } } = useInfiniteQuery(n); const { ...o } = useQueries(p);", nil},
-    {"no-rest-destructuring", space + "const { ...a } = q.useSuspenseQuery(b); const { ...c } = r.useQuery(d);", []string{"{ ...a }"}},
+    // The page of the family counts a renamed hook and one read from a namespace
+    // against upstream: they are the same functions.
+    {"no-rest-destructuring", space +"const { ...a } = q.useSuspenseQuery(b); const { ...c } = r.useQuery(d);", []string{"{ ...a }"}},
     {"no-rest-destructuring", other + "const { ...a } = useQuery(b); const { ...c } = q.useQuery(d);", nil},
+    {"no-rest-destructuring", "import { useQuery } from '@tanstack/react-query-devtools'; const { ...a } = useQuery(b);", nil},
 
     {"stable-query-client", named + "function App() { new QueryClient(1); } const useB = () => new QueryClient(2); const C = function () { return new QueryClient(3); }; function use() { new QueryClient(4); }", []string{"new QueryClient(1)", "new QueryClient(2)", "new QueryClient(3)", "new QueryClient(4)"}},
     {"stable-query-client", named + "new QueryClient(); function app() { new QueryClient(); } async function App() { new QueryClient(); } const B = async () => new QueryClient(); function C() { const [c] = useState(() => new QueryClient()); } const d = function E() { new QueryClient(); }; function D() { new Other(); }", nil},
@@ -60,6 +63,8 @@ func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
     {"prefer-query-options", named + "useQuery({ queryKey: [] }); usePrefetchQuery({ queryFn: a }); many({ queries: [{ queryFn: b }, c] });", []string{"{ queryKey: [] }", "{ queryFn: a }", "{ queryFn: b }"}},
     {"prefer-query-options", named + "useQueries({ queries: a.map((b) => ({ queryKey: [b] })) }); useQueries({ queries: a.map((b) => { return b ? { queryKey: [1] } : b && { queryFn: c }; }) });", []string{"{ queryKey: [b] }", "{ queryKey: [1] }", "{ queryFn: c }"}},
     {"prefer-query-options", named + "const a = useQueryClient(); const b = a; b.fetchQuery({ queryKey: [1] }); new QueryClient().setQueryData([2] as const, c); a.invalidateQueries({ queryKey: [3] }); useIsFetching({ queryKey: [4] });", []string{"{ queryKey: [1] }", "[2] as const", "{ queryKey: [3] }", "{ queryKey: [4] }"}},
+    // The page of the rule leaves a client alone that the file writes again.
+    {"prefer-query-options", named + "useQueries({ queries: [({ queryKey: [1] })] }); let a = useQueryClient(); a.fetchQuery({ queryKey: [2] }); let b = useQueryClient(); b = c; b.fetchQuery({ queryKey: [3] });", []string{"{ queryKey: [1] }", "{ queryKey: [2] }"}},
     {"prefer-query-options", named + "useQuery({ enabled: a }); useQuery(b); useQuery(); useMutation({ queryKey: [] }); queryOptions({ queryKey: [] }); many({ queryFn: a });", nil},
     {"prefer-query-options", named + "const a = useQueryClient(); a.getQueryData(b.queryKey); a.invalidateQueries({ queryKey: b.queryKey }); a.clear({ queryKey: [] }); c.getQueryData([]); { const a = c; a.getQueryData([]); }", nil},
   } {

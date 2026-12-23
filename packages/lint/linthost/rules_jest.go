@@ -2,6 +2,8 @@ package linthost
 
 import (
   "fmt"
+  "regexp"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -421,12 +423,25 @@ func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
 }
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
-  forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    if title := jestCallArgument(call, 0); title != nil && !isTestTitle(title) {
-      ctx.Report(node, "Jest test title must be a non-empty string.")
+  forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    title := jestCallArgument(call, 0)
+    if title == nil {
+      return
+    }
+    reportTestTitle(ctx, node, title, "Jest", chain[0])
+    // Only the rows of an array fill in specifiers. A tagged table has names.
+    if jestChainHas(chain, "each") && stripParens(call.Expression).Kind == shimast.KindCallExpression {
+      text := strings.ReplaceAll(stringLiteralText(title), "%%", "")
+      if specifier := jestUnknownSpecifier.FindString(text); specifier != "" {
+        ctx.Report(title, "Jest knows no format specifier `"+specifier+"`.")
+      }
     }
   })
 }
+
+// jestUnknownSpecifier matches a format specifier that the title of
+// `test.each(rows)` does not support.
+var jestUnknownSpecifier = regexp.MustCompile(`%[^psdifjo#$%]`)
 
 func runJestNoDuplicateHooks(ctx *Context, root *shimast.Node) {
   seen := map[string]*shimast.Node{}

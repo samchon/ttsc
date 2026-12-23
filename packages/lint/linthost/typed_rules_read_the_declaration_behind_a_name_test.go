@@ -196,9 +196,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
     {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
     // The page of the rule states these two readings of the types, which upstream
-    // does not have: a list that may be missing is one, and a tuple or a union of
-    // string arrays holds strings.
-    {rule: "require-array-sort-compare", source: "declare const xs: number[] | undefined;\nxs?.sort();\nfunction f<T extends number[]>(t: T) { t.toSorted(); }", lines: []int{2, 3}},
+    // does not have: a list that may be missing is one, and a union of string
+    // arrays holds strings.
+    {rule: "require-array-sort-compare", source: "declare const xs: number[] | undefined, ss: string[] | ['a'];\nxs?.sort(); ss.sort();\nfunction f<T extends number[]>(t: T) { t['toSorted'](); }", lines: []int{2, 3}},
     // Strings are sorted as strings, which is the default of `ignoreStringArrays`.
     {rule: "require-array-sort-compare", source: "declare const a: string[], b: readonly ('x' | 'y')[], c: [string, 'z'], d: string[] | undefined;\na.sort(); b.toSorted(); c.sort(); d?.sort();\nfunction f<T extends string>(t: T[]) { t.sort(); }"},
     {rule: "require-array-sort-compare", source: "declare const a: (string | number)[], b: [string, number], c: string[] | number[], d: any[];\na.sort();\nb.sort();\nc.sort();\nd.sort();", lines: []int{2, 3, 4, 5}},
@@ -259,6 +259,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     // One path without a value is enough, since the cache takes no `undefined`.
     {rule: "tanstack-query/no-void-query-fn", source: query + "use({ queryFn: () => {} });\nuse({ queryFn: async () => { return; } });\nuse({ queryFn: load });\nuse({ queryFn: () => { if (flag) return; return 1; } });\nuse({ queryFn() {} });\n{ const queryFn = load; use({ queryFn }); }", lines: []int{2, 3, 4, 5, 6, 7}, texts: []string{"() => {}", "async () => { return; }", "load", "() => { if (flag) return; return 1; }", "queryFn() {}", "queryFn"}},
     {rule: "tanstack-query/no-void-query-fn", source: query + "use({ queryFn: () => 1 }); use({ queryFn: async () => null }); use({ queryFn: unknown }); use({ queryFn: () => { load(); throw new Error(); } }); use({ select: () => {} });"},
+    // The hook awaits any thenable, and one may promise itself.
+    {rule: "tanstack-query/no-void-query-fn", source: query + "interface Own { then(done: (value: Own) => void): void } declare const a: PromiseLike<void>, b: PromiseLike<number>, c: Own;\nuse({ queryFn: () => a });\nuse({ queryFn: () => b }); use({ queryFn: () => c });", lines: []int{3}, texts: []string{"() => a"}},
     // RTK Query has an option of the same name, which may return nothing.
     {rule: "tanstack-query/no-void-query-fn", source: "declare const builder: { query(options: object): void };\nbuilder.query({ queryFn: () => {} });"},
   }

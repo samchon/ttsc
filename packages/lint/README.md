@@ -445,7 +445,7 @@ Source: [`typescript-eslint`](https://github.com/typescript-eslint/typescript-es
 - [`typescript/prefer-as-const`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-as-const.ts): prefers `as const` over literal type assertions and matching literal type annotations on variables and class properties.
 - [`typescript/prefer-enum-initializers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-enum-initializers.ts): requires explicit enum member initializers.
 - [`typescript/prefer-find`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/typescript-prefer-find.ts): prefer `array.find(predicate)` over `array.filter(predicate)[0]` / `.shift()` when only the first match is needed.
-- [`typescript/prefer-function-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-function-type.ts): prefers a function type over an interface or object type literal that only has a call signature.
+- [`typescript/prefer-function-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-function-type.ts): prefers a function type over an interface or object type literal that only has a call or construct signature.
 - [`typescript/prefer-includes`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/typescript-prefer-includes.ts): prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching `=== -1`, `>= 0`, `< 0`, `> -1` shapes) on array, tuple, and string receivers (type-aware).
 - [`typescript/prefer-literal-enum-member`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-literal-enum-member.ts): prefers literal enum member initializers over computed expressions.
 - [`typescript/prefer-namespace-keyword`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-namespace-keyword.ts): prefers `namespace` over TypeScript's legacy `module` keyword.
@@ -477,7 +477,7 @@ React TSX rules, Hooks correctness, JSX safety, the React Compiler subset, and F
 
 Source: [`eslint-plugin-react`](https://github.com/jsx-eslint/eslint-plugin-react), [`eslint-plugin-react-hooks`](https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks), [`eslint-plugin-react-refresh`](https://github.com/ArnaudBarre/eslint-plugin-react-refresh).
 
-- [`react/button-has-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-button-has-type.tsx): requires explicit valid `type` values on JSX `button` elements.
+- [`react/button-has-type`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-button-has-type.tsx): requires explicit valid `type` values on `button` elements, in JSX and in `React.createElement`.
 - [`react/component-hook-factories`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-component-hook-factories.tsx): rejects nested component or Hook factories that call Hooks.
 - [`react/display-name`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-display-name.tsx): require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named, by passing a named function, assigning the call to a variable or property, or exporting it as the default.
 - [`react/exhaustive-deps`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-exhaustive-deps.tsx): reports high-confidence missing identifier dependencies in `useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, and `useCallback`.
@@ -489,7 +489,7 @@ Source: [`eslint-plugin-react`](https://github.com/jsx-eslint/eslint-plugin-reac
 - [`react/jsx-no-target-blank`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-jsx-no-target-blank.tsx): reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that does not also carry `rel="noreferrer"` (or `rel="noopener noreferrer"`).
 - [`react/jsx-no-undef`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-jsx-no-undef.tsx): reject JSX elements whose tag is an uppercase identifier with no value-level declaration anywhere in the source file.
 - [`react/jsx-no-useless-fragment`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-jsx-no-useless-fragment.tsx): reject JSX fragments that wrap exactly one element child or have no meaningful content. The child (or nothing) can be returned directly.
-- [`react/no-array-index-key`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-no-array-index-key.tsx): rejects array map index parameters as JSX keys.
+- [`react/no-array-index-key`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-no-array-index-key.tsx): rejects the index parameter of an array method as a React key.
 - [`react/no-children-prop`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-no-children-prop.tsx): rejects passing children through a JSX `children` prop.
 - [`react/no-danger`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-no-danger.tsx): rejects `dangerouslySetInnerHTML`.
 - [`react/no-danger-with-children`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/react-no-danger-with-children.tsx): rejects combining `dangerouslySetInnerHTML` with children.
@@ -641,7 +641,7 @@ Source: [`eslint-plugin-jest`](https://github.com/jest-community/eslint-plugin-j
 - [`jest/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`jest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-describe-callback.ts): validate the shape of Jest `describe` callbacks.
 - [`jest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-expect.ts): validate `expect(...)` arity and matcher chaining: exactly one argument, terminated by a matcher call, and async matchers properly awaited.
-- [`jest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-title.ts): require non-empty Jest test and `describe` titles that show their text.
+- [`jest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/jest-valid-title.ts): require non-empty Jest test and `describe` titles that show their text, without spaces around it or the name of the function in front.
 
 ### Vitest
 
@@ -661,7 +661,7 @@ Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vi
 - [`vitest/prefer-to-have-length`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-prefer-to-have-length.ts): prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-describe-callback.ts): validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-expect.ts): validate `expect(...)` arity and matcher chaining: a value with an optional message, terminated by a matcher call, and async matchers properly awaited.
-- [`vitest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-title.ts): require non-empty Vitest test and `describe` titles that show their text.
+- [`vitest/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/vitest-valid-title.ts): require non-empty Vitest test and `describe` titles that show their text, without spaces around it or the name of the function in front.
 
 ### Testing Library
 
@@ -735,7 +735,7 @@ Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/esl
 - [`playwright/require-to-throw-message`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-require-to-throw-message.ts): require a message argument on `expect(...).toThrow(...)`.
 - [`playwright/valid-describe-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-describe-callback.ts): validate the shape of Playwright `test.describe` callbacks.
 - [`playwright/valid-expect`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-expect.ts): validate the arguments of `expect(...)`.
-- [`playwright/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-title.ts): require non-empty Playwright test and `describe` titles, reading a `const` behind a name.
+- [`playwright/valid-title`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/playwright-valid-title.ts): require non-empty Playwright test, `describe` and step titles, without spaces around them or the name of the function in front, reading a `const` behind a name.
 
 ### Cypress
 

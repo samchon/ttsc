@@ -47,9 +47,9 @@ func unicornNamesOwnClass(ctx *Context, node, class *shimast.Node) bool {
   if node.Kind == shimast.KindMetaProperty {
     return nodeText(ctx.File, node) == "new.target"
   }
-  if member, ok := referenceMemberParts(node); ok {
-    return member.staticKey != nil && *member.staticKey == "constructor" &&
-      stripParens(member.object).Kind == shimast.KindThisKeyword
+  if node.Kind == shimast.KindPropertyAccessExpression {
+    return node.AsPropertyAccessExpression().QuestionDotToken == nil && identifierText(node.Name()) == "constructor" &&
+      stripParens(node.Expression()).Kind == shimast.KindThisKeyword
   }
   if name := identifierText(node); name == "" || name != identifierText(class.Name()) {
     return false

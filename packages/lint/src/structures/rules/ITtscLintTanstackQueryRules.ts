@@ -7,6 +7,10 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  * `no-rest-destructuring` and `no-void-query-fn` read types; the other rules
  * read imports and syntax alone. No check executes TanStack Query.
  *
+ * A hook or `QueryClient` counts when it is imported from a package named
+ * `@tanstack/*-query`. Unlike upstream, one imported under another name or read
+ * from a namespace counts too, because it is the same function.
+ *
  * @reference https://github.com/TanStack/query/tree/main/packages/eslint-plugin-query
  *
  * @evidence contracts/common.md#principled-implementation Explicit optional tanstack-query identifiers accept the shared severity forms, representing independent source policies without admitting undeclared option objects.
@@ -88,6 +92,9 @@ export interface ITtscLintTanstackQueryRules {
    * `queries` of `useQueries`, or a fetching method of a query client takes
    * them. The other client methods and `useIsFetching` are reported for a key
    * written as an array. The check does not compare keys across calls.
+   *
+   * A variable stands for a client unless the file writes to it again. Upstream
+   * reads its first value even then, although it may hold another object.
    *
    * @reference https://tanstack.com/query/latest/docs/eslint/prefer-query-options
    */

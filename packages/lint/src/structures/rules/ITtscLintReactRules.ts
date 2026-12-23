@@ -24,10 +24,11 @@ export interface ITtscLintReactRules {
   /**
    * Require explicit, valid `type` values on JSX `<button>` elements
    * (`"button"`, `"submit"`, `"reset"`) — the HTML default of `"submit"` causes
-   * accidental form submissions.
+   * accidental form submissions. `React.createElement("button")` needs one too,
+   * and both arms of a condition have to be valid.
    *
-   * Unlike upstream, an expression such as `type={kind}` is accepted, because
-   * the type of the prop already allows only the three values.
+   * Unlike upstream, any other expression, such as `type={kind}`, is accepted,
+   * because the type of the prop already allows only the three values.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/button-has-type.md
    */
@@ -152,9 +153,12 @@ export interface ITtscLintReactRules {
    * Reject `key={index}` patterns inside JSX lists — array index keys reorder
    * incorrectly on insertion.
    *
-   * A string built from the index is reported too: a template, a concatenation,
-   * `String(index)` or `index.toString()`. The rule reads the elements that a
-   * callback of `map` or `flatMap` returns.
+   * A key built from the index is reported too: a template, an operation such as
+   * `index + 1`, `String(index)` or `index.toString()`. The rule knows the index
+   * that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`, `every`,
+   * `some`, `reduce`, `reduceRight`, `Children.map` and `Children.forEach` hand
+   * to a callback, at any depth inside it. It reads the `key` of
+   * `React.createElement` and `React.cloneElement` as well.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md
    */

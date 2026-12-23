@@ -117,19 +117,38 @@ func runsConditionally(node *shimast.Node, blockOf testBlockOf, kinds ...shimast
   return false
 }
 
-// isTestTitle reports whether the argument of a test or a suite is a title: a
-// text that is not blank. The run completes a template or a concatenation with a
-// text, so the source cannot call one of them empty.
-func isTestTitle(node *shimast.Node) bool {
-  node = stripParens(node)
-  if node == nil {
-    return false
+// reportTestTitle reports what is wrong with the title of call, which declares a
+// test or a suite of runner with the function named block. The run completes a
+// template or a concatenation with a text, so the source tells nothing about it.
+func reportTestTitle(ctx *Context, call, title *shimast.Node, runner, block string) {
+  title = stripParens(title)
+  if !isPlainText(title) {
+    if !spellsText(title) {
+      ctx.Report(title, runner+" title must be a string.")
+    }
+    return
   }
-  switch node.Kind {
-  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-    return strings.TrimSpace(stringLiteralText(node)) != ""
+  text := stringLiteralText(title)
+  if text == "" {
+    ctx.Report(call, runner+" title must not be empty.")
+    return
   }
-  return spellsText(node)
+  if strings.TrimSpace(text) != text {
+    ctx.Report(title, runner+" title must not start or end with a space.")
+  }
+  // `fit` and `xit` declare an `it`.
+  if block[0] == 'f' || block[0] == 'x' {
+    block = block[1:]
+  }
+  if first, _, _ := strings.Cut(text, " "); strings.ToLower(first) == block {
+    ctx.Report(title, runner+" title must not repeat `"+block+"`.")
+  }
+}
+
+// isPlainText reports whether node is a string or a template without a value in
+// it.
+func isPlainText(node *shimast.Node) bool {
+  return node.Kind == shimast.KindStringLiteral || node.Kind == shimast.KindNoSubstitutionTemplateLiteral
 }
 
 // spellsText reports whether node is a string literal, a template or a

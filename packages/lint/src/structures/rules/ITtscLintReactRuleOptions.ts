@@ -45,6 +45,10 @@ export interface ITtscLintReactOnlyExportComponentsRuleOptions {
    * eligible without this switch; names containing `.test.`, `.spec.`, `.cy.`,
    * or `.stories.` remain excluded for every supported extension.
    *
+   * Upstream's option also skips `.tsx` and `.jsx` files without an import of
+   * React. This one keeps them, because the automatic JSX runtime needs no such
+   * import.
+   *
    * @default false
    */
   checkJS?: boolean;

@@ -78,7 +78,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/prefer-as-const`](#rule-typescript-prefer-as-const): Prefer `as const` over literal type assertions and matching literal type annotations.
 - [`typescript/prefer-enum-initializers`](#rule-typescript-prefer-enum-initializers): Require every `enum` member to have an explicit initializer.
 - [`typescript/prefer-find`](#rule-typescript-prefer-find): Prefer `arr.find(predicate)` over `arr.filter(predicate)[0]` and `arr.filter(predicate).at(0)`.
-- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a function type over an interface or object type literal with a single call signature.
+- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a function type over an interface or object type literal with a single call or construct signature.
 - [`typescript/prefer-includes`](#rule-typescript-prefer-includes): Prefer `array.includes(x)` over `array.indexOf(x) !== -1`.
 - [`typescript/prefer-literal-enum-member`](#rule-typescript-prefer-literal-enum-member): Prefer literal initializers for enum members over computed expressions.
 - [`typescript/prefer-namespace-keyword`](#rule-typescript-prefer-namespace-keyword): Prefer the `namespace` keyword over the legacy `module Foo {}` form.
@@ -352,7 +352,9 @@ export { OnlyType };
 
 ### `typescript/consistent-type-imports`
 
-Require imports that only reference types to use `import type {}` so the import has no runtime cost. A name used only as a type beside a value in one import is reported too. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
+Require imports that only reference types to use `import type {}` so the import has no runtime cost. A name used only as a type beside a value in one import is reported too, and so is a type written as `import("a").B`. An import that the file does not use or re-exports is accepted. So is one with import attributes that holds only types, because a type import may not have them.
+
+The rule does not read the compiler options, so two forms pass that upstream decides by them. The type of a decorated signature counts as a value, where upstream skips every import of a file that emits decorator metadata. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
 
 Example:
 
@@ -1565,7 +1567,7 @@ const first = list.filter((s) => s.length > 0)[0];
 
 ### `typescript/prefer-function-type`
 
-Prefer a function type over an interface or an object type literal that declares only a single call signature, the function type is shorter and composes better with structural typing.
+Prefer a function type over an interface or an object type literal that declares only a single call or construct signature, the function type is shorter and composes better with structural typing. A signature without a return type is accepted.
 
 Unlike upstream, an interface that merges with another declaration of its name is accepted, because a type alias cannot merge.
 
@@ -1866,9 +1868,9 @@ Require `arr.sort()` and `arr.toSorted()` calls to pass an explicit `compareFunc
 
 Without a comparator both methods coerce elements to strings and sort lexically, so `[10, 2, 1].sort()` returns `[1, 10, 2]`, almost never the intent.
 
-Type-aware via the Checker: only fires when the receiver is provably an array or tuple, so user-defined methods named `sort` / `toSorted` on non-array types do not trigger the rule. An array that holds nothing but strings passes.
+Type-aware via the Checker: only fires when the receiver is provably an array or tuple, so user-defined methods named `sort` / `toSorted` on non-array types do not trigger the rule. An array or a tuple that holds nothing but strings passes.
 
-The Checker decides two cases that upstream leaves out: a list that may be missing (`list?.sort()`) counts as a list, and a tuple or a union of string arrays counts as strings.
+The Checker decides two cases that upstream leaves out: a list that may be missing (`list?.sort()`) counts as a list, and a union of string arrays counts as strings.
 
 Example:
 

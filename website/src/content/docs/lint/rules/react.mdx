@@ -59,9 +59,9 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `react/button-has-type`
 
-Require explicit, valid `type` values on JSX `<button>` elements (`"button"`, `"submit"`, `"reset"`), the HTML default of `"submit"` causes accidental form submissions.
+Require explicit, valid `type` values on JSX `<button>` elements (`"button"`, `"submit"`, `"reset"`), the HTML default of `"submit"` causes accidental form submissions. `React.createElement("button")` needs one too, and both arms of a condition have to be valid.
 
-Unlike upstream, an expression such as `type={kind}` is accepted, because the type of the prop already allows only the three values.
+Unlike upstream, any other expression, such as `type={kind}`, is accepted, because the type of the prop already allows only the three values.
 
 Example:
 
@@ -290,7 +290,7 @@ const a = (
 
 Reject `key={index}` patterns inside JSX lists, array index keys reorder incorrectly on insertion.
 
-A string built from the index is reported too: a template, a concatenation, `String(index)` or `index.toString()`. The rule reads the elements that a callback of `map` or `flatMap` returns.
+A key built from the index is reported too: a template, an operation such as `index + 1`, `String(index)` or `index.toString()`. The rule knows the index that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`, `every`, `some`, `reduce`, `reduceRight`, `Children.map` and `Children.forEach` hand to a callback, at any depth inside it. It reads the `key` of `React.createElement` and `React.cloneElement` as well.
 
 Example:
 
@@ -459,7 +459,7 @@ Options:
 
 - `checkJS?: boolean`
 
-  Also scan JavaScript files that import React. TSX files are always scanned. Default: `false`.
+  Also scan JavaScript files that import React. TSX files are always scanned, where upstream's option skips the ones without an import of React, which the automatic JSX runtime does not need. Default: `false`.
 
 Example:
 

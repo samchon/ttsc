@@ -534,6 +534,7 @@ func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
     if title == nil {
       return
     }
+    block := "test"
     switch {
     case declaresPlaywrightTest(call, chain):
     case isPlaywrightDescribeCall(chain):
@@ -541,6 +542,9 @@ func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
         // A suite may have no title.
         return
       }
+      block = "describe"
+    case len(chain) > 1 && chain[0] == "test" && chain[1] == "step":
+      block = "step"
     default:
       return
     }
@@ -554,8 +558,9 @@ func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
       // The source does not tell what the name holds.
       return
     }
-    if !isTestTitle(title) {
-      ctx.Report(node, "Playwright test title must be a non-empty string.")
+    // A step may take its title from any expression.
+    if block != "step" || isPlainText(title) {
+      reportTestTitle(ctx, node, title, "Playwright", block)
     }
   })
 }

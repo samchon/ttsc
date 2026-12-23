@@ -4,6 +4,8 @@ TanStack Query rules from `@tanstack/eslint-plugin-query`.
 
 They guard the ergonomic and correctness contracts of TanStack Query (`useQuery`, `useMutation`, query-options factories) inside React TypeScript sources.
 
+A hook or `QueryClient` counts when it is imported from a package named `@tanstack/*-query`. Unlike upstream, one imported under another name or read from a namespace counts too, because it is the same function.
+
 Source: [`@tanstack/eslint-plugin-query`](https://github.com/TanStack/query/tree/main/packages/eslint-plugin-query) (MIT).
 
 ## Rule index
@@ -189,6 +191,8 @@ Prefer wrapping query options in the `queryOptions()` helper over inline `{ quer
 The helper co-locates key and fetcher, lets `queryClient.getQueryData` and `setQueryData` share the same typed key, and prevents the same key being paired with two different `queryFn`s.
 
 The rule reads the options of the query hooks, the `queries` of `useQueries`, and the options of the fetching methods of a query client, such as `prefetchQuery`. For the other client methods (`getQueryData`, `invalidateQueries` and the like) and `useIsFetching`, it reports a key written as an array.
+
+A variable stands for a client unless the file writes to it again. Upstream reads its first value even then, although it may hold another object.
 
 Example:
 

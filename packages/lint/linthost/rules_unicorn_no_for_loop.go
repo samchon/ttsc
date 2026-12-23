@@ -5,10 +5,12 @@
 // with one keyword; `arr.entries()` gives the index where the body needs it.
 //
 // The rule matches a `let i = 0` initializer, an `i < arr.length` condition in
-// either order, an increment by one and a block as body. It reports only a loop
+// either order, an increment by one and a block as body. The initializer may
+// keep the length, as `let i = 0, n = arr.length`. The rule reports only a loop
 // that `for…of` can replace: the body reads `arr[i]`, uses the array for nothing
-// else and assigns neither the element nor the index. The array is not
-// type-checked.
+// else and assigns neither the element, the index nor the kept length. A name
+// that stands for a string or another primitive is no array; the types are not
+// asked.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
 package linthost
 
@@ -23,46 +25,60 @@ func (unicornNoForLoop) Check(ctx *Context, node *shimast.Node) {
   if stmt.Initializer == nil || stmt.Condition == nil || stmt.Incrementor == nil || stmt.Statement.Kind != shimast.KindBlock {
     return
   }
-  index := indexInitializerName(stmt.Initializer)
-  name := identifierText(index)
-  if name == "" || !isIncrementOf(stmt.Incrementor, name) {
+  index, length, array := unicornLoopVariables(stmt.Initializer)
+  if index == nil || !unicornCountsUp(stmt.Incrementor, index, length) {
     return
   }
-  array := indexedArrayOf(stmt.Condition, name)
-  if array != nil && unicornOnlyReadsElements(ctx, stmt.Statement, array, index) {
+  limit := unicornLoopLimit(stmt.Condition, index)
+  if length == nil {
+    array = unicornLengthOwner(limit)
+  } else if identifierText(limit) != identifierText(length) {
+    return
+  }
+  if array == nil {
+    return
+  }
+  if _, _, primitive := constantValue(ctx, array); primitive {
+    return
+  }
+  if unicornOnlyReadsElements(ctx, stmt.Statement, array, index, length) {
     ctx.Report(node, "Use `for…of` over an index-based `for` loop over an array.")
   }
 }
 
-// indexInitializerName returns the variable name of a `let i = 0`
-// initializer, or nil when the initializer is anything else.
-func indexInitializerName(init *shimast.Node) *shimast.Node {
-  if init == nil || init.Kind != shimast.KindVariableDeclarationList {
-    return nil
+// unicornLoopVariables returns the index that an initializer such as `let i = 0`
+// or `let i = 0, n = array.length` declares, with the name of the length and the
+// array it was taken from. Any other initializer has no index.
+func unicornLoopVariables(initializer *shimast.Node) (index, length, array *shimast.Node) {
+  if initializer.Kind != shimast.KindVariableDeclarationList {
+    return nil, nil, nil
   }
-  list := init.AsVariableDeclarationList()
-  if list == nil || list.Declarations == nil || len(list.Declarations.Nodes) != 1 {
-    return nil
+  declarations := initializer.AsVariableDeclarationList().Declarations.Nodes
+  if len(declarations) == 0 || len(declarations) > 2 {
+    return nil, nil, nil
   }
-  decl := list.Declarations.Nodes[0].AsVariableDeclaration()
-  if decl == nil || decl.Initializer == nil {
-    return nil
+  index = declarations[0].Name()
+  if index.Kind != shimast.KindIdentifier || numericLiteralText(stripParens(declarations[0].Initializer())) != "0" {
+    return nil, nil, nil
   }
-  if numericLiteralText(stripParens(decl.Initializer)) != "0" {
-    return nil
+  if len(declarations) == 2 {
+    length, array = declarations[1].Name(), unicornLengthOwner(stripParens(declarations[1].Initializer()))
+    if length.Kind != shimast.KindIdentifier || array == nil {
+      return nil, nil, nil
+    }
   }
-  return decl.Name()
+  return index, length, array
 }
 
-// indexedArrayOf returns the array of an `i < array.length` or
-// `array.length > i` condition, or nil. Counters such as `i < n` walk no array.
-func indexedArrayOf(condition *shimast.Node, index string) *shimast.Node {
+// unicornLoopLimit returns what the condition holds the index below: `limit` in
+// `i < limit` and `limit > i`, or nil.
+func unicornLoopLimit(condition, index *shimast.Node) *shimast.Node {
   node := stripParens(condition)
   if node.Kind != shimast.KindBinaryExpression {
     return nil
   }
   comparison := node.AsBinaryExpression()
-  lesser, greater := comparison.Left, comparison.Right
+  lesser, greater := stripParens(comparison.Left), stripParens(comparison.Right)
   switch comparison.OperatorToken.Kind {
   case shimast.KindLessThanToken:
   case shimast.KindGreaterThanToken:
@@ -70,42 +86,50 @@ func indexedArrayOf(condition *shimast.Node, index string) *shimast.Node {
   default:
     return nil
   }
-  length, ok := referenceMemberParts(stripParens(greater))
-  if !ok || length.staticKey == nil || *length.staticKey != "length" || identifierText(stripParens(lesser)) != index {
+  if identifierText(lesser) != identifierText(index) {
     return nil
   }
-  if array := stripParens(length.object); array.Kind == shimast.KindIdentifier {
+  return greater
+}
+
+// unicornLengthOwner returns the name `array` of `array.length`, or nil.
+func unicornLengthOwner(node *shimast.Node) *shimast.Node {
+  if node == nil || node.Kind != shimast.KindPropertyAccessExpression || identifierText(node.Name()) != "length" {
+    return nil
+  }
+  if array := stripParens(node.Expression()); array.Kind == shimast.KindIdentifier {
     return array
   }
   return nil
 }
 
-// isIncrementOf reports whether node adds one to name: `i++`, `++i`, `i += 1`.
-func isIncrementOf(node *shimast.Node, name string) bool {
-  node = stripParens(node)
-  switch node.Kind {
-  case shimast.KindPostfixUnaryExpression:
-    update := node.AsPostfixUnaryExpression()
-    return update.Operator == shimast.KindPlusPlusToken && identifierText(stripParens(update.Operand)) == name
-  case shimast.KindPrefixUnaryExpression:
-    update := node.AsPrefixUnaryExpression()
-    return update.Operator == shimast.KindPlusPlusToken && identifierText(stripParens(update.Operand)) == name
-  case shimast.KindBinaryExpression:
-    addition := node.AsBinaryExpression()
-    return addition.OperatorToken.Kind == shimast.KindPlusEqualsToken &&
-      identifierText(stripParens(addition.Left)) == name && numericLiteralText(stripParens(addition.Right)) == "1"
+// unicornCountsUp reports whether the incrementor adds one to the index. It may
+// also read the length that the loop keeps, as `i++, n` does.
+func unicornCountsUp(incrementor, index, length *shimast.Node) bool {
+  node, name := stripParens(incrementor), identifierText(index)
+  if length != nil && node.Kind == shimast.KindBinaryExpression {
+    if sequence := node.AsBinaryExpression(); sequence.OperatorToken.Kind == shimast.KindCommaToken {
+      first, second, kept := stripParens(sequence.Left), stripParens(sequence.Right), identifierText(length)
+      return isCounterIncrement(first, name) && identifierText(second) == kept ||
+        isCounterIncrement(second, name) && identifierText(first) == kept
+    }
   }
-  return false
+  return isCounterIncrement(node, name)
 }
 
 // unicornOnlyReadsElements reports whether body reads `array[index]`, touches
-// the array in no other way and leaves the index alone.
-// A declaration in the body that takes either name is another variable.
-func unicornOnlyReadsElements(ctx *Context, body, array, index *shimast.Node) bool {
+// the array in no other way and assigns neither the index nor the length that
+// the loop keeps, which is nil for a loop without one.
+// A declaration in the body that takes one of the names is another variable.
+func unicornOnlyReadsElements(ctx *Context, body, array, index, length *shimast.Node) bool {
   scopes := lexicalScopesOf(ctx, array)
   arrayBinding, indexBinding := scopes.bindingOf(array), scopes.bindingOf(index)
   readsIndex := func(node *shimast.Node) bool {
     return identifierText(node) == identifierText(index) && scopes.bindingOf(node) == indexBinding
+  }
+  var lengthBinding *shadowBinding
+  if length != nil {
+    lengthBinding = scopes.bindingOf(length)
   }
   reads, only := false, true
   walkDescendants(body, func(node *shimast.Node) {
@@ -113,6 +137,10 @@ func unicornOnlyReadsElements(ctx *Context, body, array, index *shimast.Node) bo
       return
     }
     if readsIndex(node) {
+      only = !isWrittenReference(node)
+      return
+    }
+    if length != nil && identifierText(node) == identifierText(length) && scopes.bindingOf(node) == lengthBinding {
       only = !isWrittenReference(node)
       return
     }

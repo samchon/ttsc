@@ -82,6 +82,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"prefer-for-of", "for (var j = 0; j < a.length; j++) { f(a[j]); } f(j); for (let i = 0; i < a.length; i++) { f(a[i]); i++; }", nil},
 
     {"typescript/prefer-function-type", "interface A { (): void } interface B extends Function { (): void }", []string{"interface A { (): void }", "interface B extends Function { (): void }"}},
+    {"typescript/prefer-function-type", "interface A { new (): B } type C = { new (): D };", []string{"interface A { new (): B }", "{ new (): D }"}},
+    {"typescript/prefer-function-type", "interface A { (a: 1) } type B = { new (a: 1) };", nil},
     // The page of the rule accepts a merged interface against upstream: a type
     // alias cannot merge.
     {"typescript/prefer-function-type", "interface A { (): void; b: 1 } interface B extends C { (): void } interface D { (): void } class D {} interface E { (): void } interface E { f: 1 }", nil},
@@ -105,6 +107,10 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c() d: A; }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b class C { constructor(private d: A) {} }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B extends A { c: A; }", nil},
+    {"typescript/consistent-type-imports", "let a: import('b').C; type D = typeof import('d'); import('e');", []string{"import('b').C", "typeof import('d')"}},
+    // A type import may not have attributes, so only a value beside it can keep them.
+    {"typescript/consistent-type-imports", "import { A } from 'a' with { type: 'json' }; let b: A;", nil},
+    {"typescript/consistent-type-imports", "import { A, b } from 'a' with { type: 'json' }; let c: A = b;", []string{"import { A, b } from 'a' with { type: 'json' };"}},
 
     {"typescript/no-import-type-side-effects", "import { type A } from 'a'; import { type B, type C as D } from 'b';", []string{"import { type A } from 'a';", "import { type B, type C as D } from 'b';"}},
     {"typescript/no-import-type-side-effects", "import { type A, B } from 'a'; import C, { type D } from 'c'; import E from 'e'; import * as F from 'f'; import {} from 'g'; import 'h'; import type { I } from 'i'; import { type as J } from 'j';", nil},

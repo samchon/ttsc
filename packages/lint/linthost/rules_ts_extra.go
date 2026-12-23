@@ -524,7 +524,7 @@ func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shima
 }
 
 // isCounterIncrement reports whether node adds one to the identifier named
-// counter. Used by prefer-for-of.
+// counter: `i++`, `++i`, `i += 1` or `i = i + 1`.
 func isCounterIncrement(node *shimast.Node, counter string) bool {
   switch node.Kind {
   case shimast.KindBinaryExpression:
@@ -555,10 +555,12 @@ func isCounterIncrement(node *shimast.Node, counter string) bool {
 }
 
 // preferFunctionType: an interface or an object type literal whose only member
-// is a call signature is more readably written as a function type.
+// is a call or construct signature is more readably written as a function type.
+// A signature without a return type has no such form and passes.
 //
 //  interface F { (x: number): string }   -> type F = (x: number) => string
 //  let f: { (x: number): string }        -> let f: (x: number) => string
+//  type C = { new (): string }           -> type C = new () => string
 type preferFunctionType struct{}
 
 func (preferFunctionType) Name() string { return "typescript/prefer-function-type" }
@@ -567,11 +569,20 @@ func (preferFunctionType) Visits() []shimast.Kind {
 }
 func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   members := containerMembers(node)
-  if len(members) != 1 || members[0].Kind != shimast.KindCallSignature {
+  if len(members) != 1 || members[0].Type() == nil {
+    return
+  }
+  signature := ""
+  switch members[0].Kind {
+  case shimast.KindCallSignature:
+    signature = "call"
+  case shimast.KindConstructSignature:
+    signature = "construct"
+  default:
     return
   }
   if node.Kind == shimast.KindTypeLiteral {
-    ctx.Report(node, "Type literal only has a call signature; use a function type instead.")
+    ctx.Report(node, "Type literal only has a "+signature+" signature; use a function type instead.")
     return
   }
   // Every function type extends `Function` anyway.
@@ -582,7 +593,7 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
   if mergesWithType(node) {
     return
   }
-  ctx.Report(node, "Interface only has a call signature; use 'type' alias and function type instead.")
+  ctx.Report(node, "Interface only has a "+signature+" signature; use 'type' alias and function type instead.")
 }
 
 // mergesWithType reports whether another interface or a class of the same block
@@ -693,10 +704,13 @@ func (noArrayDelete) Check(ctx *Context, node *shimast.Node) {
 }
 
 // consistentTypeImports: `import { Foo } from "./types"` where Foo is
-// only used as a type → `import type { Foo } from "./types"`.
+// only used as a type → `import type { Foo } from "./types"`. A type written as
+// `import("./types").Foo` belongs in such a declaration as well.
 //
 // The file must use a name of the import as a type and not as a value. A type
-// beside a value in one import is reported too, by its name. A re-export counts
+// beside a value in one import is reported too, by its name. Import attributes
+// may not be allowed on a type import, so an import with some passes unless it
+// also holds a value, whose own import can keep them. A re-export counts
 // as a value, because the syntax does not tell what it passes on. So does the
 // type of a decorated signature, which `emitDecoratorMetadata` reads at run
 // time, and a name that JSX of the file may have as its factory.
@@ -704,9 +718,13 @@ type consistentTypeImports struct{}
 
 func (consistentTypeImports) Name() string { return "typescript/consistent-type-imports" }
 func (consistentTypeImports) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindImportDeclaration}
+  return []shimast.Kind{shimast.KindImportDeclaration, shimast.KindImportType}
 }
 func (consistentTypeImports) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindImportType {
+    ctx.Report(node, "Do not annotate a type with `import()`. Use `import type`.")
+    return
+  }
   decl := node.AsImportDeclaration()
   if decl.ImportClause == nil {
     return
@@ -726,6 +744,9 @@ func (consistentTypeImports) Check(ctx *Context, node *shimast.Node) {
   switch len(types) {
   case 0:
   case len(names):
+    if decl.Attributes != nil && len(decl.Attributes.AsImportAttributes().Attributes.Nodes) != 0 {
+      return
+    }
     ctx.Report(node, "All imports in the declaration are only used as types. Use `import type`.")
   default:
     ctx.Report(node, "Imports only used as types: "+strings.Join(types, ", ")+". Use `import type`.")

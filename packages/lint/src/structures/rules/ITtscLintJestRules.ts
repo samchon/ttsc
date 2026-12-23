@@ -215,6 +215,10 @@ export interface ITtscLintJestRules {
    * or a concatenation with a text completes at run time passes. A variable, a
    * property, a call and a concatenation without a text are reported.
    *
+   * A title may not start or end with a space, nor start with the name of its
+   * function, as in `test("test a", f)`. The title of `test.each(rows)` may use
+   * only the format specifiers that Jest knows.
+   *
    * Unlike upstream, a text inside parentheses counts, as in
    * `a + ("b" + c)`, because grouping does not remove it.
    *

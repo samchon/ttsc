@@ -671,7 +671,9 @@ test("expects", async () => {
 
 Require non-empty Playwright test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes. So does a variable or a property, unless it is a `const` with an invalid title. A call and a concatenation without a text are reported. A `test.describe(callback)` without a title is allowed.
 
-Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`, because grouping does not remove it.
+A title may not start or end with a space, nor start with the name of its function, as in `test("test a", f)`. The title of a `test.step` is read when it is a plain text.
+
+Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`, because grouping does not remove it. Upstream also follows a `let` to its last assignment above the call. Here it passes, because a loop or another call may have changed it.
 
 Empty titles produce unreadable reports and break filter-by-name flags like `--grep`.
 

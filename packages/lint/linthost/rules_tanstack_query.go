@@ -97,10 +97,10 @@ func tanstackImportsFrom(ctx *Context, accepts func(module string) bool) tanstac
   return imports
 }
 
+// isTanstackQueryModule reports whether module is TanStack Query for one of the
+// frameworks, such as `@tanstack/react-query`.
 func isTanstackQueryModule(module string) bool {
-  return module == "@tanstack/react-query" ||
-    module == "@tanstack/query-core" ||
-    (strings.HasPrefix(module, "@tanstack/") && strings.Contains(module, "query"))
+  return strings.HasPrefix(module, "@tanstack/") && strings.HasSuffix(module, "-query")
 }
 
 func tanstackCalleeName(expr *shimast.Node, imports tanstackImports) string {
@@ -281,7 +281,7 @@ func isQueryResultType(t *shimchecker.Type) bool {
     return false
   }
   for _, symbol := range []*shimast.Symbol{shimchecker.Type_getTypeNameSymbol(t), t.Symbol()} {
-    if symbol != nil && slices.Contains(queryResultTypes, symbol.Name()) {
+    if symbol != nil && slices.Contains(queryResultTypes, shimast.SymbolNameOf(symbol)) {
       return true
     }
   }
@@ -485,8 +485,12 @@ func propertiesBefore(object *shimast.Node, first string, keys ...string) []stri
 }
 
 func runNoVoidQueryFn(ctx *Context, root *shimast.Node) {
-  // RTK Query has an option of the same name.
-  if ctx.Checker == nil || len(collectTanstackImports(ctx).imports) == 0 {
+  // RTK Query has an option of the same name. The core and the companions of
+  // TanStack Query, such as its persisters, take the options as well.
+  library := tanstackImportsFrom(ctx, func(module string) bool {
+    return strings.HasPrefix(module, "@tanstack/") && strings.Contains(module, "query")
+  })
+  if ctx.Checker == nil || len(library.imports) == 0 {
     return
   }
   forEachFileNodeOf(ctx, []shimast.Kind{
@@ -505,18 +509,22 @@ func runNoVoidQueryFn(ctx *Context, root *shimast.Node) {
       queryFn = node.Name()
     }
     signatures := ctx.Checker.GetSignaturesOfType(ctx.Checker.GetTypeAtLocation(queryFn), shimchecker.SignatureKindCall)
-    if len(signatures) != 0 && mayResolveToNothing(ctx.Checker, ctx.Checker.GetReturnTypeOfSignature(signatures[0])) {
+    if len(signatures) != 0 && mayResolveToNothing(ctx.Checker, ctx.Checker.GetReturnTypeOfSignature(signatures[0]), map[*shimchecker.Type]bool{}) {
       ctx.Report(queryFn, "TanStack Query queryFn must return a value.")
     }
   })
 }
 
-// mayResolveToNothing reports whether t, or what its Promise holds, is or
-// includes `void` or `undefined`.
-func mayResolveToNothing(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+// mayResolveToNothing reports whether awaiting a value of t can give `void` or
+// `undefined`. A type may promise itself, so seen holds those already opened.
+func mayResolveToNothing(checker *shimchecker.Checker, t *shimchecker.Type, seen map[*shimchecker.Type]bool) bool {
   return slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
-    if awaited := noUnsafeReturnAwaitedType(checker, part); awaited != part {
-      return mayResolveToNothing(checker, awaited)
+    if seen[part] {
+      return false
+    }
+    seen[part] = true
+    if promised := checker.GetPromisedTypeOfPromise(part); promised != nil {
+      return mayResolveToNothing(checker, promised, seen)
     }
     return part.Flags()&(shimchecker.TypeFlagsVoid|shimchecker.TypeFlagsUndefined) != 0
   })
@@ -571,7 +579,7 @@ func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
       reportOptions(argument)
     case "useQueries", "useSuspenseQueries":
       for _, query := range tanstackListedQueries(objectPropertyValue(argument, "queries")) {
-        reportOptions(query)
+        reportOptions(stripParens(query))
       }
     case "getQueryData", "setQueryData", "getQueryState", "setQueryDefaults", "getQueryDefaults":
       reportKey(argument, argument)
@@ -584,25 +592,18 @@ func runPreferQueryOptions(ctx *Context, root *shimast.Node) {
 
 // tanstackClientMethod returns the method that a call reads from a query client,
 // or "". A client comes from `useQueryClient()` or `new QueryClient()`, directly
-// or through constants.
+// or through variables that keep their first value.
 func tanstackClientMethod(ctx *Context, call *shimast.CallExpression, imports tanstackImports) string {
   callee := stripParens(call.Expression)
   if callee.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  client := unwrapReferenceExpression(callee.Expression())
-  for seen := map[*shimast.Node]bool{}; client != nil && client.Kind == shimast.KindIdentifier && !seen[client]; {
-    seen[client] = true
-    client = unwrapReferenceExpression(constantInitializer(ctx, client))
-  }
   source := ""
-  if client != nil {
-    switch client.Kind {
-    case shimast.KindCallExpression:
-      source = callTanstackName(client.AsCallExpression(), imports)
-    case shimast.KindNewExpression:
-      source = newTanstackName(client.AsNewExpression(), imports)
-    }
+  switch client := tracedValue(ctx, callee.Expression()); client.Kind {
+  case shimast.KindCallExpression:
+    source = callTanstackName(client.AsCallExpression(), imports)
+  case shimast.KindNewExpression:
+    source = newTanstackName(client.AsNewExpression(), imports)
   }
   if source != "useQueryClient" && source != "QueryClient" {
     return ""

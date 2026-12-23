@@ -4,9 +4,9 @@
 // `[10, 2, 1].sort()` evaluates to `[1, 10, 2]` — almost never what the
 // caller meant. The fix is to pass `(a, b) => a - b`-style comparator.
 // An array of strings is sorted as written, so it passes, as under the default
-// of upstream's `ignoreStringArrays`. Upstream asks for one array type; here the
-// checker also knows a tuple or a union of string arrays as strings, and a list
-// that may be missing (`list?.sort()`) as a list.
+// of upstream's `ignoreStringArrays`, and so does a tuple of strings. Upstream
+// asks for one such type; here the checker also knows a union of string arrays
+// as strings, and a list that may be missing (`list?.sort()`) as a list.
 // typescript-eslint:
 // https://typescript-eslint.io/rules/require-array-sort-compare/
 package linthost
@@ -34,14 +34,18 @@ func (requireArraySortCompare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (requireArraySortCompare) Check(ctx *Context, node *shimast.Node) {
-  // Only fire when the callee is a property access ending in `.sort`
-  // or `.toSorted` and the call passes zero arguments.
-  receiver, method, ok := promisePropertyAccessParts(node.Expression())
-  if !ok || (method != "sort" && method != "toSorted") || len(node.Arguments()) != 0 {
+  // Only fire when the callee reads the member `sort` or `toSorted` and the
+  // call passes zero arguments.
+  member, ok := referenceMemberParts(stripParens(node.Expression()))
+  if !ok || member.private || member.staticKey == nil || len(node.Arguments()) != 0 {
+    return
+  }
+  method := *member.staticKey
+  if method != "sort" && method != "toSorted" {
     return
   }
   // `list?.sort()` sorts whenever there is a list.
-  t := ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(receiver))
+  t := ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(member.object))
   if !noForInArrayIsArrayLike(ctx.Checker, t) || typeIsStringArray(ctx.Checker, t) {
     return
   }
