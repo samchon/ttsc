@@ -8,9 +8,18 @@ import { captureWatchInputBaselines } from "../../../../../packages/unplugin/src
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Batch proof must reread bytes and native namespace facts in both phases. Real
- * files contrast stable BOM codecs with content, kind and link changes;
- * explicit capability wrappers count actual reads without replacing fs APIs.
+ * Verifies a batch of baselines reads every input again in both phases.
+ *
+ * A baseline is a proof only when two independent observations agree. A phase
+ * that borrowed the bytes or the case policy of the other would accept an input
+ * that changed between them.
+ *
+ * 1. Capture stable, repeated and missing inputs, and count the reads and the case
+ *    queries of each phase.
+ * 2. Change the case policy, the content, the existence or the link target of one
+ *    input between the phases, and require that input alone to be refused.
+ * 3. Capture a directory and an unreadable file, and require their kinds without a
+ *    content hash.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual batch capture reads real temporary files and directory links. Assertions require current raw/compiler hashes, independent phase reads, namespace sharing, per-input rejection and fresh later invocations.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of literal raw BOM bytes and decoded text defines the codec oracle. Authored filesystem mutations define which paths must decline; query counts distinguish two phases from repeated sibling probes or historical reuse without asserting elapsed time.

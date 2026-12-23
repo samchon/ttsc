@@ -8,12 +8,16 @@ import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { observerWaves } from "../../internal/observerWaves";
 
 /**
- * Large native waves yield to host turns without dropping late conditions.
+ * Verifies large native waves yield to host turns without dropping conditions.
  *
- * The real final file changes under an alias-named event. During the first
- * yield a second event changes an already visited input, so a later wave must
- * recheck it. A separate observer is disposed in that yield and must emit no
- * late report, including when its retired poll callback is invoked.
+ * A wave that checked every input in one turn would block the host, and one
+ * that yields can lose what changes in between.
+ *
+ * 1. Change the last input under an alias-named event, and during the yield change
+ *    an input the wave already visited.
+ * 2. Require a host turn before the first report, and one report per wave.
+ * 3. Dispose another observer during its yield, call its retired poll callback,
+ *    and require no report.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual observer registrations and real changed bytes produce one callback per wave. A timer must run before the final condition reports, and an event during that timer must independently report its earlier condition; disposal cancels the unfinished wave.
  * @evidence contracts/testing.md#independent-expectations Authored first/last files and separate owner names define literal reload lists. A native timer's progress is observed independently of the observer, and no assertion depends on its chunk quota or elapsed speed.

@@ -12,7 +12,16 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
- * Record storage is acquired before the coordinator awaits a generation.
+ * Verifies record storage exists before the coordinator awaits a generation.
+ *
+ * A compile observes the listing of the project root. Storage created after it
+ * would change that listing and make the fresh generation stale.
+ *
+ * 1. Bypass one module and require no storage. Deliver one from an unsettled
+ *    generation and require the primary storage alone.
+ * 2. Settle the generation, and require the record in the primary storage and an
+ *    unchanged root listing, which an added source still changes.
+ * 3. Block the primary storage and require the record in the fallback.
  *
  * @evidence contracts/testing.md#behavioral-verification An unresolved supported cache owner receives a real transform delivery; the primary parent exists before settlement and the unused fallback is absent. Actual record handoff preserves the root directory predicate, while a new source still invalidates it. A blocked primary uses the fallback handoff.
  * @evidence contracts/testing.md#independent-expectations Literal src, tsconfig.json, node_modules and .ttsc names define the SHA-256 witness independently of the production listing, without counting the unused fallback.

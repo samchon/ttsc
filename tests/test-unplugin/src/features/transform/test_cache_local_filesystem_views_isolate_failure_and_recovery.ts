@@ -20,8 +20,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies cache-local observing failures never leak into a sibling view.
  *
- * Real snapshots expose the failure and recovery; no compiler request or
- * synthetic native envelope is needed to select the owning filesystem table.
+ * Each cache owns its filesystem view. One view shared by two caches would
+ * carry the failure of one project into the other.
+ *
+ * 1. Refuse a listing in one of two views, and require an incomplete snapshot
+ *    there, a complete one in the other, and no read across them.
+ * 2. Render the refused snapshots as the terminal error of two attempts.
+ * 3. Recover the view, and require the complete snapshot.
+ * 4. Replace an inherited output directory, and require that emitted assets add no
+ *    read while a source below the old directory counts.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual createTtscTransformCache/transformFilesystem/collectProjectInputSnapshot isolate two provider tables. One nested readdir EACCES yields incomplete directory authority while the sibling reads and independently hashes both files; recovering that provider yields a complete first snapshot without changing the sibling's observations.
  * @evidence contracts/testing.md#independent-expectations Native roots, literal directory-read-failed classification, true/false completeness and Node SHA-256 over authored main/hidden bytes are independent expectations. Provider traces must never enter the sibling root, detecting cross-cache observation or global mutation.

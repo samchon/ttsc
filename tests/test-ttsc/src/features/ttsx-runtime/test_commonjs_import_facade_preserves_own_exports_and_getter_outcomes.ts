@@ -8,14 +8,19 @@ import { pathToFileURL } from "node:url";
 import { commonJsImportFacade } from "../../../../../packages/ttsc/src/launcher/internal/runtime/commonJsImportFacade";
 
 /**
- * Consumes actual generated ESM facades through Node's native module loader.
+ * Verifies the import facade of a CommonJS module exposes what Node exposes.
  *
- * Supplied static names deliberately include duplicates, missing and inherited
- * properties, declared in fixtures before their exports object is replaced.
- * Static-name discovery itself is not executed. Own getters are evaluated once
- * per facade; a thrown getter must leave its binding undefined without aborting
- * import. Explicit marker modes own the Node-version distinction without
- * inferring it from the current host.
+ * An ES module imports a CommonJS one through this facade under ttsx. A name
+ * read from the prototype, a getter run twice or one that aborts the import
+ * would differ from plain Node.
+ *
+ * 1. Write a facade for repeated, missing, inherited, throwing and reserved names,
+ *    once per marker mode, and import it.
+ * 2. Require the own values, one run of each getter and one evaluation of the
+ *    module, also after a second import.
+ * 3. Change the module's value, and require the captured bindings unchanged.
+ * 4. Import the facades of a module that exports null, and require the outcome of
+ *    each marker mode.
  *
  * @evidence contracts/testing.md#behavioral-verification Writes the actual returned commonJsImportFacade source as mjs and imports it natively. Observes own values, missing/inherited undefined bindings, getter counts and caught getter failure, explicit module.exports marker behavior, default identity and repeated import/cache behavior.
  * @evidence contracts/testing.md#independent-expectations Literal values and counters belong to authored CJS fixtures. Node22.15 translators.js requires own properties and tolerates throwing getters while reserving default; Node24.18 additionally reserves module.exports. Explicit false/true modes require the literal own marker versus default-object alias independently of generated source text.

@@ -6,12 +6,14 @@ import path from "node:path";
 import { buildSingleRootProject } from "../../../../../packages/ttsc/src/launcher/internal/buildSingleRootProject";
 
 /**
- * An occupied overlay name is not storage owned by a single-root build.
+ * Verifies a single-root build leaves an occupied overlay name alone.
  *
- * Both a regular file and a directory occupy the checked-build overlay path.
- * Exclusive acquisition must refuse them before emitting and leave their
- * authored contents intact. This does not inject a partial write failure or
- * certify cleanup of an overlay that the build successfully acquired.
+ * The build writes a config overlay and removes it afterwards. An entry already
+ * at that name belongs to another owner, so writing or removing it would lose
+ * that owner's data.
+ *
+ * 1. Occupy the overlay path by a regular file, then by a directory.
+ * 2. Build, and require a refusal, the entry with its contents, and no output.
  *
  * @evidence contracts/testing.md#behavioral-verification Directly calls buildSingleRootProject with checked:true, an owned project and an entry outside its file list. Each occupied overlay must throw EEXIST, retain its entry kind and sentinel bytes, and leave emitDir absent.
  * @evidence contracts/testing.md#independent-expectations Exclusive wx acquisition cannot own an already occupied path. Literal sentinel contents and directory member names are authored independently; the missing absolute compiler path has neither a js nor ts extension and is not a compiler substitute.

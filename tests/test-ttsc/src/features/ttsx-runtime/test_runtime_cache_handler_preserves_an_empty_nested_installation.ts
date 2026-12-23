@@ -8,8 +8,14 @@ import { assertNoAncestorWorkspace } from "../../internal/assertNoAncestorWorksp
 import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
 
 /**
- * Query the real cache source handler before and after its supported marker
- * write.
+ * Verifies the cache root stays in the nearest installation once it is written.
+ *
+ * Writing the cache fills an empty node_modules. A choice that depended on its
+ * contents would move the cache after the first run.
+ *
+ * 1. Give a nested project an empty node_modules below a populated one, and
+ *    require the cache paths to name the nested one.
+ * 2. Write the cache marker there, and require the same paths.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual runTtsc cache paths JSON selects the empty nearer node_modules before and after SourceBuildCacheLayout publishes its owned cache marker; the populated ancestor cannot replace that installation identity.
  * @evidence contracts/testing.md#independent-expectations The authored physical test/node_modules/.cache/ttsc path is the literal expected root independently of the returned cache descriptor and marker writer.

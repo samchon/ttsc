@@ -6,7 +6,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
 
 /**
- * Preserve the original native-denial population at the actual source handler.
+ * Verifies clean fails when it cannot list the runs.
+ *
+ * An unreadable index says nothing about the runs below it. Taken for an empty
+ * one, it would let clean delete a run in progress.
+ *
+ * 1. Deny the listing of a run index, and skip a host that still lists it.
+ * 2. Clean, and require a failing status and the runtime tree in place.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual readdir must first deny the authored index with EACCES or EPERM; direct runTtsc then returns two and preserves the runtime tree without treating unreadability as absence.
  * @evidence contracts/testing.md#independent-expectations Host-enforced denial, literal nonzero failure and continued runtime existence define the fail-closed expectation; no errno-producing function is replaced.

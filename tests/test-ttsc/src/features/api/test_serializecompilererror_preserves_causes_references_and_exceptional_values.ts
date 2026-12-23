@@ -3,12 +3,18 @@ import assert from "node:assert/strict";
 import { serializeCompilerError } from "../../../../../packages/ttsc/src/internal/serializeCompilerError";
 
 /**
- * Describes thrown graphs without evaluating accessor values or losing causes.
+ * Verifies a thrown graph is described with its causes and without its getters.
  *
  * Authored stacks avoid engine-specific stack text. Shared and cyclic objects
  * require explicit reference markers, while reflection failure is distinct from
  * an empty ordinary object. These observations do not bound arbitrary Proxy
  * traps or prove worker-channel delivery.
+ *
+ * 1. Serialize an aggregate error and assert its nested causes and errors.
+ * 2. Serialize shared, cyclic and marker-shaped objects and assert each reference
+ *    names the first place of its object.
+ * 3. Assert accessors are marked without being called, and exceptional scalars and
+ *    a revoked proxy have descriptions of their own.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual serializer on an AggregateError with a nested cause, an aliased cyclic graph, accessor data, exceptional scalars and a revoked Proxy; compares returned descriptions and getter count.
  * @evidence contracts/testing.md#independent-expectations Expected Error text, nested causes, pointer /a~0~1 and root pointer are authored literals under the documented Error and JSON-pointer contracts. Scalar and inspection markers are literal protocol values, not serializer-generated snapshots.

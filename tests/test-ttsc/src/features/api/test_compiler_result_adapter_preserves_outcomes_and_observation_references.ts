@@ -11,9 +11,21 @@ import {
 import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEnvelopeFixture";
 
 /**
- * Verify the production result adapter's outcome and observation policy.
- * Authored task records are policy inputs, not native compiler observations.
- * Real decoder outputs exercise the decoder-to-adapter connection in process.
+ * Verifies the result adapter decides an outcome and hands observations on.
+ *
+ * A build tool acts on the outcome and watches what the observations name, so
+ * neither a failure nor an observation may be lost between the compiler and the
+ * caller. Authored task records are policy inputs, not native compiler
+ * observations. Real decoder outputs exercise the decoder-to-adapter connection
+ * in process.
+ *
+ * 1. Adapt authored statuses and diagnostics and assert success, failure and the
+ *    text a failure without diagnostics falls back to.
+ * 2. Assert each advisory record is handed on as the same object, and stays absent
+ *    when the producer named none.
+ * 3. Adapt valid, filtered and malformed decoder outputs and assert their records or
+ *    exception.
+ * 4. Assert thrown values are classified and described without calling a getter.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production-used runProject/runTransformation/toCompilerTransformation and normalizeError/classifyException, including actual decoder outputs and thrown decoder errors. Literal status/category outcomes, process diagnostics, callback counts and source/advisory reference identity distinguish adaptation decisions.
  * @evidence contracts/testing.md#independent-expectations Authored exit statuses, diagnostic categories, source text, error prefixes and literal optional fields define expected envelopes without a fake producer or compiler-derived expected snapshot.

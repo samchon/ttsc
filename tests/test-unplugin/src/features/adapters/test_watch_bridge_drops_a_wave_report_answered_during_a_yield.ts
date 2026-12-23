@@ -14,10 +14,20 @@ import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
 import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
+ * Verifies the bridge drops a wave's report only when a delivery answered it.
+ *
  * A new delivery can answer a changed condition while a large wave yields. The
  * old registration's delayed report must not resurrect its owed signal. A
  * bridge that observes the project again without a compile answers nothing, and
  * must not lose the report.
+ *
+ * 1. Delete an early and a late input of one large wave, and register the first
+ *    record during the yield with current evidence, with stale evidence or not
+ *    at all.
+ * 2. When the late condition is owed, require that only the current evidence
+ *    settled the first record.
+ * 3. Observe a project again without a compile during the yield, with and without
+ *    an edit, and require the report of the edit alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge observes deleted files through its actual observer and writes actual records. A current replacement during the first yield must leave its record unowed and unmoved after the wave finishes; unchanged and stale-registration controls must still be signalled.
  * @evidence contracts/testing.md#independent-expectations Literal file-existence predicates describe the disk before and after deletion. A changed final padding condition establishes wave completion independently of its internal quota; record signal zero and owed false express a delivery that already answered the change.

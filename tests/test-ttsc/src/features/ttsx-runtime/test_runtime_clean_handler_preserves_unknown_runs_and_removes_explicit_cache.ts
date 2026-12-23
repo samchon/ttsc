@@ -7,7 +7,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
 
 /**
- * Exercise clean's actual source dispatcher, effects and returned report text.
+ * Verifies clean keeps runs of unknown ownership unless their cache is named.
+ *
+ * A run without a readable owner may still be in progress, so removing it by
+ * default could delete a running program's files.
+ *
+ * 1. Clean a workspace whose runs have no owner and a malformed one, and require
+ *    both kept and reported, while the cache of earlier versions goes.
+ * 2. Clean again, and require the reports of the kept runs alone.
+ * 3. Name the cache, and require both runs removed.
+ * 4. Clean an empty runtime tree through the API, and require it removed and
+ *    reported.
  *
  * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero, writes exact kept lines and removes the machine-wide cache of earlier versions; a second one reports the kept runs alone; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
  * @evidence contracts/testing.md#independent-expectations Authored directory paths, empty legacy main.js and malformed owner bytes define independent protected inputs; exact kept strings, absence after explicit selection and empty-tree removal distinguish preservation from deletion.

@@ -37,15 +37,18 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
 /**
  * Verifies retained failures respect their pass and observed input frontier.
  *
- * Failed envelopes and unstable errors are supported consumer inputs, not
- * synthetic compiler attempts. Actual capture and its retry assembly are
- * outside this unit. An unreadable null graph baseline also feeds a ready
- * owner: four actual deliveries keep that owner without earning a content reuse
- * signature. A separate native dangling host link retains null content and no
- * signature; exposing bytes through its cache read alone must reject that host
- * proof. Its valid native config proof separately contrasts with an omitted
- * hash key: recorded null and missing publication authority are different
- * inputs.
+ * A terminal failure is replayed so that every module of a pass reports it
+ * without another compile. A replay beyond its pass or its inputs would keep an
+ * error the user has repaired.
+ *
+ * 1. Retain a failure and an unstable generation, and require a replay only for
+ *    their own pass and unchanged inputs, with one confirmation per turn.
+ * 2. Refute the replay of a plugin workspace by an edit of its tool, and require
+ *    its watch to report an edit of its sources.
+ * 3. Make an unreadable input readable, omit a proof or let the producer refuse a
+ *    candidate, and require the exact terminal error in every delivery.
+ * 4. Refuse a project listing, require one recovery registration per rejection,
+ *    then deliver from a repaired generation in the next pass.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual retainPassVerdict and replaysTerminalGeneration retain one current failed promise, reject successful/no-pass/replaced retention, replay only its epoch, and share one stable environment confirmation across forty deliveries before observing an actual next-turn edit. Actual graph proof and external capture validators classify missing content authority and producer candidate failure; actual error rendering preserves two supplied attempt records, eight retained witnesses and omission. Four coordinator callers and a later wave receive that same terminal error from its retained promise. EACCES graph reads match recorded null without gaining a signature, while recorded SHA remains a content contradiction; restored bytes produce exact graph/content-changed. Actual universal capture and validation separately admit a dangling native host link as unreadable without a signature, serve four ready deliveries, then reject exposed bytes as host/content-changed under unchanged native metadata and retain the exact formatted Error/Promise across two four-caller waves.
  *   Actual EIO directory enumeration also supplies a retained failed walk: initial rejected-owner delivery and same-pass terminal replay each automatically register one failed recovery batch. Ordinary source paths omit generation proof while selected config carries its independently observed current bytes; the next pass rejects the old verdict and a supplied repaired ready owner delivers successfully.

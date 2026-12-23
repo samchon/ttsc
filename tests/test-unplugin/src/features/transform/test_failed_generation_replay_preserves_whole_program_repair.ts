@@ -11,10 +11,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
- * A failed Program belongs to all its diagnostic inputs, including a sibling
- * outside the delivered module's graph closure. Literal consumer metadata and
- * real bytes distinguish steady failure replay from actual repair; no native
- * compiler or watcher is represented by this unit.
+ * Verifies a failed generation is captured again when any program input changes.
+ *
+ * A failed program belongs to all its diagnostic inputs, including a sibling
+ * outside the delivered module's graph closure. A replay judged by that closure
+ * alone would repeat an error the user has repaired.
+ *
+ * 1. Serve a failed generation while its inputs stand.
+ * 2. Repair a sibling the delivered module does not import, and require a capture
+ *    and the old generation removed.
+ * 3. Do the same with a declaration outside the project.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual cached delivery action serves unchanged failed inputs, captures after a disconnected sibling is repaired, serves a fresh checkpoint and captures after its external declaration is repaired.
  * @evidence contracts/testing.md#independent-expectations Authored bad/repaired source bytes and literal serve/capture decisions establish the diagnostic-generation scope independently of the selector.

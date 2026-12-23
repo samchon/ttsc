@@ -7,8 +7,10 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 
 /**
- * Verifies that a managed launcher publishes an adopted build once and keeps
- * its parked output for a torn document.
+ * Verifies a launcher publishes an adopted build once and keeps its fallback.
+ *
+ * A document another process tears must not cost a build, so the parked output
+ * stays after the publication.
  *
  * 1. Park a fresh build, adopt it, complete its publication and clean up the run.
  * 2. Require the next request to serve the document without adopting or writing.
@@ -111,8 +113,16 @@ export async function test_runtimebuildcache_prefers_published_launcher_adoption
 }
 
 /**
- * A short launcher run can finish a marker-bearing archive before cleanup. The
- * next run restores the compiler's bytes from that archive.
+ * Verifies a run archives a project marker only when the compiler wrote it.
+ *
+ * An output that holds a package.json looks like a project, so it is not moved
+ * aside. A short run must archive it before cleanup, or every run would build
+ * again.
+ *
+ * 1. Build an output with a marker the compiler wrote, one changed after capture,
+ *    and one without a recorded source, and park each.
+ * 2. Request each again, and require the archived bytes without a build for the
+ *    first and another build for the others.
  *
  * @evidence contracts/testing.md#behavioral-verification Production publication and restore serve a normalized compiler-written JSON marker across two managed runs.
  * @evidence contracts/testing.md#independent-expectations The producer count, preserved raw tree, archive file and restored bytes distinguish publication from parking or rebuilding.

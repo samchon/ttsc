@@ -11,23 +11,22 @@ import { routeLinuxWatchHelperLine } from "../../../../../packages/unplugin/src/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Requires directory enumeration as well as acknowledged watches before an
- * observer can claim recursive coverage. Initial root and child enumeration
- * errors refuse readiness; an error while revisiting an already watched child
- * withdraws coverage through onError after initial readiness has completed.
- * Named rename topology errors EIO/EACCES also withdraw coverage instead of
- * treating unknown metadata as deletion; actual subtree deletion retires its
- * watches without a coverage error. A backend gone line does not turn failed
- * presence inspection into known absence: its own watch is already retired,
- * while inaccessible descendants remain owned until the caller closes. A
- * component of a tracked path that cannot be inspected withdraws coverage
- * instead of throwing into the registration (samchon/ttsc#2367).
+ * Verifies the Linux observer claims coverage only of directories it could read.
  *
- * The helper answers are authored. Real directories supply Dirents through the
- * observer's own filesystem parameter, where one selected read throws. Healthy
- * enumeration opens one watch per directory, delivers a nested file event and
- * releases every watch on close. This does not reproduce an inotify error or
- * measure native delivery timing.
+ * An acknowledged watch says nothing about the children of a directory whose
+ * listing failed, and a failed inspection is not a deletion. A claim made from
+ * either would leave a later edit unreported.
+ *
+ * 1. Open a tree whose listing succeeds, fails at the root or fails at a child, and
+ *    require readiness and the exact watches of what was read.
+ * 2. After readiness, refuse the listing of a widened subtree, the inspection of a
+ *    renamed, lost or tracked directory, and require withdrawn coverage. A real
+ *    deletion retires its watches without an error (samchon/ttsc#2367).
+ * 3. Close each observer twice, and require one removal of each watch it still
+ *    owns.
+ * 4. Open two observers over one tree with packages it does not admit, and require
+ *    shared watches, exact package ancestors, a requested widening, and release
+ *    by owner.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls openLinuxDirectoryObserver and routes actual helper replies. Asserts healthy readiness, directory-only subscriptions, nested delivery, initial root/child enumeration refusal, widened subtree error, named and backend topology uncertainty versus confirmed deletion and exact removal on close.
  * @evidence contracts/testing.md#independent-expectations A watch acknowledgment cannot establish which child directories an unreadable listing contains. Literal false readiness and one coverage error follow that missing proof. EIO/EACCES cannot establish absence, while deleting the actual child establishes subtree retirement; healthy literal paths and event names come from the authored tree, not observer state.

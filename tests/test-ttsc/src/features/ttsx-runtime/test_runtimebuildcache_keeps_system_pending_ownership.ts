@@ -8,8 +8,19 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 
 /**
- * Exercises project preservation and legitimate parking in a system runtime
- * cache.
+ * Verifies parking in a system runtime cache moves only the run's own output.
+ *
+ * A saved request names the directories to move. One that was forged, went
+ * stale or passes a link could move or delete another run's files.
+ *
+ * 1. Park and adopt one build beside a forged request, a foreign project and a
+ *    hardlinked job, and require their bytes unchanged.
+ * 2. Redirect the request and the pending folders by links, and require a build of
+ *    its own and nothing written through the links.
+ * 3. Replace a parked build. A marker inserted after the request refuses the move,
+ *    and an interrupted replacement ends on its replay for the same variant.
+ * 4. Publish inline and deferred, and require the parked output to stay until the
+ *    publication is whole.
  *
  * @evidence contracts/testing.md#behavioral-verification The native store reads real saved requests, parks and adopts the original run's output, and preserves foreign trees and an aliased pending parent.
  * @evidence contracts/testing.md#independent-expectations Authored marker and output bytes, original coordinates and an independent producer count distinguish an actual reuse from an uncached build.

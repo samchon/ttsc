@@ -11,7 +11,18 @@ import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Protocol initialization accepts only a recognized persistent v3 layout.
+ * Verifies protocol initialization accepts only a recognized v3 layout.
+ *
+ * Every version shares the lock path. Taking a foreign layout for its own, or a
+ * refused rename for a removed cache, would break the exclusion or never end.
+ *
+ * 1. Acquire a lock on an absent path, deny a second acquisition, and acquire
+ *    again after the release over the same layout.
+ * 2. Acquire over a foreign layout, and require a refusal that leaves its files.
+ * 3. Remove the cache before each acquisition, and require at most three
+ *    recreations.
+ * 4. Classify the error codes of a missing path and of a contended rename, and
+ *    retire a generation below a regular file.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquisition publishes the v3 marker, denies a second live acquisition and preserves that root after release/reacquisition. A nonempty foreign protocol directory causes actual native rename failure without a lease or foreign-byte deletion. The destination-occupancy classifier uses actual absent/present paths independently of protocol recognition.
  * @evidence contracts/testing.md#independent-expectations Literal marker bytes, a foreign sentinel, null second acquisition, preserved directory listing and zero abandoned sibling candidates define the expectations. Authored errno objects test classification only and are never substituted for an actual rename result.

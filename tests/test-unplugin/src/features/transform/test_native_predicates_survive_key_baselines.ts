@@ -11,7 +11,10 @@ import { isWatchInputKeyBaseline } from "../../../../../packages/unplugin/src/co
 import { watchInputEvidenceMatchesBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/watchInputEvidenceMatchesBaseline";
 
 /**
- * Keep native byte predicates distinct from ordinary and compiler observations.
+ * Verifies native byte predicates stay distinct from the compiler's text facts.
+ *
+ * A native plugin reads raw bytes, while the compiler decodes them. One digest
+ * taken for the other would refute an unchanged input or admit a changed one.
  *
  * 1. Capture every native kind and compare independently authored codec bytes.
  * 2. Refuse unrequested, unstable, conflicting and malformed native evidence.

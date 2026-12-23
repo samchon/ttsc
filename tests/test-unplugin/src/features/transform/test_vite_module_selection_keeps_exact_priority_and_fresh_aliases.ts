@@ -8,13 +8,16 @@ import { selectModulesByFile } from "../../../../../packages/unplugin/src/core/v
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Selects exact host nodes before identity fallback, and observes directory
- * alias changes in the next selection rather than retaining the old target.
+ * Verifies module selection prefers the host's answer and resolves links anew.
  *
- * Real files and two directory links establish shared native targets. Empty and
- * missing exact answers retain every authored node registered for the matching
- * target, without admitting another file or a previous target after the query's
- * link moves. No Vite server or installed consumer runs.
+ * Vite registers a module by one spelling of its path, and a change arrives by
+ * another. The identity fallback must find every such module, and must not keep
+ * the old target of a link that moved.
+ *
+ * 1. Ask by a linked path while the host has an answer, and require that answer.
+ * 2. Take the answer away, and require every node of the same native file.
+ * 3. Move the link, and require the nodes of the new target. Without a map require
+ *    none.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls selectModulesByFile with populated, empty and undefined host lookup answers and an absent lookup capability. Asserts exact-node priority, all matching physical/link nodes, unrelated exclusion, fresh retargeted selection and empty absent-map output; node object identities are preserved.
  * @evidence contracts/testing.md#independent-expectations Native realpath independently establishes the two links' targets before each relevant call. Expected node arrays are authored literals attached to those files; no product identity resolver generates the oracle. The host's populated exact set is authoritative even when fallback would return different nodes.

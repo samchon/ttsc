@@ -4,11 +4,16 @@ import { selectSharedHostPlugin } from "../../../../../packages/ttsc/src/compile
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 
 /**
- * Selects an existing owner from the ordered shared compiler-pass population.
+ * Verifies a shared compiler pass is owned by one of its own plugins.
  *
  * Executable transforms take precedence over earlier linked transforms; an
  * all-linked population uses its first descriptor. Selection preserves identity
  * and caller-owned records rather than manufacturing another host descriptor.
+ *
+ * 1. Select from mixed, all-linked and single populations and assert the exact
+ *    descriptor chosen.
+ * 2. Assert an empty population is refused.
+ * 3. Assert every population keeps its order, descriptors and their contents.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual selectSharedHostPlugin with full typed descriptors and observes exact selected-object identity, the empty-population error and unchanged input arrays and DTO values.
  * @evidence contracts/testing.md#independent-expectations Literal ordered populations require the first executable, the first of two linked transforms or the sole executable. Empty input requires the exact documented setup error; expected descriptors are authored references, not another implementation of the search.

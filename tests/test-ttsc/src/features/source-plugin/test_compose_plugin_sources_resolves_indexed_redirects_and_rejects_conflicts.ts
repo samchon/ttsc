@@ -5,9 +5,15 @@ import { composePluginSources } from "../../../../../packages/ttsc/src/plugin/in
 import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/ITtscPlugin";
 
 /**
- * Verifies indexed `composePluginSources` preserves one-hop redirect semantics,
- * deduplicates repeated aliases from a single aggregate, and rejects cycles,
- * multiple owners, target-owned contributors and blank targets.
+ * Verifies `composePluginSources` redirects one hop and rejects conflicts.
+ *
+ * An aggregate builds its members into its own binary. Two owners of one
+ * member, or a member with contributors of its own, have no one binary to run.
+ *
+ * 1. Redirect a member that one aggregate lists twice, and keep a chain to one hop.
+ * 2. Reject a cycle, two owners, a member with contributors and a blank target.
+ * 3. Keep the source of an aggregate that lists itself, and return a list without
+ *    aggregates unchanged.
  *
  * @evidence contracts/testing.md#behavioral-verification Invokes composePluginSources directly with original plugin descriptors and entry configs, asserting exact redirected sources, capabilities, non-transitivity and diagnostic errors.
  * @evidence contracts/testing.md#independent-expectations Literal plugin names, transform specifiers, sources and capabilities define expected redirect outcomes and rejection cases independently of internal index structures.
@@ -57,7 +63,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
   );
   assert.deepEqual(composed[2]!.capabilities, { threadingArgs: true });
 
-  // 2. Reciprocal cycle detected via name and transform specifier.
+  // 2. A reciprocal cycle detected via name and transform specifier.
   const cycleA: ITtscPlugin = {
     name: "cycle-a",
     source: "/src/a",
@@ -77,7 +83,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
     /plugin composes cycle detected between "cycle-a" and "cycle-b"/,
   );
 
-  // 3. Multiple distinct aggregates composing the same target rejected.
+  // Multiple distinct aggregates composing the same target rejected.
   const ownerOne: ITtscPlugin = {
     name: "owner-one",
     source: "/src/one",
@@ -101,7 +107,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
     /composed by multiple aggregate plugins/,
   );
 
-  // 4. Target declaring its own contributors rejected.
+  // Target declaring its own contributors rejected.
   const contribTarget: ITtscPlugin = {
     name: "shared-target",
     source: "/src/shared",
@@ -116,7 +122,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
     /declares its own "contributors"/,
   );
 
-  // 5. Blank composes target rejected.
+  // Blank composes target rejected.
   const invalid: ITtscPlugin = {
     name: "bad",
     source: "/src/bad",
@@ -127,7 +133,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
     /invalid "composes" target/,
   );
 
-  // 6. An aggregate that lists itself keeps its own source and is no cycle.
+  // 3. An aggregate that lists itself keeps its own source and is no cycle.
   const own: ITtscPlugin = {
     name: "own",
     source: "/src/own",
@@ -138,7 +144,7 @@ export function test_compose_plugin_sources_resolves_indexed_redirects_and_rejec
   assert.equal(reflexive[0], own);
   assert.equal(reflexive[1]!.source, "/src/own");
 
-  // 7. Without any aggregate the records return unchanged in a new list.
+  // Without any aggregate the records return unchanged in a new list.
   const plain = [leafC];
   const copied = composePluginSources([entry("pkg-c")], plain);
   assert.notEqual(copied, plain);

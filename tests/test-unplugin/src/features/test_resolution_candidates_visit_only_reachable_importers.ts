@@ -7,6 +7,16 @@ import { envelopeGraphIndexes } from "../../../../packages/unplugin/src/core/tra
 import { selectResolutionCandidateInputs } from "../../../../packages/unplugin/src/core/transform/envelope/selectResolutionCandidateInputs";
 
 /**
+ * Verifies a delivery reads the resolution candidates of reachable importers
+ * only.
+ *
+ * Every module of a program asks this, so a scan of all importers would cost
+ * the square of the program.
+ *
+ * 1. Index a graph whose unreachable importer stands between two reachable ones.
+ * 2. Select the candidates of the entry and compare the files and their order.
+ * 3. Count the candidate records read.
+ *
  * @evidence contracts/testing.md#behavioral-verification Count indexed candidate reads during delivery after constructing the real graph.
  * @evidence contracts/testing.md#independent-expectations Only main and dep are reachable, with dep listed first in the compiler record.
  * @evidence contracts/testing.md#distinguishing-cases The unreachable importer between them must stay untouched and the universal input must remain first. Its candidates name two realized files, which contrast with the four paths only the resolver asked for.
