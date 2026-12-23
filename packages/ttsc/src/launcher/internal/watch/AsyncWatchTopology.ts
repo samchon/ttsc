@@ -63,6 +63,8 @@ export class AsyncWatchTopology {
     | undefined;
   /** The last build during which each file was rewritten with equal bytes. */
   private readonly rewrites = new Map<string, number>();
+  /** Repeated rewrites the hosts are asked about; none of them rejects. */
+  private readonly questions = new Set<Promise<void>>();
   /** The report the worker received last, which it keeps. */
   private reported: readonly string[] | undefined;
   private failure: unknown;
@@ -352,7 +354,8 @@ export class AsyncWatchTopology {
   }
 
   /**
-   * Wait for delivered topology work and its preceding callback messages.
+   * Wait for delivered topology work and its preceding callback messages, and
+   * for the questions about rewrites those messages raised.
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
    * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.
@@ -363,8 +366,9 @@ export class AsyncWatchTopology {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each barrier observes current pending work rather than a previous receipt.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One request remains live until idle, close or failure; continuous new work can keep it pending without an implicit deadline.
    */
-  public whenIdle(): Promise<void> {
-    return this.request({ method: "whenIdle" });
+  public async whenIdle(): Promise<void> {
+    await this.request({ method: "whenIdle" });
+    while (this.questions.size !== 0) await Promise.all(this.questions);
   }
 
   /**
@@ -391,7 +395,8 @@ export class AsyncWatchTopology {
    *
    * A build can rewrite one of its own inputs with equal bytes every time it
    * runs, as a code generator does. A file also rewritten during the build
-   * before therefore requests nothing, or the watch would never rest.
+   * before therefore requests nothing by itself, or the watch would never rest.
+   * It does when a host holds another text of it (samchon/ttsc#2881).
    */
   private decideRewrite(change: WatchInputChange, changedAt: number): void {
     const build = this.build;
@@ -405,7 +410,28 @@ export class AsyncWatchTopology {
       return;
     const last = this.rewrites.get(change.path);
     this.rewrites.set(change.path, build.sequence);
-    if (last === undefined || last < build.sequence - 1)
+    if (last === undefined || last < build.sequence - 1) {
+      this.callbacks.onInputChange(change);
+      return;
+    }
+    const question: Promise<void> = this.reconsider(change, change.path).then(
+      () => void this.questions.delete(question),
+    );
+    this.questions.add(question);
+  }
+
+  /** Request a build when a host holds another text of a rewritten file. */
+  private async reconsider(
+    change: WatchInputChange,
+    file: string,
+  ): Promise<void> {
+    let differs = false;
+    try {
+      differs = (await this.callbacks.onRepeatedRewrite?.(file)) ?? false;
+    } catch {
+      // Nobody can tell, as without a host.
+    }
+    if (differs && !this.failed && this.closing === undefined)
       this.callbacks.onInputChange(change);
   }
 

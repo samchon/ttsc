@@ -219,7 +219,34 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
 // buffer may keep.
 func (s *Session) parsedCurrentText(file *ast.SourceFile) bool {
   text, ok := s.prog.compilerFS().ReadFile(file.FileName())
-  return ok && strings.TrimPrefix(ast.SourceFileInputText(file), sourcePreambleBOM) == strings.TrimPrefix(text, sourcePreambleBOM)
+  return ok && parsedFrom(file, text)
+}
+
+// parsedFrom reports whether file was parsed from text, whose byte order mark
+// does not count.
+func parsedFrom(file *ast.SourceFile, text string) bool {
+  return strings.TrimPrefix(ast.SourceFileInputText(file), sourcePreambleBOM) == strings.TrimPrefix(text, sourcePreambleBOM)
+}
+
+// Holds reports whether absPath names a file of the resident Program, and
+// whether that file was parsed from content, the file's text without the source
+// preamble. A host asks it with what the disk holds now, which neither an
+// applied edit nor a file read long ago has to equal (samchon/ttsc#2881).
+//
+// @evidence contracts/common.md#principled-implementation The parsed text itself is compared, after the preamble that every read of the Program adds is added to content.
+// @evidence contracts/common.md#clear-and-simple-design One lookup and one comparison; the caller reads the disk.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text.
+// @evidence contracts/common.md#meaningful-documentation Native prose states both results, the preamble and who asks.
+// @evidence contracts/portability.md#os-neutral-implementation The compiler's rooted path conversion and case policy produce the lookup key.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
+func (s *Session) Holds(absPath, content string) (member, same bool) {
+  file := s.sourceFile(absPath)
+  if file == nil {
+    return false, false
+  }
+  return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble))
 }
 
 // update replaces the resident generation after the file called name changed.

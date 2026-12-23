@@ -227,6 +227,9 @@ export interface ITtscPluginCapabilities {
    * selection and with every lookup its current Program made, including failed
    * ones. Without the capability the watch has the compiler list the Program.
    *
+   * A candidate can be a file of the Program. The answer is then `moved` when
+   * the disk holds another text than the one the Program was parsed from.
+   *
    * @default false
    */
   residentCheckCandidates?: boolean;

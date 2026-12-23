@@ -469,7 +469,7 @@ function owners(root: string): Rows {
       },
     ],
     [
-      "a membership question",
+      "a question about the membership and one about a held text",
       async () => {
         for (const [lane, answer] of [
           ["resident", "moved"],
@@ -483,9 +483,15 @@ function owners(root: string): Rows {
             await watch.hearing("a").onMembershipCandidates!(["new.ts"]),
             answer,
           );
+          assert.equal(
+            await watch.hearing("a").onRepeatedRewrite!("index.ts"),
+            lane === "resident",
+          );
           assert.deepEqual(
             watch.take(),
-            lane === "resident" ? ['a membership ["new.ts"]'] : [],
+            lane === "resident"
+              ? ['a membership ["new.ts"]', "a holds index.ts"]
+              : [],
           );
         }
       },
@@ -636,6 +642,10 @@ function open(
                 close: async () => {
                   log.push(`${name} leave`);
                   refuse(`${name} leave`);
+                },
+                holdsOtherText: async (file: string) => {
+                  log.push(`${name} holds ${file}`);
+                  return true;
                 },
                 membership: async (paths: readonly string[]) => {
                   log.push(`${name} membership ${JSON.stringify(paths)}`);

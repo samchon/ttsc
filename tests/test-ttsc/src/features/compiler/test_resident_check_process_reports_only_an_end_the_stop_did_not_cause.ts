@@ -120,6 +120,12 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
     ],
     ["unproven files", { programFilesUnchanged: 1 }, {}],
     ["unknown membership", { membership: "other" }, {}],
+    [
+      "a host that compares its texts",
+      { answersCandidates: true },
+      { answersCandidates: true },
+    ],
+    ["an unproven comparison", { answersCandidates: 1 }, {}],
     ["unproven diagnostics", { typeScriptDiagnosticsReported: 1 }, {}],
   ] as const)
     await ledger.rowAsync(name, async () => {

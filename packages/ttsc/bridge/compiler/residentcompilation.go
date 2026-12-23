@@ -329,6 +329,32 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 }
 
+// Holds reports whether path names a file of the held Program, and whether that
+// file was parsed from the text the disk holds now. After a config that could
+// not be read, the held Program belongs to another one, and no path is its
+// member.
+//
+// @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk.
+// @evidence contracts/common.md#clear-and-simple-design One lookup, one read and one comparison; nothing held changes.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
+// @evidence contracts/common.md#meaningful-documentation Native prose states both results and the broken config.
+// @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
+func (c *ResidentCompilation) Holds(path string) (member, same bool) {
+  name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+  if !ok || c.program == nil || c.broken {
+    return false, false
+  }
+  file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
+  if file == nil {
+    return false, false
+  }
+  text, ok := c.options.FS.ReadFile(file.FileName())
+  return true, ok && text == file.OriginalText()
+}
+
 // Rest gives up the checkers of the held Program, which hold every type the last
 // compile resolved. An owner calls it when no request waits. The parsed files,
 // the resolutions and the incremental state stay, so the next compile answers

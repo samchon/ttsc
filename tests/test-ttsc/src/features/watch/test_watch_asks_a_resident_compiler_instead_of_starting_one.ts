@@ -26,7 +26,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    arguments, hears every edit. Its errors, files and emitted files are
  *    reported as the compiler's, and a delegated change asks nothing. Emit
  *    behind a check plugin: the host also hears the edits of a cycle whose
- *    check failed.
+ *    check failed, and tells whether it holds another text of a file it heard of.
  * 2. Emit a workspace project without transforms: the host answers until a source
  *    of a package with a transform joins. That package's host writes then, so
  *    the compiler's ends, and a new one starts after the source left. Select
@@ -251,6 +251,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       at,
       close: () => session.close(),
       compiler,
+      holdsOtherText: (file: string) => session.holdsOtherText(file),
       index,
       log,
       other,
@@ -355,6 +356,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
   // A check that fails keeps no edit from the emit.
   const linted = open({ plugins: "lint" });
   try {
+    linted.answer("tsc", { answersCandidates: true });
     assert.deepEqual(await linted.steps({}), [
       "lint starts",
       "lint {}",
@@ -369,10 +371,17 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     assert.deepEqual(await linted.steps({ changed: [linted.index] }), [
       'lint {"changed":["index.ts"]}',
     ]);
+    // The host reads that edit in the next emit, so its text of it tells nothing
+    // yet (samchon/ttsc#2881).
+    linted.answer("tsc", { membership: "moved" });
+    assert.equal(await linted.holdsOtherText(linted.index), false);
+    assert.equal(await linted.holdsOtherText(linted.other), true);
     assert.deepEqual(await linted.steps({ changed: [linted.other] }), [
       'lint {"changed":["helper.ts"]}',
       'tsc {"changed":["helper.ts","index.ts"]}',
     ]);
+    linted.answer("tsc", { membership: "moved" });
+    assert.equal(await linted.holdsOtherText(linted.index), true);
   } finally {
     await linted.close();
   }

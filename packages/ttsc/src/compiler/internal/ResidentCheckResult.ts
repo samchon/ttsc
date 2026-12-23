@@ -21,6 +21,11 @@ import type { ResidentCheckTelemetry } from "./ResidentCheckTelemetry";
  */
 export type ResidentCheckResult = TtscBuildResult & {
   /**
+   * The host answers {@link ResidentCheckRequest.candidates} about the files its
+   * Program has, without declaring `residentCheckCandidates`.
+   */
+  answersCandidates?: true;
+  /**
    * The host did nothing, because it cannot answer the command as its process
    * would. The caller starts that process.
    */

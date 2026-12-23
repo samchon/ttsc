@@ -49,6 +49,11 @@ export namespace WatchTopologyWorkerProtocol {
   export type Callbacks = ConstructorParameters<typeof WatchTopology>[1] & {
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
+    /**
+     * A file was written again with its former bytes during two builds in a row.
+     * Tells whether some host still holds another text of it.
+     */
+    onRepeatedRewrite?(file: string): Promise<boolean>;
   };
 
   /**

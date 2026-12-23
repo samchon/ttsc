@@ -26,6 +26,9 @@ type request struct {
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
   Complete   bool     `json:"complete,omitempty"`
+  // Candidates asks, in place of a compile, whether the held Program has other
+  // texts of these absolute paths than the disk (samchon/ttsc#2881).
+  Candidates []string `json:"candidates,omitempty"`
 }
 
 // telemetry says how the resident Program served the cycle.
@@ -48,6 +51,10 @@ type response struct {
   Stdout    string    `json:"stdout"`
   Stderr    string    `json:"stderr"`
   Telemetry telemetry `json:"telemetry"`
+  // AnswersCandidates tells the launcher that it may ask for Candidates.
+  AnswersCandidates bool `json:"answersCandidates,omitempty"`
+  // Membership answers Candidates: "moved", "same" or "unknown".
+  Membership string `json:"membership,omitempty"`
   // ProgramFiles names the files of a Program that was loaded. An update keeps
   // them, so its answer has ProgramFilesUnchanged instead.
   ProgramFiles          []string `json:"programFiles,omitempty"`
@@ -76,9 +83,10 @@ type state struct {
 //
 // It reads one JSON request per line and writes one JSON answer per request.
 // Every request is declined when this program holds the compiler of another
-// commit, and so is a command it cannot answer as the compiler would. Exit
-// status 2 reports wrong arguments or a failed stream; a failed compile travels
-// in its answer.
+// commit, and so is a command it cannot answer as the compiler would. A request
+// with candidates compiles nothing and compares the held texts of those paths
+// with the disk. Exit status 2 reports wrong arguments or a failed stream; a
+// failed compile travels in its answer.
 //
 // @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
 // @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
@@ -210,6 +218,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   if s.foreign {
     return response{Declined: true}
   }
+  if len(asked.Candidates) != 0 {
+    return response{AnswersCandidates: true, Membership: s.membership(asked.Candidates)}
+  }
   if s.compilation == nil {
     s.compilation = shimcompiler.NewResidentCompilation(s.options)
   }
@@ -231,6 +242,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   return response{
     Status:                result.Status,
     Stdout:                result.Output,
+    AnswersCandidates:     true,
     ProgramFiles:          result.ProgramFiles,
     ProgramFilesUnchanged: !result.Loaded && s.named,
     Telemetry: telemetry{
@@ -239,4 +251,22 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
       CheckedFiles: result.Checked,
     },
   }
+}
+
+// membership answers moved when the held Program has another text of a candidate
+// than the disk, and same when it has none. A path outside the Program is
+// unknown: this host cannot say whether another load would have it.
+func (s *state) membership(candidates []string) string {
+  if s.compilation == nil {
+    return "unknown"
+  }
+  answer := "same"
+  for _, path := range candidates {
+    if member, same := s.compilation.Holds(path); !member {
+      answer = "unknown"
+    } else if !same {
+      return "moved"
+    }
+  }
+  return answer
 }

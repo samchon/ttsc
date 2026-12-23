@@ -46,9 +46,11 @@ export interface ResidentCheckRequest {
   invalidate?: boolean;
 
   /**
-   * Ask whether these absolute paths outside the Program could move its
-   * membership, instead of checking. Sent only to a host that declares
-   * `residentCheckCandidates`; the reply carries `membership`.
+   * Ask, instead of checking, whether these absolute paths could move the
+   * Program: one outside it by joining, and one of its files by a text on the
+   * disk other than the one it was parsed from. The reply carries `membership`.
+   * Sent only to a host that declares `residentCheckCandidates`, and about the
+   * Program's own files also to one whose reply had `answersCandidates`.
    */
   candidates?: readonly string[];
 

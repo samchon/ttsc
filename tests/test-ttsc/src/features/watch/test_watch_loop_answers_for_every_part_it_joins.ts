@@ -267,7 +267,7 @@ function requests(root: string): Rows {
       },
     ],
     [
-      "who answers for the membership",
+      "who answers for the membership and the held texts",
       async () => {
         const project = open(root);
         await project.settle();
@@ -275,7 +275,8 @@ function requests(root: string): Rows {
           await project.hearing.onMembershipCandidates!(["a.ts"]),
           "same",
         );
-        assert.deepEqual(project.asked, [["a.ts"]]);
+        assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), true);
+        assert.deepEqual(project.asked, [["a.ts"], ["b.ts"]]);
         await project.stop();
         const file = open(root, { argv: ["src/main.ts"] });
         await file.settle();
@@ -283,6 +284,7 @@ function requests(root: string): Rows {
           await file.hearing.onMembershipCandidates!(["a.ts"]),
           "unknown",
         );
+        assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), false);
         await file.stop();
       },
     ],
@@ -774,6 +776,10 @@ function open(root: string, parts: Parts = {}) {
         given.acquire("host", {} as never, ["project"]);
         return {
           close: () => close("session closed", 2),
+          holdsOtherText: async (file) => {
+            asked.push([file]);
+            return true;
+          },
           membership: async (paths) => {
             asked.push(paths);
             return "same";

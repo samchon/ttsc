@@ -18,6 +18,8 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    answers, and the next cycle starts one new host. A failure without the
  *    host's TypeScript report runs the compiler once.
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
+ * 5. Ask who holds another text of a file: each host that answers is asked, but
+ *    not one that has yet to hear of a change of that file.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -115,4 +117,59 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
   } finally {
     await watch.session.close().catch(() => {});
   }
+  await asksWhoeverHoldsAText();
+}
+
+/**
+ * Ask which hosts hold another text of a file: those that answer, unless a
+ * change of that file still waits for them (samchon/ttsc#2881).
+ */
+async function asksWhoeverHoldsAText(): Promise<void> {
+  const { compile, lint, log, open, reported, sources } = authorWatchHosts();
+  const [a, b, c] = sources;
+  const answers = { answersCandidates: true as const };
+  const watch = open([lint, compile]);
+  const ask = async (file: string): Promise<[boolean, string[]]> => {
+    log.length = 0;
+    return [await watch.session.holdsOtherText(file), [...log]];
+  };
+  const emit = { emit: true };
+  const [byLint, byCompile] = ["lint", "compile"].map(
+    (name) => `${name} {"candidates":["c.ts"]}`,
+  ) as [string, string];
+  try {
+    assert.deepEqual(await ask(c), [false, []], "no host started");
+    watch.answer("lint", reported);
+    await watch.cycle({}, emit);
+    assert.deepEqual(await ask(c), [false, [byLint]], "one host never said so");
+    watch.answer("lint", reported);
+    watch.answer("compile", answers);
+    await watch.cycle({ changed: [a] }, emit);
+    for (const [lints, compiles, differs] of [
+      [{ membership: "same" }, { membership: "same" }, false],
+      [{ membership: "moved" }, { membership: "same" }, true],
+      [{ membership: "same" }, { membership: "moved" }, true],
+      [{ membership: "unknown" }, {}, false],
+    ] as const) {
+      watch.answer("lint", lints);
+      watch.answer("compile", compiles);
+      assert.deepEqual(await ask(c), [differs, [byLint, byCompile]]);
+    }
+
+    // The emitting host never heard of this edit, since the check before failed.
+    watch.answer("lint", { ...reported, status: 1 });
+    await watch.cycle({ changed: [c] }, emit);
+    watch.answer("compile", { membership: "moved" });
+    assert.deepEqual(await ask(c), [false, [byLint]], "it reads the file yet");
+    assert.equal((await ask(b))[0], true, "another file is not on its way");
+    watch.answer("lint", { ...reported, status: 1 });
+    await watch.cycle({ invalidate: true }, emit);
+    assert.equal((await ask(b))[1].length, 1, "nor is one before a new load");
+
+    watch.answer("lint", new Error("pipe closed"));
+    assert.deepEqual(await ask(c), [false, [byLint]], "a failure tells nothing");
+  } finally {
+    await watch.session.close().catch(() => {});
+  }
+  assert.deepEqual(await ask(c), [false, []], "no host is left");
 }

@@ -141,6 +141,15 @@ export class ResidentCheckWatchSession {
    */
   private membershipHost: ResidentCheckProcessPool.Process | undefined;
 
+  /**
+   * The hosts that answer `candidates` about the texts of their Program, each
+   * with the entry whose undelivered changes it takes next.
+   */
+  private readonly textHosts = new WeakMap<
+    ResidentCheckProcessPool.Process,
+    number
+  >();
+
   /** The upstream incremental state of this session's checks and emits. */
   private readonly buildInfo = new WatchBuildInfo();
 
@@ -750,6 +759,44 @@ export class ResidentCheckWatchSession {
   }
 
   /**
+   * Ask every resident host whether its Program holds another text of `file`
+   * than the disk, so a build that read a text which stood only for a moment is
+   * found (samchon/ttsc#2881).
+   *
+   * Each question takes its place behind what its host is serving. A host that
+   * has yet to hear of a change of `file` reads it then and is not asked, or a
+   * failing check before it would let every build request the next one. A host
+   * that cannot tell, or whose transport failed, holds nothing known.
+   *
+   * @param file An absolute path.
+   * @evidence contracts/common.md#principled-implementation The hosts wrote the outputs and reports from the texts they hold, so their own comparison decides.
+   * @evidence contracts/common.md#clear-and-simple-design The retained processes are filtered by what they answer and asked one question each.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a host that differs counts; silence and failure are never read as a difference.
+   * @evidence contracts/common.md#meaningful-documentation Prose states the order, the host that is left out and the unknown cases.
+   * @evidence contracts/portability.md#os-neutral-implementation The native path crosses unchanged; each host owns case policy.
+   * @evidence contracts/performance.md#efficient-algorithms One request per host, of which a watch has at most a few, and one file read in each.
+   * @evidence contracts/performance.md#reuse-equivalent-work The held Programs answer without a load or a check.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The weak record of who answers keeps no process alive.
+   */
+  public async holdsOtherText(file: string): Promise<boolean> {
+    const asked = [...this.processes.values()].filter((host) => {
+      const entry = this.textHosts.get(host);
+      if (entry === undefined) return false;
+      const next = this.pendingChanges.get(entry);
+      return next?.invalidate !== true && next?.changed?.includes(file) !== true;
+    });
+    const answers = await Promise.all(
+      asked.map((host) =>
+        host.request({ candidates: [file] }).then(
+          ({ membership }) => membership === "moved",
+          () => false,
+        ),
+      ),
+    );
+    return answers.includes(true);
+  }
+
+  /**
    * Whether a new selection would find the compiler `execution` holds: the same
    * package and the same executable. Only a moved input makes it select again,
    * and one that moved without changing the compiler, such as an edited
@@ -1292,6 +1339,8 @@ export class ResidentCheckWatchSession {
       this.retireCompilerHost();
       return undefined;
     }
+    if (reply.answersCandidates === true)
+      this.textHosts.set(host, COMPILER_HOST_ENTRY);
     return reply;
   }
 
@@ -1392,6 +1441,12 @@ export class ResidentCheckWatchSession {
     let result: TtscBuildResult | Fallback;
     try {
       const reply = await resident.request(props.request());
+      if (
+        reply.answersCandidates === true ||
+        (verb === "check-serve" &&
+          plugin.capabilities?.residentCheckCandidates === true)
+      )
+        this.textHosts.set(resident, props.entryIndex);
       if (
         verb === "check-serve" &&
         plugin.capabilities?.residentCheckCandidates === true &&

@@ -19,6 +19,8 @@ import (
 //     it happens.
 //  3. Edit a file again right after a compile read it: that compile answers for the
 //     text it read, and the next one for the later text.
+//  4. Ask whether the disk has the text a file was parsed from, before and after
+//     an edit, its restoration and an update (samchon/ttsc#2881).
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation receives each description; its loads, counts and answers are observed.
 // @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine on a copy of the disk is the oracle, and the authored texts state which of them breaks the reader.
@@ -67,5 +69,29 @@ func TestResidentCompilationTrustsAChangeAsFarAsItIsTold(t *testing.T) {
         t.Error("the later text did not reach the reader")
       }
     }
+  })
+  t.Run("held text", func(t *testing.T) {
+    project := openResidentProject(t, nil, `"strict":true`)
+    const value = "/project/src/value.ts"
+    expect := func(name, path string, member, same bool) {
+      t.Helper()
+      if heldMember, heldSame := project.host.Holds(path); heldMember != member || heldSame != same {
+        t.Errorf("%s: member=%v same=%v", name, heldMember, heldSame)
+      }
+    }
+    expect("no Program", value, false, false)
+    project.compile("first", ResidentChange{})
+    expect("as read", value, true, true)
+    expect("outside", "/project/src/absent.ts", false, false)
+    expect("relative", "src/value.ts", false, false)
+    project.edit("src/value.ts", 1)
+    expect("edited", value, true, false)
+    project.edit("src/value.ts", 0)
+    expect("restored", value, true, true)
+    project.edit("src/value.ts", 1)
+    project.compile("told", ResidentChange{Complete: true, Paths: []string{value}})
+    expect("updated", value, true, true)
+    project.edit("src/value.ts", 0)
+    expect("the text before the update", value, true, false)
   })
 }

@@ -29,10 +29,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Change the text and restore it before the watch decides: require no edit but
  *    one rewrite, which requests one more build only when a build ran at that
  *    time and the build before saw none (samchon/ttsc#2306).
+ * 5. Repeat it in the next builds: only a host that holds another text requests
+ *    one, and the watch is not idle before that is known (samchon/ttsc#2881).
  *
  * @evidence contracts/testing.md#behavioral-verification Creation admits the new source with one named Program invalidation. A metadata-only notification stays quiet, and a later edit produces one content notification. Neither reloads selection.
  * @evidence contracts/testing.md#independent-expectations The authored before/after bytes and literal notifications distinguish membership invalidation, delayed notification and a genuine edit.
- * @evidence contracts/testing.md#distinguishing-cases Creation admits the new source once, metadata-only late attention stays quiet, and later changed bytes produce one named input notification. A restored text requests a build during one, and none before, long after or repeatedly; the native observer's uncontrolled event scheduling remains exercised by the separate actual fs.watch watch boundaries.
+ * @evidence contracts/testing.md#distinguishing-cases Creation admits the new source once, metadata-only late attention stays quiet, and later changed bytes produce one named input notification. A restored text requests a build during one, and none before or long after. A repeated one requests a build only where a host differs, against equal, failed and closing ones; the native observer's uncontrolled event scheduling remains exercised by the separate actual fs.watch watch boundaries.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
 export async function test_watch_topology_drops_a_late_notification_for_an_admitted_file() {
@@ -143,14 +145,15 @@ export async function test_watch_topology_drops_a_late_notification_for_an_admit
 
 /**
  * Put rewrites to the launcher's side of the watch: one that fell into a
- * running build requests one more build, and one outside a build, or repeated
- * by the build it requested, requests none.
+ * running build requests one more build, and one outside a build requests none.
+ * One repeated in the build after it is left to the hosts.
  */
 async function decidesRewritesByTheBuildTheyFellInto(
   change: WatchInputChange,
 ): Promise<void> {
   const worker = new SilentWorker();
   const requested: WatchInputChange[] = [];
+  const questions: PromiseWithResolvers<boolean>[] = [];
   const client = new AsyncWatchTopology(
     { cwd: process.cwd(), files: [], tsconfig: "tsconfig.json" },
     {
@@ -161,6 +164,12 @@ async function decidesRewritesByTheBuildTheyFellInto(
         throw error;
       },
       onInputChange: (input) => requested.push(input),
+      onRepeatedRewrite: (file) => {
+        assert.equal(file, change.path);
+        const question = Promise.withResolvers<boolean>();
+        questions.push(question);
+        return question.promise;
+      },
       onTopologyChange: () => {},
     },
     () => worker as unknown as Worker,
@@ -186,10 +195,32 @@ async function decidesRewritesByTheBuildTheyFellInto(
     "a running build may have read what stood between",
   );
   client.endBuild();
-  // A generator writes its output again, with equal bytes, in every build.
-  client.beginBuild();
-  assert.deepEqual(rewrite(Date.now() + 1), [], "the build does not repeat");
-  client.endBuild();
+  assert.equal(questions.length, 0, "a first rewrite needs no question");
+  // A generator writes its output again, with equal bytes, in every build, so
+  // only a host with another text tells an edit from it (samchon/ttsc#2881).
+  for (const [name, answer, expected] of [
+    ["equal texts", false, []],
+    ["another text", true, [change]],
+    ["a failed question", new Error("pipe closed"), []],
+  ] as const) {
+    client.beginBuild();
+    assert.deepEqual(rewrite(Date.now() + 1), [], name);
+    let idle = false;
+    const waiting = client.whenIdle().then(() => (idle = true));
+    worker.emit("message", {
+      id: worker.requests.at(-1)!.id,
+      ok: true,
+    } satisfies WatchTopologyWorkerProtocol.Reply);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(idle, false, `${name}: the question is still open`);
+    const [question, ...others] = questions.splice(0);
+    assert.equal(others.length, 0, name);
+    if (answer instanceof Error) question!.reject(answer);
+    else question!.resolve(answer);
+    await waiting;
+    assert.deepEqual(requested.splice(0), expected, name);
+    client.endBuild();
+  }
   client.beginBuild();
   client.endBuild();
   assert.deepEqual(
@@ -203,7 +234,12 @@ async function decidesRewritesByTheBuildTheyFellInto(
     [change],
     "a later build is asked for again",
   );
+  client.beginBuild();
+  assert.deepEqual(rewrite(Date.now() + 1), []);
   const closed = client.close();
+  questions[0]!.resolve(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(requested, [], "a closing watch requests no build");
   worker.emit("message", {
     id: worker.requests.at(-1)!.id,
     ok: true,

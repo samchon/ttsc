@@ -222,6 +222,7 @@ export namespace AuthoredWatchLoop {
         ),
       session: () => ({
         close: async () => void closed.push("session"),
+        holdsOtherText: async () => false,
         membership: async () => "unknown",
         run: async (request, change = {}) => {
           builds.push(change);

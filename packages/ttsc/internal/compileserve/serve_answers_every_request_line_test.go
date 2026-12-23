@@ -30,9 +30,12 @@ import (
 //  1. Send a build, an edit, a line that is no request and a build: the edit
 //     updates the Program, and the build after the bad line loads it again.
 //     Only a load names the Program's files, and an update says they stayed.
-//  2. Send a request to a host of another compiler and to one that panics: both
+//  2. Ask whether a source reads as the Program holds it, with the held text on
+//     the disk, another one and the held one again, then without a Program:
+//     nothing is compiled (samchon/ttsc#2881).
+//  3. Send a request to a host of another compiler and to one that panics: both
 //     decline, and only the panic is told on the error stream.
-//  3. Break the output and the input: the host ends with status two.
+//  4. Break the output and the input: the host ends with status two.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop reads lines and writes the answers this case decodes; the build's output file is read from disk.
 // @evidence contracts/testing.md#independent-expectations The protocol gives one answer per line, and the project holds one source, so the counts are zero or one.
@@ -106,6 +109,44 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   }
   if text, err := os.ReadFile(filepath.Join(root, "dist", "main.js")); err != nil || !strings.Contains(string(text), "main = 2") {
     t.Errorf("the output: %q %v", text, err)
+  }
+
+  // A question compiles nothing, and compares what the Program was parsed from.
+  question := func(paths ...string) string {
+    t.Helper()
+    line, err := json.Marshal(request{Candidates: paths})
+    if err != nil {
+      t.Fatal(err)
+    }
+    answers, _ := ask(held, string(line))
+    if len(answers) != 1 || !answers[0].AnswersCandidates || answers[0].Declined || answers[0].Telemetry.ProgramLoads != held.loads {
+      t.Fatalf("the question: %+v", answers)
+    }
+    return answers[0].Membership
+  }
+  loads, updates := held.loads, held.updates
+  outside := filepath.Join(root, "outside.ts")
+  if !next[2].AnswersCandidates || question(source) != "same" || question(source, outside) != "unknown" || question("main.ts") != "unknown" {
+    t.Error("an equal text, a path outside the Program and a relative one are told apart wrongly")
+  }
+  write("main.ts", library+"var main = 3;\n")
+  if question(outside, source) != "moved" {
+    t.Error("another text on the disk is not told")
+  }
+  write("main.ts", library+"var main = 2;\n")
+  if question(source) != "same" || held.loads != loads || held.updates != updates {
+    t.Error("a restored text is not told, or a question compiled something")
+  }
+  if err := os.Remove(config); err != nil {
+    t.Fatal(err)
+  }
+  ask(held, "{}")
+  if question(source) != "unknown" {
+    t.Error("the Program of a config that is gone still answers")
+  }
+  held = &state{options: options}
+  if question(source) != "unknown" {
+    t.Error("a host that compiled nothing answers")
   }
 
   foreign, told := ask(&state{foreign: true, options: options}, "{}")

@@ -555,6 +555,9 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
       : {};
   return {
     diagnostics: [],
+    ...(value.answersCandidates === true
+      ? { answersCandidates: true as const }
+      : {}),
     ...(value.declined === true ? { declined: true as const } : {}),
     ...(value.membership === "moved" ||
     value.membership === "same" ||

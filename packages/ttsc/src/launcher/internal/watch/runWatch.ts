@@ -595,6 +595,8 @@ export function runWatch(
         `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
       );
     },
+    onRepeatedRewrite: async (file) =>
+      (await resident?.holdsOtherText(file)) ?? false,
     onTopologyChange: () => trigger(undefined, true),
   });
   const start = async (): Promise<void> => {
@@ -716,7 +718,10 @@ type WatchEdges = {
   /** Own the builds of a project watch. */
   session: (
     pool: ResidentCheckProcessPool,
-  ) => Pick<ResidentCheckWatchSession, "close" | "membership" | "run">;
+  ) => Pick<
+    ResidentCheckWatchSession,
+    "close" | "holdsOtherText" | "membership" | "run"
+  >;
 
   /** Hear the project's inputs. */
   topology: (

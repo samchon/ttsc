@@ -18,7 +18,8 @@ import (
 //     behind a byte order mark: the Program and the error's diagnostic object
 //     are the ones before.
 //  3. Apply an edit to the clean file: the error's diagnostic object is still
-//     reused, and the report equals a cold load's.
+//     reused, and the report equals a cold load's. Ask which text the Session
+//     holds before and after: the one it was last given.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply calls are observed through the resident Program pointer and the raw diagnostic objects Program.Diagnostics returns.
 // @evidence contracts/testing.md#independent-expectations An unchanged save changes no input, so the same generation is expected; the cold load is the oracle after a real edit.
@@ -62,7 +63,18 @@ func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
 
   edited := "export const beta: number = 2;\n"
   write("src/beta.ts", edited)
+  for _, held := range []struct {
+    file, text   string
+    member, same bool
+  }{{beta, betaText, true, true}, {beta, sourcePreambleBOM + betaText, true, true}, {beta, edited, true, false}, {root + "/src/absent.ts", "", false, false}} {
+    if member, same := session.Holds(held.file, held.text); member != held.member || same != held.same {
+      t.Errorf("%s holds %q: %t %t, want %t %t", filepath.Base(held.file), held.text, member, same, held.member, held.same)
+    }
+  }
   session.Apply(beta, edited)
+  if _, same := session.Holds(beta, edited); !same {
+    t.Error("an applied edit is not the held text")
+  }
   report := session.Program().Diagnostics()
   if gammaError(report).raw != before {
     t.Fatal("an edit of beta.ts re-checked gamma.ts")

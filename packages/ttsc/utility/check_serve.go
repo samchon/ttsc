@@ -31,6 +31,9 @@ type checkServeRequest struct {
   // ProgramFilesHeld says that the client still holds the last file list this
   // host sent, so an equal one need not be sent again (samchon/ttsc#2771).
   ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
+  // Candidates asks, in place of a cycle, whether the resident Program holds
+  // other texts of these absolute paths than the disk (samchon/ttsc#2881).
+  Candidates []string `json:"candidates,omitempty"`
 }
 
 // checkServeTelemetry reports how the resident Program served the cycle.
@@ -55,6 +58,11 @@ type checkServeResponse struct {
   Stdout    string              `json:"stdout"`
   Stderr    string              `json:"stderr"`
   Telemetry checkServeTelemetry `json:"telemetry"`
+
+  // AnswersCandidates tells the launcher that it may ask for Candidates.
+  AnswersCandidates bool `json:"answersCandidates,omitempty"`
+  // Membership answers Candidates: "moved", "same" or "unknown".
+  Membership string `json:"membership,omitempty"`
 
   // ProgramFiles names the checked Program's files, default libraries under
   // their `bundled:///libs/` names, so the launcher needs no listing (#1865).
@@ -127,8 +135,10 @@ type checkServeState struct {
 // delegation. When no linked ProgramPlugin lacks CheckProgram the Program
 // stays resident and a known changed source is applied incrementally through
 // driver.Session; an unknown path, an unreadable change or an invalidation
-// loads it again. Exit status 2 reports a startup, read or response-write
-// failure; check failures travel in each response.
+// loads it again. A request with candidates checks nothing and compares the
+// resident Program's texts of those paths with the disk. Exit status 2 reports a
+// startup, read or response-write failure; check failures travel in each
+// response.
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
@@ -235,14 +245,40 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
     response.Stderr = fmt.Sprintf("ttsc utility %s: invalid request: %v\n", s.command, err)
     return response
   }
+  if len(req.Candidates) != 0 {
+    return checkServeResponse{AnswersCandidates: true, Membership: s.membership(req.Candidates)}
+  }
   reused := s.apply(req)
   response = s.check(reused)
+  response.AnswersCandidates = true
   if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
     response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
   } else if response.ProgramFiles != nil {
     s.listed = response.ProgramFiles
   }
   return response
+}
+
+// membership compares what the resident Program was parsed from with the disk.
+// It answers moved when a candidate differs and same when none does. A path
+// outside the Program, or no resident Program, is unknown: this host cannot say
+// whether another load would have it.
+func (s *checkServeState) membership(candidates []string) string {
+  if s.session == nil {
+    return "unknown"
+  }
+  disk, answer := driver.DefaultFS(), "same"
+  for _, location := range candidates {
+    if !filepath.IsAbs(location) || !s.session.Contains(location) {
+      answer = "unknown"
+      continue
+    }
+    text, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Clean(location)))
+    if _, same := s.session.Holds(location, text); !ok || !same {
+      return "moved"
+    }
+  }
+  return answer
 }
 
 // apply moves the resident Program to the request's filesystem state, or drops
