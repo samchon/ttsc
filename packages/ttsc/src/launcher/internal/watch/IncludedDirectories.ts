@@ -146,7 +146,7 @@ export class IncludedDirectories {
         }
         return present;
       } catch (error) {
-        // A directory that vanished between its listing and its lookup.
+        // A base or a link that vanished between its listing and its lookup.
         if (attempt === ATTEMPTS) throw error;
       }
   }
