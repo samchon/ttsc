@@ -321,7 +321,7 @@ type noVarNames struct {
   bindings map[string]int
   // references holds the identifiers in value position by name.
   references map[string][]*shimast.Node
-  // evals holds the direct calls of eval.
+  // evals holds the direct calls of eval, whatever the name is bound to.
   evals []*shimast.Node
 }
 
@@ -358,7 +358,7 @@ func noVarNamesOf(ctx *Context) *noVarNames {
   })
   forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
-    if call.QuestionDotToken == nil && readsBareGlobal(ctx, unwrapReferenceExpression(call.Expression), "eval") {
+    if call.QuestionDotToken == nil && identifierText(unwrapReferenceExpression(call.Expression)) == "eval" {
       names.evals = append(names.evals, node)
     }
   })

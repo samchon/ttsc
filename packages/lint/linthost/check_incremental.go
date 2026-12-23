@@ -240,16 +240,22 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
 // finish atomically persists build information and per-file lint state that
 // differ from the stored ones into the caller-owned private directory. Errors are ignored so
 // incremental-cache IO cannot alter check diagnostics or exit status. A check
-// whose changes nothing compared has no build information of its own, so the
-// state of the last compared check stays as it is.
+// whose changes nothing compared, or whose build information could not be
+// stored, leaves the state of the last stored check as it is.
 func (s *incrementalCheckSession) finish() {
   if s == nil || s.prog == nil || s.prog.tsProgram == nil || !s.prog.incremental.Settled() {
     return
   }
-  if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
-    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) == nil {
-      s.buildInfo = digestIncrementalFile(data)
+  data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo)
+  if err != nil {
+    return
+  }
+  // No data says that the stored build information still describes the Program.
+  if len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
+    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
+      return
     }
+    s.buildInfo = digestIncrementalFile(data)
   }
   if !s.canPersistLint || s.prog.fileCache == nil {
     return

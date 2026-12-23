@@ -1065,7 +1065,7 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
       ctx.Report(node, message)
       return
     }
-    ctx.ReportFix(node, message, TextEdit{Pos: start, End: end, Text: nodeText(ctx.File, t)})
+    ctx.ReportFix(node, message, TextEdit{Pos: start, End: end, Text: spliceText(src, start, end, nodeText(ctx.File, t))})
     return
   }
   condStart := shimscanner.SkipTrivia(src, cond.Condition.Pos())

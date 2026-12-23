@@ -51,11 +51,13 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 //     check again without the panic. A directive of the reader, whose text did
 //     not move, keeps suppressing.
 //  5. Change it back in a check that withholds its state, then check again.
-//  6. Move the type beside a syntax error of another file, repair the error,
+//  6. Move the type in a check that cannot replace the build information, whose
+//     place a directory takes meanwhile, and move it back over the old one.
+//  7. Move the type beside a syntax error of another file, repair the error,
 //     move the type back beside the error, and undo both. The compiler compares
 //     nothing in a check with the error.
-//  7. Change nothing but an option of a rule.
-//  8. Require that a config without a complete proof of its files gets no key
+//  8. Change nothing but an option of a rule.
+//  9. Require that a config without a complete proof of its files gets no key
 //     under which a check could save its findings.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
@@ -63,13 +65,27 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 // @evidence contracts/testing.md#distinguishing-cases Findings that stand separate from findings whose import target, manifest or type moved, a failed rule from a passing one, and a check that saved its state from one that did not.
 // @evidence contracts/testing.md#execution-ownership Temporary project and incremental directories with buffered IO, in process; rule registrations end with the test.
 func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
-  panics, withhold := false, false
+  panics, withhold, blocked := false, false, false
+  root, incremental := realProjectPath(t.TempDir()), t.TempDir()
+  buildInfo := filepath.Join(incremental, "check.tsbuildinfo")
   installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
     name:             "test/incremental-flaky",
     scope:            publicrule.FileCacheTypes,
     needsTypeChecker: true,
     check: func(ctx *publicrule.Context) {
-      if panics && strings.HasSuffix(string(ctx.File.FileName()), "/user.ts") {
+      if !strings.HasSuffix(string(ctx.File.FileName()), "/user.ts") {
+        return
+      }
+      if blocked {
+        // The check has read its build information and has not written it yet.
+        if err := os.RemoveAll(buildInfo); err != nil {
+          t.Error(err)
+        }
+        if err := os.MkdirAll(filepath.Join(buildInfo, "held"), 0o755); err != nil {
+          t.Error(err)
+        }
+      }
+      if panics {
         panic("flaky")
       }
     },
@@ -85,7 +101,6 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     invalidateRuntimeRuleCodes()
   })
 
-  root, incremental := realProjectPath(t.TempDir()), t.TempDir()
   write := func(name, text string) { writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text) }
   install := func(addons string) {
     write("package.json", `{"name":"app","devDependencies":{"storybook":"8.0.0"`+addons+`}}`)
@@ -173,6 +188,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     t.Fatalf("an unchanged check wrote %v again", names)
   }
 
+  var held []byte
   type report struct{ syntax, typed, addon, edge, failed, empty int }
   for _, step := range []struct {
     name   string
@@ -195,6 +211,22 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     {"the check after the failure", func() { panics = false }, "one", report{syntax: 1, typed: 2}, 1},
     {"a withheld state", func() { exported("number"); withhold = true }, "one", report{syntax: 1, typed: 1}, 2},
     {"the check after it", func() { withhold = false }, "one", report{syntax: 1, typed: 1}, -1},
+    {"build information that cannot be replaced", func() {
+      exported("Promise<number>")
+      blocked = true
+      var err error
+      if held, err = os.ReadFile(buildInfo); err != nil {
+        t.Fatal(err)
+      }
+    }, "one", report{syntax: 1, typed: 2}, -1},
+    {"the type moved back over the old one", func() {
+      exported("number")
+      blocked = false
+      if err := os.RemoveAll(buildInfo); err != nil {
+        t.Fatal(err)
+      }
+      writeFile(t, buildInfo, string(held))
+    }, "one", report{syntax: 1, typed: 1}, -1},
     {"a type that moved beside a syntax error", func() { exported("Promise<number>"); story("export const broken = ;\n") }, "one", report{syntax: 1, typed: 2}, -1},
     {"the repaired error", func() { story("") }, "one", report{syntax: 1, typed: 2}, -1},
     {"the type moved back beside the error", func() { exported("number"); story("export const broken = ;\n") }, "one", report{syntax: 1, typed: 1}, -1},

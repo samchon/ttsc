@@ -114,6 +114,8 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
     {ternary, "const v = a ? true /* why */ : false;", "const v = !!a;", "Simplify the conditional, discarding the comment inside it."},
     {ternary, "const v = a // why\n  ? false : true;", "const v = !a;", "Simplify the conditional, discarding the comment inside it."},
     {ternary, "const v = (a /* why */) ? true : false;", "const v = !!(a /* why */);", ""},
+    {ternary, "function f() { return(a)?true:true; }", "function f() { return true; }", ""},
+    {ternary, "function f() { return (a)?true:true; }", "function f() { return true; }", ""},
 
     {constraint, "type F = <A extends /* why */ unknown>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},
     {constraint, "type F = <A /* why */ extends any>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},
