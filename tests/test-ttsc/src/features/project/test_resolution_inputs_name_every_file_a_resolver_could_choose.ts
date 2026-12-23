@@ -71,8 +71,9 @@ interface Row {
  * 1. Settle one request per form of a map, a manifest, a path, an importer and a
  *    failure, and look for the files it names. Refuse the requests that name no
  *    file.
- * 2. Let a file appear beside a request whose resolver chose freely, and an
- *    unrelated one in the directories a search passed.
+ * 2. Let a file appear beside a request whose resolver chose freely, an unrelated
+ *    one in the directories a search passed, and a state that only the resolver
+ *    met before it was gone.
  * 3. Ask which base a selected file belongs to.
  * 4. Install the hooks on hosts that support, lack and refuse them.
  *
@@ -411,6 +412,74 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     fs.mkdirSync(nearer, { recursive: true });
     assert.equal(recorder.finish().hashes[nearer], undefined, "it arrived");
   });
+
+  // An answer the first readings contradict was made from another state, even
+  // when that state is gone again.
+  const manifestPasses =
+    (manifest: object) =>
+    (found: string): void => {
+      const file = path.join(found, "package.json");
+      fs.writeFileSync(file, pkg(manifest));
+      fs.rmSync(file);
+    };
+  const passing: Record<
+    string,
+    {
+      /** Whether an earlier importer resolved the package. */
+      again?: boolean;
+      chosen?: string;
+      passes: (found: string) => void;
+      request?: string;
+      stands?: boolean;
+    }
+  > = {
+    "a package that was away": {
+      passes: (found) => {
+        fs.renameSync(found, `${found}-away`);
+        fs.renameSync(`${found}-away`, found);
+      },
+    },
+    "a map that refused": { passes: manifestPasses({ exports: {} }) },
+    "a main for the second importer": {
+      again: true,
+      chosen: "other.cjs",
+      passes: manifestPasses({ main: "other.cjs" }),
+    },
+    "a package that was never there": {
+      passes: (found) => {
+        const entry = path.join(path.dirname(found), "unrelated.txt");
+        fs.writeFileSync(entry, "");
+        fs.rmSync(entry);
+      },
+      request: "gone",
+      stands: true,
+    },
+  };
+  for (const [name, row] of Object.entries(passing))
+    check(name, (directory) => {
+      TestProject.writeFiles(directory, {
+        "entry.cjs": "",
+        "node_modules/pkg/index.cjs": "",
+        "node_modules/pkg/other.cjs": "",
+      });
+      nextFilesystemTick();
+      const importer = path.join(directory, "entry.cjs");
+      const found = path.join(directory, "node_modules", "pkg");
+      const request = row.request ?? "pkg";
+      const recorder = open();
+      if (row.again)
+        recorder.endResolution(
+          recorder.beginResolution(request, importer),
+          path.join(found, "index.cjs"),
+        );
+      const token = recorder.beginResolution(request, importer);
+      row.passes(found);
+      recorder.endResolution(token, row.chosen && path.join(found, row.chosen));
+      const manifest = path.join(found, "..", request, "package.json");
+      const { hashes, inputs } = recorder.finish();
+      assert.ok(inputs.includes(manifest));
+      assert.equal(hashes[manifest], row.stands ? null : undefined);
+    });
 
   // 3. The base of a selected file.
   check("bases", (directory) => {

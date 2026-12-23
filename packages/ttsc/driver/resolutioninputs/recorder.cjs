@@ -33,9 +33,11 @@
  * ancestor staying the same directory. What else that directory holds is no
  * input: a search passes through directories other programs write to, such as
  * the parent of the project or the user's home, and an unrelated entry there
- * must not withdraw the proof. A candidate that came and left between the two
- * readings is caught when the resolver chose it, because the chosen file needs
- * a proof of its own.
+ * must not withdraw the proof. An answer that contradicts the first readings
+ * was made from another state, whether or not that state is still there: the
+ * resolver failed although a search ended at a file, or chose a file no search
+ * contains. What was read below a directory whose entries moved since then
+ * proves nothing.
  */
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -715,7 +717,7 @@ function agrees(left, right) {
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat/stat and URL conversion preserve lexical paths. Physical proofs preserve non-UTF-8 POSIX targets as opaque byte witnesses. Module selection keeps its native string paths.
  * @evidence contracts/performance.md#efficient-algorithms A resolution costs one Map lookup per path its search already reached and one reading per new path; a pass inspects each directory once and nothing below an absent one, and declared export targets are compared as text without touching the filesystem.
  * @evidence contracts/performance.md#reuse-equivalent-work The evaluation ledger shares each path's first reading, its parsed manifest and its visited ancestors across resolutions; only `finish` reads again, because the state may have moved.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The ledger holds one observation per distinct input and drops manifest text once parsed; tokens belong to their caller, and synchronous reads leave no open file handle.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The ledger holds one observation per distinct input and one inspection per path met, and drops manifest text once parsed; tokens belong to their caller, and synchronous reads leave no open file handle.
  */
 function createResolutionInputRecorder(options = {}) {
   let complete = true;
@@ -724,6 +726,38 @@ function createResolutionInputRecorder(options = {}) {
   const changed = new Set();
   /** Ancestor directories whose own symbolic links are already inputs. */
   const walked = new Set();
+  /** How each inspected path stood when the evaluation first met it. */
+  const stood = new Map();
+
+  /** Keep what a pass was the first to inspect. */
+  const remember = (pass) => {
+    for (const [file, seen] of pass.inspected)
+      if (!stood.has(file)) stood.set(file, seen);
+  };
+
+  /**
+   * Whether the nearest directory above `file` that the evaluation knew has
+   * other entries or is another one now. Below a directory that is missing
+   * both times, the one above it tells whether it was there in between.
+   */
+  const moved = (now, file) => {
+    for (let directory = path.dirname(file); ; ) {
+      const first = stood.get(directory);
+      if (first !== undefined) {
+        const seen = inspectWithin(now, directory);
+        if (
+          first.kind !== seen.kind ||
+          first.metadata !== seen.metadata ||
+          first.stamps !== seen.stamps
+        )
+          return true;
+        if (first.kind !== "missing") return false;
+      }
+      const parent = path.dirname(directory);
+      if (parent === directory) return false;
+      directory = parent;
+    }
+  };
 
   /** Leave an input without proof, whatever is read of it later. */
   const withdraw = (input) => {
@@ -769,6 +803,7 @@ function createResolutionInputRecorder(options = {}) {
     };
     look(file);
     searchScope({ look }, file);
+    remember(pass);
   };
 
   /**
@@ -807,33 +842,34 @@ function createResolutionInputRecorder(options = {}) {
   /**
    * Record what a settled resolution turned out to depend on beyond its
    * searches. These paths are read only now, so nothing but the stamps of their
-   * directory tells what they were when the resolution began, and one below a
-   * directory whose entries moved since proves nothing.
+   * directory tells what they were when the resolver ran, and one below a
+   * directory whose entries moved proves nothing.
    */
-  const recordLater = (token, explore) => {
+  const recordLater = (explore) => {
     const later = createPass();
     const search = openSearch(later, {
       exhaustive: true,
       extensions: everyExtension(),
     });
     explore(search);
-    const moved = (target) => {
-      for (let directory = path.dirname(target); ; ) {
-        const seen = token.pass.inspected.get(directory);
-        if (seen !== undefined) {
-          const now = inspectWithin(later, directory);
-          return seen.metadata !== now.metadata || seen.stamps !== now.stamps;
-        }
-        const parent = path.dirname(directory);
-        if (parent === directory) return false;
-        directory = parent;
-      }
-    };
     for (const observation of search.observed.values()) {
-      if (!inputs.has(observation.file) && moved(observation.file))
+      if (!inputs.has(observation.file) && moved(later, observation.file))
         observation.signature = undefined;
       commit(later, observation);
     }
+    remember(later);
+  };
+
+  /**
+   * Withdraw what the searches of a contradicted resolution read below a
+   * directory that moved since. A search that ended at `exports` contradicts no
+   * failure, because the map itself can refuse the request.
+   */
+  const withdrawMoved = (searches) => {
+    const now = createPass();
+    for (const search of searches)
+      for (const { file } of search.observed.values())
+        if (moved(now, file)) withdraw(inputs.get(file));
   };
 
   return {
@@ -865,7 +901,8 @@ function createResolutionInputRecorder(options = {}) {
       };
       if (isLocal(specifier)) {
         const search = open({ sources: /\.[cm]?tsx?$/i.test(parentFile) });
-        if (!searchLocal(search, specifier, parentFile)) {
+        search.ended = searchLocal(search, specifier, parentFile);
+        if (!search.ended) {
           // The ttsx hooks serve more spellings once Node rejects them all.
           search.exhaustive = true;
           search.extensions = everyExtension();
@@ -881,11 +918,17 @@ function createResolutionInputRecorder(options = {}) {
         for (const target of mappedTargets(imports, specifier)) {
           const search = open({ sources: true });
           if (target.startsWith("./") || target.startsWith("../"))
-            searchBase(search, path.resolve(path.dirname(scope.file), target));
+            search.ended = searchBase(
+              search,
+              path.resolve(path.dirname(scope.file), target),
+            );
           else if (!target.startsWith("#") && !Module.isBuiltin(target))
-            searchPackage(search, target, scope.file);
+            search.ended = searchPackage(search, target, scope.file);
         }
-      } else searchPackage(open(), specifier, parentFile);
+      } else {
+        const search = open();
+        search.ended = searchPackage(search, specifier, parentFile);
+      }
       return token;
     },
     /**
@@ -898,6 +941,7 @@ function createResolutionInputRecorder(options = {}) {
      */
     endResolution(token, resolved) {
       const { parentFile, pass, searches, specifier } = token;
+      remember(pass);
       const file = asFile(resolved);
       const selected = selectedFile(resolved, realpathWitness);
       const reached =
@@ -913,29 +957,26 @@ function createResolutionInputRecorder(options = {}) {
         // can appear and answer.
         for (const { exported } of searches)
           if (exported !== undefined)
-            recordLater(token, (search) =>
-              searchExported({ ...search, exported }),
-            );
+            recordLater((search) => searchExported({ ...search, exported }));
         // The resolver refused the file a search ended at, so that end hides
         // spellings the resolver went on to.
-        if (
-          searches.some((search) => !search.exhaustive) &&
-          isLocal(specifier)
-        )
-          recordLater(token, (search) =>
-            searchLocal(search, specifier, parentFile),
-          );
+        const refused = searches.filter(
+          (search) => search.ended && search.exported === undefined,
+        );
+        withdrawMoved(refused);
+        if (refused.length !== 0 && isLocal(specifier))
+          recordLater((search) => searchLocal(search, specifier, parentFile));
+        remember(pass);
         return;
       }
       if (reached.length === 0 && searches.length !== 0) {
         // A resolver of the program's own chose a file in no search. Which
         // spellings it read is unknown, so every one is an input.
+        withdrawMoved(searches);
         if (isLocal(specifier))
-          recordLater(token, (search) =>
-            searchLocal(search, specifier, parentFile),
-          );
+          recordLater((search) => searchLocal(search, specifier, parentFile));
         else if (!specifier.startsWith("#"))
-          recordLater(token, (search) =>
+          recordLater((search) =>
             searchPackage(search, specifier, parentFile, file),
           );
       }
