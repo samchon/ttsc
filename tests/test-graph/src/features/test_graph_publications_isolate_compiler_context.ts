@@ -143,6 +143,11 @@ export async function test_graph_publications_isolate_compiler_context(): Promis
       // The system sweeps its temporary directory before the last one.
       if (index === 2) fs.rmSync(directory, { recursive: true });
     }
+    // Only the project tells which temporary directory lies outside it.
+    assert.deepEqual(
+      supplied.placed,
+      records.map(() => cwd),
+    );
     const names = records.map((file) => path.basename(file));
     assert.notEqual(names[0], names[2]);
     assert.equal(names[0], names[3]);

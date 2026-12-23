@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import type { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import {
   CapabilityPluginResolver,
@@ -21,8 +22,9 @@ import { SuppliedChild } from "./internal/suppliedGraphHost";
  * a timer that cannot be withdrawn, would reach only installed programs.
  *
  * 1. Compare what the host states with Node's own values and the package's files.
- * 2. Schedule two tasks, withdraw one and wait for the other. Ask for a project's
- *    temporary directory.
+ * 2. Schedule two tasks, withdraw one and wait for the other. Ask for the
+ *    temporary directory of a project beside the system's own, and of one that
+ *    holds it.
  * 3. Put the host over a supplied process: start programs that run, end, fail late
  *    and cannot start, leave a task for the exit, write to each stream, record
  *    a status and exit.
@@ -63,11 +65,23 @@ export async function test_graph_native_host_is_this_process(): Promise<void> {
     TestProject.tmpdir("ttsc-graph-native-host-"),
   );
   fs.mkdirSync(path.join(project, ".git"));
-  const temporary = native.temporary(project);
-  assert.ok(fs.statSync(temporary).isDirectory());
-  // Another drive of Windows has no relative path.
-  const relative = path.relative(project, temporary);
-  assert.ok(relative.startsWith("..") || path.isAbsolute(relative), relative);
+  const outside = (root: string, directory: string) => {
+    assert.ok(fs.statSync(directory).isDirectory());
+    // Another drive of Windows has no relative path.
+    const relative = path.relative(root, directory);
+    assert.ok(relative.startsWith("..") || path.isAbsolute(relative), relative);
+  };
+  outside(project, native.temporary(project));
+  // A project that holds the system's own temporary directory gets another one,
+  // or is told that the system has none.
+  const holder = fs.realpathSync.native(os.tmpdir());
+  let elsewhere: string | undefined;
+  try {
+    elsewhere = native.temporary(holder);
+  } catch (error) {
+    assert.match(String(error), /no existing system temporary directory/u);
+  }
+  if (elsewhere !== undefined) outside(holder, elsewhere);
 
   const traces = path.join(project, "traces");
   fs.mkdirSync(traces);
