@@ -17,10 +17,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * An edit of equal length right after the installation stayed unseen longest
  * (samchon/ttsc#2483).
  *
- * 1. Edit, touch and remove one file of a packed package, in the folder where
- *    each package manager puts a patched one: the edited text runs, every other
- *    module still comes from the pack, and the kept contents lie in the cache of
- *    the outermost `node_modules`.
+ * 1. Edit, touch and remove one file of a packed package, in the folder where each
+ *    package manager puts a patched one: the edited text runs, every other
+ *    module still comes from the pack, and the kept contents lie in the cache
+ *    of the outermost `node_modules`.
  * 2. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
@@ -47,21 +47,23 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["removed", null, ["first", "packed", "last"]],
   ] as const)
     for (const [place, record] of [
-      // `npm` with patch-package, Yarn's `node-modules` linker, hoisted Bun.
+      // npm with `npm patch` or patch-package, Yarn's `node-modules` linker and
+      // Bun's hoisted one patch the package in its ordinary place.
       ["node_modules/ttsc", "node_modules/.cache/ttsc/identities/package.ttsc"],
+      // pnpm. The name of the record keeps the end of a long folder name.
       [
-        "node_modules/.pnpm/ttsc@1.2.3_patch_hash=ce34186f_typescript@7.1.2/node_modules/ttsc",
-        "node_modules/.cache/ttsc/identities/package..pnpm_ttsc@1.2.3_patch_hash_ce34186f_typescript@7.1.2_node_modules_ttsc",
+        "node_modules/.pnpm/ttsc@1.2.3_patch_hash=ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2/node_modules/ttsc",
+        "node_modules/.cache/ttsc/identities/package.tsc@1.2.3_patch_hash_ac956a6d8b6aa6765af11502ef68d129f11d9c9ebc78766dce99d20d11cda445_typescript@7.1.2_node_modules_ttsc",
       ],
-      // Bun's isolated linker.
+      // Yarn's `pnpm` linker names the folder of the package otherwise.
       [
-        "node_modules/.bun/ttsc@1.2.3+ce34186f45466a17/node_modules/ttsc",
-        "node_modules/.cache/ttsc/identities/package..bun_ttsc@1.2.3+ce34186f45466a17_node_modules_ttsc",
+        "node_modules/.store/ttsc-virtual-5950d84459/package",
+        "node_modules/.cache/ttsc/identities/package..store_ttsc-virtual-5950d84459_package",
       ],
-      // Yarn's Plug'n'Play, which unpacks the package into a folder of its own.
+      // Bun's isolated linker keeps the folder that the unpatched package had.
       [
-        ".yarn/unplugged/ttsc-patch-ce34186f45/node_modules/ttsc",
-        ".yarn/unplugged/ttsc-patch-ce34186f45/node_modules/.cache/ttsc/identities/package.ttsc",
+        "node_modules/.bun/ttsc@1.2.3+0fcd2c4453254f4b/node_modules/ttsc",
+        "node_modules/.cache/ttsc/identities/package..bun_ttsc@1.2.3+0fcd2c4453254f4b_node_modules_ttsc",
       ],
       // A checkout has no `node_modules` around it, so nothing is kept.
       ["checkout/packages/ttsc", undefined],
