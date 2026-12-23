@@ -320,7 +320,9 @@ async function verifyLiveRootReportingSurvivesFailedReplacement(): Promise<void>
     assert.deepEqual(activeRoots, [realpath(firstRoot)]);
 
     topology.setProjectInputs({
-      files: [path.join(secondRoot, "second.json")],
+      // An external file is watched from above its own directory, so this one
+      // needs a watch on the second root and not on the live first one.
+      files: [path.join(secondRoot, "inner", "second.json")],
       globs: [],
       root: projectRoot,
     });
