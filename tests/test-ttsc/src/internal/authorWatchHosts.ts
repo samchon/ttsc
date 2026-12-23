@@ -11,6 +11,7 @@ import type { RunBuildOptions } from "../../../../packages/ttsc/src/compiler/int
 import type { loadProjectPlugins } from "../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../../packages/ttsc/src/structures/internal/ITtscProjectInputSnapshot";
+import type { TtscBuildResult } from "../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../utils/src/TestProject";
 
 /**
@@ -186,7 +187,7 @@ export function authorWatchHosts() {
       cycle: async (
         change: Parameters<ResidentCheckWatchSession["run"]>[1],
         options: RunBuildOptions = {},
-      ) => {
+      ): Promise<TtscBuildResult> => {
         log.length = 0;
         return session.run(
           {
