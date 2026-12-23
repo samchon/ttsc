@@ -26,10 +26,13 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 6. Close the client, and require a later request to be refused, a payload that
  *    cannot be serialized to fail alone, and the client of the next host to
  *    claim nothing.
+ * 7. Take the lock of the starts, as another thread does. The client starts its
+ *    host once the lock is free, and a client closed meanwhile ends at once
+ *    without a host. A failed start rejects the request.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client and its transport run against a host behind the start function they take; the written lines and the resolved results are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one answer, the claim before it and the list its caller must get.
- * @evidence contracts/testing.md#distinguishing-cases A failed load without a list keeps the held one, a refused list ends it, and an answer that means a list the client lost carries none.
+ * @evidence contracts/testing.md#distinguishing-cases A failed load without a list keeps the held one, a refused list ends it, and an answer that means a list the client lost carries none. A waiting start happens after the release for a live client and never for a closed one.
  * @evidence contracts/testing.md#execution-ownership The case starts no process and no thread.
  */
 export async function test_resident_check_process_keeps_the_last_file_list_of_its_host(): Promise<void> {
@@ -169,4 +172,48 @@ export async function test_resident_check_process_keeps_the_last_file_list_of_it
     undefined,
   ]);
   await next.client.close();
+
+  // Another thread may hold the lock of the starts, long before it is free.
+  const waiting = () => {
+    const lock = new Int32Array(new SharedArrayBuffer(8));
+    Atomics.store(lock, 0, 1);
+    const starter = AuthoredHostProcess.starter({});
+    const client = new ResidentCheckProcess(
+      { args: [], binary: "/host", cwd: "/x", env: {} },
+      starter.start,
+      lock,
+    );
+    const release = async () => {
+      // Waiters wake in their order, so the client has acted before this one.
+      const woken = Atomics.waitAsync(lock, 0, 1).value;
+      Atomics.store(lock, 0, 0);
+      Atomics.notify(lock, 0);
+      await woken;
+    };
+    return { client, release, starter };
+  };
+  const late = waiting();
+  assert.equal(late.starter.hosts.length, 0, "the caller runs on");
+  await late.release();
+  assert.equal(late.starter.hosts.length, 1);
+  await late.client.close();
+
+  // A stop meanwhile is answered at once, and no host starts behind it.
+  const stopped = waiting();
+  const refused = assert.rejects(stopped.client.request({}), /disposed/);
+  await stopped.client.close();
+  await refused;
+  await stopped.client.waitForExit();
+  await stopped.release();
+  assert.equal(stopped.starter.hosts.length, 0);
+
+  // A host that cannot start fails its requests and leaves nothing to join.
+  const missing = new ResidentCheckProcess(
+    { args: [], binary: "/host", cwd: "/x", env: {} },
+    () => {
+      throw new Error("no such host");
+    },
+  );
+  await assert.rejects(missing.request({}), /no such host/);
+  await missing.close();
 }

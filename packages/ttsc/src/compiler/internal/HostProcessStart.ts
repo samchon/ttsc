@@ -112,7 +112,7 @@ export namespace HostProcessStart {
    * @param held The lock.
    * @param start A synchronous start, or a whole synchronous command.
    * @returns What `start` returned.
-   * @evidence contracts/common.md#principled-implementation The exchange admits one thread, and the release wakes one that waits.
+   * @evidence contracts/common.md#principled-implementation The exchange admits one thread, and the release wakes every one that waits.
    * @evidence contracts/common.md#clear-and-simple-design Take, start and release stand in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A thread waits for the release itself instead of a guessed delay.
    * @evidence contracts/common.md#meaningful-documentation The parameters and the result are stated.
@@ -124,11 +124,50 @@ export namespace HostProcessStart {
   export function exclusively<T>(held: Int32Array, start: () => T): T {
     while (Atomics.compareExchange(held, 0, 0, 1) !== 0)
       Atomics.wait(held, 0, 1);
+    return thenRelease(held, start);
+  }
+
+  /**
+   * Run `start` like {@link exclusively}, but let the loop of this thread run on
+   * while another thread holds the lock. A command can hold it for two minutes,
+   * and the loop of a launcher must hear a Ctrl+C meanwhile.
+   *
+   * A free lock is taken, and `start` run, before the call returns.
+   *
+   * @param held The lock.
+   * @param start A synchronous start.
+   * @returns What `start` returned, or a rejection with what it threw.
+   * @evidence contracts/common.md#principled-implementation The same exchange admits one thread; only the way to wait differs.
+   * @evidence contracts/common.md#clear-and-simple-design Both ways to wait share the release.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The wait ends with the release itself, neither by a poll nor by a limit that starts beside the holder.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states who needs it, why, and what a free lock does.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller's start deals with the platform.
+   * @evidence contracts/performance.md#efficient-algorithms A free lock costs one atomic exchange, and a taken one a wait of the engine.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every start creates its own process.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The lock is released when the start returns or throws, and the wait keeps no process alive.
+   */
+  export async function whenFree<T>(
+    held: Int32Array,
+    start: () => T,
+  ): Promise<T> {
+    while (Atomics.compareExchange(held, 0, 0, 1) !== 0) {
+      const waiting = Atomics.waitAsync(held, 0, 1);
+      if (waiting.async) await waiting.value;
+    }
+    return thenRelease(held, start);
+  }
+
+  /**
+   * Run `start` with the lock taken and release it. Every waiting thread wakes:
+   * one that waits by {@link whenFree} may be blocked, and it would keep a single
+   * wake from the others.
+   */
+  function thenRelease<T>(held: Int32Array, start: () => T): T {
     try {
       return start();
     } finally {
       Atomics.store(held, 0, 0);
-      Atomics.notify(held, 0, 1);
+      Atomics.notify(held, 0);
     }
   }
 
