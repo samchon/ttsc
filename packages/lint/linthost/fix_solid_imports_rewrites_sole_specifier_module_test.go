@@ -23,9 +23,9 @@ import "testing"
 //     the quotes is replaced.
 //  3. Assert an already-canonical import reports nothing at all.
 //
-// @evidence contracts/testing.md#behavioral-verification solid/imports rewrites sole render/createStore module specifiers while preserving quotes and aliases, and names the canonical render module.
+// @evidence contracts/testing.md#behavioral-verification solid/imports rewrites sole render/produce module specifiers while preserving quotes and aliases, and names the canonical render module.
 // @evidence contracts/testing.md#independent-expectations Literal solid-js/web and solid-js/store outputs plus the exact Import render message independently specify the supported entry points.
-// @evidence contracts/testing.md#distinguishing-cases Single-quoted createStore and aliased render must fix; already-canonical createSignal is silent. Relocation of mixed/default bindings is owned by the separate relocation test.
+// @evidence contracts/testing.md#distinguishing-cases Single-quoted produce and aliased render must fix; already-canonical createSignal is silent. Relocation of mixed/default bindings is owned by the separate relocation test.
 // @evidence contracts/testing.md#execution-ownership TestFixSolidImportsRewritesSoleSpecifierModule owns the three disk rewrites, explicit runRuleFindingsSnapshot message check and zero-finding canonical control.
 func TestFixSolidImportsRewritesSoleSpecifierModule(t *testing.T) {
   source := "import { render } from \"solid-js\";\nrender();\n"
@@ -47,8 +47,8 @@ func TestFixSolidImportsRewritesSoleSpecifierModule(t *testing.T) {
   assertFixSnapshot(
     t,
     "solid/imports",
-    "import { createStore } from 'solid-js';\ncreateStore();\n",
-    "import { createStore } from 'solid-js/store';\ncreateStore();\n",
+    "import { produce } from 'solid-js';\nproduce();\n",
+    "import { produce } from 'solid-js/store';\nproduce();\n",
   )
   assertFixSnapshot(
     t,

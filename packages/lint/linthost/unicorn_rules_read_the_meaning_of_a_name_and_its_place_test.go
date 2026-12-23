@@ -112,7 +112,7 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/no-thenable", "({ then: a } = b); [{ then: c }] = d; a.then(b); const { then } = e; const f = { [then]: 1 };", nil},
     {"unicorn/no-thenable", "a.then += b; a.then ??= b;", []string{"a.then", "a.then"}},
     {"unicorn/no-thenable", "a.then = b; a['then'] = c; Object.defineProperty(a, 'then', d); Reflect.defineProperty(a, `then`, d); Object.fromEntries([e, ['f', 1], ['then', 2]]);", []string{"a.then", "a['then']", "'then'", "`then`", "'then'"}},
-    {"unicorn/no-thenable", "const then = 'then'; f({ [then]: 1, [`th${'en'}`]: 2 }); a[then] = b; Object.defineProperty(a, then, b); Object.fromEntries([[then, 1], ['then', 2]]);", []string{"[then]: 1", "[`th${'en'}`]: 2", "a[then]", "then", "'then'"}},
+    {"unicorn/no-thenable", "const then = 'then'; f({ [then]: 1, [`th${'en'}`]: 2 }); a[then] = b; Object.defineProperty(a, then, b); Object.fromEntries([[then, 1], ['then', 2]]);", []string{"[then]: 1", "[`th${'en'}`]: 2", "a[then]", "then", "then", "'then'"}},
     // The page of the rule counts an enum and `export * as then` against upstream:
     // the namespace of the module gets the name from them as well.
     {"unicorn/no-thenable", "export enum then {}", []string{"then"}},
