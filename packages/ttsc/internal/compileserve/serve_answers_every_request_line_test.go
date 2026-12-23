@@ -15,6 +15,7 @@ import (
   "testing/synctest"
   "time"
 
+  "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
@@ -54,6 +55,7 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
     CurrentDirectory: root,
     LibraryDirectory: root,
     FS:               osvfs.FS(),
+    Start:            command.Start,
   }
   ask := func(held *state, lines ...string) ([]response, string) {
     t.Helper()
@@ -156,6 +158,7 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
       CurrentDirectory: root,
       LibraryDirectory: root,
       FS:               osvfs.FS(),
+      Start:            command.Start,
     }}
     in, requests := io.Pipe()
     answers, out := io.Pipe()
@@ -241,6 +244,7 @@ func TestServeKeepsAReleaseOutOfARequest(t *testing.T) {
     CurrentDirectory: root,
     LibraryDirectory: root,
     FS:               readingDisk{FS: osvfs.FS(), read: start},
+    Start:            command.Start,
   }
   var out bytes.Buffer
   if code := serve(held, strings.NewReader("{}\n"), &out, io.Discard); code != 0 || strings.Contains(out.String(), `"declined":true`) {

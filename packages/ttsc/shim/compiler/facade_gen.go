@@ -215,6 +215,10 @@ type ResidentCompilationResult = tsccompiler.ResidentCompilationResult
 
 type ResidentDiagnostics = tsccompiler.ResidentDiagnostics
 
+type ResidentEmit = tsccompiler.ResidentEmit
+
+type ResidentProcess = tsccompiler.ResidentProcess
+
 func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
   return tsccompiler.ResolutionsOf(p0)
 }

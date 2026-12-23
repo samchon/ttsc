@@ -72,7 +72,15 @@ type renewableFS struct {
 // @evidence contracts/performance.md#efficient-algorithms Host allocation initializes fixed fields; embedded library location is a constant, while first noembed location initialization can query executable/realpath/library metadata under the native provider's once cache. This constructor does not parse source files, but delegated location work is not universally a fixed field assignment.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each returned host retains its supplied cwd/FS without a driver-owned cache or request coordinator; the native library provider owns any process-wide location sharing.
 func DefaultHost(cwd string, fs vfs.FS) shimcompiler.CompilerHost {
-  return compilerhost.Wrap(shimcompiler.NewHost(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
+  return wrappedHost(shimcompiler.NewHost(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
+}
+
+// wrappedHost returns host, or what a test of this module makes of it.
+func wrappedHost(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  if compilerhost.Wrap == nil {
+    return host
+  }
+  return compilerhost.Wrap(host).(shimcompiler.CompilerHost)
 }
 
 // Count below both lending and sharing. Comparing final trees misses work
@@ -101,5 +109,5 @@ func (h *countingHost) GetSourceFile(opts ast.SourceFileParseOptions) *ast.Sourc
 // TypeScript 7.1 target, hosts transforms the project's content-mapped files
 // through its content mappers. A nil hosts yields DefaultHost's host.
 func projectHost(hosts *shimcompiler.ProjectHosts, cwd string, fs vfs.FS) shimcompiler.CompilerHost {
-  return compilerhost.Wrap(hosts.Host(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
+  return wrappedHost(hosts.Host(shimtspath.RootedDirectoryPath(cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath())))
 }

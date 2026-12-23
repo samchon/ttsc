@@ -1,7 +1,6 @@
-package compiler
+package compiler_test
 
 import (
-  "bytes"
   "context"
   "encoding/json"
   "fmt"
@@ -21,8 +20,11 @@ import (
 
   "github.com/microsoft/TypeScript/tsc/internal/execute"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+  "github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
+  . "github.com/microsoft/TypeScript/tsc/shim/compiler"
+  "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
 )
 
 // residentLibrary declares the global types a checker requires. The default
@@ -100,7 +102,7 @@ var residentSources = map[string][]string{
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation runs whole histories on a disk it also writes to; status, text, files and counts are its own answers.
 // @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine, the function its executable calls, is the oracle for each step. The counts are the edited files and their importers, read off the sources.
 // @evidence contracts/testing.md#distinguishing-cases In-place and structural edits, broken and repaired files, eight kinds of build and a random order separate a stale result, a missed output and a load where an update would do.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+// @evidence contracts/testing.md#execution-ownership Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
   type step struct {
     name string
@@ -238,7 +240,7 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.
 // @evidence contracts/testing.md#independent-expectations Upstream's execute.CommandLine on a copy of the disk is the oracle. Where it panics on a refused output, the answer is the message a plain tsc prints for the authored refusals. The declined commands are those whose effect is no build.
 // @evidence contracts/testing.md#distinguishing-cases Deleted and foreign build information, a referenced output, a foreign input and each declined command differ in who moved what.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+// @evidence contracts/testing.md#execution-ownership Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
   open := func(t *testing.T, args []string, options string) *residentProject {
     project := newResidentProject(t, args)
@@ -421,7 +423,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     project := open(t, nil, `"strict":true,"incremental":true`)
     project.compile("first", ResidentChange{})
     project.disk.refused = []string{script}
-    result := EmitFreshWithBuildInfo(context.Background(), project.host.program, EmitOptions{}, nil)
+    result := EmitFreshWithBuildInfo(context.Background(), project.program(), EmitOptions{}, nil)
     if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code() != 5033 {
       t.Errorf("a fresh emit reports %v", result.Diagnostics)
     }
@@ -463,7 +465,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         project.edit("src/other.ts", 3)
         project.compile("first", ResidentChange{})
         project.disk.asked = nil
-        result := emit(project.host.program)
+        result := emit(project.program())
         answer := project.disk.asked
         for _, name := range result.EmittedFiles {
           answer = append(answer, "emitted "+name.AsString())
@@ -596,7 +598,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
     for _, options := range []string{`"strict":true`, `"strict":true,"incremental":true`} {
       project := open(t, []string{"--diagnostics"}, options)
       var ticks atomic.Int64
-      project.options.now = func() time.Time { return time.UnixMilli(ticks.Add(1)) }
+      project.options.Now = func() time.Time { return time.UnixMilli(ticks.Add(1)) }
       project.host = NewResidentCompilation(project.options)
       for index, change := range []ResidentChange{{}, {Complete: true, Paths: []string{"/project/src/value.ts"}}} {
         if index == 1 {
@@ -632,7 +634,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       file    string
       variant int
     }{{"in place", "src/value.ts", 1}, {"loaded", "src/reader.ts", 1}} {
-      previous := weak.Make(project.host.program)
+      previous := weak.Make(project.program())
       project.compile(c.name, ResidentChange{Complete: true, Paths: []string{project.edit(c.file, c.variant)}})
       runtime.GC()
       if previous.Value() != nil {
@@ -648,7 +650,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
           t.Fatalf("variant %d: status %d", variant, edited.Status)
         }
       }
-      previous := weak.Make(project.host.program)
+      previous := weak.Make(project.program())
       project.disk.asked = nil
       project.host.Rest()
       runtime.GC()
@@ -658,17 +660,17 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
       if len(project.disk.asked) != 0 {
         t.Errorf("the rest did %q", project.disk.asked)
       }
+      rested, settled, replacements := project.host.Held()
       // The next compile would compare the same generation again.
-      if !project.host.state.Settled() {
+      if !settled {
         t.Error("the rest forgot that the changes were compared")
       }
-      rested := project.host.program
-      if project.host.Rest(); project.host.program != rested {
+      if project.host.Rest(); project.program() != rested {
         t.Error("a second rest replaced a Program without checkers")
       }
       // A watch may rest any number of times between two edits.
-      if _, nested := rested.Host().(*parsedFileHost).CompilerHost.(*parsedFileHost); nested {
-        t.Error("the hosts of two rests pile up")
+      if replacements != 1 {
+        t.Errorf("%d hosts of rests pile up", replacements)
       }
       project.compile("after the rest", ResidentChange{Complete: true})
     }
@@ -803,7 +805,7 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
 // @evidence contracts/testing.md#behavioral-verification The disk records every operation of the actual ResidentCompilation, and each compile is also compared with tsc.
 // @evidence contracts/testing.md#independent-expectations The paths follow from the authored sources: which file is edited, who imports it and which outputs the options name.
 // @evidence contracts/testing.md#distinguishing-cases Six kinds of change under four kinds of build, two of them also with a resting host, separate a repeated read, a needless check, a needless write and a listing.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory disk; no process starts.
+// @evidence contracts/testing.md#execution-ownership Go unit over an in-memory disk; no process starts.
 func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
   const source, config = "/project/src/value.ts", "/project/tsconfig.json"
   for _, c := range []struct {
@@ -923,8 +925,15 @@ func newResidentProject(t *testing.T, args []string) *residentProject {
     CurrentDirectory: "/project",
     LibraryDirectory: "/compiler",
     FS:               disk,
+    Start:            command.Start,
   }
   return &residentProject{t: t, disk: disk, options: options, host: NewResidentCompilation(options)}
+}
+
+// program is the Program the resident compile holds.
+func (p *residentProject) program() *Program {
+  held, _, _ := p.host.Held()
+  return held
 }
 
 // configure writes the config and returns its path.
@@ -962,13 +971,9 @@ func (p *residentProject) edit(name string, variant int) string {
 
 // tsc runs upstream's command on disk.
 func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
-  options := p.options
-  options.FS = disk
-  var output bytes.Buffer
-  system := &residentSystem{options: &options, fs: disk, output: &output}
-  system.started = system.Now()
+  system := command.Start(&p.options, disk).(tsc.System)
   result := execute.CommandLine(context.Background(), system, args, nil)
-  return int(result.Status), output.String()
+  return int(result.Status), system.Writer().(fmt.Stringer).String()
 }
 
 // compile answers change and requires what a new process does with the disk as

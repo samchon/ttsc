@@ -12,6 +12,7 @@ import (
   "strings"
   "sync"
 
+  "github.com/microsoft/TypeScript/tsc/shim/compiler/command"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   shimvfs "github.com/microsoft/typescript-go/shim/vfs"
@@ -113,6 +114,7 @@ func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
       Version:          args[1],
       FS:               disk,
       Environment:      os.LookupEnv,
+      Start:            command.Start,
     },
   }, in, out, stderr)
 }

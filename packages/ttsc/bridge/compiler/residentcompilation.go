@@ -5,10 +5,7 @@
 package compiler
 
 import (
-  "bytes"
   "context"
-  "errors"
-  "io"
   "strings"
   "sync/atomic"
   "time"
@@ -19,7 +16,6 @@ import (
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
   innercore "github.com/microsoft/TypeScript/tsc/internal/core"
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
-  "github.com/microsoft/TypeScript/tsc/internal/execute/tsc"
   innerparser "github.com/microsoft/TypeScript/tsc/internal/parser"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -29,7 +25,7 @@ import (
 
 // ResidentCompilationOptions is one `tsc` command that is run again and again.
 //
-// @evidence contracts/common.md#principled-implementation The fields are what a tsc process takes from its surroundings: arguments, working directory, library directory, version, filesystem and environment.
+// @evidence contracts/common.md#principled-implementation The fields are what a tsc process takes from its surroundings: arguments, working directory, library directory, version, filesystem, environment and clock, and the program it is.
 // @evidence contracts/common.md#clear-and-simple-design One value carries the command; nothing else about the caller reaches the compiler.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No compiler option is restated here, since the arguments alone decide them.
 // @evidence contracts/common.md#meaningful-documentation Each field says what it stands for in a tsc process.
@@ -51,8 +47,55 @@ type ResidentCompilationOptions struct {
   FS innervfs.FS
   // Environment reads one environment variable of the tsc process.
   Environment func(name string) (string, bool)
-  // now stands for the clock in tests, since a coarse one can hide a step.
-  now func() time.Time
+  // Now is the clock of the tsc process. Without one it is the machine's.
+  Now func() time.Time
+  // Start begins the tsc process of one compile on disk. command.Start is the
+  // only implementation. It is given, because every plugin build compiles this
+  // package and must not compile upstream's command with it.
+  Start func(options *ResidentCompilationOptions, disk innervfs.FS) ResidentProcess
+}
+
+// ResidentProcess is the tsc process one compile stands for: its surroundings
+// and upstream's command functions.
+//
+// @evidence contracts/common.md#principled-implementation The methods are those of a tsc process that a compile asks; what upstream's command does with a Program stays upstream's.
+// @evidence contracts/common.md#clear-and-simple-design One interface separates the held Program from the command around it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Neither side restates a step of the other.
+// @evidence contracts/common.md#meaningful-documentation The type and each method that is no plain accessor say what they stand for.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type declares methods.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type declares methods.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A compile holds its process only until it returns.
+type ResidentProcess interface {
+  FS() innervfs.FS
+  DefaultLibraryPath() tspath.RootedDirectoryPath
+  GetCurrentDirectory() tspath.RootedDirectoryPath
+  Now() time.Time
+  // ExtendedConfigs holds the extended configs that this process has read.
+  ExtendedConfigs() innertsoptions.ExtendedConfigCache
+  // Emit checks and writes the Program, and returns tsc's exit status and what
+  // tsc prints.
+  Emit(ctx context.Context, emit ResidentEmit) (status int, output string)
+}
+
+// ResidentEmit is a Program that is ready to be checked and written.
+//
+// @evidence contracts/common.md#principled-implementation The fields are what upstream's command hands to its own emit function.
+// @evidence contracts/common.md#clear-and-simple-design One flat record.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Both command lines are the parsed ones; no option is copied out of them.
+// @evidence contracts/common.md#meaningful-documentation Each field says what it is where its name does not.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds data.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type holds data.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work ResidentCompilation owns reuse.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The record ends with the call that takes it.
+type ResidentEmit struct {
+  Program *Program
+  // View answers the diagnostics of Program and emits it.
+  View ProgramLike
+  // Command is the parsed command line and Config the config it names.
+  Command, Config *innertsoptions.ParsedCommandLine
+  // The times are what the steps before took, and zero for a step left out.
+  ConfigTime, ParseTime, BuildInfoReadTime, ChangesComputeTime time.Duration
 }
 
 // ResidentChange names what changed since the previous compile.
@@ -199,55 +242,43 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
-  var output bytes.Buffer
   disk := cachedvfs.From(c.options.FS)
   defer disk.DisableAndClearCache()
-  system := &residentSystem{options: &c.options, fs: disk, output: &output}
-  system.started = system.Now()
-  configs := &tsc.ExtendedConfigCache{}
-  host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, system.DefaultLibraryPath(), configs, nil, nil)}
+  process := c.options.Start(&c.options, disk)
+  host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, process.DefaultLibraryPath(), process.ExtendedConfigs(), nil, nil)}
 
   // --diagnostics prints a line for each step that took time. An update reads no
   // config and prints none for it.
-  times, started := &tsc.CompileTimes{}, system.started
-  since := func() time.Duration { return system.Now().Sub(started) }
+  emit, started := ResidentEmit{}, process.Now()
+  since := func() time.Duration { return process.Now().Sub(started) }
   program, loaded := c.follow(ctx, change, host)
   if program == nil {
-    started = system.Now()
-    if !c.configure(system, configs) {
+    started = process.Now()
+    if !c.configure(process) {
       return ResidentCompilationResult{Declined: true}
     }
-    times.ConfigTime = since()
-    started = system.Now()
+    emit.ConfigTime = since()
+    started = process.Now()
     program, loaded = loadOver(ctx, c.config, c.program, host), true
   }
-  times.ParseTime = since()
+  emit.ParseTime = since()
 
-  started = system.Now()
+  started = process.Now()
   if recorded := c.buildInfo(); recorded != c.recorded {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   }
   read := since()
   c.program = program
-  started = system.Now()
+  started = process.Now()
   c.state.begin(ctx, program)
   if c.config.CompilerOptions().IsIncremental() {
-    times.BuildInfoReadTime, times.ChangesComputeTime = read, since()
+    emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
   }
 
-  locale := c.command.Locale()
   view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
-  result, _ := tsc.EmitAndReportStatistics(ctx, tsc.EmitInput{
-    Sys:                system,
-    ProgramLike:        view,
-    Program:            program,
-    Config:             c.config,
-    ReportDiagnostic:   tsc.CreateDiagnosticReporter(system, &output, locale, c.command.CompilerOptions()),
-    ReportErrorSummary: tsc.CreateReportErrorSummary(system, locale, c.config.CompilerOptions()),
-    Writer:             &output,
-    CompileTimes:       times,
-  })
+  emit.Program, emit.View, emit.Command, emit.Config = program, view, c.command, c.config
+  status, output := process.Emit(ctx, emit)
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
   if view.refused {
@@ -264,8 +295,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     }
   }
   return ResidentCompilationResult{
-    Status:       int(result.Status),
-    Output:       output.String(),
+    Status:       status,
+    Output:       output,
     ProgramFiles: names,
     Loaded:       loaded,
     Parsed:       int(host.parsed.Load()),
@@ -424,20 +455,21 @@ func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
 
 // configure parses the command and its config as upstream's command does. It
 // returns false for a command that is declined.
-func (c *ResidentCompilation) configure(system *residentSystem, configs *tsc.ExtendedConfigCache) bool {
-  command := innertsoptions.ParseCommandLine(c.options.Args, system.FS(), system.GetCurrentDirectory())
+func (c *ResidentCompilation) configure(process ResidentProcess) bool {
+  disk := process.FS()
+  command := innertsoptions.ParseCommandLine(c.options.Args, disk, process.GetCurrentDirectory())
   options := command.CompilerOptions()
   if len(command.Errors) != 0 || options.Project == "" || len(command.FileNames()) != 0 || !servesOptions(options) {
     return c.decline()
   }
   config := tspath.RootedFilePathFromPath(options.Project)
-  if directory := tspath.RootedDirectoryPathFromPath(options.Project); system.FS().DirectoryExists(directory) {
+  if directory := tspath.RootedDirectoryPathFromPath(options.Project); disk.DirectoryExists(directory) {
     config = directory.ResolveFile("tsconfig.json")
   }
   // A config that cannot be read compiles nothing, so what the outputs were
   // written from still stands, and so does the held Program.
   c.broken = true
-  if !system.FS().FileExists(config) {
+  if !disk.FileExists(config) {
     return false
   }
   var raw *collections.OrderedMap[string, any]
@@ -445,8 +477,8 @@ func (c *ResidentCompilation) configure(system *residentSystem, configs *tsc.Ext
     raw = &collections.OrderedMap[string, any]{}
     raw.Set("compilerOptions", given)
   }
-  key := system.FS().CaseSensitivity().PathKey(config.AsPath())
-  parsed, fatal := innertsoptions.GetParsedCommandLineOfConfigFilePath(config, key, options, raw, innertsoptions.NewDefaultParseConfigHost(system.FS()), configs)
+  key := disk.CaseSensitivity().PathKey(config.AsPath())
+  parsed, fatal := innertsoptions.GetParsedCommandLineOfConfigFilePath(config, key, options, raw, innertsoptions.NewDefaultParseConfigHost(disk), process.ExtendedConfigs())
   if len(fatal) != 0 {
     return false
   }
@@ -572,47 +604,6 @@ func (h *parsedFileHost) GetSourceFile(options innerast.SourceFileParseOptions) 
   }
   return h.CompilerHost.GetSourceFile(options)
 }
-
-// residentSystem is the tsc process a compile stands for. Its output is no
-// terminal, like that of a tsc whose output a launcher reads.
-type residentSystem struct {
-  options *ResidentCompilationOptions
-  fs      innervfs.FS
-  output  io.Writer
-  started time.Time
-}
-
-var _ tsc.System = (*residentSystem)(nil)
-
-func (s *residentSystem) Writer() io.Writer      { return s.output }
-func (s *residentSystem) ErrorWriter() io.Writer { return s.output }
-func (s *residentSystem) FS() innervfs.FS        { return s.fs }
-func (s *residentSystem) WriteOutputIsTTY() bool { return false }
-func (s *residentSystem) GetWidthOfTerminal() int {
-  return 0
-}
-func (s *residentSystem) DefaultLibraryPath() tspath.RootedDirectoryPath {
-  return tspath.RootedDirectoryPathFromAbsolute(s.options.LibraryDirectory)
-}
-func (s *residentSystem) GetCurrentDirectory() tspath.RootedDirectoryPath {
-  return tspath.RootedDirectoryPathFromAbsolute(s.options.CurrentDirectory)
-}
-func (s *residentSystem) GetEnvironmentVariable(name string) (string, bool) {
-  if s.options.Environment == nil {
-    return "", false
-  }
-  return s.options.Environment(name)
-}
-func (s *residentSystem) Spawn([]string, string, io.Writer) (io.ReadWriteCloser, error) {
-  return nil, errors.New("ttsc: a resident compile starts no process")
-}
-func (s *residentSystem) Now() time.Time {
-  if s.options.now != nil {
-    return s.options.now()
-  }
-  return time.Now()
-}
-func (s *residentSystem) SinceStart() time.Duration { return s.Now().Sub(s.started) }
 
 // compilerVersion is the version upstream's release build sets with a linker
 // flag. Build information of another version is not read.

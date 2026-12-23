@@ -34,7 +34,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership An in-process Go test that runs alone, because it counts what the process parses, and that puts the shared libraries back. Its project is a temporary directory.
 func TestProgramsParseNoLibraryTwice(t *testing.T) {
   runAlone(t)
-  t.Cleanup(func() { compilerhost.Wrap = libraryfixture.Share })
+  t.Cleanup(func() { libraryfixture.Use(libraryfixture.Share) })
   root := t.TempDir()
   source := filepath.Join(root, "main.ts")
   write := func(file, text string) {
@@ -68,9 +68,19 @@ func TestProgramsParseNoLibraryTwice(t *testing.T) {
     asked.Store(0)
     parsed.Store(0)
     sources.Store(0)
-    compilerhost.Wrap = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+    libraryfixture.Use(func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
       return countingHost{share(countingHost{host, &parsed, &sources}), &asked, new(atomic.Int64)}
-    }
+    })
+  }
+  // countPresent counts around what the seam does now.
+  countPresent := func() {
+    present := compilerhost.Wrap
+    count(func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+      if present == nil {
+        return host
+      }
+      return present(host).(shimcompiler.CompilerHost)
+    })
   }
   count(libraryfixture.Share)
   if load(t, "export const value: number = 1;\n") == first {
@@ -80,17 +90,17 @@ func TestProgramsParseNoLibraryTwice(t *testing.T) {
   if asked.Load() == 0 || parsed.Load() != 0 || sources.Load() != 2 {
     t.Errorf("two loads asked for %d libraries, parsed %d and parsed %d sources; want some, 0 and 2", asked.Load(), parsed.Load(), sources.Load())
   }
-  compilerhost.Wrap = libraryfixture.Share
+  libraryfixture.Use(libraryfixture.Share)
 
   t.Run("a test that parses for itself", func(t *testing.T) {
     libraryfixture.ParseOwn(t)
-    count(compilerhost.Wrap)
+    countPresent()
     load(t, "export const own = 1;\n")
     if asked.Load() == 0 || parsed.Load() != asked.Load() {
       t.Errorf("the test asked for %d libraries and parsed %d", asked.Load(), parsed.Load())
     }
   })
-  count(compilerhost.Wrap)
+  countPresent()
   load(t, "export const after = 1;\n")
   if parsed.Load() != 0 {
     t.Errorf("after that test %d libraries were parsed again", parsed.Load())

@@ -96,11 +96,13 @@ var shimDirs = map[string]string{
   "vfs/osvfs":        "vfs/osvfs",
 }
 
-// linknameShimDirs maps deliberately partial go:linkname bridges. They are
-// scanned for their actual references and are covered by the directory gate,
-// but do not claim to re-export every public symbol in the upstream package.
+// linknameShimDirs maps deliberately partial bridges: go:linkname ones, and
+// compiler/command, which only the native helper imports. They are scanned for
+// their actual references and are covered by the directory gate, but do not
+// claim to re-export every public symbol in the upstream package.
 var linknameShimDirs = map[string]string{
-  "astnav": "astnav",
+  "astnav":           "astnav",
+  "compiler/command": "compiler/command",
 }
 
 // auditOnlyInternal lists upstream internal packages that shim sources
