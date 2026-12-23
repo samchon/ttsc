@@ -17,8 +17,10 @@ import path from "node:path";
  */
 export function resolveConfiguredHostRoot(
   root: string | undefined,
+  /** The current directory at configuration. */
+  cwd: () => string = process.cwd,
 ): string | undefined {
-  return root === undefined ? undefined : path.resolve(root);
+  return root === undefined ? undefined : path.resolve(cwd(), root);
 }
 
 /**

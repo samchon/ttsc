@@ -23,9 +23,9 @@ import { walkProjectInputs } from "../../../../packages/unplugin/src/core/transf
 import { captureCompilerArguments } from "../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { readProjectMembershipPolicy } from "../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
-import { unplugin } from "../../../../packages/unplugin/src/core/unplugin";
 import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../utils/src/TestProject";
+import { createPluginIn } from "../internal/createPluginIn";
 
 /**
  * Verifies a build start proves the project records of its tool directory only
@@ -54,11 +54,14 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    project it would serve from its cache must run; assert it must, its record
  *    moved and the other's did not, and asking for another module of the same
  *    project proves the record no more.
+ * 4. Start webpack and Rspack over a stale record that cannot be written, and over
+ *    aliased, missing and empty record directories, and assert the first two
+ *    refuse the restoration and the others start.
  *
- * @evidence contracts/testing.md#behavioral-verification unplugin.raw buildStart leaves two stale records untouched for Rollup/Vite serve, refreshes every record below the root and in the fallback for Farm, and Rollup cache lookup proves only its named project once.
+ * @evidence contracts/testing.md#behavioral-verification The plugin's own buildStart leaves two stale records untouched for Rollup/Vite serve, refreshes every record below the root and in the fallback for Farm, and Rollup cache lookup proves only its named project once.
  * @evidence contracts/testing.md#independent-expectations Literal signal zero/one expectations and independently edited declaration bytes specify which host must prove which record; no cached compiler output generates the oracle.
  * @evidence contracts/testing.md#distinguishing-cases Rollup, Vite serve with watch null and Farm differ by cache ownership; two projects distinguish global proof from per-module proof and repeated same-project lookup. An unchanged record with a generated Go workspace replay requirement also moves on Farm startup. Opaque cache startup accepts ordinary missing and empty directories, refuses populated, empty, and dangling aliases, and reports a failed update to an existing stale record during detached and watching admission where native permissions enforce read-only files.
- * @evidence contracts/testing.md#execution-ownership Calls raw buildStart/configResolved/shouldTransformCachedModule against host doubles and temporary records. Finally restores cwd and removes the unique Farm fixture storage. No bundler or compiler producer runs.
+ * @evidence contracts/testing.md#execution-ownership Calls raw buildStart/configResolved/shouldTransformCachedModule against host doubles and temporary records. The directory the host runs in is an argument, and finally removes the unique Farm fixture storage. No bundler or compiler producer runs.
  */
 export async function test_build_start_proves_records_only_for_a_cache_it_cannot_answer(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -125,8 +128,8 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
   const rollup = { meta: { rollupVersion: "4", watchMode: false } };
 
   const ledger = new TestFailureLedger();
-  const cwd = process.cwd();
-  process.chdir(root);
+  const plugin = (meta: Parameters<typeof createPluginIn>[2]) =>
+    createPluginIn(root, undefined, meta);
   try {
     // 1. Hosts whose caches the adapter answers, or that keep none.
     const provesNone = async (start: () => unknown): Promise<void> => {
@@ -138,14 +141,12 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
     };
     await ledger.rowAsync("Rollup proves none at its start", () =>
       provesNone(() =>
-        unplugin
-          .raw(undefined, { framework: "rollup" })
-          .buildStart!.call(rollup as never),
+        plugin({ framework: "rollup" }).buildStart!.call(rollup as never),
       ),
     );
     await ledger.rowAsync("a dev server proves none", () =>
       provesNone(() => {
-        const vite = unplugin.raw(undefined, { framework: "vite" });
+        const vite = plugin({ framework: "vite" });
         (vite.vite!.configResolved as (config: unknown) => void)({
           command: "serve",
           resolve: { alias: [] },
@@ -162,7 +163,7 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
     const firstFarm = first.write(farmTool);
     const secondFarm = second.write(farmTool, true);
     await ledger.rowAsync("Farm", async () => {
-      const farm = unplugin.raw(undefined, { framework: "farm" });
+      const farm = plugin({ framework: "farm" });
       (farm.farm!.configResolved as (config: unknown) => void)({ root });
       await farm.buildStart!.call({
         getNativeBuildContext: () => ({ context: {}, framework: "farm" }),
@@ -183,8 +184,8 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
     await ledger.rowAsync("Rollup serves a cached module", async () => {
       first.write();
       second.write();
-      const plugin = unplugin.raw(undefined, { framework: "rollup" });
-      await plugin.buildStart!.call(rollup as never);
+      const serving = plugin({ framework: "rollup" });
+      await serving.buildStart!.call(rollup as never);
       const current = rollupDeliveryOptions(
         resolveOptions(),
         createAliasPaths(undefined),
@@ -206,14 +207,14 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
         .digest("hex");
       const ask = (file: string, options = current) =>
         (
-          plugin.rollup!.shouldTransformCachedModule as (module: {
+          serving.rollup!.shouldTransformCachedModule as (module: {
             id: string;
             meta: Record<string, unknown>;
           }) => boolean | null
         )({
           id: path.join(first.directory, "src", file),
           meta: {
-            [plugin.name]: {
+            [serving.name]: {
               options,
               record: {
                 digest: projectRecordDigest(fs.readFileSync(first.record)),
@@ -242,13 +243,12 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
     const moved = path.join(farmTool, "moved-records");
     const opaque = (framework: "webpack" | "rspack") => {
       const compiler = {} as never;
-      const plugin = unplugin.raw(
-        undefined,
+      const restoring = plugin(
         framework === "webpack"
           ? { framework, webpack: { compiler } }
           : { framework, rspack: { compiler } },
       );
-      return plugin.buildStart!.call({
+      return restoring.buildStart!.call({
         getNativeBuildContext: () => ({ framework, compiler }),
       } as never);
     };
@@ -338,7 +338,6 @@ export async function test_build_start_proves_records_only_for_a_cache_it_cannot
   } catch (cause) {
     ledger.add(new Error("the records of an opaque cache", { cause }));
   } finally {
-    process.chdir(cwd);
     fs.rmSync(farmTool, { recursive: true, force: true });
   }
   ledger.throwIfFailed("a build start proved the wrong records");

@@ -24,9 +24,9 @@ import { captureUniversalHostInputValidation } from "../../../../../packages/unp
 import { compilerGraphInputProofFailures } from "../../../../../packages/unplugin/src/core/transform/validation/compilerGraphInputProofFailures";
 import { notifyWatchInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyWatchInputs";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
-import { unplugin } from "../../../../../packages/unplugin/src/core/unplugin";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { createPluginIn } from "../../internal/createPluginIn";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -46,9 +46,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    configured root's stable record spelling.
  *
  * @evidence contracts/testing.md#behavioral-verification Real webpack/Rspack raw transform callbacks serve the exact cached output, retain its promise and hand the project's and the module's signal to addDependency on first delivery and repeated delivery after the captured watchClose callback; addMissingDependency/addContextDependency receive nothing. The record carries native config/declaration bytes, an absent candidate predicate, the realized directory's graph-kind hash and physical target, and project membership. Actual compilerGraphInputProofFailures separately replays the rich empty-directory listing and checks its agreement with that legacy proof. Actual createBuildWatchFile separately routes Farm module/input pairs, webpack/Rspack input-only loader dependencies and generic fallback calls with original receivers and exact callback errors. A native configured-root link over a physical module connects hostToolDirectory/projectRecordFile, actual notifyWatchInputs record persistence and registerProjectRecord to the Farm channel without a Farm private cache. Actual resolveConfiguredHostRoot/selectBuildHostRoot fix empty, relative and absolute configured spellings at config-time while omitted roots read current cwd, composing the selected native alias into that persisted record.
- * @evidence contracts/testing.md#independent-expectations Two signal dependencies rather than the record or the individual source/config paths follow the build-host handoff contract. Exact literal output, promise identity, empty alternate channels and independently present native input keys distinguish wrong handoff or loss of caching. Node SHA-256 independently supplies the declaration hash and the fixed directory-kind marker hash; native stat/readdir/realpath establish the empty directory input. The absent candidate retains its exact negative predicate, while the realized directory retains its admitted graph hash/physical target rather than an unretained predicate carrier. Record bytes stay identical across repeated handoff. Authored exact module/input strings and callback ledgers independently fix channel arguments. A native-context getter counted once and distinct selected/replacement loader objects distinguish factory selection from per-call method lookup; Error identity and context identity are independent literals. Native lstat/realpath independently establish the configured-root alias; Node SHA-256 of the lexical linked config determines its expected record filename, while persisted selected-config spelling/input key and exact physical target distinguish relocation or canonicalization. Two independently existing native cwd roots separate config-time anchoring from invocation-time fallback, and exact prior cwd is restored synchronously in finally.
+ * @evidence contracts/testing.md#independent-expectations Two signal dependencies rather than the record or the individual source/config paths follow the build-host handoff contract. Exact literal output, promise identity, empty alternate channels and independently present native input keys distinguish wrong handoff or loss of caching. Node SHA-256 independently supplies the declaration hash and the fixed directory-kind marker hash; native stat/readdir/realpath establish the empty directory input. The absent candidate retains its exact negative predicate, while the realized directory retains its admitted graph hash/physical target rather than an unretained predicate carrier. Record bytes stay identical across repeated handoff. Authored exact module/input strings and callback ledgers independently fix channel arguments. A native-context getter counted once and distinct selected/replacement loader objects distinguish factory selection from per-call method lookup; Error identity and context identity are independent literals. Native lstat/realpath independently establish the configured-root alias; Node SHA-256 of the lexical linked config determines its expected record filename, while persisted selected-config spelling/input key and exact physical target distinguish relocation or canonicalization. Two independently existing native roots, one passed as the directory of configuration and one as that of the build, separate config-time anchoring from invocation-time fallback.
  * @evidence contracts/testing.md#distinguishing-cases Both raw compiler callback families use a nonwatching context with the same settled input; each is isolated by its native fixture/options key. Additional factory rows contrast present loader versus absent native/absent loader fallback, Farm two-argument association versus loader/generic input-only calls, repeated registration, retained loader selection, changed methods and error propagation. The linked configured-root row distinguishes physical module spelling from lexical config/record spelling and repeats the same persisted handoff without changing bytes. Undefined differs from an explicit empty root; relative and absolute native alias selections stay fixed when cwd moves while an omitted root follows it. Real watching streams, automatic Farm wrapper-root selection and installed host cache invalidation remain external boundaries.
- * @evidence contracts/testing.md#execution-ownership This source unit calls unplugin.raw transform, captured watchClose and shutdown callbacks in process over public consumer cache input. It restores cwd and resets both cache owners in finally; no Go peer, binary, build, watcher or native framework process is used. The factory rows use authored native-context callback shapes with unrelated compiler fields opaque; they exercise the actual production-used channel operation, not installed webpack/Rspack/Farm/Rollup hosts. They do not certify TP/Bun loaders, registration assembly, project-record bridge lifetime or native watch receipt. The linked-root row creates and removes one native alias in finally and uses actual record creation/handoff operations with no bridge, native backend or compiler. It does not certify that a Farm transform wrapper automatically chose that configured root.
+ * @evidence contracts/testing.md#execution-ownership This source unit calls the plugin's transform, captured watchClose and shutdown callbacks in process over public consumer cache input. The directory the host runs in is an argument, and both cache owners are reset in finally; no Go peer, binary, build, watcher or native framework process is used. The factory rows use authored native-context callback shapes with unrelated compiler fields opaque; they exercise the actual production-used channel operation, not installed webpack/Rspack/Farm/Rollup hosts. They do not certify TP/Bun loaders, registration assembly, project-record bridge lifetime or native watch receipt. The linked-root row creates and removes one native alias in finally and uses actual record creation/handoff operations with no bridge, native backend or compiler. It does not certify that a Farm transform wrapper automatically chose that configured root.
  */
 export async function test_build_loader_callbacks_hand_over_only_the_project_record(): Promise<void> {
   const assertDelivery = async (
@@ -154,8 +154,7 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
     );
     assert.ok(universal.validation);
     observed.hostInputValidation = universal.validation;
-    const previous = process.cwd();
-    const raw = unplugin.raw(fixture.options, {
+    const raw = createPluginIn(root, fixture.options, {
       framework,
       [framework]: { compiler: {} },
     } as never);
@@ -201,7 +200,6 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       }),
     };
     try {
-      process.chdir(root);
       const transform = raw.transform as (
         this: unknown,
         source: string,
@@ -214,12 +212,8 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       );
       assert.equal(output?.code, fixture.code);
       assert.equal(shared.cache.get(fixture.key), generation);
-      // A host without a configured root runs in the current directory, which
-      // macOS spells without the link its temporary directory lies behind.
-      const recordFile = projectRecordFile(
-        hostToolDirectory(process.cwd()),
-        config,
-      );
+      // A host without a configured root keeps its records where it runs.
+      const recordFile = projectRecordFile(hostToolDirectory(root), config);
       const signals = [
         projectSignals.ofProject(recordFile),
         projectSignals.ofModule(recordFile, fixture.file),
@@ -269,7 +263,6 @@ export async function test_build_loader_callbacks_hand_over_only_the_project_rec
       assert.equal(shared.cache.get(fixture.key), generation);
       assert.deepEqual(bytes(), handedBytes);
     } finally {
-      process.chdir(previous);
       resetTtscTransformCache(shared.cache);
       shutdown?.();
       fixture.dispose();
@@ -452,45 +445,28 @@ function assertLinkedRoot(): void {
       fs.realpathSync.native(linkedConfig),
       fs.realpathSync.native(path.join(physicalRoot, "tsconfig.json")),
     );
-    const priorCwd = process.cwd();
-    let selectedRoot = configuredRoot;
-    try {
-      process.chdir(aliasParent);
-      assert.equal(resolveConfiguredHostRoot(undefined), undefined);
-      const emptyRoot = resolveConfiguredHostRoot("");
-      assert.equal(emptyRoot, aliasParent);
-      assert.equal(resolveConfiguredHostRoot("."), aliasParent);
-      const resolved = resolveConfiguredHostRoot("configured-root");
-      assert.equal(resolved, configuredRoot);
-      assert.equal(resolveConfiguredHostRoot(configuredRoot), configuredRoot);
-      assert.equal(selectBuildHostRoot(undefined), aliasParent);
-      assert.equal(selectBuildHostRoot(resolved), configuredRoot);
-      process.chdir(physicalRoot);
+    // The host is configured in one directory and builds in another.
+    const configuring = () => aliasParent;
+    const building = () => physicalRoot;
+    for (const [root, configured, selected] of [
+      [undefined, undefined, physicalRoot],
+      ["", aliasParent, aliasParent],
+      [".", aliasParent, aliasParent],
+      ["configured-root", configuredRoot, configuredRoot],
+      [configuredRoot, configuredRoot, configuredRoot],
+    ] as const) {
+      const resolved = resolveConfiguredHostRoot(root, configuring);
+      assert.equal(resolved, configured, `configured ${root}`);
       assert.equal(
-        selectBuildHostRoot(undefined),
-        physicalRoot,
-        "unset root observes the invocation's current cwd",
+        selectBuildHostRoot(resolved, building),
+        selected,
+        `built ${root}`,
       );
-      assert.equal(
-        selectBuildHostRoot(emptyRoot),
-        aliasParent,
-        "an explicit empty root is fixed at configuration time",
-      );
-      assert.equal(
-        selectBuildHostRoot(resolved),
-        configuredRoot,
-        "configured root was fixed before the cwd moved",
-      );
-      assert.notEqual(
-        selectBuildHostRoot(resolved),
-        physicalRoot,
-        "native alias spelling is not canonicalized",
-      );
-      selectedRoot = selectBuildHostRoot(resolved);
-    } finally {
-      process.chdir(priorCwd);
     }
-    assert.equal(process.cwd(), priorCwd);
+    const selectedRoot = selectBuildHostRoot(
+      resolveConfiguredHostRoot("configured-root", configuring),
+      building,
+    );
     const result = {
       ...linkedFixture.good.result,
       hostInputs: [linkedConfig],

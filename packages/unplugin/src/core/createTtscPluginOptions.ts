@@ -675,7 +675,7 @@ export function createTtscPluginOptions(
         farmWatching =
           config.compilation?.mode === "development" ||
           (config.compilation?.watch ?? false) !== false;
-        farmRoot = resolveConfiguredHostRoot(config.root ?? ".");
+        farmRoot = resolveConfiguredHostRoot(config.root ?? ".", system.cwd);
       },
       // Farm calls buildStart only for the initial compilation. Every update
       // opens a new pass so a failed verdict can recover, while an unchanged
