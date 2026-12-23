@@ -19,8 +19,9 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  * 1. Load several modules and a TypeScript one, which imports a built-in module
  *    and a type, under the real hooks and one that selects a file that is not
  *    there. Compare the report file with the snapshot the evaluator returns:
- *    the report is complete, names the configs that chose the emit, and only
- *    the absent file is unstable in it.
+ *    the report is complete, names the configs that chose the emit, and of the
+ *    project only the absent file is unstable in it. Above the project only the
+ *    request that the hook answered may lose its proof.
  * 2. Edit the TypeScript module, and give a directory as the report file, then
  *    none: the modules still run, and the edited one is new.
  * 3. Run a source whose emit holds what the compiler read from another file: the
@@ -149,12 +150,24 @@ import("selected")
     "base.json",
   ])
     assert.ok(resolved.includes(at(file)), file);
+  // The hook answers outside the search for "selected", so what that search read
+  // proves nothing below a directory that moved. The runtime compiled in the
+  // system's temporary directory meanwhile, and the project lies there.
+  const unstable = records(whole)
+    .filter((record) => record.unstable)
+    .map((record) => record.resolved!);
+  const inProject = (file: string): boolean => file.startsWith(root + path.sep);
   assert.deepEqual(
-    records(whole)
-      .filter((record) => record.unstable)
-      .map((record) => record.resolved),
+    unstable.filter(inProject),
     [at("absent.cjs")],
     "only a selected file that is not there proves nothing",
+  );
+  assert.deepEqual(
+    unstable.filter(
+      (file) => !inProject(file) && !/[\\/]selected(?:[\\/.]|$)/.test(file),
+    ),
+    [],
+    "no other request loses its proof",
   );
 
   // 2. A report that is not whole says so. The next evaluation compiles an
