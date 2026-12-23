@@ -5,9 +5,10 @@ name: go-cache
 # own, never another pull request's, so without these its first test run
 # compiles the whole compiler and every test source on every system.
 #
-# GitHub keeps 10 GB for the repository and evicts what was read longest ago. No
-# workflow stores pnpm's packages: they took 3 GB of it, which evicted these
-# snapshots, and pnpm downloads them as fast as the cache restored them.
+# GitHub keeps 10 GB for the repository and evicts what was read longest ago. So
+# neither this workflow nor test.yml stores pnpm's packages for each system: they
+# took 3 GB, which evicted these snapshots, and pnpm downloads them as fast as
+# the cache restored them.
 on:
   push:
     branches: [master]
