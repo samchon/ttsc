@@ -2723,6 +2723,8 @@ export class WatchTopology {
         onError(location, error);
       },
       () => !this.closed,
+      // Only a recursive watch hears what lies deeper.
+      recursive ? isProjectInputPathIdentityWithin : undefined,
     );
     opening = false;
     return { complete, registered: created.some((key) => watchers.has(key)) };
