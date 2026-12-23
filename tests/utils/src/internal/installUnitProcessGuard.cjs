@@ -21,8 +21,9 @@
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folders are named by both their given and their physical spelling, which differ on Windows and macOS.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The module chooses no algorithm.
  * @evidence contracts/performance.md#reuse-equivalent-work The guard is installed once per thread, and threads reuse the folders of their process.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread and holds the refusals of one case.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread; createUnitRefusals bounds the records.
  */
+const { AsyncLocalStorage } = require("node:async_hooks");
 const childProcess = require("node:child_process");
 const fs = require("node:fs");
 const { syncBuiltinESMExports } = require("node:module");
@@ -113,18 +114,21 @@ workerThreads.Worker = class extends Worker {
 };
 syncBuiltinESMExports();
 
-const refusals = enter("the runner");
-for (const attempt of [
-  () => childProcess.spawnSync("ttsc-unit-guard"),
-  () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
-  () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
-  () => (Date.now = Date.now),
-])
-  try {
-    attempt();
-  } catch {
-    // Expected; an unguarded attempt would only miss its target.
-  }
-if (refusals().length !== 4) throw new Error("The unit guard is not active");
+// In a context of its own, so that nothing started later belongs to this check.
+AsyncLocalStorage.snapshot()(() => {
+  const refusals = enter("the runner");
+  for (const attempt of [
+    () => childProcess.spawnSync("ttsc-unit-guard"),
+    () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
+    () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
+    () => (Date.now = Date.now),
+  ])
+    try {
+      attempt();
+    } catch {
+      // Expected; an unguarded attempt would only miss its target.
+    }
+  if (refusals().length !== 4) throw new Error("The unit guard is not active");
+});
 
 module.exports = { enterCase: enter, refuse };

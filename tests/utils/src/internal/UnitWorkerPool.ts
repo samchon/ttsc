@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
  * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both, and USERPROFILE those of the Windows profile's own temporary folder.
  * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. The package with the most waiting files per worker gets the next free one, so packages finish together.
  * @evidence contracts/performance.md#reuse-equivalent-work One worker loads the product once for all files it runs. Outcomes are never reused.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Every worker is retired and joined before the run resolves, and a worker whose case exceeds its limit is ended. Temporary folders and logs belong to the caller's run root.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Every worker is retired and joined before the run resolves, and a worker whose case or own end exceeds the limit is ended. Temporary folders and logs belong to the caller's run root.
  */
 export namespace UnitWorkerPool {
   /**
@@ -104,7 +104,7 @@ export namespace UnitWorkerPool {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No member can suppress or rewrite an outcome.
    * @evidence contracts/common.md#meaningful-documentation Every member states its meaning, and the limits state their unit.
    * @evidence contracts/portability.md#os-neutral-implementation Paths keep their native spelling and the environment is passed through without shell syntax.
-   * @evidence contracts/performance.md#efficient-algorithms `size` bounds the overlapping processes and `limit` the time one file may hold a worker.
+   * @evidence contracts/performance.md#efficient-algorithms `size` bounds the overlapping processes and `limit` the time one file or a worker's end may take.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The interface defines no reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources `root` names the caller-owned folder that holds every worker's files.
    */
@@ -116,7 +116,10 @@ export namespace UnitWorkerPool {
     root: string;
     /** Environment of the workers, before their temporary folders. */
     environment: NodeJS.ProcessEnv;
-    /** Milliseconds one file may run before its worker is ended. */
+    /**
+     * Milliseconds one file may run before its worker is ended, and a worker
+     * may take to end after its last file.
+     */
     limit: number;
     /** Milliseconds after which, and again after which, a file is announced. */
     notice: number;
@@ -384,15 +387,30 @@ export namespace UnitWorkerPool {
       return true;
     }
 
-    /** Let the worker end by itself, and report one that ends in failure. */
+    /**
+     * Let the worker end by itself, and report one that ends in failure.
+     *
+     * What a case left can block the worker's thread, which then cannot end
+     * itself, so the pool does.
+     */
     public async retire(): Promise<void> {
       this.channel.end();
+      let exceeded = false;
+      const limit = setTimeout(() => {
+        exceeded = true;
+        this.kill();
+      }, this.props.limit);
       const reason = await this.closed;
-      if (!this.explained && reason !== "exit code 0")
+      clearTimeout(limit);
+      if (!this.explained && reason !== "exit code 0") {
+        const end = exceeded
+          ? `did not end within ${this.props.limit.toLocaleString()} ms`
+          : `ended with ${reason}`;
         this.props.onBroken(
-          `A worker of ${this.directory} ended with ${reason} after its cases, the last of them ${this.previous?.file}`,
+          `A worker of ${this.directory} ${end} after its cases, the last of them ${this.previous?.file}`,
           this.output(),
         );
+      }
       this.channel.destroy();
       fs.closeSync(this.log);
     }

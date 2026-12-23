@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
+import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
 import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
 
 /**
@@ -20,11 +21,13 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    it returned, and read them in the next.
  * 4. Let a refused case wait without end, and require its failure and no later
  *    run.
- * 5. End the pipe as POSIX and as Windows do, and fail it in another way.
+ * 5. Let a case leave a deed for after its report, while the next case runs and
+ *    after the last one, and require the worker's failure under its name.
+ * 6. End the pipe as POSIX and as Windows do, and fail it in another way.
  *
- * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
+ * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state and the trace, and reads what arrives there. A real record of refusals, of the case's own, tells whose each deed is.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one after the case was reported, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
@@ -65,6 +68,23 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   return new Promise(() => {});
 };
 export const test_waits_then_returns = () => host.ran.push("after_wait");`,
+    test_leaves: `export const test_leaves = () => {
+  host.left = new Promise((resolve) => {
+    setImmediate(() => setImmediate(() => { host.start("a leftover"); resolve(); }));
+  });
+};
+export const test_leaves_then_waits = async () => {
+  await host.left;
+  host.ran.push("after_left");
+};`,
+    test_leaves_last: `export const test_leaves_last = () => {
+  host.left = new Promise((resolve) => {
+    setImmediate(() => setImmediate(() => {
+      for (let count = 0; count < 2; ++count) host.start("the last");
+      resolve();
+    }));
+  });
+};`,
     test_exit_code:
       "export const test_exit_code = () => { host.state.exitCode = 3; };",
     test_changes: `export const test_changes = async () => {
@@ -103,13 +123,13 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     receipts: string[];
     reports: UnitWorkerPool.Report[];
     finished: boolean;
+    state: { exitCode: number | undefined };
   }> => {
     const ran: string[] = [];
     const entered: string[] = [];
     const printed: string[] = [];
     const receipts: string[] = [];
-    let refusals: string[] = [];
-    let announce: (() => void) | undefined;
+    const { enter, refuse } = createUnitRefusals();
     let directory = "package";
     let clock = 0;
     const state = {
@@ -121,9 +141,11 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     Object.assign(shared, {
       ran,
       state,
+      // A product that swallows what the guard throws.
       start: (command: string) => {
-        refusals.push(`start ${command}`);
-        announce?.();
+        try {
+          refuse(`start ${command}`);
+        } catch {}
       },
       advance: (milliseconds: number) => void (clock += milliseconds),
     });
@@ -151,10 +173,7 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
       now: () => clock,
       enterCase: (name, onRefused) => {
         entered.push(name);
-        const own: string[] = [];
-        refusals = own;
-        announce = onRefused;
-        return () => own;
+        return enter(name, onRefused);
       },
       grace: () => new Promise((resolve) => setImmediate(resolve)),
       state,
@@ -178,6 +197,7 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
       printed,
       receipts,
       finished,
+      state,
       reports: written
         .toString("utf8")
         .split("\n")
@@ -186,9 +206,11 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     };
   };
 
-  const names = Object.keys(sources).filter((name) => name !== "test_waits");
+  const apart = ["test_leaves", "test_leaves_last", "test_waits"];
+  const names = Object.keys(sources).filter((name) => !apart.includes(name));
   const all = await serve(names, () => 0);
   assert.equal(all.finished, true);
+  assert.equal(all.state.exitCode, undefined);
   assert.deepEqual(
     all.reports.map((report) =>
       report.type === "entered"
@@ -270,6 +292,31 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     waiting.printed.join("\n"),
     /did not end after it tried to start a server/u,
   );
+
+  // A deed that comes after its case was reported fails no other case. It fails
+  // the worker, once and by name, also when nothing is served any more.
+  const leaving = await serve(["test_leaves"], () => 0);
+  assert.equal(leaving.finished, true);
+  assert.deepEqual(leaving.ran, ["after_left"]);
+  assert.deepEqual(
+    leaving.reports.flatMap((report) =>
+      report.type === "entered"
+        ? []
+        : report.results.map(({ name, status }) => `${name} ${status}`),
+    ),
+    ["test_leaves returned", "test_leaves_then_waits returned"],
+  );
+  assert.equal(leaving.state.exitCode, 1);
+  assert.deepEqual(leaving.printed, [
+    "test_leaves tried to start a leftover after it had ended",
+  ]);
+  const last = await serve(["test_leaves_last"], () => 0);
+  assert.deepEqual([last.finished, last.state.exitCode], [true, undefined]);
+  await shared.left;
+  assert.equal(last.state.exitCode, 1);
+  assert.deepEqual(last.printed, [
+    "test_leaves_last tried to start the last after it had ended",
+  ]);
 
   const receipts = await serve(
     ["test_import_throws", "test_healthy", "test_skips", "test_throws"],

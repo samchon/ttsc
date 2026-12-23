@@ -15,17 +15,21 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * A refused case can wait without end for what was refused, inside a product
  * that caught the error. It gets one grace period to settle, and then fails.
  *
+ * A deed can also be refused after its case was reported, in a timer the case
+ * left. Its report cannot be taken back, so the worker fails instead, by name
+ * and once its files are done.
+ *
  * @param host The worker's pipe, process and unit guard.
  * @returns Whether the worker may exit normally. After `false` an abandoned
  *   case is still running, so the process has to be ended.
- * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. The import and every case end with one more turn of the event loop, and only then their refused deeds are read.
+ * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. The import and every case end with one more turn of the event loop, and only then their refused deeds are read; one refused later fails the worker.
  * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused deed are failures of their own, and no outcome is replaced or retried.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states the protocol and why the read blocks.
  * @evidence contracts/portability.md#os-neutral-implementation A closed pipe is an empty read on POSIX and an error on Windows, and both end the loop. Case files keep native paths until they become module URLs.
  * @evidence contracts/performance.md#efficient-algorithms Work is linear in the received bytes, the cases and the environment names.
  * @evidence contracts/performance.md#reuse-equivalent-work Modules a case loaded stay loaded for the next file of the same worker; outcomes are never reused.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe is kept between cases; the host owns the pipe.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the unread rest of the pipe and one line per kind of late deed are kept between cases; the host owns the pipe.
  */
 export async function serveUnitCases(host: IHost): Promise<boolean> {
   const { state } = host;
@@ -36,10 +40,26 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
   const receive = createReceiver(host);
   // Every case starts with the environment the worker started with.
   const environment = { ...state.env };
+  const late = new Set<string>();
+  let serving = true;
+  const failWorker = (message: string): void => {
+    host.print(message);
+    state.exitCode = 1;
+  };
+  const refusedLate = (message: string): void => {
+    if (late.has(message)) return;
+    late.add(message);
+    // The exit code of a worker that still serves is read as the open case's.
+    if (!serving) failWorker(message);
+  };
+  const finish = (): void => {
+    serving = false;
+    for (const message of late) failWorker(message);
+  };
   for (let file = receive(); file !== undefined; file = receive()) {
     send({ type: "entered" });
     const directory = state.cwd();
-    const { results, abandoned } = await runFile(host, file);
+    const { results, abandoned } = await runFile(host, file, refusedLate);
     restore(state, environment, directory);
     if (state.exitCode) {
       results.push(
@@ -52,8 +72,12 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
       state.exitCode = undefined;
     }
     send({ type: "settled", results });
-    if (abandoned) return false;
+    if (abandoned) {
+      finish();
+      return false;
+    }
   }
+  finish();
   return true;
 }
 
@@ -64,8 +88,19 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
 async function runFile(
   host: IHost,
   file: string,
+  refusedLate: (message: string) => void,
 ): Promise<{ results: UnitWorkerPool.IResult[]; abandoned: boolean }> {
   const { pid, trace } = host;
+  /** Open a case, and hand over what is refused once it was `close`d. */
+  const open = (name: string, onRefused?: () => void) => {
+    let reported = false;
+    const refusals: () => readonly string[] = host.enterCase(name, () => {
+      if (!reported) onRefused?.();
+      else
+        refusedLate(`${name} tried to ${refusals().at(-1)} after it had ended`);
+    });
+    return { close: () => void (reported = true), refusals };
+  };
   const expected = path.basename(file, ".ts");
   const moduleUrl = pathToFileURL(file).href;
   const importing = trace.begin();
@@ -81,18 +116,20 @@ async function runFile(
       },
     });
   let exports: Record<string, unknown>;
-  const refusals = host.enterCase(expected);
+  const loading = open(expected);
   recordImport("started");
   const imported = host.now();
   try {
     exports = await throughLastTurn(() => import(moduleUrl));
-    requireNoRefusal(refusals());
+    requireNoRefusal(loading.refusals());
   } catch (error) {
     recordImport("threw", error ?? "undefined");
     return {
       results: [fail(host, expected, `Test import failed: ${file}`, error)],
       abandoned: false,
     };
+  } finally {
+    loading.close();
   }
   recordImport("returned");
   // A case's own time starts after its import, so a slow one is named here.
@@ -121,7 +158,7 @@ async function runFile(
       });
     let announce!: () => void;
     const refused = new Promise<void>((resolve) => (announce = resolve));
-    const refusals = host.enterCase(name, announce);
+    const { close, refusals } = open(name, announce);
     let ended = false;
     const overdue = refused.then(host.grace).then(() => {
       if (ended) return;
@@ -154,6 +191,8 @@ async function runFile(
         ...fail(host, name, `Test failed: ${name} (${file})`, error),
         milliseconds: Date.now() - started,
       });
+    } finally {
+      close();
     }
     if (abandoned) break;
   }
@@ -252,7 +291,7 @@ interface IHost {
   now(): number;
   /**
    * Open a case for the unit guard; the result lists what it refused, and
-   * `onRefused` hears of each refusal as it happens.
+   * `onRefused` hears of each refusal as it happens, also after the case.
    */
   enterCase(name: string, onRefused?: () => void): () => readonly string[];
   /** Resolves once a refused case had its time to settle. */

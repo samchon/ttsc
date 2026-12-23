@@ -15,7 +15,8 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *
  * 1. Let one lane meet every end a worker can have, and compare each outcome, its
  *    output, the workers it took and the exact start of each.
- * 2. Refuse the start itself, and let a worker end before its first case.
+ * 2. Refuse the start itself, let a worker end before its first case, and let
+ *    one stay after its last.
  * 3. Let two cases wait for each other in a package that has more work than its
  *    neighbor, so only two overlapping workers of it finish. The folder above
  *    both workers' folders holds the same entries at every start.
@@ -23,7 +24,7 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
  * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.
- * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report and a failing exit after the last case each differ from an ordinary settlement. A second name of a temporary variable must not survive.
+ * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. A second name of a temporary variable must not survive.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_worker_pool_settles_every_case_once(): Promise<void> {
@@ -203,6 +204,18 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   ]);
   assert.deepEqual(stillborn.broken, []);
 
+  // What the last case left blocks the thread that would end the worker.
+  const stuck = await run(["test_a"], {
+    test_a: (worker, name) => {
+      settled(worker, name);
+      worker.last = undefined;
+    },
+  });
+  assert.deepEqual(stuck.outcomes, ["test_a returned"]);
+  assert.deepEqual(stuck.workers[0]!.signals, ["SIGKILL"]);
+  assert.equal(stuck.broken.length, 1, stuck.broken.join("\n"));
+  assert.match(stuck.broken[0]!, /did not end within 200 ms .*test_a\.ts$/);
+
   const waiting: (() => void)[] = [];
   const meet: Behavior = (worker, name) => {
     waiting.push(() => settled(worker, name));
@@ -269,8 +282,8 @@ class FakeWorker extends EventEmitter {
   public readonly signals: string[] = [];
   public readonly channel: Duplex;
   public readonly stdio: unknown[];
-  /** Exit code once the pool closed the pipe. */
-  public last = 0;
+  /** Exit code once the pool closed the pipe; undefined for a worker that stays. */
+  public last: number | undefined = 0;
   public behave: Behavior;
   private closed = false;
 
@@ -296,7 +309,7 @@ class FakeWorker extends EventEmitter {
       },
       final: (done) => {
         done();
-        this.close(this.last, null);
+        if (this.last !== undefined) this.close(this.last, null);
       },
     });
     this.stdio = [null, null, null, this.channel];
