@@ -114,9 +114,9 @@ import { case_worker_modules_preserve_inherited_node_execution_options } from ".
  * source motion, native failure and failed key-lease release. Only one-shot and
  * recovery add two literal binary executions. Private publication namespaces
  * separate conflicting failure states while retaining the producer and Go
- * object storage. The existing published content key also rejects nine unstable
- * version observations with restored launcher bytes and mtime, adding no native
- * build or cache adoption.
+ * object storage. A launcher that gets its own bytes and mtime back at every
+ * version observation keeps the existing published content key, which adopts its
+ * binary without a native build.
  *
  * The installed SDK also drives the platform helper's owned-command protocol
  * with one copied static Node fixture. Independent transport/error rows and an

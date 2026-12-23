@@ -1034,8 +1034,9 @@ export namespace SourcePublication {
     epochCase("moving-reader", (cache) => {
       const baseline = countBuilds();
       // Reuse an actual already-published content key. Environment queries
-      // restore both launcher bytes and the independently fixed mtime, so
-      // rejecting this read cannot rely on a different content key.
+      // restore both launcher bytes and the independently fixed mtime, so only
+      // the change time moves. The builder then reads the toolchain again, and
+      // an equal reading admits the binary of that key.
       const binary = epochRequest(expected, { TTSC_GO_CACHE_DIR: "" });
       assert.equal(countBuilds(), baseline);
       // Every request here targets the default cache, so a stray publication
@@ -1050,37 +1051,31 @@ export namespace SourcePublication {
       const before = goArguments().length;
       const sources = new Map<string, string>();
       const environments = new Map<string, string>();
-      assert.throws(
-        () =>
-          epochRequest(
-            expected,
-            {
-              TTSC_GO_CACHE_DIR: "",
-              TTSC_TEST_GO_REWRITE_LAUNCHER: go,
-              TTSC_TEST_GO_RESTORE_LAUNCHER_BYTES: "1",
-            },
-            sources,
-            environments,
-          ),
-        /Go toolchain.*changed/s,
+      assert.equal(
+        epochRequest(
+          expected,
+          {
+            TTSC_GO_CACHE_DIR: "",
+            TTSC_TEST_GO_REWRITE_LAUNCHER: go,
+            TTSC_TEST_GO_RESTORE_LAUNCHER_BYTES: "1",
+          },
+          sources,
+          environments,
+        ),
+        binary,
+        "a launcher with its own bytes and mtime again keeps its content key",
       );
       const observed = goArguments().slice(before);
-      // Three build attempts each query the selected toolchain. The first
-      // may also requery to witness the environment file named by Go.
       const toolchainQueries = observed.filter(
         (args) => args[0] === "env" && args.includes("GOVERSION"),
       ).length;
       assert.ok(
-        toolchainQueries === 3 || toolchainQueries === 4,
-        `expected three toolchain queries, plus one possible GOENV query, got ${toolchainQueries}: ${JSON.stringify(observed)}`,
-      );
-      assert.ok(
-        !observed.some((args) => args[0] === "mod"),
-        `a rejected toolchain epoch must stop before reading Go module metadata: ${JSON.stringify(observed)}`,
+        toolchainQueries >= 2,
+        `a moved change time must have the toolchain read again: ${JSON.stringify(observed)}`,
       );
       assert.equal(countBuilds(), baseline);
-      assert.deepEqual([...sources], []);
-      assert.deepEqual([...environments], []);
+      assert.notEqual(sources.size, 0);
+      assert.notEqual(environments.size, 0);
       assert.deepEqual(published(expected), publishedBefore);
       assert.equal(fs.existsSync(cache), false);
       assert.deepEqual(fs.readFileSync(binary), binaryBytes);
