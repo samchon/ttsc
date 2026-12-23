@@ -18,7 +18,7 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * @param host The worker's pipe, process and unit guard.
  * @returns Whether the worker may exit normally. After `false` an abandoned
  *   case is still running, so the process has to be ended.
- * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the case, a turn of the event loop and the restored state, so an early end belongs to exactly one file.
+ * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. The import and every case end with one more turn of the event loop, and only then their refused deeds are read.
  * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling to UnitWorkerPool.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable, a left exit code and a refused deed are failures of their own, and no outcome is replaced or retried.
  * @evidence contracts/common.md#meaningful-documentation The paragraph states the protocol and why the read blocks.
@@ -40,8 +40,6 @@ export async function serveUnitCases(host: IHost): Promise<boolean> {
     send({ type: "entered" });
     const directory = state.cwd();
     const { results, abandoned } = await runFile(host, file);
-    // A rejection nobody handled ends the process here, inside its own case.
-    await new Promise((resolve) => setImmediate(resolve));
     restore(state, environment, directory);
     if (state.exitCode) {
       results.push(
@@ -87,7 +85,7 @@ async function runFile(
   recordImport("started");
   const imported = host.now();
   try {
-    exports = await import(moduleUrl);
+    exports = await throughLastTurn(() => import(moduleUrl));
     requireNoRefusal(refusals());
   } catch (error) {
     recordImport("threw", error ?? "undefined");
@@ -134,7 +132,8 @@ async function runFile(
     });
     const started = Date.now();
     try {
-      const skipped = (await Promise.race([run(), overdue])) === false;
+      const skipped =
+        (await throughLastTurn(() => Promise.race([run(), overdue]))) === false;
       requireNoRefusal(refusals());
       recordResult(skipped ? "skipped" : "returned");
       results.push({
@@ -154,6 +153,21 @@ async function runFile(
     if (abandoned) break;
   }
   return { results, abandoned };
+}
+
+/**
+ * Settle as `work` does, but one turn of the event loop later.
+ *
+ * What the work left for that turn still belongs to it: a refused deed is
+ * collected before the next case opens, and a rejection nobody handled ends the
+ * process inside its own case.
+ */
+async function throughLastTurn<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } finally {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
 }
 
 /** The product may have caught the refusal; the case still fails. */

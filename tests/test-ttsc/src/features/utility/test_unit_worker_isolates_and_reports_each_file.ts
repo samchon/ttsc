@@ -12,7 +12,8 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  * leaves nothing of one file to the next.
  *
  * 1. Hand it files that miss, misname or misuse their export, throw or start a
- *    process, at import and in the case, between files that return or skip.
+ *    process, at import and in the case, at once and in the turn of the event
+ *    loop after it, between files that return or skip.
  * 2. Deliver the commands in parts that end inside a line and inside a character,
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
@@ -23,7 +24,7 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one the case waits on, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
@@ -37,6 +38,8 @@ export async function test_unit_worker_isolates_and_reports_each_file(): Promise
       'throw new Error("AUTHORED_IMPORT", { cause: new Error("AUTHORED_ROOT") });',
     test_import_starts: `host.start("go version");
 export const test_import_starts = () => host.ran.push("import_starts");`,
+    test_import_starts_late: `setImmediate(() => host.start("go list"));
+export const test_import_starts_late = () => host.ran.push("import_late");`,
     test_healthy: `host.advance(1_500);
 export const test_healthy = async () => { host.ran.push("healthy"); };
 export const helper = () => host.ran.push("helper");
@@ -53,6 +56,10 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
   host.start("git");
   return false;
 };`,
+    test_swallows_late: `export const test_swallows_late = () => {
+  setImmediate(() => host.start("go build"));
+};
+export const test_swallows_late_then_returns = () => { host.ran.push("after_late"); };`,
     test_waits: `export const test_waits = () => {
   host.start("a server");
   return new Promise(() => {});
@@ -194,10 +201,12 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
       ["test_noncallable failed"],
       ["test_import_throws failed"],
       ["test_import_starts failed"],
+      ["test_import_starts_late failed"],
       ["test_healthy returned", "test_second returned"],
       ["test_skips skipped"],
       ["test_throws failed", "test_throws_then_returns returned"],
       ["test_swallows failed"],
+      ["test_swallows_late failed", "test_swallows_late_then_returns returned"],
       ["test_exit_code returned", "test_exit_code failed"],
       ["test_changes returned"],
       ["test_observes returned"],
@@ -207,6 +216,7 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     "healthy",
     "second",
     "then_returns",
+    "after_late",
     JSON.stringify([
       { KEPT: "1", CHANGED: "before", REMOVED: "1" },
       "package",
@@ -221,9 +231,11 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
     ["Missing callable export test_noncallable in"],
     ["Test import failed", "AUTHORED_IMPORT", "AUTHORED_ROOT"],
     ["Test import failed", "The case tried to start go version"],
+    ["Test import failed", "The case tried to start go list"],
     [`test_healthy took ${(1_500).toLocaleString()} ms to import`],
     ["Test failed: test_throws", "AUTHORED_FAILURE", "AUTHORED_CAUSE"],
     ["Test failed: test_swallows", "The case tried to start go env, start git"],
+    ["Test failed: test_swallows_late", "The case tried to start go build"],
     ["Test left process.exitCode 3"],
   ];
   assert.equal(all.printed.length, expected.length, all.printed.join("\n"));
@@ -232,9 +244,10 @@ export const test_waits_then_returns = () => host.ran.push("after_wait");`,
       assert.ok(all.printed[index]!.includes(part), all.printed[index]);
 
   // The guard opens each file under its own name and then each test.
-  assert.deepEqual(all.entered.slice(3, 9), [
+  assert.deepEqual(all.entered.slice(3, 10), [
     "test_import_throws",
     "test_import_starts",
+    "test_import_starts_late",
     "test_healthy",
     "test_healthy",
     "test_second",
