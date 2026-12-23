@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
+import vm from "node:vm";
 import type { ITtscCapabilityPlugin } from "ttsc";
 
 import { launchGraph } from "../../../../packages/graph/src/internal/launchGraph";
@@ -19,6 +21,9 @@ import {
 } from "./internal/suppliedGraphHost";
 
 const PRODUCER = path.resolve("/producer/ttscgraph");
+const SOURCE = fs.realpathSync.native(
+  path.join(TestProject.WORKSPACE_ROOT, "packages", "graph", "src"),
+);
 
 /**
  * Verifies the dump command, the loader and the viewer ask the producer and the
@@ -35,10 +40,13 @@ const PRODUCER = path.resolve("/producer/ttscgraph");
  *    path, and compare the requests and the artifacts the producer is given.
  * 3. Run without a producer installed, with a malformed command line and with a
  *    failure that is not the user's.
+ * 4. Load the launcher and the package entry, run every command and the loader,
+ *    and require that only the default command loads the MCP server
+ *    (samchon/ttsc#2691).
  *
- * @evidence contracts/testing.md#behavioral-verification The launcher, loader, session and publication run whole over a supplied machine; their requests, status, messages, errors and artifact files are read.
+ * @evidence contracts/testing.md#behavioral-verification The launcher, loader, session and publication run whole over a supplied machine; their requests, status, messages, errors and artifact files are read. What the launcher's modules load is read from the requests they make as they run.
  * @evidence contracts/testing.md#independent-expectations The valid dump is the one the real command printed for the shared contract. The other answers are what Node reports for a program that cannot start, exits or is signalled, and each expected status and message is written out.
- * @evidence contracts/testing.md#distinguishing-cases A half and an empty dump, another schema and another shape each have their own message; a publisher that fails contrasts with one that answers an empty and a filled set, and with a caller who names the artifacts.
+ * @evidence contracts/testing.md#distinguishing-cases A half and an empty dump, another schema and another shape each have their own message; a publisher that fails contrasts with one that answers an empty and a filled set, and with a caller who names the artifacts. The command that serves contrasts with those that must not load its module, whether by a static import or on their way.
  * @evidence contracts/testing.md#execution-ownership Everything runs in this process with supplied programs, so nothing is started. The captures are checked to be gone and the temporary directory is removed.
  */
 export async function test_ttscgraph_launchers_judge_every_producer_answer(): Promise<void> {
@@ -335,7 +343,92 @@ export async function test_ttscgraph_launchers_judge_every_producer_answer(): Pr
       (error) => error === broken,
     );
     assert.deepEqual(statuses, []);
+
+    // 4. Only the default command loads the server.
+    const server = path.join(SOURCE, "server", "startServer.ts");
+    const served: unknown[][] = [];
+    const { load, requested } = evaluateGraph(
+      server,
+      async (...given: unknown[]) => void served.push(given),
+    );
+    const api = load(path.join(SOURCE, "index.ts")) as {
+      loadGraph: typeof loadGraph;
+    };
+    const command = load(path.join(SOURCE, "internal", "launchGraph.ts")) as {
+      launchGraph: typeof launchGraph;
+    };
+    const supplied = machine(() => ({ stdout: dump }));
+    api.loadGraph({ cwd }, supplied.host);
+    for (const argv of [
+      ["dump", "--cwd", cwd],
+      ["view", "--cwd", cwd, "--no-open"],
+      ["--nope"],
+    ])
+      command.launchGraph(argv, supplied.host);
+    while (supplied.statuses.length < 3) await settle(1);
+    const ofServer = () =>
+      requested.filter(
+        (name) =>
+          name === server ||
+          /^@(?:typia\/mcp|modelcontextprotocol\/)/u.test(name),
+      );
+    assert.ok(requested.includes("ttsc") && requested.includes("node:http"));
+    assert.deepEqual([ofServer(), served], [[], []]);
+    command.launchGraph(["--cwd", cwd], supplied.host);
+    assert.deepEqual(ofServer(), [server]);
+    assert.equal(served.length, 1);
+    assert.equal(served[0]![1], supplied.host);
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+/**
+ * Evaluate modules of the graph's source with a `require` of this case, which
+ * records every request and answers the server's module itself.
+ *
+ * The unit loader compiles them as it does for every case. They are evaluated
+ * again because another case of this worker may have loaded the server.
+ */
+function evaluateGraph(
+  server: string,
+  startServer: (...given: unknown[]) => Promise<void>,
+) {
+  const compile = createRequire(import.meta.url).extensions[
+    ".ts"
+  ] as unknown as (
+    module: { _compile(source: string): void },
+    file: string,
+  ) => void;
+  const requested: string[] = [];
+  const modules = new Map<string, { exports: unknown }>([
+    [server, { exports: { startServer } }],
+  ]);
+  const load = (file: string): unknown => {
+    const known = modules.get(file);
+    if (known !== undefined) return known.exports;
+    const module: { exports: unknown } = { exports: {} };
+    modules.set(file, module);
+    const native = createRequire(file);
+    const require = (specifier: string): unknown => {
+      const target = specifier.startsWith(".")
+        ? native.resolve(specifier)
+        : specifier;
+      requested.push(target);
+      return target.endsWith(".ts") ? load(target) : native(target);
+    };
+    compile(
+      {
+        _compile: (source) =>
+          vm.compileFunction(
+            source,
+            ["exports", "require", "module", "__filename", "__dirname"],
+            { filename: file },
+          )(module.exports, require, module, file, path.dirname(file)),
+      },
+      file,
+    );
+    return module.exports;
+  };
+  return { load, requested };
 }
