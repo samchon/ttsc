@@ -5,6 +5,7 @@ import path from "node:path";
 import { FseventsStreams } from "../../../../../packages/ttsc/src/launcher/internal/watch/FseventsStreams";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
 
 /**
@@ -23,20 +24,25 @@ import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
  *    file stay renames.
  *
  * @evidence contracts/testing.md#behavioral-verification FseventsStreams dispatches injected native flags for real files whose birth times the actual lstat reads.
- * @evidence contracts/testing.md#independent-expectations Creation order around the stream's opening, separated by a tick of the volume's clock, sets which file was born before it; literal flag values and event names set the expectations.
+ * @evidence contracts/testing.md#independent-expectations Creation order around the stream's opening, which the clocks of Node and of the volume both confirm, sets which file was born before it; literal flag values and event names set the expectations.
  * @evidence contracts/testing.md#distinguishing-cases An older file's edit, the same with a removal flag, and a newer file's creation are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit opens an injected FakeFseventsBinding stream over a real temporary directory; it loads no fsevents binding and opens no OS watch. A volume reporting no birth time skips only the newer-file row.
  */
 export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
-  (): void => {
+  async (): Promise<void> => {
     const root = fs.realpathSync.native(
       TestProject.tmpdir("ttsc-fsevents-birth-"),
     );
     const older = path.join(root, "older.ts");
     fs.writeFileSync(older, "export const older = 1;\n");
-    // Birth times on either side of the opening differ by the volume's clock.
-    const separate = () => nextFilesystemTick(path.dirname(root));
-    separate();
+    // The volume stamps a birth and Node's clock the opening. On Windows either
+    // can run behind the other, so the case waits until both agree on the order.
+    const born = fs.lstatSync(older).birthtimeMs;
+    await waitFor(
+      () => Date.now() > born,
+      "Node's clock passes the birth of the older file",
+      { turns: 300 },
+    );
     const binding = new FakeFseventsBinding();
     const registry = new FseventsStreams(binding);
     const events: Array<[string, string | null]> = [];
@@ -51,7 +57,12 @@ export const test_fsevents_streams_classify_a_late_creation_flag_by_birth =
         ["rename", "older.ts"],
       ]);
 
-      separate();
+      const opened = BigInt(Date.now()) * 1_000_000n;
+      await waitFor(
+        () => nextFilesystemTick(path.dirname(root)) > opened,
+        "the volume's clock passes the opening of the stream",
+        { turns: 300 },
+      );
       const newer = path.join(root, "newer.ts");
       fs.writeFileSync(newer, "export const newer = 1;\n");
       if (fs.lstatSync(newer).birthtimeMs > 0) {
