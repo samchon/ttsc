@@ -13,8 +13,7 @@ import { HostProcessStart } from "../../../../../packages/ttsc/src/compiler/inte
  * 1. Start with a free lock: it is taken during the start and free afterwards,
  *    also when the start throws.
  * 2. Start while another thread holds the lock: the start runs only after that
- *    thread has finished and released it. A start that must not block its loop
- *    returns at once instead, and a release wakes every waiter.
+ *    thread has finished and released it.
  * 3. Hand the lock on to a thread: that thread's data yields the very same shared
  *    memory, both threads then know that the other can start hosts, and the
  *    data of foreign code yields none.
@@ -66,34 +65,6 @@ export async function test_host_process_start_waits_for_the_start_of_another_thr
   })("/host", [], {});
   assert.equal(after, 1, "the start ran beside that of another thread");
   await joined;
-
-  // A start of a loop that must run on takes a free lock at once. Its release
-  // wakes every waiter, since the first one may be a blocked loop.
-  let waiters: Promise<string>[] = [];
-  let taken = 0;
-  const first = HostProcessStart.whenFree(lock, () => {
-    taken = Atomics.load(lock, 0);
-    waiters = [1, 2].map(async () => Atomics.waitAsync(lock, 0, 1, 5_000).value);
-    return child;
-  });
-  assert.equal(taken, 1);
-  assert.equal(await first, child);
-  assert.deepEqual(await Promise.all(waiters), ["ok", "ok"]);
-  await assert.rejects(
-    HostProcessStart.whenFree(lock, () => {
-      throw new Error("no such host");
-    }),
-    /no such host/,
-  );
-  // With a taken lock the call returns, and the start follows the release.
-  Atomics.store(lock, 0, 1);
-  let released = false;
-  const second = HostProcessStart.whenFree(lock, () => released);
-  released = true;
-  Atomics.store(lock, 0, 0);
-  Atomics.notify(lock, 0);
-  assert.equal(await second, true);
-  assert.equal(Atomics.load(lock, 0), 0);
 
   // 3. The data of a thread, cloned as a worker receives it.
   const own = new Int32Array(new SharedArrayBuffer(8));

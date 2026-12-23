@@ -21,6 +21,7 @@ const acorn = require("acorn");
 
 /** Files that a process or a worker thread starts from, below the package. */
 const ENTRIES = [
+  "lib/compiler/internal/ResidentCheckProcessHost.js",
   "lib/compiler/internal/transformProjectWorker.js",
   "lib/launcher/internal/runtimeDependencyPrebuild.js",
   "lib/launcher/internal/runtimeHookPreload.js",
