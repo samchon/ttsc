@@ -84,7 +84,7 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * Where nothing but change times moved, the toolchain is not changed yet:
  * another installation that links the same file of a package store moves them
  * too. It is read again, and an equal reading keeps the epoch with its
- * workspace and its binary, however many links land.
+ * workspace and its binary (`buildEnvironmentHolds`).
  *
  * Explicit worker scopes check cancellation between build phases, copied source
  * entries and native commands, including reader admission and final
@@ -708,9 +708,14 @@ function pluginBuildEnvironmentChanged(
  *
  * `renew` reads the toolchain again where only change times moved, and an equal
  * reading decides. A link that lands while it is taken proves nothing against
- * it, so no number of links ends an epoch. An edit made in that time is not
- * lost: before publication the next check finds it, and at publication Go has
- * already run.
+ * it, so no number of links to a file it covers ends an epoch. Files of another
+ * toolchain that the generated workspace alone selects are not covered, and a
+ * link to one of them does end it.
+ *
+ * An edit made during that reading publishes no wrong binary. While the build
+ * goes on, the next check finds it. No check follows a cache hit, an adoption
+ * or publication, but there the binary already exists and belongs to the
+ * content just read, as it would if the edit came right after.
  *
  * `settled` shares native observations taken since the last reading of the
  * toolchain; omit it after a reading.
@@ -1068,9 +1073,9 @@ function compileSourcePlugin(opts: {
     // hold the metadata it was read with, or the binary may be another
     // toolchain's. Where only the change time moved, as it does with every new
     // hard link into a package store, the reading is taken again and its
-    // content decides. A tool that was changed and changed back while Go ran,
-    // with its size and modification time restored, looks like such a link and
-    // is accepted.
+    // content decides. A tool that was changed and changed back since the key
+    // was read, with its size and modification time restored, looks like such a
+    // link and is accepted.
     if (
       !buildEnvironmentHolds(
         opts.environmentWitness,
