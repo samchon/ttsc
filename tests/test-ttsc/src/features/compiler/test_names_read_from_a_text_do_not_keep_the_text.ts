@@ -21,7 +21,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limit follows from the size of one text.
- * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and an installed name each have a text of their own, so any one that stays exceeds the limit.
+ * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths each have a text of their own, so any one that stays exceeds the limit.
  * @evidence contracts/testing.md#execution-ownership In-process over one test-owned folder; nothing else runs between the two measurements, and nothing is started.
  */
 export function test_names_read_from_a_text_do_not_keep_the_text(): void {
@@ -43,15 +43,13 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     '/// <reference path="./a/referenced/file.d.ts" />',
     "/** @jsxImportSource @scope/a-jsx-runtime */",
   ].map((text, index) => write(`source-${index}.ts`, text));
-  const installed = new Map([
-    [
-      "member",
-      write(
-        "node_modules/dep/index.d.ts",
-        'export * from "@scope/an-installed-package";',
-      ),
-    ],
-  ]);
+  // The engine lowers short and long names in different ways.
+  const installed = new Map(
+    INSTALLED.map((name, index) => [
+      `member-${index}`,
+      write(`node_modules/dep/${index}.d.ts`, `export * from "${name}";`),
+    ]),
+  );
 
   // 2.
   setFlagsFromString("--expose-gc");
@@ -64,17 +62,20 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
   };
   const before = used();
   const names = new InstalledNames();
-  const asked = names.among(
-    ["@scope/an-installed-package", "@scope/an-absent-package"],
-    installed,
-    () => "1",
-  );
+  const ask = (): string[] => [
+    ...names.among(
+      [...INSTALLED, "@scope/an-absent-package"],
+      installed,
+      () => "1",
+    ),
+  ];
+  const asked = ask();
   const kept = sources.map((file) => SourceImports.read(file));
   const grown = used() - before;
   assert.ok(grown < SIZE / 2, `${grown} bytes stayed`);
 
   // The names were still held when the heap was measured.
-  assert.deepEqual([...asked], ["@scope/an-installed-package"]);
+  assert.deepEqual(asked, INSTALLED);
   assert.deepEqual(
     kept.flatMap(({ bindings, effects, references }) => [
       ...bindings,
@@ -90,17 +91,15 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
       "@scope/a-jsx-runtime/jsx-runtime",
     ],
   );
-  assert.deepEqual(
-    [
-      ...names.among(
-        ["@scope/an-installed-package", "@scope/an-absent-package"],
-        installed,
-        () => "1",
-      ),
-    ],
-    ["@scope/an-installed-package"],
-  );
+  assert.deepEqual(ask(), INSTALLED);
 }
+
+/** What installed declarations import: a short, a middle and a long name. */
+const INSTALLED = [
+  "a-short-package",
+  "@scope/an-installed-package",
+  "@a-scope-with-a-long-name/a-package-whose-name-is-longer-than-one-word",
+];
 
 /** Length of one text. */
 const SIZE = 1 << 20;
