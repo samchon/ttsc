@@ -21,7 +21,6 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
@@ -661,11 +660,7 @@ function open(argv: string[] = [], checkOnly = false) {
       return () => void signals.delete(signal);
     },
     host: host as unknown as Edges["host"],
-    pool: () =>
-      new ResidentCheckProcessPool(
-        undefined,
-        () => new AuthoredOwnerThread().worker,
-      ),
+    pool: () => new ResidentCheckProcessPool(),
     session: () => ({
       close: async () => {
         closed.push("session");

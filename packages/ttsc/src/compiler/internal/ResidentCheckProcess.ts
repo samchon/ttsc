@@ -1,250 +1,138 @@
-import path from "node:path";
-import { Worker } from "node:worker_threads";
-
-import { workerModuleUrl } from "../../internal/workerModuleUrl";
 import { HostProcessStart } from "./HostProcessStart";
+import { ResidentCheckProcessHost } from "./ResidentCheckProcessHost";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
-import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
 import type { ResidentCheckResult } from "./ResidentCheckResult";
+import type { StartHostProcess } from "./StartHostProcess";
 
 /**
- * FIFO check client whose worker owns the child and its complete pipe lifetime.
+ * Check client of one resident host: it serializes requests and keeps the file
+ * list each project's answers refer to.
  *
- * Watch topology can block the launcher's loop after shutdown timers start.
- * Keeping spawn, EOF, signals, output draining and close on one independent
- * loop prevents that work from spending a live child's shutdown grace or
- * overtaking its pending close. An exit code alone never proves pipe closure: a
- * living descendant can retain inherited stdout or stderr (#1758).
- *
- * The caller owns disposal. Retirement uses the host's one-second input flush,
- * EOF grace and forced-join policies. Only its actual-close receipt authorizes
- * replacement; worker failure leaves joining unknown and rejected. Strict close
- * additionally requires a graceful zero exit. Neither worker nor client claims
- * termination of unrelated descendants. Abrupt process exit can still interrupt
- * cleanup.
- *
- * One worker serves one child across requests. It can be opened ahead of its
- * child, since the child's options are the first message to it. Messages copy
- * serialized request and reply bytes; pending request count and reply size have
- * no fixed cap. Retirement rejects pending callers immediately and joins its
- * worker after the terminal receipt. The client retains the Worker object.
+ * The transport below it, {@link ResidentCheckProcessHost}, owns the child, its
+ * pipes and its end, on the thread of the caller. A thread of its own cost up
+ * to 18 MiB for the whole watch (samchon/ttsc#2350). The transport's deadlines
+ * leave out the time in which that thread was blocked, so synchronous work
+ * beside a stop cannot spend a live child's grace (samchon/ttsc#1758).
  *
  * The client keeps the last file list the host sent for each project and tells
  * the host so. A host whose Program still has those files then answers with one
  * field, and the caller gets the kept array itself (samchon/ttsc#2771). Replies
  * arrive in request order, so the kept list is always the one the host means. A
- * released project and a retired host leave no list.
+ * released project leaves no list, and neither does a disposed client.
  *
- * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
- * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed parent deadline, worker exit, signal attempt or exit code fabricates a joined child; unknown worker failure rejects joining.
- * @evidence contracts/common.md#meaningful-documentation Native prose documents the blocking hazard, inherited-pipe authority, disposal, failure effects and unbounded request population.
- * @evidence contracts/portability.md#os-neutral-implementation Node loads a sibling worker using the current source or emitted extension and inherited loader arguments; the host uses native executable argv and pipes without shell commands.
- * @evidence contracts/performance.md#efficient-algorithms Serialization and structured cloning visit message bytes; a request-id map gives constant-time settlement without scanning earlier requests. Worker startup and one thread per active child are additional costs; a caller that opens the worker ahead waits only for the child.
- * @evidence contracts/performance.md#reuse-equivalent-work One worker and child serve the startup-selected check process across FIFO requests; each request remains effectful and receives its own result.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The client owns one worker and one resolver pair per pending request. Results or retirement remove resolvers; joining waits for the terminal receipt and worker exit. Unexpected worker failure rejects callers and joining and removes worker liveness. Request count and bytes are uncapped, and the client object retains its Worker reference.
+ * The caller owns disposal. Live requests have no deadline, and their number and
+ * size have no cap.
+ *
+ * @evidence contracts/common.md#principled-implementation A kept list is replaced, given back or ended by the replies themselves, in their order, so it is the list the host compares with.
+ * @evidence contracts/common.md#clear-and-simple-design The client owns serialization and the kept lists; the transport owns framing, order and the child's end.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A reply that means a list the client does not hold carries none instead of an older one.
+ * @evidence contracts/common.md#meaningful-documentation Native prose states the division, why no thread stands between, the kept lists and disposal.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation The transport and the start operation deal with the platform.
+ * @evidence contracts/performance.md#efficient-algorithms A request costs one serialization and constant map work beside the transport's own.
+ * @evidence contracts/performance.md#reuse-equivalent-work One child serves every request, and an unchanged file list is neither sent nor parsed again.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One list is kept per live project of the host, until its release or the client's disposal.
  */
 export class ResidentCheckProcess {
   /** The last usable file list the host sent, by the project it was sent for. */
   private readonly programFiles = new Map<string, readonly string[]>();
-  private readonly pending = new Map<
-    number,
-    {
-      project: string;
-      release: boolean;
-      resolve(result: ResidentCheckResult): void;
-      reject(error: Error): void;
-    }
-  >();
-  private ordinal = 0;
-  private failure: Error | undefined;
-  private closeError: Error | undefined;
-  private joinError: Error | undefined;
-  private terminal = false;
-  private readonly exited: Promise<void>;
-  private resolveExit!: () => void;
-  private rejectExit!: (error: Error) => void;
+  private readonly host: ResidentCheckProcessHost;
 
   /**
-   * Have an owner thread start the host.
+   * Start the host.
    *
-   * @param options How to start the host.
-   * @param worker The owner thread, which owns no host yet; a new one by
+   * @param options How to start it.
+   * @param start The start operation, one at a time among all threads by
    *   default.
    */
   public constructor(
     options: ResidentCheckProcessOptions,
-    private readonly worker: OwnerThread = ResidentCheckProcess.open(),
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
   ) {
-    this.exited = new Promise<void>((resolve, reject) => {
-      this.resolveExit = resolve;
-      this.rejectExit = reject;
-    });
-    void this.exited.catch(() => {});
-    this.worker.on("message", (reply: ResidentCheckProcessProtocol.Reply) => {
-      if (this.terminal) return;
-      if (reply.kind === "terminal") {
-        this.terminal = true;
-        this.joinError = reply.joinError;
-        this.closeError = reply.closeError;
-        this.fail(
-          reply.joinError ??
-            reply.closeError ??
-            new Error("ttsc: resident check host exited"),
-        );
-      } else {
-        const pending = this.pending.get(reply.id);
-        if (pending === undefined) return;
-        this.pending.delete(reply.id);
-        if (reply.kind === "result") {
-          if (pending.release) this.programFiles.delete(pending.project);
-          pending.resolve(this.withProgramFiles(reply.result, pending.project));
-        } else {
-          pending.reject(reply.error);
-          this.fail(reply.error);
-        }
-      }
-    });
-    this.worker.on("error", (error) => this.workerFailed(asError(error)));
-    this.worker.once("exit", (code) => {
-      if (!this.terminal)
-        this.workerFailed(
-          new Error(
-            `ttsc: resident check process owner exited before child retirement (code ${code})`,
-          ),
-        );
-      else if (this.joinError === undefined) this.resolveExit();
-      else this.rejectExit(this.joinError);
-    });
-    this.post({
-      kind: "start",
-      options: {
-        ...options,
-        args: [...options.args],
-        env: { ...options.env },
-      },
-    });
+    this.host = new ResidentCheckProcessHost(options, start);
   }
 
   /**
-   * Open an owner thread without a host. It loads what it needs and waits for
-   * the client it is given to. A caller that opens one ahead must hear its
-   * errors until then, and retires it when no client took it.
+   * Send one cycle and wait for its reply. A payload that cannot be serialized
+   * rejects only this call; a failed transport rejects every admitted call and
+   * every later one.
    *
-   * @returns The thread.
-   * @evidence contracts/common.md#principled-implementation The thread depends on no host, so its start needs nothing a build has yet to resolve.
-   * @evidence contracts/common.md#clear-and-simple-design The one place that starts an owner thread, for a client that needs one at once and for a caller that opens one ahead.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The thread starts no process by itself, and its failure stays an event for whoever holds it.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states what the thread does until a client takes it and what its holder owes.
-   * @evidence contracts/portability.md#os-neutral-implementation Node loads the sibling module by the current source or emitted extension.
-   * @evidence contracts/performance.md#efficient-algorithms One thread start, whose duration the caller spends on other work when it opens the thread ahead.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each host needs an owner thread of its own.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The thread belongs to the caller, which hands it to a client or retires it.
+   * @evidence contracts/common.md#principled-implementation The claim to hold a list is made from the state at the request, and the reply decides it in request order.
+   * @evidence contracts/common.md#clear-and-simple-design Serialization and list keeping stand here; pairing and validation belong to the transport.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every failure is a rejection, never a fabricated check result.
+   * @evidence contracts/common.md#meaningful-documentation Native prose separates the failure of one call from the failure of the transport.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Paths are JSON data here.
+   * @evidence contracts/performance.md#efficient-algorithms Serialization visits the payload once.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each cycle is effectful and is sent, but an unchanged list is the kept array.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The transport keeps one slot per call until its reply or the retirement.
    */
-  public static open(): OwnerThread {
-    return new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          `ResidentCheckProcessHost${path.extname(__filename)}`,
-        ),
-      ),
-      { workerData: HostProcessStart.handOn({}) },
-    );
-  }
-
-  /**
-   * Serialize one cycle before admission and pair its reply with this caller.
-   * Serialization failure rejects only this call when its thrown value can be
-   * normalized to an Error; normalization itself can throw synchronously. A
-   * retired transport rejects all admitted calls and every later request.
-   *
-   * @evidence contracts/common.md#principled-implementation Serialization precedes worker admission; identifiers pair results with their admitted callers while the host preserves FIFO check execution.
-   * @evidence contracts/common.md#clear-and-simple-design Caller serialization stays in the client, and the host alone validates native replies and retires a failed transport.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed conversion adds no request slot; worker failure rejects rather than fabricating a check result.
-   * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes serialization rejection and synchronous normalization failure from terminal transport failure.
-   * @evidence contracts/portability.md#os-neutral-implementation Native input paths remain JSON data across the message and pipe boundaries without shell interpolation.
-   * @evidence contracts/performance.md#efficient-algorithms JSON conversion and message copying visit input bytes, caller-defined conversion can add arbitrary work, and map admission and settlement use constant-time key operations.
-   * @evidence contracts/performance.md#reuse-equivalent-work Each effectful cycle owns a request and reply even when its payload matches an earlier cycle.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each admitted call retains resolver callbacks until its result or shared retirement; request population and serialized bytes have no fixed cap.
-   */
-  public request(payload: ResidentCheckRequest): Promise<ResidentCheckResult> {
-    if (this.failure !== undefined) return Promise.reject(this.failure);
-    let line: string;
-    let project: string;
-    try {
-      project =
-        payload.project === undefined ? "" : JSON.stringify(payload.project);
-      line = `${JSON.stringify(
+  public async request(
+    payload: ResidentCheckRequest,
+  ): Promise<ResidentCheckResult> {
+    const project =
+      payload.project === undefined ? "" : JSON.stringify(payload.project);
+    const reply = await this.host.request(
+      `${JSON.stringify(
         this.programFiles.has(project)
           ? { ...payload, programFilesHeld: true }
           : payload,
-      )}\n`;
-    } catch (error) {
-      return Promise.reject(asError(error));
-    }
-    return new Promise<ResidentCheckResult>((resolve, reject) => {
-      const id = ++this.ordinal;
-      const release = payload.release === true;
-      this.pending.set(id, { project, release, resolve, reject });
-      this.post({ kind: "request", id, line });
-    });
+      )}\n`,
+    );
+    if (payload.release === true) this.programFiles.delete(project);
+    return this.withProgramFiles(reply, project);
   }
 
   /**
-   * Retire once and reject pending callers without waiting for native close.
+   * Retire the host and reject its waiting callers without waiting for its end.
    *
-   * @evidence contracts/common.md#principled-implementation Terminal caller failure is set before rejection, and one retire command delegates EOF and joining to the owner.
-   * @evidence contracts/common.md#clear-and-simple-design Disposal initiates the host's existing retirement state machine rather than maintaining parent-side timers.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Repeated disposal cannot revive a request or authorize replacement before actual joining.
-   * @evidence contracts/common.md#meaningful-documentation Native prose identifies immediate rejection and asynchronous native retirement.
-   * @evidence contracts/portability.md#os-neutral-implementation A Node message delegates native EOF and signaling without platform-specific PID commands.
-   * @evidence contracts/performance.md#efficient-algorithms Rejection visits the outstanding request map once and posts one constant-size retirement command.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal invalidates an owner without creating a reusable computation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Pending callbacks are released immediately; the referenced worker keeps cleanup alive until its terminal receipt and exit, and unknown ownership remains failure.
+   * @evidence contracts/common.md#principled-implementation The transport's retirement is the only one.
+   * @evidence contracts/common.md#clear-and-simple-design The client adds only the release of its lists.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Disposal proves no end; waitForExit does.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what is not awaited.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The transport ends the child.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The transport visits its waiting callers.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Disposal computes nothing reusable.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The kept lists are released at once and the child by its retirement.
    */
   public dispose(): void {
-    if (this.failure !== undefined) return;
-    this.fail(new Error("ttsc: resident check host disposed"));
-    this.post({ kind: "retire" });
+    this.host.dispose();
+    this.programFiles.clear();
   }
 
   /**
-   * Await actual child close and the owner thread. Which ends count as an
-   * ordinary stop is the verdict of `ResidentCheckProcessHost.close`. Repeated
-   * calls share retirement but retain a shutdown failure.
+   * Retire the host and await its actual end. Which ends count as an ordinary
+   * stop is the verdict of {@link ResidentCheckProcessHost.close}; any other end
+   * rejects every call.
    *
-   * @evidence contracts/common.md#principled-implementation Success requires the host's actual-close receipt, strict status validation and owner-thread exit.
-   * @evidence contracts/common.md#clear-and-simple-design Strict shutdown adds status validation to the same joining promise used by recovery.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither worker disappearance nor requested forced termination substitutes for graceful child close.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states child and thread joining, strict zero exit and repeated failure behavior.
-   * @evidence contracts/portability.md#os-neutral-implementation Node worker messages carry the native host's observed close outcome without interpreting a PID or shell status.
-   * @evidence contracts/performance.md#efficient-algorithms Closing reuses retirement and performs constant-time outcome validation after its one pending-request traversal.
-   * @evidence contracts/performance.md#reuse-equivalent-work Repeated closes await this owner's single terminal promise while retaining strict status independently from recovery joining.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The host releases its pipes and timers on actual close or failed joining; the client awaits worker exit, releases pending callbacks, and preserves unknown ownership as rejection.
+   * @evidence contracts/common.md#principled-implementation Success is the transport's strict verdict on the child's actual close.
+   * @evidence contracts/common.md#clear-and-simple-design Disposal and the transport's close follow each other.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The verdict passes unchanged.
+   * @evidence contracts/common.md#meaningful-documentation The prose names who decides and what a repeated call yields.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The transport interprets each platform's status.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Closing adds nothing to the transport's work.
+   * @evidence contracts/performance.md#reuse-equivalent-work Repeated calls share one retirement.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The child, its pipes and timers are released when it settles.
    */
-  public async close(): Promise<void> {
+  public close(): Promise<void> {
     this.dispose();
-    await this.exited;
-    if (this.closeError !== undefined) throw this.closeError;
+    return this.host.close();
   }
 
   /**
-   * Join a known failed child and its owner before replacement. Waiting alone
-   * starts no retirement deadline; unknown ownership rejects.
+   * Await the end of the host, whatever its status, before it is replaced.
+   * Waiting retires nothing, and an end that cannot be proven rejects.
    *
-   * @evidence contracts/common.md#principled-implementation A known failed child can be replaced only after its actual-close receipt and worker exit.
-   * @evidence contracts/common.md#clear-and-simple-design Recovery consumes joining separately from strict shutdown status.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown worker or pipe ownership remains rejection rather than successful retirement.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states replacement authority, passive waiting and unknown failure.
-   * @evidence contracts/portability.md#os-neutral-implementation The owner observes native close through Node APIs instead of treating signals or process IDs as portable joining proof.
-   * @evidence contracts/performance.md#efficient-algorithms The accessor returns an existing promise without timers, native probes or additional listeners.
-   * @evidence contracts/performance.md#reuse-equivalent-work All waiters share the same owner's terminal promise; replacement owns a new worker and promise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Passive waiting can remain pending for a live unretired host; active retirement releases owned resources through its existing deadlines and terminal worker exit.
+   * @evidence contracts/common.md#principled-implementation Only the child's actual close lets a replacement start.
+   * @evidence contracts/common.md#clear-and-simple-design Recovery needs the end alone, apart from the strict status.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproven end stays a rejection.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the use, the passive wait and the failure.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The transport observes the close.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The method returns a promise that exists.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every waiter shares that promise.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Waiting acquires nothing.
    */
   public waitForExit(): Promise<void> {
-    return this.exited;
+    return this.host.waitForExit();
   }
 
   /** Keep a reply's file list, or put the kept one into a reply that means it. */
@@ -262,36 +150,4 @@ export class ResidentCheckProcess {
     }
     return result;
   }
-
-  /** Send one command; an owner that cannot take it has failed. */
-  private post(command: ResidentCheckProcessProtocol.Command): void {
-    try {
-      this.worker.postMessage(command);
-    } catch (error) {
-      this.workerFailed(asError(error));
-    }
-  }
-
-  private fail(error: Error): void {
-    this.failure ??= error;
-    this.programFiles.clear();
-    for (const pending of this.pending.values()) pending.reject(this.failure);
-    this.pending.clear();
-  }
-
-  private workerFailed(error: Error): void {
-    if (this.terminal) return;
-    this.terminal = true;
-    this.joinError = error;
-    this.fail(error);
-    this.rejectExit(error);
-    this.worker.unref();
-  }
-}
-
-/** What the client uses of its owner thread. */
-type OwnerThread = Pick<Worker, "on" | "once" | "postMessage" | "unref">;
-
-function asError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error));
 }

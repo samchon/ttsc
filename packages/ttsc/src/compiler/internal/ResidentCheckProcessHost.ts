@@ -1,17 +1,15 @@
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { type Interface, createInterface } from "node:readline";
-import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
-import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
-import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
+import type { ResidentCheckResult } from "./ResidentCheckResult";
 import type { StartHostProcess } from "./StartHostProcess";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
- * Worker-owned FIFO JSON-line transport for a `check-serve` sidecar.
+ * FIFO JSON-line transport for a `check-serve` sidecar.
  *
  * A watch session serializes cycles, but the client still queues replies so a
  * caller cannot accidentally pair a late response with the next request. Any
@@ -21,18 +19,22 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  *
  * The caller owns disposal. Requests have no deadline, and outstanding request
  * count and reply-line size are not capped; a slow live check remains pending.
- * This loop owns the child independently of launcher callbacks. Retirement
- * stops JSON-line assembly, drains raw output, and waits for actual close. A
- * one-second grace period starts after stdin finishes, followed by forced
- * termination and a one-second join deadline. Pending stdin writes have a
- * one-second flush deadline once the retiring call stack yields. An unjoined
+ * Retirement stops JSON-line assembly, drains raw output, and waits for actual
+ * close. A one-second grace period starts after stdin finishes, followed by
+ * forced termination and a one-second join deadline. Pending stdin writes have
+ * a one-second flush deadline once the retiring call stack yields. An unjoined
  * deadline releases this client's pipes, request listeners, timers and
  * event-loop process reference while keeping joining failed; the client object
  * still holds its ChildProcess. It neither kills unrelated descendants nor
  * certifies their termination. A forced or unjoined process is not a graceful
- * shutdown. These delays are event-loop timer policies, not hard elapsed-time
- * bounds; synchronous blocking or callback starvation can postpone their
- * delivery.
+ * shutdown.
+ *
+ * WARNING (samchon/ttsc#1758): the launcher's loop also runs synchronous work,
+ * such as a plugin's build. After it, Node runs the expired timers before it
+ * delivers an exit that happened meanwhile, so a deadline that counted the
+ * blocked time killed or gave up children that had ended well. A deadline that
+ * comes late therefore starts again. The delays are no hard bounds: a loop that
+ * keeps blocking postpones them.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -154,8 +156,7 @@ export class ResidentCheckProcessHost {
    * that retired the process, so the caller can fall back to a one-shot check
    * for that cycle.
    *
-   * The client serializes before crossing the worker boundary. A closed input
-   * retires the host and rejects its other pending calls.
+   * A closed input retires the host and rejects its other pending calls.
    *
    * @evidence contracts/common.md#principled-implementation The caller supplies one serialized line, and each successfully enqueued call keeps its own FIFO slot until a validated reply or shared retirement settles it.
    * @evidence contracts/common.md#clear-and-simple-design Pre-write validation remains local; write failures use the same settlement and retirement operations as pipe and protocol failure.
@@ -271,65 +272,6 @@ export class ResidentCheckProcessHost {
     return this.exited;
   }
 
-  /**
-   * Own the host that the first command on `port` names, until it has ended.
-   *
-   * The port closes after the receipt of the host's end. A port retired before
-   * it named a host owned no child, so it closes without a receipt. A port that
-   * its other side closes retires the host.
-   *
-   * @param port The client's end of the protocol.
-   * @param start Start the host's process.
-   * @evidence contracts/common.md#principled-implementation The receipt follows the host's actual close, and a port without a host has nothing to certify.
-   * @evidence contracts/common.md#clear-and-simple-design One handler maps each command to the host's own operation; the thread entry only supplies its port and start operation.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Joining and strict status are reported apart, and a host that cannot start fails the thread instead of answering.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states when the port closes, with and without a host.
-   * @evidence contracts/portability.md#os-neutral-implementation Messages carry the commands; the start operation and the host deal with the platform.
-   * @evidence contracts/performance.md#efficient-algorithms Each command costs constant work beside the host's own.
-   * @evidence contracts/performance.md#reuse-equivalent-work One host answers every request of its port.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Closing the port releases its listeners and, with them, the thread.
-   */
-  public static serve(
-    port: Pick<MessagePort, "close" | "on" | "postMessage">,
-    start: StartHostProcess,
-  ): void {
-    const reply = (message: ResidentCheckProcessProtocol.Reply): void =>
-      port.postMessage(message);
-    let host: ResidentCheckProcessHost | undefined;
-    port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
-      if (command.kind === "start") {
-        const started = new ResidentCheckProcessHost(command.options, start);
-        host = started;
-        void started.waitForExit().then(
-          async () => {
-            let closeError: Error | undefined;
-            try {
-              await started.close();
-            } catch (error) {
-              closeError = asError(error);
-            }
-            reply({ kind: "terminal", closeError });
-            port.close();
-          },
-          (joinError: Error) => {
-            reply({ kind: "terminal", joinError, closeError: joinError });
-            port.close();
-          },
-        );
-      } else if (command.kind === "retire") {
-        if (host === undefined) port.close();
-        else host.dispose();
-      } else {
-        const { id } = command;
-        void host!.request(command.line).then(
-          (result) => reply({ kind: "result", id, result }),
-          (error: Error) => reply({ kind: "error", id, error }),
-        );
-      }
-    });
-    port.on("close", () => host?.dispose());
-  }
-
   private rejectExit: ((error: Error) => void) | undefined;
 
   private onLine(line: string): void {
@@ -397,9 +339,8 @@ export class ResidentCheckProcessHost {
         // work against either delivery or the child's later EOF grace.
         queueMicrotask(() => {
           if (this.didClose || this.terminationTimer !== undefined) return;
-          this.flushDeadline = setTimeout(
-            () => this.forceTerminationAndJoin(),
-            this.grace,
+          this.flushDeadline = this.afterGrace(() =>
+            this.forceTerminationAndJoin(),
           );
         });
         return;
@@ -420,10 +361,24 @@ export class ResidentCheckProcessHost {
       this.terminationDeadline !== undefined
     )
       return;
-    this.terminationTimer = setTimeout(
-      () => this.forceTerminationAndJoin(),
-      this.grace,
+    this.terminationTimer = this.afterGrace(() =>
+      this.forceTerminationAndJoin(),
     );
+  }
+
+  /**
+   * Run `action` after one grace period in which this loop delivered its
+   * events. A timer that comes late means that the loop was blocked and what
+   * the child did meanwhile is not delivered yet, so the period starts again.
+   */
+  private afterGrace(action: () => void): NodeJS.Timeout {
+    let due = performance.now() + this.grace;
+    const timer = setTimeout(() => {
+      if (performance.now() - due <= BLOCKED_LOOP_MS) return action();
+      due = performance.now() + this.grace;
+      timer.refresh();
+    }, this.grace);
+    return timer;
   }
 
   private forceTerminationAndJoin(): void {
@@ -436,7 +391,7 @@ export class ResidentCheckProcessHost {
         // The deadline still requires actual close, even if kill fails.
       }
     }
-    this.terminationDeadline = setTimeout(() => {
+    this.terminationDeadline = this.afterGrace(() => {
       this.rejectExit?.(
         new Error("ttsc: resident check host did not close after termination"),
       );
@@ -444,7 +399,7 @@ export class ResidentCheckProcessHost {
       // but releasing our handles cannot prove a graceful physical join.
       this.releaseTransport?.();
       this.releaseTransport = undefined;
-    }, this.grace);
+    });
   }
 
   private static ignoreTransportError(): void {}
@@ -468,10 +423,15 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
-type HostResult = Extract<
-  ResidentCheckProcessProtocol.Reply,
-  { kind: "result" }
->["result"];
+/** A timer later than this tells that its loop was blocked, not only busy. */
+const BLOCKED_LOOP_MS = 50;
+
+/**
+ * One validated reply. `programFilesHeld` tells the client about the file list
+ * it holds: true stands for a list equal to the last one, false reports a list
+ * nobody can use, which ends the held one.
+ */
+type HostResult = ResidentCheckResult & { programFilesHeld?: boolean };
 
 type PendingRequest = {
   reject(reason: Error): void;
@@ -634,12 +594,3 @@ function echoLine(line: string): string {
 function asError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
-
-// Every retirement observation stays on this loop. Moving only timers to a
-// worker would still let a parent-side verdict overtake pending exit and pipe
-// events, and treating worker exit as child close would lose descendant safety.
-if (parentPort !== null)
-  ResidentCheckProcessHost.serve(
-    parentPort,
-    HostProcessStart.alone(HostProcessStart.lock),
-  );

@@ -4,7 +4,6 @@ import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdent
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { ResidentCheckProcess } from "./ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
-import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
 import type { ResidentCheckResult } from "./ResidentCheckResult";
 
@@ -25,10 +24,6 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * that project's state in the process. A later acquisition after a retirement
  * starts a fresh process.
  *
- * Every process of the watch starts here, also one that is not shared
- * ({@link start}), so the owner thread {@link prepare} opened ahead serves
- * whichever comes first.
- *
  * @evidence contracts/common.md#principled-implementation A host answers each project's request as a process started for that project would: the argv travels with the request, the environment is part of the key, and the host enters the project's working directory. Retirement follows the last user or a transport failure, which fails every lease of the process at once.
  * @evidence contracts/common.md#clear-and-simple-design The pool owns process identity and lease counting; each session keeps owning its requests, buffers and fallback through the same client shape a dedicated process has.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A second lease for a project the process already serves is refused, so two change streams never drive one project state; the caller then starts a dedicated process.
@@ -36,110 +31,23 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * @evidence contracts/portability.md#os-neutral-implementation Spawning, pipes and termination stay in ResidentCheckProcess; the pool compares environment entries by their native names and values.
  * @evidence contracts/performance.md#efficient-algorithms Acquisition is one map lookup and one set insertion after the caller's key; release is one set deletion and one request or retirement.
  * @evidence contracts/performance.md#reuse-equivalent-work Projects that share an executable and environment share one process and its parse cache; a project's own state stays separate.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The pool holds one entry per live process and one argv key per leased project; the last release or a failure removes the entry, and close retires every process still held. At most one prepared thread waits.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The pool holds one entry per live process and one argv key per leased project; the last release or a failure removes the entry, and close retires every process still held.
  */
 export class ResidentCheckProcessPool {
   private readonly entries = new Map<string, Entry>();
 
-  /** The owner thread {@link prepare} opened, until a process takes it. */
-  private prepared: OwnerThread | undefined;
-
-  /** The end of the last thread no process took. */
-  private dismissed: Promise<void> = Promise.resolve();
-
   /**
    * Create an empty pool.
    *
-   * @param spawn Start one process, on the given owner thread if there is one;
-   *   the default starts a real {@link ResidentCheckProcess}.
-   * @param open Open the owner thread of {@link prepare}; a real one by default.
+   * @param spawn Start one process; the default starts a real
+   *   {@link ResidentCheckProcess}.
    */
   public constructor(
     private readonly spawn: (
       options: ResidentCheckProcessOptions,
-      thread?: OwnerThread,
-    ) => ResidentCheckProcessPool.Process = (options, thread) =>
-      new ResidentCheckProcess(options, thread),
-    private readonly open: () => OwnerThread = ResidentCheckProcess.open,
+    ) => ResidentCheckProcessPool.Process = (options) =>
+      new ResidentCheckProcess(options),
   ) {}
-
-  /**
-   * Open the owner thread of the next process before that process is known. A
-   * watch calls it while its inputs are registered, when its own thread only
-   * waits, so that its first build waits for the host alone.
-   *
-   * A thread that dies before a process takes it is forgotten. The next process
-   * then opens its own, which reports whatever keeps it from running.
-   *
-   * @evidence contracts/common.md#principled-implementation The thread needs no option of the host, so nothing about the process is guessed.
-   * @evidence contracts/common.md#clear-and-simple-design One prepared thread stands in for the one the next process would open itself.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Forgetting a dead thread hides no fault: the process that needs one meets the same fault and reports it.
-   * @evidence contracts/common.md#meaningful-documentation The prose states when to call it, what it saves and what an early death means.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Starting the thread belongs to ResidentCheckProcess.
-   * @evidence contracts/performance.md#efficient-algorithms One thread starts beside work its caller waits for anyway.
-   * @evidence contracts/performance.md#reuse-equivalent-work A second call keeps the thread that waits already.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources At most one thread waits, until a process takes it or dismiss ends it.
-   */
-  public prepare(): void {
-    if (this.prepared !== undefined) return;
-    const thread = this.open();
-    const forget = (): void => {
-      if (this.prepared === thread) this.prepared = undefined;
-    };
-    thread.on("error", forget);
-    thread.on("exit", forget);
-    this.prepared = thread;
-  }
-
-  /**
-   * End the prepared thread that no process took, and await the end of every
-   * such thread.
-   *
-   * @evidence contracts/common.md#principled-implementation The thread ends by the protocol's own retirement, and its exit event is the proof.
-   * @evidence contracts/common.md#clear-and-simple-design A pool without a prepared thread has nothing to do.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A thread that a process took is never reached here.
-   * @evidence contracts/common.md#meaningful-documentation The summary states whose end is awaited.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Ending the thread belongs to its protocol.
-   * @evidence contracts/performance.md#efficient-algorithms One message and one event.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Ending a thread computes nothing reusable.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The waiting thread's memory is released once no process of the first build needed it.
-   */
-  public dismiss(): Promise<void> {
-    const thread = this.prepared;
-    if (thread !== undefined) {
-      this.prepared = undefined;
-      const ended = new Promise<void>((resolve) =>
-        thread.once("exit", () => resolve()),
-      );
-      this.dismissed = Promise.all([this.dismissed, ended]).then(() => {});
-      thread.postMessage({
-        kind: "retire",
-      } satisfies ResidentCheckProcessProtocol.Command);
-    }
-    return this.dismissed;
-  }
-
-  /**
-   * Start a process that is not shared, on the prepared thread if one waits.
-   *
-   * @param options How to start the process.
-   * @returns The process, which belongs to the caller.
-   * @evidence contracts/common.md#principled-implementation The thread owns no host before, so any process can take it, and only one does.
-   * @evidence contracts/common.md#clear-and-simple-design Shared and dedicated processes start through this one method.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a waiting thread the process opens its own.
-   * @evidence contracts/common.md#meaningful-documentation The summary and the result state who owns the process.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation Spawning belongs to the process client.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The method starts one process.
-   * @evidence contracts/performance.md#reuse-equivalent-work The prepared thread's start is not repeated.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The pool gives up the thread with the process that takes it.
-   */
-  public start(
-    options: ResidentCheckProcessOptions,
-  ): ResidentCheckProcessPool.Process {
-    const thread = this.prepared;
-    this.prepared = undefined;
-    return this.spawn(options, thread);
-  }
 
   /**
    * Lease the process of `key` for `project`, starting it with `options` when
@@ -168,7 +76,7 @@ export class ResidentCheckProcessPool {
     let entry = this.entries.get(key);
     if (entry?.projects.has(name) === true) return undefined;
     if (entry === undefined) {
-      entry = { process: this.start(options), projects: new Set() };
+      entry = { process: this.spawn(options), projects: new Set() };
       this.entries.set(key, entry);
     }
     entry.projects.add(name);
@@ -176,8 +84,7 @@ export class ResidentCheckProcessPool {
   }
 
   /**
-   * Retire every process still held and a thread none took, and await their
-   * end.
+   * Retire every process still held and await their end.
    *
    * @evidence contracts/common.md#principled-implementation Every held process closes, and each failure is reported after all have settled.
    * @evidence contracts/common.md#clear-and-simple-design The pool clears its entries before closing, so no lease can reach a closing process through it.
@@ -186,15 +93,14 @@ export class ResidentCheckProcessPool {
    * @evidence contracts/portability.md#os-neutral-implementation Termination stays in each process client.
    * @evidence contracts/performance.md#efficient-algorithms One pass over the live entries.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown computes nothing to share.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Every process still held is closed, the map is emptied and a waiting thread ends.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Every process still held is closed and the map is emptied.
    */
   public async close(): Promise<void> {
     const entries = [...this.entries.values()];
     this.entries.clear();
-    const results = await Promise.allSettled([
-      this.dismiss(),
-      ...entries.map((entry) => entry.process.close()),
-    ]);
+    const results = await Promise.allSettled(
+      entries.map((entry) => entry.process.close()),
+    );
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
     );
@@ -260,9 +166,6 @@ export namespace ResidentCheckProcessPool {
     return JSON.stringify([executable, identity, name, entries]);
   }
 }
-
-/** A thread that can own one process. */
-type OwnerThread = ReturnType<typeof ResidentCheckProcess.open>;
 
 /** One live process and the projects leased on it. */
 interface Entry {

@@ -10,7 +10,6 @@ import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/in
 import { runWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/runWatch";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
 
 type Edges = NonNullable<Parameters<typeof runWatch>[3]>;
 type Hearing = Parameters<Edges["topology"]>[1];
@@ -33,8 +32,7 @@ type Watch = ReturnType<typeof open>;
  * Every row has a watch of its own, and all rows run even if one fails.
  *
  * 1. One transcript per kind of cycle holds the calls, their arguments and the
- *    printed lines in order, from the owner thread that opens before the inputs
- *    are registered to its end when no host took it.
+ *    printed lines in order.
  * 2. A build's request carries the publications, the delegated checks and the
  *    memory of its Program; their arguments and promises pass unchanged.
  * 3. A part that may have missed a change is reported, and no later batch claims
@@ -96,10 +94,7 @@ type Rows = [name: string, row: () => Promise<void>][];
 
 /** 1. */
 function cycles(root: string): Rows {
-  // The thread of the first host opens beside the registration. No host of this
-  // watch takes it, so it ends with the first cycle.
   const beginning = [
-    "owner opens",
     'refresh [false,null,null,"reportFollows"]',
     "[ttsc] watching .",
     "begin",
@@ -167,7 +162,7 @@ function cycles(root: string): Rows {
       async () => {
         const watch = open(root, { build });
         await watch.settle();
-        assert.deepEqual(watch.log, [...beginning, ...rest, "owner ends"]);
+        assert.deepEqual(watch.log, [...beginning, ...rest]);
         await watch.stop();
       },
     ])
@@ -186,7 +181,6 @@ function cycles(root: string): Rows {
             "end",
             "settle true",
             "[ttsc] watch build complete",
-            "owner ends",
           ]);
           await watch.stop();
         },
@@ -252,7 +246,6 @@ function requests(root: string): Rows {
           ({ lastProgramFile }) => lastProgramFile,
         );
         assert.ok(first !== undefined && first === second);
-        assert.ok(!watch.log.includes("owner opens"), "it starts no host");
         await watch.stop();
       },
     ],
@@ -521,7 +514,6 @@ function ends(root: string): Rows {
         assert.equal(watch.errors.join(""), "refused\n");
         assert.deepEqual(watch.closed(), CLOSED);
         assert.deepEqual(watch.held(), []);
-        assert.ok(watch.log.includes("owner ends"), "without any cycle");
       },
     ],
     [
@@ -735,12 +727,6 @@ function open(root: string, parts: Parts = {}) {
       ({
         close: () => close("process closed", 0),
       }) as unknown as ResidentCheckProcessPool.Process,
-    () => {
-      log.push("owner opens");
-      const thread = new AuthoredOwnerThread();
-      thread.once("exit", () => log.push("owner ends"));
-      return thread.worker;
-    },
   );
   const pools: unknown[] = [];
   const returned = runWatch(

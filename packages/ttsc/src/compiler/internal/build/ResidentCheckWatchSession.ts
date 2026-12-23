@@ -175,8 +175,8 @@ export class ResidentCheckWatchSession {
    * @param pool Processes the watch shares among its sessions. A check host
    *   that declares `residentCheckProjects` leases its process there, so every
    *   project of the watch with the same host and environment shares one
-   *   process. Any other host gets a dedicated process, which the pool starts
-   *   too; without a pool the session starts it itself.
+   *   process; without a pool, or for any other host, the session starts
+   *   dedicated processes.
    * @param edges Answers in place of the programs every cycle would start.
    */
   public constructor(
@@ -1295,15 +1295,11 @@ export class ResidentCheckWatchSession {
     return reply;
   }
 
-  /** Start a process only this session uses, by way of the pool if it has one. */
+  /** Start a process only this session uses. */
   private startDedicated(
     options: ResidentCheckProcessOptions,
   ): ResidentCheckProcessPool.Process {
-    return (
-      this.edges?.resident?.(options) ??
-      this.pool?.start(options) ??
-      new ResidentCheckProcess(options)
-    );
+    return this.edges?.resident?.(options) ?? new ResidentCheckProcess(options);
   }
 
   /** End the compiler host, whose state no longer describes the outputs. */
