@@ -472,9 +472,9 @@ func (noControlRegex) Check(ctx *Context, node *shimast.Node) {
 }
 
 // regexContainsControl reports whether the regex source text src contains a
-// literal control character (U+0000–U+001F, excluding \t, \n, \r) or a
-// \xNN, \uNNNN or, in Unicode mode, \u{N} escape of one. An escape without its
-// digits spells the letter.
+// literal control character (U+0000–U+001F) or a \xNN, \uNNNN or, in Unicode
+// mode, \u{N} escape of one. A tab written as \t is wanted; a raw one is not. An
+// escape without its digits spells the letter.
 func regexContainsControl(src string) bool {
   unicodeMode := strings.ContainsAny(src[strings.LastIndexByte(src, '/')+1:], "uv")
   isControl := func(digits string) bool {
@@ -501,7 +501,7 @@ func regexContainsControl(src string) bool {
       i++
       continue
     }
-    if c < 0x20 && c != '\t' && c != '\n' && c != '\r' {
+    if c < 0x20 {
       return true
     }
   }

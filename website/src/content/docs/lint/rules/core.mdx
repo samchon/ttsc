@@ -2896,7 +2896,7 @@ const a = Object.prototype.hasOwnProperty.call(target, "x");
 
 Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
 
-Only fires when the first argument is an empty object literal, mutating `Object.assign(target, ...)` calls are left alone because the spread form does not preserve their observable side effects. A call with a spread argument, `Object.assign({}, ...sources)`, has no spread form.
+Fires when the first argument is an object literal, also when it is the only one. A call that changes an existing object, `Object.assign(target, a)`, is left alone. So are a call with a spread argument, `Object.assign({}, ...sources)`, which has no spread form, one with a getter or a setter in a literal, and one that copies a literal with a `__proto__`.
 
 Example:
 

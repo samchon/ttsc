@@ -493,20 +493,6 @@ func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
   return false
 }
 
-// cypressConstantInitializer returns what the `const` that the identifier reads
-// was set to, or nil.
-func cypressConstantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
-  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
-  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
-    return nil
-  }
-  declaration := binding.declaration.AsVariableDeclaration()
-  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
-    return nil
-  }
-  return declaration.Initializer
-}
-
 // cypressStaticSelectorText returns the text of a selector that the source tells.
 // depth counts the constants already followed, since two can name each other.
 func cypressStaticSelectorText(ctx *Context, node *shimast.Node, depth int) (string, bool) {
@@ -518,7 +504,7 @@ func cypressStaticSelectorText(ctx *Context, node *shimast.Node, depth int) (str
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(node), true
   case shimast.KindIdentifier:
-    return cypressStaticSelectorText(ctx, cypressConstantInitializer(ctx, node), depth+1)
+    return cypressStaticSelectorText(ctx, constantInitializer(ctx, node), depth+1)
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
     if cond == nil {

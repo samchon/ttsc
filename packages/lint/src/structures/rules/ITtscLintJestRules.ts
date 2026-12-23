@@ -69,7 +69,8 @@ export interface ITtscLintJestRules {
   "jest/no-disabled-tests"?: TtscLintRuleSetting;
 
   /**
-   * Reject `done` callback parameters in Jest tests and hooks.
+   * Reject `done` callback parameters in Jest tests and hooks. The columns of
+   * `test.each(table)` are not inspected.
    *
    * The callback style predates async/await and makes error propagation easy to
    * miss — forgetting `done()` hangs the test until timeout. Use
@@ -206,10 +207,11 @@ export interface ITtscLintJestRules {
   "jest/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty static Jest test and `describe` titles.
+   * Require non-empty Jest test and `describe` titles. A title that a template
+   * or a concatenation with a text completes at run time passes.
    *
-   * Empty or dynamically-built titles produce unreadable failure output and
-   * break filter-by-name flags like `--testNamePattern`.
+   * Empty titles produce unreadable failure output and break filter-by-name
+   * flags like `--testNamePattern`.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/valid-title.md
    */

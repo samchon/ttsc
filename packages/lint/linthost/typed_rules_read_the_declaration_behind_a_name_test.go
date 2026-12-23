@@ -156,6 +156,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "require-await", source: "async function pointless(): Promise<number> {\n  return 1;\n}\nconst arrow = async () => 1;", lines: []int{1, 4}, texts: []string{"async", "async"}},
     {rule: "require-await", source: promise + "declare function ag(): AsyncIterable<number>;\nasync function forAwait() { for await (const value of ag()) { value; } }\nasync function returnsPromise() { return p(); }\nasync function forLoop() { for (const _ of [1]) { await p(); } }\nasync function empty() {}\nasync function* generator() { yield 1; }"},
     {rule: "require-await", source: "declare function open(): AsyncDisposable;\nasync function awaitUsing() { await using file = open(); file; }\nasync function plainUsing(file: Disposable) { using held = file; held; }", lines: []int{3}},
+    // An arrow that returns another one does not await what the inner one awaits.
+    {rule: "require-await", source: promise + "const outer = async () =>\n  async () => { await p(); };", lines: []int{2}, texts: []string{"async"}},
     {rule: "restrict-plus-operands", source: "const mixed = 1 + 'a';", lines: []int{1}},
     {rule: "restrict-plus-operands", source: "const sum = 1 + 2;"},
     {rule: "restrict-template-expressions", source: "declare const obj: { id: number };\nconst s = `value=${obj}`;", lines: []int{2}},
@@ -189,6 +191,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-includes", source: "declare const a: { indexOf(x: 1): number }, b: string[] | undefined;\na.indexOf(1) !== -1; b?.indexOf('a') !== -1;\nfunction f<T extends { indexOf(x: 1): number }>(t: T) { return t.indexOf(1) < 0; }"},
     {rule: "prefer-regexp-exec", source: "function f<T extends string>(t: T) { return t.match(/a/); }", lines: []int{1}},
     {rule: "require-array-sort-compare", source: "declare const xs: number[] | undefined;\nxs?.sort();\nfunction f<T extends number[]>(t: T) { t.toSorted(); }", lines: []int{2, 3}},
+    // Strings are sorted as strings, which is the default of `ignoreStringArrays`.
+    {rule: "require-array-sort-compare", source: "declare const a: string[], b: readonly ('x' | 'y')[], c: [string, 'z'], d: string[] | undefined;\na.sort(); b.toSorted(); c.sort(); d?.sort();\nfunction f<T extends string>(t: T[]) { t.sort(); }"},
+    {rule: "require-array-sort-compare", source: "declare const a: (string | number)[], b: [string, number], c: string[] | number[], d: any[];\na.sort();\nb.sort();\nc.sort();\nd.sort();", lines: []int{2, 3, 4, 5}},
 
     // The advice has to fit: `find` gives no entry to write, a sticky regex
     // starts at index 0, and `reduce<T>` checks what an assertion claims.

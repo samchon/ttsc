@@ -541,7 +541,19 @@ func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
     default:
       return
     }
-    if title == nil || stringLiteralText(title) == "" {
+    if title != nil && title.Kind == shimast.KindIdentifier {
+      if title = stripParens(constantInitializer(ctx, title)); title == nil {
+        return
+      }
+    }
+    if title != nil {
+      switch title.Kind {
+      case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+        // The source does not tell what the name holds.
+        return
+      }
+    }
+    if !isTestTitle(title) {
       ctx.Report(node, "Playwright test title must be a non-empty string.")
     }
   })

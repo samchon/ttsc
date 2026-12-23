@@ -1,6 +1,10 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 // testBlock is what a test runner does with a callback.
 type testBlock int
@@ -109,6 +113,38 @@ func runsConditionally(node *shimast.Node, blockOf testBlockOf, kinds ...shimast
         }
       }
     }
+  }
+  return false
+}
+
+// isTestTitle reports whether the argument of a test or a suite is a title: a
+// text that is not blank. The run completes a template or a concatenation with a
+// text, so the source cannot call one of them empty.
+func isTestTitle(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return strings.TrimSpace(stringLiteralText(node)) != ""
+  }
+  return spellsText(node)
+}
+
+// spellsText reports whether node is a string literal, a template or a
+// concatenation with one of them.
+func spellsText(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateExpression:
+    return true
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    return binary.OperatorToken.Kind == shimast.KindPlusToken && (spellsText(binary.Left) || spellsText(binary.Right))
   }
   return false
 }

@@ -21,7 +21,7 @@ import (
 //  5. Expect a list here for every registered rule of the family.
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngine.Run judges each parsed element with one enabled rule, and the finding count, severity, message and start are compared.
-// @evidence contracts/testing.md#independent-expectations Accepted and rejected elements follow HTML, WAI-ARIA 1.2, the values React leaves out, and the documented conservative reading of unknown values.
+// @evidence contracts/testing.md#independent-expectations Accepted and rejected elements follow HTML, WAI-ARIA 1.2, the values React leaves out, the defaults of eslint-plugin-jsx-a11y, and the documented conservative reading of unknown values.
 // @evidence contracts/testing.md#distinguishing-cases Each rule has both sides of its decision: known, empty, computed and spread values, page elements against components, and native against explicit roles.
 // @evidence contracts/testing.md#execution-ownership TestJsxA11yRulesReadTheValueAndTheTag is a named Go unit entry that parses in memory and starts no process.
 func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
@@ -461,9 +461,9 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
     "jsx-a11y/media-has-caption": {
       accepted: []string{
         `<video src="/movie.mp4"><track kind="captions" /></video>`,
-        `<video><track kind="Subtitles" /></video>`,
-        `<video><track /></video>`,
+        `<video><track kind="Captions" /></video>`,
         `<video><track kind={kind} /></video>`,
+        `<video><track {...props} /></video>`,
         `<video><><track kind="captions" /></></video>`,
         `<video>{tracks}</video>`,
         `<video><Captions /></video>`,
@@ -481,6 +481,9 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         {`<video muted={undefined} />`, "caption tracks", ""},
         {`<video>text{null}<source /></video>`, "caption tracks", ""},
         {`<video><track kind="chapters" /></video>`, "caption tracks", ""},
+        {`<video><track kind="subtitles" /></video>`, "caption tracks", ""},
+        {`<video><track /></video>`, "caption tracks", ""},
+        {`<video><track kind={undefined} /></video>`, "caption tracks", ""},
       },
     },
     "jsx-a11y/mouse-events-have-key-events": {
@@ -630,6 +633,9 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
         `<th scope="row" role="columnheader" />`,
         `<div role="" />`,
         `<Button role="button" />`,
+        `<nav role="navigation" />`,
+        `<img alt="" role="img" />`,
+        `<img alt="Logo" src="logo.svg" role="img" />`,
       },
     },
     "jsx-a11y/no-static-element-interactions": {
@@ -761,7 +767,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
     "input type='checkbox'": "checkbox", "input type='email'": "textbox", "input type='number'": "spinbutton",
     "input type='radio'": "radio", "input type='range'": "slider", "input type='search'": "searchbox",
     "input type='submit'": "button", "input type='image'": "button", "input type='reset'": "button",
-    "input type='button'": "button", "tfoot": "rowgroup", "thead": "rowgroup", "li": "listitem", "main": "main", "meter": "meter", "nav": "navigation",
+    "input type='button'": "button", "tfoot": "rowgroup", "thead": "rowgroup", "li": "listitem", "main": "main", "meter": "meter", "img alt='Logo' src='logo.png'": "img",
     "ol": "list", "option": "option", "output": "status", "progress": "progressbar", "select": "combobox",
     "select multiple": "listbox", "select size='4'": "listbox", "table": "table", "tbody": "rowgroup",
     "td": "cell", "textarea": "textbox", "th": "columnheader", "th scope='row'": "rowheader", "tr": "row",

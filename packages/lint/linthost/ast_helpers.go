@@ -326,6 +326,20 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
   }
 }
 
+// constantInitializer returns what the `const` that the identifier reads was set
+// to, or nil.
+func constantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return nil
+  }
+  declaration := binding.declaration.AsVariableDeclaration()
+  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
+    return nil
+  }
+  return declaration.Initializer
+}
+
 // staticPropertyName returns the key that a property name declares, and whether
 // the syntax alone tells it: `a`, `"a"` and `["a"]` declare one key, `[a]` and
 // `#a` none.

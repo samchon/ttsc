@@ -438,13 +438,9 @@ func jsxMayHaveTrackCaption(children *shimast.NodeList) bool {
     if info.tag != "track" {
       continue
     }
-    attr, ok := jsxKnownAttr(info.attrs, "kind")
-    if !ok {
-      // A track that names no kind holds subtitles.
-      return true
-    }
-    kind := strings.ToLower(strings.TrimSpace(attr.value))
-    if kind == "captions" || kind == "subtitles" {
+    // A track without a kind holds subtitles, which tell no sound and no speaker.
+    kind := info.attrs["kind"]
+    if info.spread || jsxAttrMayHoldText(info.attrs, "kind") && (!kind.known || strings.EqualFold(kind.value, "captions")) {
       return true
     }
   }
@@ -521,8 +517,17 @@ func jsxImplicitRole(info jsxElementInfo) string {
     if jsxHasAttr(info.attrs, "href") {
       return "link"
     }
-  case "article", "button", "dialog", "img", "main", "meter", "option", "table":
+  case "article", "button", "dialog", "main", "meter", "option", "table":
     return info.tag
+  case "img":
+    // An empty alt takes the image out of the accessibility tree. VoiceOver
+    // needs the role on an SVG file.
+    alt, hasAlt := jsxKnownAttr(info.attrs, "alt")
+    src, _ := jsxKnownAttr(info.attrs, "src")
+    if hasAlt && !alt.absent && alt.value == "" || strings.Contains(src.value, ".svg") {
+      return ""
+    }
+    return "img"
   case "aside":
     return "complementary"
   case "datalist":
@@ -1630,7 +1635,8 @@ func (jsxA11yNoRedundantRoles) Visits() []shimast.Kind {
 func (jsxA11yNoRedundantRoles) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   role, ok := jsxRole(info.attrs)
-  if !ok {
+  // The default of upstream accepts the role on `nav`, for older browsers.
+  if !ok || info.tag == "nav" && role == "navigation" {
     return
   }
   if role != "" && jsxImplicitRole(info) == role {

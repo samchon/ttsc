@@ -2,7 +2,6 @@ package linthost
 
 import (
   "fmt"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -261,12 +260,21 @@ func runJestNoStandaloneExpect(ctx *Context, root *shimast.Node) {
 func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, func(chain []string) bool {
     return isJestTestCall(chain) || isJestHookCall(chain)
-  }, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
+  }, func(_ *shimast.Node, call *shimast.CallExpression, chain []string) {
     callback := jestCallbackArg(call)
     if callback == nil {
       return
     }
-    for _, param := range callback.Parameters() {
+    parameters := callback.Parameters()
+    if jestChainHas(chain, "each") {
+      // A template gives its row as one object. An array gives each column a
+      // parameter, so the source does not tell the callback of Jest from one.
+      if stripParens(call.Expression).Kind != shimast.KindTaggedTemplateExpression || len(parameters) == 0 {
+        return
+      }
+      parameters = parameters[1:]
+    }
+    for _, param := range parameters {
       if jestParameterName(param) == "done" {
         ctx.Report(param, "Avoid Jest done callbacks. Return a promise or use async/await.")
       }
@@ -407,7 +415,7 @@ func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
   forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    if strings.TrimSpace(jestTitleText(call)) == "" {
+    if !isTestTitle(jestCallArgument(call, 0)) {
       ctx.Report(node, "Jest test title must be a non-empty string.")
     }
   })

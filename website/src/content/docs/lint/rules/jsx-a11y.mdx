@@ -376,7 +376,7 @@ export const X = () => <html lang="not-a-language" />;
 
 ### `jsx-a11y/media-has-caption`
 
-Require `<audio>` and `<video>` elements to provide a `<track kind="captions">` child. A track of kind `subtitles` counts, and a `muted` element needs none.
+Require `<audio>` and `<video>` elements to provide a `<track kind="captions">` child. A track of kind `subtitles`, or of no kind, does not count, because subtitles tell no sound and no speaker. A `muted` element needs no track.
 
 Example:
 
@@ -506,7 +506,7 @@ export const X = () => <div tabIndex={0} />;
 
 ### `jsx-a11y/no-redundant-roles`
 
-Reject explicit `role` attributes that duplicate the native semantics of the element (e.g. `<button role="button">`).
+Reject explicit `role` attributes that duplicate the native semantics of the element (e.g. `<button role="button">`). `<nav role="navigation">` passes, and so does `role="img"` on an image with an empty `alt` or an SVG source.
 
 Example:
 

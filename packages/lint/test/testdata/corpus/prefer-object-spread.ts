@@ -13,8 +13,8 @@ const combined = Object.assign({}, source, extras);
 // this behavior, so leave it alone.
 const mutated = Object.assign(source, extras);
 
-// Negative: Object.assign with a single argument (a clone-shape that
-// the rule does not target).
+// Positive: Object.assign returns a single literal as it is.
+// expect: prefer-object-spread error
 const cloned = Object.assign({});
 
 JSON.stringify({ merged, combined, mutated, cloned });

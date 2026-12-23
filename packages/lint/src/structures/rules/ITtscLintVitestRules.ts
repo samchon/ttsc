@@ -147,10 +147,11 @@ export interface ITtscLintVitestRules {
   "vitest/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty static Vitest test and `describe` titles.
+   * Require non-empty Vitest test and `describe` titles. A title that a template
+   * or a concatenation with a text completes at run time passes.
    *
-   * Empty or dynamically-built titles produce unreadable failure output and
-   * break filter-by-name flags.
+   * Empty titles produce unreadable failure output and break filter-by-name
+   * flags.
    *
    * @reference https://github.com/vitest-dev/eslint-plugin-vitest/blob/main/docs/rules/valid-title.md
    */

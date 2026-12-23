@@ -74,7 +74,8 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-dupe-keys", "f({ '': 1, ['']: 2, null: 3, [null]: 4, '-1': 5, [-1]: 6, 1: 7, [1n]: 8 });", []string{"['']: 2", "[null]: 4", "[-1]: 6", "[1n]: 8"}},
 
     {"prefer-object-spread", "Object.assign({}, a); Object.assign(({}), a, b);", []string{"Object.assign({}, a)", "Object.assign(({}), a, b)"}},
-    {"prefer-object-spread", "Object.assign({}, ...a); Object.assign({}, a, ...b); Object.assign(a, b); Object.assign({});", nil},
+    {"prefer-object-spread", "Object.assign({}); Object.assign({ a: 1 }, b); Object.assign({ get a() { return 1; } }); Object.assign({ __proto__: a }, b);", []string{"Object.assign({})", "Object.assign({ a: 1 }, b)", "Object.assign({ get a() { return 1; } })", "Object.assign({ __proto__: a }, b)"}},
+    {"prefer-object-spread", "Object.assign({}, ...a); Object.assign({}, a, ...b); Object.assign(a, b); Object.assign(a, { b: 1 }); Object.assign(a); Object.assign(); Object.assign({}, { get a() { return 1; } }); Object.assign({ set a(b) {} }, c); Object.assign({}, { __proto__: a });", nil},
     {"prefer-object-spread", "globalThis.Object.assign({}, a); function f(Object) { Object.assign({}, b); }", []string{"globalThis.Object.assign({}, a)"}},
 
     {"prefer-object-has-own", "Object.prototype.hasOwnProperty.call(a, k); Object.hasOwnProperty.call(a, k); ({}).hasOwnProperty.call(a, k);", []string{"Object.prototype.hasOwnProperty.call(a, k)", "Object.hasOwnProperty.call(a, k)", "({}).hasOwnProperty.call(a, k)"}},

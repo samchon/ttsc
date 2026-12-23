@@ -340,10 +340,12 @@ export interface ITtscLintPlaywrightRules {
   "playwright/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty static Playwright test and `describe` titles.
+   * Require non-empty Playwright test and `describe` titles. A title that a
+   * template or a concatenation with a text completes at run time passes. So
+   * does a variable or a property, unless it is a `const` with an invalid title.
    *
-   * Empty or dynamically-built titles produce unreadable reports and break
-   * filter-by-name flags like `--grep`.
+   * Empty titles produce unreadable reports and break filter-by-name flags like
+   * `--grep`.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-title.md
    */

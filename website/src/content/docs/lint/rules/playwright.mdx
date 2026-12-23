@@ -51,7 +51,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`playwright/valid-describe-callback`](#rule-playwright-valid-describe-callback): Validate the shape of Playwright `test.describe` callbacks.
 - [`playwright/valid-expect`](#rule-playwright-valid-expect): Validate the arguments of `expect(...)`.
-- [`playwright/valid-title`](#rule-playwright-valid-title): Require non-empty static Playwright test and `describe` titles.
+- [`playwright/valid-title`](#rule-playwright-valid-title): Require non-empty Playwright test and `describe` titles.
 
 ### Other checks
 
@@ -669,9 +669,9 @@ test("expects", async () => {
 
 ### `playwright/valid-title`
 
-Require non-empty static Playwright test and `describe` titles. A `test.describe(callback)` without a title is allowed.
+Require non-empty Playwright test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes. So does a variable or a property, unless it is a `const` with an invalid title. A `test.describe(callback)` without a title is allowed.
 
-Empty or dynamically-built titles produce unreadable reports and break filter-by-name flags like `--grep`.
+Empty titles produce unreadable reports and break filter-by-name flags like `--grep`.
 
 Example:
 

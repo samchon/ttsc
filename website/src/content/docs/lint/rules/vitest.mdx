@@ -26,7 +26,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`vitest/prefer-to-have-length`](#rule-vitest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](#rule-vitest-valid-describe-callback): Validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](#rule-vitest-valid-expect): Validate `expect(...)` arity and matcher chaining.
-- [`vitest/valid-title`](#rule-vitest-valid-title): Require non-empty static Vitest test and `describe` titles.
+- [`vitest/valid-title`](#rule-vitest-valid-title): Require non-empty Vitest test and `describe` titles.
 
 ## Rules
 
@@ -275,9 +275,9 @@ test("bare", () => {
 
 ### `vitest/valid-title`
 
-Require non-empty static Vitest test and `describe` titles.
+Require non-empty Vitest test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes.
 
-Empty or dynamically-built titles produce unreadable failure output and break filter-by-name flags.
+Empty titles produce unreadable failure output and break filter-by-name flags.
 
 Example:
 

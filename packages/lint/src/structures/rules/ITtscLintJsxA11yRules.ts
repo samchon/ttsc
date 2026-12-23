@@ -194,7 +194,7 @@ export interface ITtscLintJsxA11yRules {
 
   /**
    * Require `<audio>` and `<video>` elements that are not `muted` to provide a
-   * `<track>` child of kind `captions` or `subtitles`.
+   * `<track kind="captions">` child. Subtitles tell no sound and no speaker.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/media-has-caption.md
    */
@@ -278,6 +278,9 @@ export interface ITtscLintJsxA11yRules {
   /**
    * Reject explicit `role` attributes that duplicate the native semantics of
    * the element (e.g. `<button role="button">`).
+   *
+   * `<nav role="navigation">` passes, and so does `role="img"` on an image with
+   * an empty `alt` or an SVG source.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/blob/main/docs/rules/no-redundant-roles.md
    */

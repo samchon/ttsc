@@ -1134,7 +1134,8 @@ export interface ITtscLintTypeScriptRules {
    * lexically, so `[10, 2, 1].sort()` returns `[1, 10, 2]` — almost never the
    * intent. Type-aware via the Checker: only fires when the receiver is
    * provably an array or tuple, so user-defined methods named `sort` /
-   * `toSorted` on non-array types do not trigger the rule.
+   * `toSorted` on non-array types do not trigger the rule. An array that holds
+   * nothing but strings passes.
    *
    * @reference https://typescript-eslint.io/rules/require-array-sort-compare
    */

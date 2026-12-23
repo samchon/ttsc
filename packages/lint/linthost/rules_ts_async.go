@@ -110,16 +110,14 @@ func requireAwaitBodyHasAwait(body *shimast.Node) bool {
 }
 
 // anyOfFunctionBody reports whether matches accepts body or a node inside that
-// no nested function owns. It stops at the first one.
+// no nested function owns. It stops at the first one. The body of an arrow can
+// be such a function itself.
 func anyOfFunctionBody(body *shimast.Node, matches func(*shimast.Node) bool) bool {
-  if matches(body) {
-    return true
-  }
   var visit func(*shimast.Node) bool
   visit = func(n *shimast.Node) bool {
     return !isFunctionLikeKind(n) && (matches(n) || n.ForEachChild(visit))
   }
-  return body.ForEachChild(visit)
+  return visit(body)
 }
 
 // useUnknownInCatchCallbackVariable requires the parameter of `.catch`

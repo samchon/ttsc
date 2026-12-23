@@ -243,8 +243,8 @@ func (vitestValidTitle) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Vitest test and describe calls require a title.")
     return
   }
-  if vitestStaticTitle(title) == "" {
-    ctx.Report(title, "Vitest titles must be non-empty static strings.")
+  if !isTestTitle(title) {
+    ctx.Report(title, "Vitest titles must be non-empty strings.")
   }
 }
 

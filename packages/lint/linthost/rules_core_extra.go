@@ -11,6 +11,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -316,17 +318,11 @@ func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
   walk(body)
 }
 
-// preferObjectSpread reports `Object.assign({}, …)` calls that should
-// be expressed with the modern spread syntax `{ …a, …b }`. The two
-// forms are not exactly equivalent for property accessors and Symbol
-// keys, but the spread form is the one the language has settled on and
-// the readability gain is large for the common case.
+// preferObjectSpread reports `Object.assign` calls whose target is an object
+// literal, which `{ ...a, ...b }` spells as well. Nobody else holds such a
+// target. A call that changes an object the program already has stays, and so
+// does one with an accessor in a literal, which the two forms treat differently.
 // https://eslint.org/docs/latest/rules/prefer-object-spread
-//
-// Trigger: `Object.assign(target, …)` where the target is an empty
-// object literal. Mutating `Object.assign` calls (non-empty first
-// argument) are intentionally allowed because they have observable
-// behavior the spread form does not preserve.
 type preferObjectSpread struct{}
 
 func (preferObjectSpread) Name() string { return "prefer-object-spread" }
@@ -345,22 +341,34 @@ func (preferObjectSpread) Check(ctx *Context, node *shimast.Node) {
   if readsGlobal(ctx, obj, "Object") == "" {
     return
   }
-  if len(call.Arguments.Nodes) < 2 {
+  arguments := call.Arguments.Nodes
+  if len(arguments) == 0 || stripParens(arguments[0]).Kind != shimast.KindObjectLiteralExpression {
     return
   }
-  // `...sources` holds any number of objects, which no object literal can spread.
-  for _, argument := range call.Arguments.Nodes {
-    if argument.Kind == shimast.KindSpreadElement {
+  if len(arguments) == 1 {
+    ctx.Report(node, "Use the object literal without `Object.assign`.")
+    return
+  }
+  for i, argument := range arguments {
+    // `...sources` holds any number of objects, which no object literal can spread.
+    if argument.Kind == shimast.KindSpreadElement || objectLiteralHasAccessor(stripParens(argument)) {
+      return
+    }
+    // Copying a `__proto__` and writing one in the literal set different things.
+    if i > 0 && objectProperty(stripParens(argument), "__proto__") != nil {
       return
     }
   }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first == nil || first.Kind != shimast.KindObjectLiteralExpression {
-    return
-  }
-  if objectLiteralIsEmpty(first) {
-    ctx.Report(node, "Prefer object spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.")
-  }
+  ctx.Report(node, "Prefer object spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.")
+}
+
+// objectLiteralHasAccessor reports whether node is an object literal with a
+// getter or a setter.
+func objectLiteralHasAccessor(node *shimast.Node) bool {
+  return node.Kind == shimast.KindObjectLiteralExpression &&
+    slices.ContainsFunc(node.Properties(), func(property *shimast.Node) bool {
+      return property.Kind == shimast.KindGetAccessor || property.Kind == shimast.KindSetAccessor
+    })
 }
 
 // objectLiteralIsEmpty reports whether node is the literal `{}` (no

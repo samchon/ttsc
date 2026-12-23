@@ -1341,10 +1341,12 @@ export interface ITtscLintCoreRules {
   "prefer-object-has-own"?: TtscLintRuleSetting;
 
   /**
-   * Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`. Only
-   * fires when the first argument is an empty object literal — mutating
-   * `Object.assign(target, …)` calls are left alone because the spread form
-   * does not preserve their observable side effects.
+   * Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
+   *
+   * Fires when the first argument is an object literal, also when it is the only
+   * one. A call that changes an existing object, `Object.assign(target, a)`, is
+   * left alone, as are a call with a spread argument, one with a getter or a
+   * setter in a literal and one that copies a literal with a `__proto__`.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-object-spread
    */

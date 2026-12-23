@@ -57,9 +57,9 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
 
     {"no-control-regex", "f(/\\x1f/);", []string{"/\\x1f/"}},
     {"no-control-regex", "f(/\\u001F/);", []string{"/\\u001F/"}},
-    {"no-control-regex", "f(/\x01/);", []string{"/\x01/"}},
+    {"no-control-regex", "f(/\x01/, /a\tb/);", []string{"/\x01/", "/a\tb/"}},
     {"no-control-regex", "f(/\\u{1}/u, /\\u{00001f}/v);", []string{"/\\u{1}/u", "/\\u{00001f}/v"}},
-    {"no-control-regex", "f(/\\x1g/, /\\u001g/, /\\x1/, /\\u{1}/, /\\u{20}/u, /\\x20/, /\\\\x1f/, /\t/);", nil},
+    {"no-control-regex", "f(/\\x1g/, /\\u001g/, /\\x1/, /\\u{1}/, /\\u{20}/u, /\\x20/, /\\\\x1f/, /\\t\\n/);", nil},
 
     {"no-prototype-builtins", "(o.hasOwnProperty)(k);", []string{"(o.hasOwnProperty)(k)"}},
     {"no-prototype-builtins", "o['isPrototypeOf'](k);", []string{"o['isPrototypeOf'](k)"}},
