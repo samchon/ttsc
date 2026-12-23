@@ -700,7 +700,11 @@ function pluginBuildEnvironmentChanged(
  *
  * `renew` reads the toolchain again where only change times moved. An
  * installation links its files one after another, so the next link can come
- * while the reading is taken; three readings bound that, as three epochs do.
+ * while the reading is taken. Some limit has to end that. Three is chosen, not
+ * derived: a refusal then takes a new link before the check and during each
+ * reading. It costs the epoch, and the build fails when all three epochs end
+ * so, although no byte changed.
+ *
  * While the key is being made there is no reading to compare with, and a caller
  * passes none. `settled` shares native observations taken since the last
  * reading of the toolchain; omit it after a reading.
@@ -1060,7 +1064,9 @@ function compileSourcePlugin(opts: {
     // hold the metadata it was read with, or the binary may be another
     // toolchain's. Where only the change time moved, as it does with every new
     // hard link into a package store, the reading is taken again and its
-    // content decides.
+    // content decides. A tool that was changed and changed back while Go ran,
+    // with its size and modification time restored, looks like such a link and
+    // is accepted.
     if (
       !buildEnvironmentHolds(
         opts.environmentWitness,
