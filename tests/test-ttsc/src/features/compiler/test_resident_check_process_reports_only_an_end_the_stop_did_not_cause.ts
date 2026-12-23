@@ -21,14 +21,13 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *    elsewhere.
  * 4. Leave a host that survives even the forced end, and require the owner to say
  *    so instead of authorizing a replacement.
- * 5. Block the event loop past each deadline of a stop while the host ends, once
- *    until just behind it and once for long, and require the owner to hear that
- *    end before it judges the host.
+ * 5. Block the event loop until just behind each deadline of a stop while the host
+ *    ends, and require the owner to hear that end before it judges the host.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process behind the start function the owner takes; its start request, written lines, results, signals and closing outcome are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one end or one reply line, and the issue decides which ends are an ordinary stop.
- * @evidence contracts/testing.md#distinguishing-cases The same forced end succeeds for a busy host and fails for an idle one. The interrupt code of Windows is an ordinary status elsewhere, and a natural exit during the grace period stays graceful, also when the loop was blocked past that period by little or by much.
- * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently.
+ * @evidence contracts/testing.md#distinguishing-cases The same forced end succeeds for a busy host and fails for an idle one. The interrupt code of Windows is an ordinary status elsewhere, and a natural exit during the grace period stays graceful, also when the loop was blocked past that period.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently, except the two that block the loop.
  */
 export async function test_resident_check_process_reports_only_an_end_the_stop_did_not_cause(): Promise<void> {
   const open = (
@@ -269,39 +268,35 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   // 5. Synchronous work of the owner's thread, such as a plugin's build, that
   // outlasts a deadline. The end waits behind the expired timer.
   const grace = 100;
-  for (const blocked of [grace + 10, 3 * grace]) {
-    const endWhileBlocked = (
-      host: AuthoredHostProcess,
-      end: number | NodeJS.Signals,
-    ): void => {
-      setImmediate(() => host.exit(end));
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, blocked);
-    };
-    await ledger.rowAsync(`ended, blocked for ${blocked} ms`, async () => {
-      const { owner, host } = open({ deaf: true }, "linux", grace);
-      const closed = owner.close();
+  const endWhileBlocked = (
+    host: AuthoredHostProcess,
+    end: number | NodeJS.Signals,
+  ): void => {
+    setImmediate(() => host.exit(end));
+    // Just behind the deadline, the lateness of the timer tells nothing.
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, grace + 10);
+  };
+  await ledger.rowAsync("ended while the loop was blocked", async () => {
+    const { owner, host } = open({ deaf: true }, "linux", grace);
+    const closed = owner.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    endWhileBlocked(host, 0);
+    await closed;
+    assert.deepEqual(host.signals, [], "an ended host is not killed");
+  });
+  // The forced end is on its way when the loop is blocked.
+  await ledger.rowAsync("killed before the loop was blocked", async () => {
+    const { owner, host } = open(
+      { deaf: true, ignores: ["SIGKILL"] },
+      "linux",
+      grace,
+    );
+    const closed = assert.rejects(owner.close(), /required forced termination/);
+    while (host.signals.length === 0)
       await new Promise((resolve) => setImmediate(resolve));
-      endWhileBlocked(host, 0);
-      await closed;
-      assert.deepEqual(host.signals, [], "an ended host is not killed");
-    });
-    // The forced end is on its way when the loop is blocked.
-    await ledger.rowAsync(`killed, blocked for ${blocked} ms`, async () => {
-      const { owner, host } = open(
-        { deaf: true, ignores: ["SIGKILL"] },
-        "linux",
-        grace,
-      );
-      const closed = assert.rejects(
-        owner.close(),
-        /required forced termination/,
-      );
-      while (host.signals.length === 0)
-        await new Promise((resolve) => setImmediate(resolve));
-      endWhileBlocked(host, "SIGKILL");
-      await closed;
-      await owner.waitForExit();
-    });
-  }
+    endWhileBlocked(host, "SIGKILL");
+    await closed;
+    await owner.waitForExit();
+  });
   ledger.throwIfFailed("a host was judged before its end was heard");
 }

@@ -430,7 +430,11 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
-/** Turns of the loop between a deadline and its judgment. */
+/**
+ * Turns of the loop between a deadline and its judgment. An upper bound for an
+ * end that is ready: its exit with the remaining output, the end of the pipes,
+ * and the close of their handles.
+ */
 const DELIVERY_TURNS = 3;
 
 const DELIVERY_TICK_MS = 20;
