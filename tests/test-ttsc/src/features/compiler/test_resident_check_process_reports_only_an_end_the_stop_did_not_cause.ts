@@ -19,8 +19,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * 2. Send every malformed reply, and require the owner to retire the host.
  * 3. End a host in each way it can end, before and after the stop, on Windows and
  *    elsewhere.
- * 4. Leave a host that survives even the forced end, and require the owner to say
- *    so instead of authorizing a replacement.
+ * 4. Leave a host that survives even the forced end and never stops writing, and
+ *    require the owner to say so instead of authorizing a replacement.
  * 5. Block the event loop until just behind each deadline of a stop: before the
  *    host got the end of its input, while it ends, and while it dies. Require
  *    the verdict of a loop that was never blocked.
@@ -256,8 +256,15 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   });
   await assert.rejects(missing.owner.request("x\n"), /ENOENT/);
 
-  // 4. A host that nothing ends is never reported as closed.
+  // 4. A host that nothing ends is never reported as closed. Its output keeps
+  // the loop awake all the time, which must not postpone the verdict.
   const immortal = open({ deaf: true, ignores: ["SIGKILL"] }, "linux", 5);
+  const chatter = (): void => {
+    if (immortal.host.stdout.destroyed) return;
+    immortal.host.stdout.write("x\n");
+    setImmediate(chatter);
+  };
+  chatter();
   const unclosed = /did not close after termination/;
   await Promise.all([
     assert.rejects(immortal.owner.close(), unclosed),

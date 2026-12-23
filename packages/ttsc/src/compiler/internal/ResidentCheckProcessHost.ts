@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
-import { performance } from "node:perf_hooks";
 import { type Interface, createInterface } from "node:readline";
+import { MessageChannel } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
@@ -23,7 +23,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * Retirement stops JSON-line assembly, drains raw output, and waits for actual
  * close. A one-second grace period starts after stdin finishes, followed by
  * forced termination and a one-second join deadline. Pending stdin writes have
- * a one-second flush deadline once the retiring call stack yields. An unjoined
+ * a one-second flush deadline, which ends a host that owes a reply and closes
+ * the input of any other one. An unjoined
  * deadline releases this client's pipes, request listeners, timers and
  * event-loop process reference while keeping joining failed; the client object
  * still holds its ChildProcess. It neither kills unrelated descendants nor
@@ -34,9 +35,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * such as a plugin's build. After it, Node runs the expired timers before it
  * delivers what happened meanwhile, so a judgment at the deadline killed
  * children whose EOF was not sent yet and gave up children that had ended well,
- * however short the block was. The flush and the join deadline therefore wait
- * until the loop has slept behind them. A loop that never sleeps postpones
- * both.
+ * however short the block was. The flush deadline therefore kills no idle host,
+ * and the join deadline first lets the loop deliver what is ready.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -332,19 +332,17 @@ export class ResidentCheckProcessHost {
     const stdin = this.child.stdin;
     if (stdin !== null && !stdin.destroyed) {
       try {
-        // EOF cannot reach the child until the owned writable pipe finishes.
-        // A blocked parent event loop must not spend the child's shutdown grace
-        // before that delivery can happen.
+        // EOF cannot reach the child until the owned writable pipe finishes,
+        // so the child's grace starts there. A host that owes a reply may not
+        // read its input, and its forced end is an ordinary stop. Any other
+        // host gets its EOF from the closed pipe, also if only a blocked loop
+        // kept the pipe from finishing.
+        this.flushDeadline = setTimeout(() => {
+          if (this.stoppedBusy) return this.forceTerminationAndJoin();
+          stdin.destroy();
+          this.startTerminationGrace();
+        }, this.grace);
         stdin.end(() => this.startTerminationGrace());
-        // Start delivery's own deadline after the caller gives Node control.
-        // This bounds an unread full pipe without charging synchronous caller
-        // work against either delivery or the child's later EOF grace.
-        queueMicrotask(() => {
-          if (this.didClose || this.terminationTimer !== undefined) return;
-          this.flushDeadline = this.afterSleep(() =>
-            this.forceTerminationAndJoin(),
-          );
-        });
         return;
       } catch {
         stdin.destroy();
@@ -373,30 +371,30 @@ export class ResidentCheckProcessHost {
   }
 
   /**
-   * Run `action` once the loop has slept behind the end of one grace period. It
-   * sleeps only if no event is ready, so it has then delivered whatever was
-   * ready at the deadline.
+   * Run `action` once this loop has delivered an end of the child that is ready
+   * now. Steady output of whoever holds the pipes cannot postpone it.
    *
-   * No number of turns tells that: on Windows one poll takes at most 128 events
-   * (`uv__poll` in libuv's `src/win/core.c`). The idle time does. Node enables
-   * it for every loop (`UV_METRICS_IDLE_TIME`), and libuv then polls without a
-   * wait first and counts only a wait that follows an empty poll
-   * (`uv__io_poll` in `src/unix/linux.c`, read in Node 22.15.0).
+   * A message between two ports passes through the queue of the loop. No number
+   * of turns could stand for it, since one turn may take only a part of that
+   * queue. On Windows the exit of a child, the end of its pipes and the message
+   * wait in one completion port, first in first out (`src/win/async.c`,
+   * `process.c` and `pipe.c` of libuv, read in Node 22.15.0). On Unix one poll
+   * takes every ready descriptor, up to 1,024 (`src/unix/linux.c`).
+   *
+   * An end takes two steps: the exit with the remaining output, then the end of
+   * the pipes, which closes them. On Unix a message may come before the other
+   * events of its own poll, so the third one follows both steps.
    */
-  private afterSleep(action: () => void): NodeJS.Timeout {
-    const due = performance.now() + this.grace;
-    let before: number | undefined;
-    const timer = setInterval(
-      () => {
-        if (performance.now() < due) return;
-        const { idle } = performance.eventLoopUtilization();
-        if (idle === (before ??= idle)) return;
-        clearInterval(timer);
+  private afterDelivery(action: () => void): void {
+    const { port1, port2 } = new MessageChannel();
+    let messages = 3;
+    for (const port of [port1, port2])
+      port.on("message", () => {
+        if (--messages > 0) return port.postMessage(undefined);
+        port.close();
         action();
-      },
-      Math.min(this.grace, SLEEP_CHECK_MS),
-    );
-    return timer;
+      });
+    port1.postMessage(undefined);
   }
 
   private forceTerminationAndJoin(): void {
@@ -409,15 +407,21 @@ export class ResidentCheckProcessHost {
         // The deadline still requires actual close, even if kill fails.
       }
     }
-    this.terminationDeadline = this.afterSleep(() => {
-      this.rejectExit?.(
-        new Error("ttsc: resident check host did not close after termination"),
-      );
-      // Reject first: destroying inherited pipes can cause Node's close event,
-      // but releasing our handles cannot prove a graceful physical join.
-      this.releaseTransport?.();
-      this.releaseTransport = undefined;
-    });
+    this.terminationDeadline = setTimeout(
+      () => this.afterDelivery(() => this.giveUpJoin()),
+      this.grace,
+    );
+  }
+
+  private giveUpJoin(): void {
+    if (this.didClose) return;
+    this.rejectExit?.(
+      new Error("ttsc: resident check host did not close after termination"),
+    );
+    // Reject first: destroying inherited pipes can cause Node's close event,
+    // but releasing our handles cannot prove a graceful physical join.
+    this.releaseTransport?.();
+    this.releaseTransport = undefined;
   }
 
   private static ignoreTransportError(): void {}
@@ -440,8 +444,6 @@ const STDERR_TAIL_LIMIT = 64 * 1024;
 const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
-
-const SLEEP_CHECK_MS = 20;
 
 /**
  * One validated reply. `programFilesHeld` tells the client about the file list
