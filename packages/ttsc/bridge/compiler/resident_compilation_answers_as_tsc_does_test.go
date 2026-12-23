@@ -227,7 +227,8 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //  5. Edit in place and load again: the previous Program is garbage afterwards.
 //     Rest the host: the Program that was checked is garbage too, nothing is
 //     asked of the disk, its changes stay compared, and the next compile answers
-//     as before.
+//     as before. Change a declaration: the table of importers that the
+//     comparison followed is dropped, and made again when it is asked for.
 //  6. Name an edited file as somebody else's input: the Program does not move,
 //     unless the file is a manifest.
 //     Leave an edit untold in an incomplete change: it is found. Edit a file
@@ -648,6 +649,12 @@ func TestResidentCompilationFollowsWhatOthersWrote(t *testing.T) {
         edited := project.compile("before the rest", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", variant)}})
         if (edited.Status != 0) != (variant == 2) {
           t.Fatalf("variant %d: status %d", variant, edited.Status)
+        }
+        // Another declaration had the comparison follow the importers of the
+        // value, of which src/reader.ts is the only one.
+        value := project.program().PathKeyForFileName(tspath.RootedFilePathFromAbsolute("/project/src/value.ts"))
+        if held, asked := HeldImporters(project.host, value); held != 0 || asked != 1 {
+          t.Errorf("variant %d: the importers of %d files are still held, and %d import the value when asked", variant, held, asked)
         }
       }
       previous := weak.Make(project.program())
