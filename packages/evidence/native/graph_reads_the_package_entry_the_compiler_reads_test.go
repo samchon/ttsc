@@ -6,7 +6,7 @@ import (
 )
 
 /**
- * Verifies a package reference starts from the declarations TypeScript reads.
+ * Verifies a package reference starts from the declarations its manifest names.
  *
  * Every manifest below is a shape some published package ships. Following
  * another file gathers a population the consumer never imports, and finding
@@ -16,11 +16,12 @@ import (
  *
  *  1. Install one package whose files each declare a differently named function.
  *  2. Select it under every manifest shape without acknowledging anything.
- *  3. Assert exactly the function of the file TypeScript reads is owed.
+ *  3. Assert exactly the function of the file that the documented order of
+ *     channels selects is owed.
  *
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a package reference `sdk` once per manifest; the only missing acknowledgement must name the function the expected entry declares.
- * @evidence contracts/testing.md#independent-expectations Each expected file is authored from TypeScript's resolution rules: a skipped byte order mark, declared `types` before a runtime entry, the first `typesVersions` range admitting the compiler, an exact path before a pattern, the longest prefix among patterns, targets in written order, and the unredirected field when none exists. In `exports` a path below `types` is a declaration whatever condition names it, `types@` needs an admitted range, and a subpath takes its exact key before the pattern with the longest prefix.
- * @evidence contracts/testing.md#distinguishing-cases Because each file declares its own name, a wrong range, a pattern taken literally, a skipped fallback or the runtime entry all owe another function or none. The rows separate a range below the compiler from one admitting it, a missing first target from a missing only target, a declared entry from one derived from `main`, and the package entry from a subpath its barrel re-exports. Conditions stand at the root of the map and below a subpath, in every nesting, and an emitted target leaves the answer to a source `main`. A pattern whose prefix and suffix overlap in the name, or that leaves nothing for its `*`, does not match.
+ * @evidence contracts/testing.md#independent-expectations The order of the channels is the contract that ITtscEvidenceGraphTypeScriptReference documents for `package`: a path below a `types` condition, whatever condition stands around or before it, then `types` or `typings`, then a runtime entry that is TypeScript. The compiler itself takes conditions as written and `exports` before `types`. Within a channel TypeScript's resolution decides: a skipped byte order mark, the first `typesVersions` range admitting the compiler, an exact path before a pattern, the longest prefix among patterns, targets in written order, the unredirected field when none exists, an admitted range for `types@`, and a `*` that may stand for nothing.
+ * @evidence contracts/testing.md#distinguishing-cases Because each file declares its own name, a wrong range, a pattern taken literally, a skipped fallback or the runtime entry all owe another function or none. The rows separate a range below the compiler from one admitting it, a missing first target from a missing only target, a declared entry from one derived from `main`, and the package entry from a subpath its barrel re-exports. Conditions stand at the root of the map and below a subpath, in every nesting, and an emitted target leaves the answer to a source `main`. A pattern that leaves nothing for its `*` matches, at its end and inside, and one whose prefix and suffix overlap in the name does not.
  * @evidence contracts/testing.md#execution-ownership TestGraphReadsThePackageEntryTheCompilerReads is a Go unit entry in the native test process; runIndexRule holds each fixture, including the node_modules package, in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
@@ -62,7 +63,9 @@ func TestGraphReadsThePackageEntryTheCompilerReads(t *testing.T) {
     {"source of a subpath", `{"types":"./barrel.d.ts","exports":{"./extra":"./source.ts"}}`, "source"},
     {"pattern of a subpath", `{"types":"./barrel.d.ts","exports":{"./*":"./deep/*.d.ts"}}`, "deep"},
     {"longest pattern of a subpath", `{"types":"./barrel.d.ts","exports":{"./*.js":{"types":"./old/index.d.ts"},"./*":{"types":"./old/index.d.ts"},"./ex*":{"types":"./deep/ex*.d.ts"},"./*a":{"types":"./old/index.d.ts"}}}`, "deep"},
-    {"patterns the subpath cannot fill", `{"types":"./barrel.d.ts","exports":{"./extra*":{"types":"./old/index.d.ts"},"./ext*tra":{"types":"./old/index.d.ts"},"./*":{"types":"./deep/*.d.ts"}}}`, "deep"},
+    {"pattern that ends where the subpath does", `{"types":"./barrel.d.ts","exports":{"./extra*":{"types":"./old/index.d.ts"},"./*":{"types":"./deep/*.d.ts"}}}`, "legacy"},
+    {"pattern around nothing", `{"types":"./barrel.d.ts","exports":{"./ext*ra":{"types":"./old/index.d.ts"},"./*":{"types":"./deep/*.d.ts"}}}`, "legacy"},
+    {"pattern whose ends overlap in the subpath", `{"types":"./barrel.d.ts","exports":{"./ext*tra":{"types":"./old/index.d.ts"},"./*":{"types":"./deep/*.d.ts"}}}`, "deep"},
     {"subpath without a map", `{"types":"./barrel.d.ts"}`, "plain"},
   } {
     t.Run(c.name, func(t *testing.T) {

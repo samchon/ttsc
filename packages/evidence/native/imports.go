@@ -304,7 +304,8 @@ func exportsEntry(raw json.RawMessage, key string, read func(json.RawMessage) st
 
 // exportsSubpath finds the target of a subpath and the text its `*` stands for.
 // An exact key wins over every pattern, then the longest prefix, then the
-// longest key.
+// longest key. As in TypeScript, and unlike in Node, the `*` may stand for
+// nothing.
 func exportsSubpath(object map[string]json.RawMessage, key string) (json.RawMessage, string) {
   if target, exact := object[key]; exact {
     return target, ""
@@ -313,7 +314,7 @@ func exportsSubpath(object map[string]json.RawMessage, key string) (json.RawMess
   best, before, matched := "", "", ""
   for pattern, value := range object {
     prefix, suffix, wildcard := strings.Cut(pattern, "*")
-    if !wildcard || len(key) <= len(prefix)+len(suffix) ||
+    if !wildcard || len(key) < len(prefix)+len(suffix) ||
       !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) {
       continue
     }
