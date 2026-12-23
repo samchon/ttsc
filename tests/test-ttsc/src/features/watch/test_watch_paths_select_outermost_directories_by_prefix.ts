@@ -87,10 +87,10 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   const asked: string[] = [];
   const links = new WatchLinkIndex(
     (location) => WatchPaths.pathKey(location, identities),
-    ((location: fs.PathLike, options?: unknown) => {
-      listed.push(String(location));
-      return fs.readdirSync(location, options as never);
-    }) as typeof fs.readdirSync,
+    (location) => {
+      listed.push(location);
+      return fs.readdirSync(location, { withFileTypes: true });
+    },
     (location) => {
       asked.push(location);
       return fs.lstatSync(location).isSymbolicLink();
@@ -173,10 +173,10 @@ export function test_watch_paths_select_outermost_directories_by_prefix(): void 
   // Two entries that differ only in case are two answers where the keys say so.
   const cased = new WatchLinkIndex(
     (location) => location,
-    (() => [
+    () => [
       { isSymbolicLink: () => true, name: "Data" },
       { isSymbolicLink: () => false, name: "data" },
-    ]) as unknown as typeof fs.readdirSync,
+    ],
     () => true,
   );
   assert.deepEqual(

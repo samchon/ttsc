@@ -43,13 +43,14 @@ export class WatchLinkIndex {
 
   /**
    * @param keyOf The caller's path key, equal for spellings of one entry.
-   * @param readDirectory The directory listing; native `readdirSync` by
-   *   default.
+   * @param readDirectory The entries of one directory, each with its own kind.
    * @param isLink The confirmation of one entry; native `lstatSync` by default.
    */
   public constructor(
     private readonly keyOf: (location: string) => string,
-    private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
+    private readonly readDirectory: (
+      directory: string,
+    ) => readonly Pick<fs.Dirent, "isSymbolicLink" | "name">[],
     private readonly isLink: (location: string) => boolean = isSymbolicLink,
   ) {}
 
@@ -73,7 +74,7 @@ export class WatchLinkIndex {
     if (entries === undefined) {
       entries = new Map();
       try {
-        for (const entry of this.readDirectory(parent, { withFileTypes: true }))
+        for (const entry of this.readDirectory(parent))
           if (entry.isSymbolicLink())
             entries.set(this.keyOf(path.join(parent, entry.name)), undefined);
       } catch {

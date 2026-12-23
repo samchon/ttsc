@@ -182,8 +182,7 @@ export class WatchTopology {
    */
   private readonly links = new WatchLinkIndex(
     (location) => this.pathKey(location),
-    ((directory: string) =>
-      this.listDirectory(directory)) as typeof fs.readdirSync,
+    (directory) => this.listDirectory(directory),
   );
   private readonly linkedFiles = new Map<string, string>();
   private linkHolders: ReadonlyMap<string, string> | undefined;
