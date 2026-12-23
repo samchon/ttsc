@@ -36,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification createRollupCachedModuleProof runs over real record files, with the bridge's one question supplied.
  * @evidence contracts/testing.md#independent-expectations Node's SHA-256 over the record's bytes gives each digest, and each answer follows from which proof still holds.
- * @evidence contracts/testing.md#distinguishing-cases Equal and other options, no project, no, null, malformed and orphaned deliveries, another storage policy at the same path, a record moved between and inside builds, a read-only record, and a bridge that owes or does not.
+ * @evidence contracts/testing.md#distinguishing-cases Equal and other options, no project, no, null, malformed and orphaned deliveries, another storage policy at the same path, a record moved between and inside builds, a read-only record, and a bridge that owes or does not. The read-only record needs an account that file permissions bind, so it is not asked as the POSIX superuser.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over temporary records. No Rollup, watcher or compiler runs.
  */
 export function test_rollup_cache_serves_a_delivery_only_under_its_options_and_record(): void {

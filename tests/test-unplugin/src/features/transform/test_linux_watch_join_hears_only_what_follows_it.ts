@@ -89,13 +89,13 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
     route({ id: 1, name: "a.ts", type: "change" });
     assert.deepEqual(heard.splice(0), ["opener change a.ts"]);
 
-    // 2. A joiner does not hear the tail written before it joined.
+    // A joiner does not hear the tail written before it joined.
     const joiner = subscribe("joiner", source);
     assert.deepEqual(sent.splice(0), [{ id: 2, op: "sync" }]);
     route({ id: 1, name: "b.ts", type: "change" });
     assert.deepEqual(heard.splice(0), ["opener change b.ts"]);
 
-    // 3. It hears the very next line after the answer.
+    // 2. It hears the very next line after the answer.
     route({ id: 2, synced: true });
     route({ id: 1, name: "c.ts", type: "rename" });
     assert.deepEqual(heard.splice(0), [
@@ -104,7 +104,7 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
     ]);
     assert.equal(await joiner.ready, true);
 
-    // 4. Joining a watch that is not live yet waits for the join's own sync.
+    // Joining a watch that is not live yet waits for the join's own sync.
     const early = subscribe("early", types);
     const late = subscribe("late", types);
     assert.deepEqual(sent.splice(0), [
@@ -122,7 +122,7 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
     ]);
     assert.deepEqual([await early.ready, await late.ready], [true, true]);
 
-    // 5. A join the helper never answers is not live.
+    // 3. A join the helper never answers is not live.
     const unanswered = subscribe("unanswered", source);
     assert.deepEqual(sent.splice(0), [{ id: 5, op: "sync" }]);
     helper.syncs.get(5)!(false);
@@ -143,6 +143,8 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
       "opener change d.ts",
       "joiner change d.ts",
     ]);
+
+    // 4. The last subscriber of a directory takes its watch along.
     for (const subscription of [opener, joiner, early, late, unanswered]) {
       subscription.close();
     }

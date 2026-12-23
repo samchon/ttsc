@@ -211,7 +211,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   }
   assert.equal(compiles, compiled, "every kept result is adopted unchanged");
 
-  // 4. Another process publishes while the prune moves two unnamed payloads
+  // Another process publishes while the prune moves two unnamed payloads
   // aside, and another prune removes a payload of the manifest renamed here.
   const text = 'export const kind = "named meanwhile";\n';
   const named = sha256(text);
@@ -249,7 +249,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
   assert.ok(payloads().includes(sha256(own)), "a removed one is written again");
   assert.equal(payloads().includes(orphan), false, "an orphan is removed");
 
-  // 5. The operations of one edit are the same for any project size.
+  // 4. The operations of one edit are the same for any project size.
   const small = await editOneModule(2);
   const large40 = await editOneModule(40);
   assert.deepEqual(large40, small);

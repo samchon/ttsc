@@ -36,8 +36,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * 3. Register actual raw webpack/Rspack hooks against captured compiler inputs;
  *    equal options share a pair, closing both watch sessions preserves it, one
  *    compiler shutdown preserves it and the last drops it.
- * 4. Contrast Vite owner overlap, final serve reset, ordinary build grace and
- *    watch retention, including mode values and an end arriving after close.
+ * 4. Run the phases of Rollup and Rolldown, the servers and builds of Vite, and
+ *    the starts and disposals of esbuild, and require each to hold its cache
+ *    until its own session ends.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createEsbuildBuildLifecycle, createViteBuildLifecycle, createTransformCacheLease, beginTtscTransformBuild, sharedBuildTransformCache and actual raw webpack/Rspack registration, watchClose and shutdown callbacks; exact promise and pair identity after both session closures and controlled idle distinguish premature compiler-lease reclamation and stale registry retention.
  * @evidence contracts/testing.md#independent-expectations Active owners and ordinary pass boundaries retain the same promise; final idle removes it. Literal tap names, one restoration rule, 2000ms requested grace and callback cancellation specify independent ownership expectations, not compile counts.

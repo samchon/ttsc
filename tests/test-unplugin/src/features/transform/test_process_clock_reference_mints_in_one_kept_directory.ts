@@ -119,7 +119,7 @@ export function test_process_clock_reference_mints_in_one_kept_directory(): void
     "refusal leaves actual probe bytes untouched",
   );
 
-  // 4. Unknown root identity cannot prove that a probe lies outside it.
+  // Unknown root identity cannot prove that a probe lies outside it.
   for (const code of ["EIO", "EACCES"]) {
     const deniedRoot = path.join(project, "unresolved-root");
     fs.mkdirSync(deniedRoot, { recursive: true });
