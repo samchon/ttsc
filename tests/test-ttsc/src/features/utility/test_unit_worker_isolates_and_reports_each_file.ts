@@ -20,7 +20,7 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next.
  * 4. Let a case leave a deed for after its report, while the next file runs and
- *    after the last one, and require its own name and file on the report.
+ *    after the last one, and require its own name, file and stack on the report.
  * 5. End the work by command, end the pipe as POSIX and as Windows do, and fail
  *    it in another way.
  *
@@ -116,7 +116,8 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     const entered: string[] = [];
     const printed: string[] = [];
     const receipts: string[] = [];
-    const { enter, refuse } = createUnitRefusals();
+    const strays: string[] = [];
+    const { enter, refuse } = createUnitRefusals((deed) => strays.push(deed));
     let directory = "package";
     let clock = 0;
     const state = {
@@ -188,22 +189,26 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
       printed,
       receipts,
       state,
-      reports: () =>
-        written
+      reports: () => {
+        assert.deepEqual(strays, [], "every deed here belongs to a case");
+        return written
           .toString("utf8")
           .split("\n")
           .filter(Boolean)
           .map((line) => JSON.parse(line) as UnitWorkerPool.Report)
           .map((report) => {
-            if (report.type === "entered") return "entered";
             if (report.type === "settled")
               return report.results.map(
                 ({ name, status }) => `${name} ${status}`,
               );
-            const { deed, file, name } = report;
-            assert.equal(path.dirname(file), root);
-            return `${path.basename(file)}: ${name} tried to ${deed}`;
-          }),
+            const { by, deed, stack } = report;
+            assert.ok(by);
+            assert.equal(path.dirname(by.file), root);
+            const file = path.basename(by.file);
+            assert.ok(stack.includes(file), stack);
+            return `${file}: ${by.name} tried to ${deed}`;
+          });
+      },
     };
   };
 
@@ -213,38 +218,24 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   assert.equal(all.state.exitCode, undefined);
   // Each deed is told before the file settles, and the outcome stays the case's.
   assert.deepEqual(all.reports(), [
-    "entered",
     ["test_missing failed"],
-    "entered",
     ["test_misnamed failed"],
-    "entered",
     ["test_noncallable failed"],
-    "entered",
     ["test_import_throws failed"],
-    "entered",
     "test_import_starts.ts: test_import_starts tried to start go version",
     ["test_import_starts returned"],
-    "entered",
     "test_import_starts_late.ts: test_import_starts_late tried to start go list",
     ["test_import_starts_late returned"],
-    "entered",
     ["test_healthy returned", "test_second returned"],
-    "entered",
     ["test_skips skipped"],
-    "entered",
     ["test_throws failed", "test_throws_then_returns returned"],
-    "entered",
     "test_swallows.ts: test_swallows tried to start go env",
     "test_swallows.ts: test_swallows tried to start git",
     ["test_swallows skipped"],
-    "entered",
     "test_swallows_late.ts: test_swallows_late tried to start go build",
     ["test_swallows_late returned", "test_swallows_late_then_returns returned"],
-    "entered",
     ["test_exit_code returned", "test_exit_code failed"],
-    "entered",
     ["test_changes returned"],
-    "entered",
     ["test_observes returned"],
   ]);
   assert.deepEqual(all.ran, [
@@ -293,19 +284,13 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   const leaving = await serve(["test_leaves", "test_follows"]);
   assert.deepEqual(leaving.ran, ["follows"]);
   assert.deepEqual(leaving.reports(), [
-    "entered",
     ["test_leaves returned"],
-    "entered",
     leftover,
     ["test_follows returned"],
   ]);
   const last = await serve(["test_leaves"]);
   await shared.left;
-  assert.deepEqual(last.reports(), [
-    "entered",
-    ["test_leaves returned"],
-    leftover,
-  ]);
+  assert.deepEqual(last.reports(), [["test_leaves returned"], leftover]);
 
   const receipts = await serve(
     ["test_import_throws", "test_healthy", "test_skips", "test_throws"],
@@ -339,7 +324,6 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   };
   for (const closed of [() => 0, closing("ECONNRESET")])
     assert.deepEqual((await serve(["test_skips"], closed)).reports(), [
-      "entered",
       ["test_skips skipped"],
     ]);
   await assert.rejects(serve(["test_skips"], closing("EIO")), {

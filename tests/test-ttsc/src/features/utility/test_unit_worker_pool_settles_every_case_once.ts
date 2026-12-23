@@ -14,10 +14,14 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  * its worker, and starts each worker the same way.
  *
  * 1. Let one lane meet every end a worker can have, and compare each outcome, its
- *    output, the workers it took and the exact start of each.
- * 2. Refuse the start itself, and let a worker end before its first case.
+ *    output, the workers it took and the exact start of each. An end after other
+ *    files fails the run, and the file runs again in a new worker.
+ * 2. Refuse the start itself, with and without streams, and let a worker end
+ *    before its first case.
  * 3. Report refused deeds of the running case, of an earlier one during another
- *    case, and of the last one after the last file. Each names its own case.
+ *    case, of the last one after the last file, and of no known case. Each names
+ *    its own case or none. Let one of an earlier case end the worker, and
+ *    require the innocent file's own outcome.
  * 4. Let a case wait after its refused deed, and a worker stay after its last
  *    file, and require the end of both long before the limit of a case.
  * 5. Let two cases wait for each other in a package that has more work than its
@@ -27,20 +31,21 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
  * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.
- * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. A deed of the running file differs from one of a settled file, and the innocent case beside either keeps its outcome. A second name of a temporary variable must not survive.
+ * @evidence contracts/testing.md#distinguishing-cases A signal, a successful exit, an end between two cases, an end before the first, a refused start, silence past the limit, a split report, a failing exit after the last case and no exit after it each differ from an ordinary settlement. The same end of a worker's first file and of a later one differ. A deed of the running file differs from one of a settled file and from one without a case, and the innocent case beside each keeps its outcome, also when the deed ends the worker. A second name of a temporary variable must not survive.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the folder. What the worker does with a command belongs to test_unit_worker_isolates_and_reports_each_file.
  */
 export async function test_unit_worker_pool_settles_every_case_once(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-unit-worker-pool-");
   const settled = (worker: FakeWorker, name: string): void =>
-    worker.report({ type: "entered" }, returned(name));
+    worker.report(returned(name));
   const run = async (
     names: string[],
     behaviors: Record<string, Behavior>,
     options: {
       size?: number;
       owner?: EventEmitter;
-      refused?: boolean;
+      /** How Node refuses each start. */
+      refused?: { streams: boolean };
       grace?: number;
       limit?: number;
     } = {},
@@ -49,6 +54,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     const outcomes: string[] = [];
     const outputs = new Map<string, string>();
     const broken: string[] = [];
+    const explanations: string[] = [];
     const noticed = new Set<string>();
     /** What the run's folder holds at each start of a worker. */
     const lanes: string[][] = [];
@@ -74,9 +80,14 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         workers.push(worker);
         lanes.push(fs.readdirSync(root).sort());
         if (options.refused) {
+          const { streams } = options.refused;
+          if (!streams) worker.stdio = undefined;
           worker.behave = () => undefined;
           setImmediate(() =>
-            worker.emit("error", new Error("spawn node ENOENT")),
+            worker.emit(
+              "error",
+              new Error(`spawn node ${streams ? "ENOENT" : "EMFILE"}`),
+            ),
           );
         }
         return worker;
@@ -88,9 +99,20 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
         outputs.set(path.basename(unit.file, ".ts"), output);
       },
       onNotice: (unit) => noticed.add(path.basename(unit.file, ".ts")),
-      onBroken: (message) => broken.push(message),
+      onBroken: (message, explanation) => {
+        broken.push(message);
+        explanations.push(explanation);
+      },
     });
-    return { workers, outcomes, outputs, broken, noticed, lanes };
+    return {
+      workers,
+      outcomes,
+      outputs,
+      broken,
+      explanations,
+      noticed,
+      lanes,
+    };
   };
 
   const ends = await run(
@@ -107,34 +129,25 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     ],
     {
       test_a_reports_in_parts: (worker, name) => {
-        const text = lines({ type: "entered" }, returned(name));
+        const text = lines(returned(name));
         worker.channel.push(text.slice(0, 30));
         setImmediate(() => worker.channel.push(text.slice(30)));
       },
-      test_a_exits: (worker) => {
-        worker.report({ type: "entered" });
-        worker.close(0, null);
-      },
-      test_a_is_killed: (worker) => {
-        worker.report({ type: "entered" });
-        worker.close(null, "SIGKILL");
-      },
+      test_a_exits: (worker) => worker.close(0, null),
+      test_a_is_killed: (worker) => worker.close(null, "SIGKILL"),
       test_a_breaks_the_next: (worker, name) => {
         settled(worker, name);
         worker.behave = () => worker.close(5, null);
       },
-      test_a_hangs: (worker) => worker.report({ type: "entered" }),
+      test_a_hangs: () => undefined,
       test_a_leaves_two_results: (worker, name) =>
-        worker.report(
-          { type: "entered" },
-          {
-            type: "settled",
-            results: [
-              { name, status: "returned", milliseconds: 1 },
-              { name: "test_extra", status: "skipped", milliseconds: 1 },
-            ],
-          },
-        ),
+        worker.report({
+          type: "settled",
+          results: [
+            { name, status: "returned", milliseconds: 1 },
+            { name: "test_extra", status: "skipped", milliseconds: 1 },
+          ],
+        }),
       test_a_fails_at_the_end: (worker, name) => {
         settled(worker, name);
         worker.end = () => worker.close(4, null);
@@ -160,14 +173,20 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   assert.match(ends.outputs.get("test_a_is_killed")!, /\(signal SIGKILL\)/);
   assert.match(ends.outputs.get("test_a_hangs")!, /ran longer than 200 ms/);
   assert.ok(ends.noticed.has("test_a_hangs"));
-  assert.equal(ends.broken.length, 2, ends.broken.join("\n"));
-  assert.match(ends.broken[0]!, /test_a_breaks_the_next\.ts \(exit code 5\)/);
-  assert.match(ends.broken[1]!, /exit code 4.*test_a_fails_at_the_end/);
+  const broken = [
+    /test_a_exits\.ts settled \(exit code 0\).*test_a_reports_in_parts\.ts/,
+    /test_a_is_next\.ts settled \(exit code 5\).*test_a_breaks_the_next\.ts/,
+    /test_a_hangs\.ts settled \(.*longer than 200 ms\).*test_a_is_next\.ts/,
+    /exit code 4.*test_a_fails_at_the_end/,
+  ];
+  assert.equal(ends.broken.length, broken.length, ends.broken.join("\n"));
+  for (const [index, pattern] of broken.entries())
+    assert.match(ends.broken[index]!, pattern);
 
   // Only the ends of a worker lead to a new one.
   assert.deepEqual(
     ends.workers.map(({ signals }) => signals),
-    [[], [], [], ["SIGKILL"], []],
+    [[], [], [], [], ["SIGKILL"], ["SIGKILL"], []],
   );
   const utils = (name: string): URL =>
     new URL(`../../../../utils/src/internal/${name}`, import.meta.url);
@@ -202,9 +221,14 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   }
   assert.equal(folders.size, ends.workers.length);
 
-  const refused = await run(["test_a"], {}, { refused: true });
-  assert.deepEqual(refused.outcomes, ["test_a failed"]);
-  assert.match(refused.outputs.get("test_a")!, /spawn node ENOENT/);
+  for (const [streams, code] of [
+    [true, "ENOENT"],
+    [false, "EMFILE"],
+  ] as const) {
+    const refused = await run(["test_a"], {}, { refused: { streams } });
+    assert.deepEqual(refused.outcomes, ["test_a failed"]);
+    assert.ok(refused.outputs.get("test_a")!.includes(`spawn node ${code}`));
+  }
   const stillborn = await run(["test_a", "test_a_next"], {
     test_a: (worker) => worker.close(1, null),
   });
@@ -214,18 +238,30 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   ]);
   assert.deepEqual(stillborn.broken, []);
 
-  const refusal = (name: string, deed: string): UnitWorkerPool.Report => ({
+  const refusal = (
+    name: string | undefined,
+    deed: string,
+  ): UnitWorkerPool.Report => ({
     type: "refused",
-    file: path.join(root, "cases", `${name}.ts`),
-    name,
+    ...(name === undefined
+      ? {}
+      : { by: { file: path.join(root, "cases", `${name}.ts`), name } }),
     deed,
+    stack: `STACK of ${deed}`,
   });
+  let struck = 0;
   const deeds = await run(
-    ["test_a_swallows", "test_a_leaves", "test_a_is_innocent", "test_a_last"],
+    [
+      "test_a_swallows",
+      "test_a_leaves",
+      "test_a_is_innocent",
+      "test_a_is_struck",
+      "test_a_last",
+    ],
     {
       test_a_swallows: (worker, name) =>
         worker.report(
-          { type: "entered" },
+          refusal(name, "start git"),
           refusal(name, "start git"),
           refusal(name, "start go"),
           {
@@ -239,15 +275,24 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
       // An interval of the settled case still runs.
       test_a_is_innocent: (worker, name) =>
         worker.report(
-          { type: "entered" },
           refusal("test_a_leaves", "start git"),
           refusal("test_a_leaves", "start git"),
+          refusal(undefined, "start hg"),
           returned(name),
         ),
+      // Nobody catches the refusal in a timer the settled case left.
+      test_a_is_struck: (worker, name) => {
+        if (++struck === 2) return settled(worker, name);
+        worker.report(refusal("test_a_leaves", "start svn"));
+        worker.close(1, null);
+      },
       test_a_last: (worker, name) => {
         settled(worker, name);
         worker.end = () => {
-          worker.report(refusal(name, "start go"));
+          worker.report(
+            refusal(name, "start go"),
+            refusal(undefined, "start tsc"),
+          );
           worker.close(0, null);
         };
       },
@@ -258,16 +303,32 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     "test_beside returned",
     "test_a_leaves returned",
     "test_a_is_innocent returned",
+    "test_a_is_struck returned",
     "test_a_last returned",
   ]);
   assert.equal(
     deeds.outputs.get("test_a_swallows"),
-    "<test_a_swallows>test_a_swallows tried to start git, start go\n",
+    [
+      "<test_a_swallows>test_a_swallows tried to start git",
+      "STACK of start git",
+      "test_a_swallows tried to start go",
+      "STACK of start go\n",
+    ].join("\n"),
   );
-  assert.equal(deeds.broken.length, 2, deeds.broken.join("\n"));
-  assert.match(deeds.broken[0]!, /^test_a_leaves tried to start git after/);
-  assert.match(deeds.broken[1]!, /^test_a_last tried to start go after/);
-  assert.equal(deeds.workers.length, 1);
+  const told: [message: RegExp, explanation: string][] = [
+    [/^test_a_leaves tried to start git after/, "STACK of start git\n"],
+    [/outside every known case .* start hg$/, "STACK of start hg\n"],
+    [/^test_a_leaves tried to start svn after/, "STACK of start svn\n"],
+    [/test_a_is_struck\.ts settled \(exit code 1\)/, "<test_a_is_struck>"],
+    [/^test_a_last tried to start go after/, "STACK of start go\n"],
+    [/outside every known case .* start tsc$/, "STACK of start tsc\n"],
+  ];
+  assert.equal(deeds.broken.length, told.length, deeds.broken.join("\n"));
+  for (const [index, [message, explanation]] of told.entries()) {
+    assert.match(deeds.broken[index]!, message);
+    assert.equal(deeds.explanations[index], explanation);
+  }
+  assert.equal(deeds.workers.length, 2);
 
   // Neither waits for the limit of a case: one after its refused deed, and one
   // whose thread is blocked by what its last case left.
@@ -276,7 +337,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     ["test_a"],
     {
       test_a: (worker, name) =>
-        worker.report({ type: "entered" }, refusal(name, "start git")),
+        worker.report(refusal(name, "start git")),
     },
     patient,
   );
@@ -284,7 +345,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
   assert.deepEqual(refusedWait.workers[0]!.signals, ["SIGKILL"]);
   assert.match(
     refusedWait.outputs.get("test_a")!,
-    /tried to start git\n.*ran longer than 200 ms after a refused deed/,
+    /tried to start git\nSTACK of start git\n.*ran longer than 200 ms after a refused deed/,
   );
   const stuck = await run(
     ["test_a"],
@@ -330,8 +391,7 @@ export async function test_unit_worker_pool_settles_every_case_once(): Promise<v
     },
   });
   let hanging = 0;
-  const hang: Behavior = (worker) => {
-    worker.report({ type: "entered" });
+  const hang: Behavior = () => {
     if (++hanging === 2) setImmediate(() => owner.emit("SIGINT"));
   };
   const interrupted = await run(
@@ -366,7 +426,8 @@ const lines = (...reports: UnitWorkerPool.Report[]): string =>
 class FakeWorker extends EventEmitter {
   public readonly signals: string[] = [];
   public readonly channel: Duplex;
-  public readonly stdio: unknown[];
+  /** Absent when Node had no descriptor for the streams. */
+  public stdio: unknown[] | undefined;
   /** What the worker does once the pool has no file for it. */
   public end: () => void = () => this.close(0, null);
   public behave: Behavior;
@@ -382,7 +443,7 @@ class FakeWorker extends EventEmitter {
       fs.writeSync(log, `<${name}>`);
       const behavior = behaviors[name];
       if (behavior) behavior(worker, name);
-      else worker.report({ type: "entered" }, returned(name));
+      else worker.report(returned(name));
     };
     this.channel = new Duplex({
       read: () => undefined,

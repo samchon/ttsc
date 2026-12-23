@@ -14,10 +14,15 @@
  * have changed the environment by then. Node itself strips the types below,
  * because the loaders are not registered yet.
  *
+ * A deed of no known case goes to the pool over the worker's pipe, whose
+ * descriptor every thread of the process shares. A thread names no case, since
+ * several can use one thread. A write waits while the worker reads the pipe on
+ * Windows, which is short: the pool answers each report of a file at once.
+ *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike, and its shared globals.
- * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads. Its worker opens cases with enterCase, and the unit loader's own guard refuses with refuse.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case.
- * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload and what a thread gets.
+ * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase and reports with write, and the unit loader's own guard refuses with refuse.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case. A refusal in any thread, and before the first case, reaches the pool.
+ * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload, what a thread gets and how a deed without a case is told.
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folders are named by both their given and their physical spelling, which differ on Windows and macOS.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The module chooses no algorithm.
  * @evidence contracts/performance.md#reuse-equivalent-work The guard is installed once per thread, and threads reuse the folders of their process.
@@ -38,6 +43,13 @@ const { guardUnitConnections } = require("./guardUnitConnections.ts");
 const { guardUnitGlobals } = require("./guardUnitGlobals.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
 const { guardUnitWrites } = require("./guardUnitWrites.ts");
+const { writeUnitReport } = require("./writeUnitReport.ts");
+
+// Cases may replace functions of the builtin modules. The protocol keeps its own.
+const { writeSync } = fs;
+// The pool's pipe. The guard's own case gives the threads it starts a file.
+const channel = workerThreads.getEnvironmentData("ttsc-unit-channel") ?? 3;
+const write = (bytes) => writeSync(channel, bytes);
 
 const PLACES = "ttsc-unit-places";
 const checkout = path.resolve(__dirname, "../../../..");
@@ -73,8 +85,10 @@ function places() {
   return found;
 }
 
-const { enter, refuse } = createUnitRefusals();
-guardUnitProcesses(childProcess, answerDirectoryCaseQuery, refuse);
+const { enter, refuse } = createUnitRefusals((deed, stack) =>
+  writeUnitReport(write, { type: "refused", deed, stack }),
+);
+guardUnitProcesses(childProcess, process, answerDirectoryCaseQuery, refuse);
 guardUnitConnections(net, refuse);
 guardUnitWrites(
   fs,
@@ -131,4 +145,4 @@ AsyncLocalStorage.snapshot()(() => {
   if (refusals().length !== 4) throw new Error("The unit guard is not active");
 });
 
-module.exports = { enterCase: enter, refuse };
+module.exports = { enterCase: enter, refuse, write };

@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 
 import type { UnitWorkerPool } from "./UnitWorkerPool";
+import { writeUnitReport } from "./writeUnitReport";
 
 /**
  * Run the case files a pool names until it names none or closes the pipe.
@@ -17,8 +18,8 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  * because a case can block this thread and every timer in it.
  *
  * @param host The worker's pipe, process and unit guard.
- * @evidence contracts/common.md#principled-implementation Each command yields one entry report before the import and one settlement after the restored state, so an early end belongs to exactly one file. A deed is reported before the error reaches the case, so nothing the case does later can lose it.
- * @evidence contracts/common.md#clear-and-simple-design The loop, framing and outcome of a case live here; reaching the real process belongs to unitWorker, and scheduling, limits and refused deeds to UnitWorkerPool.
+ * @evidence contracts/common.md#principled-implementation Each command yields one settlement after the restored state, so a file without one has not finished. A deed is reported before the error reaches the case, so nothing the case does later can lose it.
+ * @evidence contracts/common.md#clear-and-simple-design The loop and the outcome of a case live here; the form of a report belongs to writeUnitReport, reaching the real process belongs to unitWorker, and scheduling, limits and refused deeds to UnitWorkerPool.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An import failure, a missing callable and a left exit code are failures of their own, and no outcome is replaced or retried.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state the protocol, why the read blocks and why nothing is judged or limited here.
  * @evidence contracts/portability.md#os-neutral-implementation A closed pipe is an empty read on POSIX and an error on Windows, and both end the loop. Case files keep native paths until they become module URLs.
@@ -28,20 +29,17 @@ import type { UnitWorkerPool } from "./UnitWorkerPool";
  */
 export async function serveUnitCases(host: IHost): Promise<void> {
   const { state } = host;
-  const send = (report: UnitWorkerPool.Report): void => {
-    let bytes = Buffer.from(JSON.stringify(report) + "\n");
-    while (bytes.length) bytes = bytes.subarray(host.write(bytes));
-  };
+  const send = (report: UnitWorkerPool.Report): void =>
+    writeUnitReport(host.write, report);
   const receive = createReceiver(host);
   // Every case starts with the environment the worker started with.
   const environment = { ...state.env };
   for (let file = receive(); file !== undefined; file = receive()) {
     const current = file;
-    send({ type: "entered" });
     const directory = state.cwd();
     const results = await runFile(host, file, (name) =>
-      host.enterCase(name, (deed) =>
-        send({ type: "refused", file: current, name, deed }),
+      host.enterCase(name, (deed, stack) =>
+        send({ type: "refused", by: { file: current, name }, deed, stack }),
       ),
     );
     // Node ends the process for a rejection nobody handled once the promises
@@ -206,9 +204,12 @@ interface IHost {
   now(): number;
   /**
    * Open a case for the unit guard. `onRefused` receives each deed refused to
-   * it as it happens, also after the case.
+   * it as it happens, also after the case, and the stack that asked for it.
    */
-  enterCase(name: string, onRefused: (deed: string) => void): void;
+  enterCase(
+    name: string,
+    onRefused: (deed: string, stack: string) => void,
+  ): void;
   /** Process state that cases may change. */
   state: Pick<NodeJS.Process, "chdir" | "cwd" | "env" | "exitCode">;
   pid: number;

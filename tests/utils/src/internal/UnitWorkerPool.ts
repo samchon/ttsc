@@ -1,7 +1,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import type { Duplex } from "node:stream";
+import { Duplex } from "node:stream";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -15,14 +15,18 @@ import { fileURLToPath } from "node:url";
  * `process.send` and `process.connected`.
  *
  * The pool judges every deed the unit guard refused, by the case that caused
- * it: before the file settled it fails that case, and afterwards the run. The
- * pool also holds every time limit, because a case can block its worker's
- * thread and each timer in it.
+ * it: before the file settled it fails that case, and afterwards the run, as
+ * does a deed of no known case. The pool also holds every time limit, because a
+ * case can block its worker's thread and each timer in it.
  *
- * @evidence contracts/common.md#principled-implementation Process separation isolates the state cases mutate; each file's outcome comes from the report of the worker that ran it or from that worker's actual end. No verdict depends on when a deed arrives, only on whose it is.
+ * What an earlier file left in a worker can end or block it while a later one
+ * runs. Such an end fails the run, and the later file runs again in a new
+ * worker, where only its own end can stop it.
+ *
+ * @evidence contracts/common.md#principled-implementation Process separation isolates the state cases mutate; each file's outcome comes from the report of the worker that ran it or from the end of a worker that ran nothing else. No verdict depends on when a deed arrives, only on whose it is.
  * @evidence contracts/common.md#clear-and-simple-design The pool owns scheduling, worker lifetime and output capture. Discovery, printing and the verdict belong to TestExecutor, and importing and running a file belong to serveUnitCases.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No case is retried after it was entered, and a worker that ends early fails its case instead of passing as finished.
- * @evidence contracts/common.md#meaningful-documentation The paragraphs state why cases need processes, what a worker owns, why the pipe is not an IPC channel and why deeds and limits are the pool's.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No failed case is retried. A worker that ends early always fails the run, also where its file runs again to learn that file's own outcome.
+ * @evidence contracts/common.md#meaningful-documentation The paragraphs state why cases need processes, what a worker owns, why the pipe is not an IPC channel, why deeds and limits are the pool's and when a file runs again.
  * @evidence contracts/portability.md#os-neutral-implementation Node's spawn, descriptors and native paths serve Windows and POSIX alike; TEMP, TMP and TMPDIR cover the readers of both, and USERPROFILE those of the Windows profile's own temporary folder.
  * @evidence contracts/performance.md#efficient-algorithms Work is bounded by the case count and at most `size` cases overlap. The package with the most waiting files per worker gets the next free one, so packages finish together.
  * @evidence contracts/performance.md#reuse-equivalent-work One worker loads the product once for all files it runs. Outcomes are never reused.
@@ -86,25 +90,29 @@ export namespace UnitWorkerPool {
   }
 
   /**
-   * Tells the pool that a worker entered or settled the file it was given, or
-   * that the unit guard refused a deed.
+   * Tells the pool that a worker settled the file it was given, or that the unit
+   * guard refused a deed.
    *
-   * `entered` separates a worker that died in this file from one that an
-   * earlier file broke. `refused` names the file and case that caused the deed,
-   * which need not be the running ones.
+   * `by` names the file and case that caused the deed, which need not be the
+   * running ones. It is absent where nothing tells the case. `stack` shows the
+   * code that asked.
    *
-   * @evidence contracts/common.md#principled-implementation Entry and settlement are the two events that decide whom an early end belongs to, and a deed carries its own origin.
+   * @evidence contracts/common.md#principled-implementation Only a settlement finishes a file, and a deed carries its own origin or none.
    * @evidence contracts/common.md#clear-and-simple-design A discriminated union carries results only where they exist.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing report is never read as success.
-   * @evidence contracts/common.md#meaningful-documentation The paragraph explains why entry is reported at all and whose deed is named.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing report is never read as success, and an unknown origin is never filled with the running case.
+   * @evidence contracts/common.md#meaningful-documentation The paragraph explains whose deed is named and when no name is given.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The union holds no path or platform fact.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The union holds data and chooses no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The union defines no reuse.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The union owns no resource.
    */
   export type Report =
-    | { type: "entered" }
-    | { type: "refused"; file: string; name: string; deed: string }
+    | {
+        type: "refused";
+        by?: { file: string; name: string };
+        deed: string;
+        stack: string;
+      }
     | { type: "settled"; results: IResult[] };
 
   /**
@@ -168,28 +176,29 @@ export namespace UnitWorkerPool {
      */
     onNotice: (unit: ICase, milliseconds: number) => void;
     /**
-     * Receives a worker that broke outside a file, and what it printed. A deed
-     * refused to a case whose file had settled arrives here too.
+     * Receives a failure that belongs to no single file, and what explains it:
+     * an end of a worker that ran several, with what it printed, or a refused
+     * deed of a settled or unknown case, with its stack.
      *
-     * @evidence contracts/common.md#principled-implementation Such an end belongs to no single file, so the message names the last one the worker had settled; a deed names the case that caused it.
+     * @evidence contracts/common.md#principled-implementation The message about an end names the last file the worker had settled, and the one it was given; a deed names the case that caused it, if any is known.
      * @evidence contracts/common.md#clear-and-simple-design A separate callback keeps file outcomes free of worker failures.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller learns of a broken worker even when every file has passed.
-     * @evidence contracts/common.md#meaningful-documentation The headline separates this end from the failure of a file.
+     * @evidence contracts/common.md#meaningful-documentation The headline separates these failures from that of a file and lists each.
      * @evidenceExclude contracts/portability.md#os-neutral-implementation The signature holds no path or platform fact of its own.
      * @evidenceExclude contracts/performance.md#efficient-algorithms The signature chooses no algorithm.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature defines no reuse.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires nothing; the pool closes the worker's pipe and log.
      */
-    onBroken: (message: string, output: string) => void;
+    onBroken: (message: string, explanation: string) => void;
   }
 
   /**
-   * Run every case file once and join all workers.
+   * Run every case file to one outcome and join all workers.
    *
    * @evidence contracts/common.md#principled-implementation Each of `size` lanes keeps one worker, hands it one file and waits for that file's settlement or the worker's end before it goes on.
-   * @evidence contracts/common.md#clear-and-simple-design Lanes share one queue per package and one choice rule; there is no priority, retry or dependency between cases.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A file returns to the queue only when its worker ended before it entered the file, and the end is reported as a failure of its own.
-   * @evidence contracts/common.md#meaningful-documentation The headline states completion: every file ran and no worker is left.
+   * @evidence contracts/common.md#clear-and-simple-design Lanes share one queue per package and one choice rule; there is no priority or dependency between cases.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A file runs again only when its worker had run others before and ended without its outcome. That end is reported as a failure of its own, so the run cannot pass.
+   * @evidence contracts/common.md#meaningful-documentation The headline states completion: every file has its outcome and no worker is left.
    * @evidence contracts/portability.md#os-neutral-implementation Workers are spawned without a shell and observed through Node's process and stream events on every platform.
    * @evidence contracts/performance.md#efficient-algorithms Every choice of a package costs O(P) for P packages; the rest is one round trip per file.
    * @evidence contracts/performance.md#reuse-equivalent-work A lane keeps its worker while the package has files, so the product is loaded once per worker instead of once per file.
@@ -240,19 +249,23 @@ export namespace UnitWorkerPool {
     owner.once("SIGTERM", stop);
     const retirements: Promise<void>[] = [];
     const lane = async (folder: string): Promise<void> => {
+      /** The file without an outcome, which opens the lane's next worker. */
+      let again: ICase | undefined;
       for (
         let directory = choose();
         directory !== undefined;
-        directory = choose()
+        directory = again?.directory ?? choose()
       ) {
         const queue = queues.get(directory)!;
         const worker = new Worker(props, directory, folder);
         workers.add(worker);
         active.set(directory, (active.get(directory) ?? 0) + 1);
-        while (worker.alive && queue.length) {
-          const unit = queue.shift()!;
-          if (!(await worker.settle(unit))) queue.unshift(unit);
-        }
+        for (
+          let unit = again ?? queue.shift();
+          unit !== undefined;
+          unit = worker.alive ? queue.shift() : undefined
+        )
+          again = (await worker.settle(unit)) ? undefined : unit;
         active.set(directory, active.get(directory)! - 1);
         retirements.push(
           worker.retire().finally(() => void workers.delete(worker)),
@@ -297,8 +310,8 @@ export namespace UnitWorkerPool {
     private previous: ICase | undefined;
     /** Whether a failure already told the caller how the worker ended. */
     private explained = false;
-    /** Reported deeds of files that had settled; a leaked interval repeats one. */
-    private readonly late = new Set<string>();
+    /** Told deeds outside the running file; a leaked interval repeats one. */
+    private readonly outside = new Set<string>();
 
     public constructor(
       private readonly props: IProps,
@@ -324,7 +337,12 @@ export namespace UnitWorkerPool {
         stdio: ["ignore", this.log, this.log, "pipe"],
         windowsHide: true,
       });
-      this.channel = this.child.stdio[3] as Duplex;
+      // Without a free descriptor Node reports an error and sets up no stream.
+      this.channel = (this.child.stdio?.[3] ??
+        new Duplex({
+          read: () => undefined,
+          write: (_chunk, _encoding, done) => done(),
+        })) as Duplex;
       this.channel.setEncoding("utf8");
       this.channel.on("data", (text: string) => this.receive(text));
       // The end of the worker is read from its close event alone.
@@ -344,28 +362,30 @@ export namespace UnitWorkerPool {
     /**
      * Run one file and report its outcome.
      *
-     * @returns `false` if the worker ended before it entered the file, which
-     *   therefore has not run.
+     * @returns `false` if the worker ended without the file's outcome and what
+     *   an earlier file left there can be the cause.
      */
     public async settle(unit: ICase): Promise<boolean> {
       const { props } = this;
       const started = Date.now();
-      let entered = false;
       let limit = this.endAfter(props.limit);
-      const refused = new Map<string, string[]>();
+      const refused = new Set<string>();
+      // An interval repeats its deed, so each is kept once.
+      const explanations = new Set<string>();
       const settled = new Promise<IResult[]>((resolve) => {
         this.listener = (report) => {
-          if (report.type === "entered") entered = true;
-          else if (report.type === "settled") resolve(report.results);
-          else if (report.file !== unit.file) this.refuseLate(report);
+          if (report.type === "settled") resolve(report.results);
+          else if (report.by?.file !== unit.file) this.refuseOutside(report);
           else {
             if (refused.size === 0 && !limit.exceeded) {
               limit.stop();
               limit = this.endAfter(props.grace);
             }
-            const deeds = refused.get(report.name);
-            if (deeds) deeds.push(report.deed);
-            else refused.set(report.name, [report.deed]);
+            const { name } = report.by;
+            refused.add(name);
+            explanations.add(
+              `${name} tried to ${report.deed}\n${report.stack}\n`,
+            );
           }
         };
       });
@@ -379,9 +399,7 @@ export namespace UnitWorkerPool {
       limit.stop();
       this.listener = undefined;
 
-      const deeds = [...refused]
-        .map(([name, list]) => `${name} tried to ${list.join(", ")}\n`)
-        .join("");
+      const deeds = [...explanations].join("");
       if (typeof outcome !== "string") {
         this.previous = unit;
         props.onSettled(
@@ -395,16 +413,17 @@ export namespace UnitWorkerPool {
         return true;
       }
       this.explained = true;
-      if (!entered && !limit.exceeded && this.previous !== undefined) {
+      const reason = limit.exceeded
+        ? `the file ran longer than ${limit.milliseconds.toLocaleString()} ms${deeds && " after a refused deed"}`
+        : outcome;
+      // A refused deed fails the file, whatever else ended the worker.
+      if (refused.size === 0 && this.previous !== undefined) {
         props.onBroken(
-          `The worker ended after ${this.previous.file} (${outcome})`,
+          `A worker ended before ${unit.file} settled (${reason}). Other files had run in it, the last of them ${this.previous.file}, and any of them can be the cause. The unsettled file runs again in a new worker.`,
           this.output(),
         );
         return false;
       }
-      const reason = limit.exceeded
-        ? `it ran longer than ${limit.milliseconds.toLocaleString()} ms${deeds && " after a refused deed"}`
-        : outcome;
       props.onSettled(
         unit,
         [
@@ -466,20 +485,26 @@ export namespace UnitWorkerPool {
       for (const line of lines) {
         const report = JSON.parse(line) as Report;
         if (this.listener) this.listener(report);
-        else if (report.type === "refused") this.refuseLate(report);
+        else if (report.type === "refused") this.refuseOutside(report);
       }
     }
 
-    /** The file has its outcome already, so its deed fails the run instead. */
-    private refuseLate({
+    /**
+     * Fail the run for a deed that cannot fail its file: the file has its
+     * outcome already, or nothing tells whose deed it is.
+     */
+    private refuseOutside({
+      by,
       deed,
-      file,
-      name,
+      stack,
     }: Extract<Report, { type: "refused" }>): void {
-      const message = `${name} tried to ${deed} after it had settled: ${file}`;
-      if (this.late.has(message)) return;
-      this.late.add(message);
-      this.props.onBroken(message, "");
+      const message = by
+        ? `${by.name} tried to ${deed} after it had settled: ${by.file}`
+        : `Something outside every known case of ${this.directory} tried to ${deed}`;
+      const key = `${message}\n${stack}`;
+      if (this.outside.has(key)) return;
+      this.outside.add(key);
+      this.props.onBroken(message, `${stack}\n`);
     }
 
     /** What the worker printed since the last call. */

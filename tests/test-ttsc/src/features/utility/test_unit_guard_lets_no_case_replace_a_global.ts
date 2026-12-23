@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
@@ -16,7 +17,7 @@ import { guardUnitGlobals } from "../../../../utils/src/internal/guardUnitGlobal
  *    delete them, and require the first value and a recorded refusal.
  * 2. Assign every guarded global in a thread, which installs the guard itself.
  *
- * @evidence contracts/testing.md#behavioral-verification The guard wraps an object the case supplies. The installed guard is asked in a thread, where a refusal belongs to no case.
+ * @evidence contracts/testing.md#behavioral-verification The guard wraps an object the case supplies. The installed guard is asked in a thread that opens a record of its own, so the runner does not count these deeds.
  * @evidence contracts/testing.md#independent-expectations The names are listed by hand, and Node documents that a member that is not configurable refuses its redefinition.
  * @evidence contracts/testing.md#distinguishing-cases An own and an inherited member, an assignment and a redefinition, and a guarded against a free member differ.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Its thread starts nothing and ends in the case.
@@ -28,7 +29,9 @@ export async function test_unit_guard_lets_no_case_replace_a_global(): Promise<v
     execPath: "/node",
     title: "free",
   });
-  const { enter, refuse } = createUnitRefusals();
+  const { enter, refuse } = createUnitRefusals((deed) =>
+    assert.fail(`${deed} belongs to no case`),
+  );
   guardUnitGlobals([["process", owner, ["execPath", "write"]]], refuse);
   const refusals = enter("test_globals");
   assert.throws(() => (owner.execPath = "/other"), {
@@ -65,6 +68,7 @@ export async function test_unit_guard_lets_no_case_replace_a_global(): Promise<v
   ];
   const thread = new Worker(
     `const errors = [];
+    require(require("node:worker_threads").workerData).enterCase("test_thread");
     ${names
       .map(
         (name) =>
@@ -72,7 +76,15 @@ export async function test_unit_guard_lets_no_case_replace_a_global(): Promise<v
       )
       .join("\n")}
     require("node:worker_threads").parentPort.postMessage(errors);`,
-    { eval: true },
+    {
+      eval: true,
+      workerData: fileURLToPath(
+        new URL(
+          "../../../../utils/src/internal/installUnitProcessGuard.cjs",
+          import.meta.url,
+        ),
+      ),
+    },
   );
   const errors = await new Promise<string[]>((resolve, reject) => {
     thread.once("message", resolve);
@@ -80,7 +92,9 @@ export async function test_unit_guard_lets_no_case_replace_a_global(): Promise<v
   });
   await thread.terminate();
   assert.deepEqual(
-    errors.map((error) => /must not (replace [\w.]+): /.exec(error)?.[1]),
+    errors.map(
+      (error) => /must not (replace [\w.]+): test_thread$/.exec(error)?.[1],
+    ),
     names.map((name) => `replace ${name}`),
   );
 }

@@ -24,7 +24,7 @@ import type { createUnitRefusals } from "../../../utils/src/internal/createUnitR
  * @evidence contracts/testing.md#behavioral-verification The loader and guard of this very worker serve the product source and an authored module, and the case reads what the guard recorded.
  * @evidence contracts/testing.md#independent-expectations createServer.ts calls typia.llm.controller, and the module here calls typia.is; a refusal must name exactly those.
  * @evidence contracts/testing.md#distinguishing-cases A loaded source contrasts with a called one, and CommonJS with an ES module, which reach the stand-in in two ways. The module outside the checkout contrasts with every authored source that imports ttsc.
- * @evidence contracts/testing.md#execution-ownership An in-process unit. Ending a refused case that waits belongs to test_unit_worker_isolates_and_reports_each_file.
+ * @evidence contracts/testing.md#execution-ownership An in-process unit. Ending a refused case that waits belongs to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_loader_refuses_a_call_the_transform_did_not_compile(): Promise<void> {
   const { enterCase } = createRequire(import.meta.url)(

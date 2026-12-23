@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
@@ -27,7 +27,7 @@ import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites"
  *    environment names no temporary folder, and write into the case's own
  *    there.
  *
- * @evidence contracts/testing.md#behavioral-verification The guards wrap an object and a class the case supplies, whose originals record the calls that reach them. The installed guard is asked in a thread, where a refusal belongs to no case.
+ * @evidence contracts/testing.md#behavioral-verification The guards wrap an object and a class the case supplies, whose originals record the calls that reach them. The installed guard is asked in a thread that opens a record of its own, so the runner does not count these deeds.
  * @evidence contracts/testing.md#independent-expectations Node's documentation gives the functions, their forms, the argument that names the target and the flags that open for writing; literal calls list them.
  * @evidence contracts/testing.md#distinguishing-cases A source outside against a target inside, both ends of a rename, read against write flags, a sibling whose name starts like the folder, an open folder in a protected one, and a loopback host, a pipe and a port alone against a named host differ. A refused call never reaches its original.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. No refused name exists, and its thread writes one file into a folder TestProject owns.
@@ -67,7 +67,9 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     target[`${name}Sync`] = record(`${name}Sync`);
     promises[name] = record(name);
   }
-  const { enter, refuse } = createUnitRefusals();
+  const { enter, refuse } = createUnitRefusals((deed) =>
+    assert.fail(`${deed} belongs to no case`),
+  );
   guardUnitWrites(
     Object.assign(target as object, {
       promises,
@@ -176,6 +178,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
   const thread = new Worker(
     `(async () => {
       const { workerData, parentPort } = require("node:worker_threads");
+      require(workerData.guard).enterCase("test_thread");
       const { writeFileSync } = await import("node:fs");
       const { rm } = await import("node:fs/promises");
       const { fetchError } = await fetch("http://registry.invalid").catch(
@@ -192,6 +195,12 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
       eval: true,
       env: {},
       workerData: {
+        guard: fileURLToPath(
+          new URL(
+            "../../../../utils/src/internal/installUnitProcessGuard.cjs",
+            import.meta.url,
+          ),
+        ),
         written,
         missing: path.join(
           TestProject.WORKSPACE_ROOT,

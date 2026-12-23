@@ -7,11 +7,13 @@ import type childProcess from "node:child_process";
  * or any helper is no unit work. Nothing ever starts, without exception.
  *
  * @param target Module object whose functions are replaced.
+ * @param runtime Process object. Its `execve`, which only some versions of Node
+ *   have, puts another program in this one's place.
  * @param answer Finishes a synchronous command in process, or returns
  *   `undefined` to have it refused.
- * @param refuse Records the refused deed and throws.
- * @evidence contracts/common.md#principled-implementation Every asynchronous start of Node passes through ChildProcess.prototype.spawn, and the three synchronous functions have no common owner, so the check sits where a process begins instead of matching source text.
- * @evidence contracts/common.md#clear-and-simple-design One function replaces the four starts; keeping refusals belongs to createUnitRefusals and installing the guard to installUnitProcessGuard.
+ * @param refuse Tells the refused deed and throws.
+ * @evidence contracts/common.md#principled-implementation Every asynchronous start of Node passes through ChildProcess.prototype.spawn, and the three synchronous functions and execve have no common owner, so the check sits where a program begins instead of matching source text.
+ * @evidence contracts/common.md#clear-and-simple-design One function replaces the five starts; keeping refusals belongs to createUnitRefusals and installing the guard to installUnitProcessGuard.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused start throws. Only a command that the supplied answer finishes in process returns.
  * @evidence contracts/common.md#meaningful-documentation States what is refused and that no case is excepted.
  * @evidence contracts/portability.md#os-neutral-implementation The interception uses Node's own functions on every system.
@@ -21,6 +23,7 @@ import type childProcess from "node:child_process";
  */
 export function guardUnitProcesses(
   target: typeof childProcess,
+  runtime: { execve?: unknown },
   answer: (
     command: unknown,
     args: unknown,
@@ -39,4 +42,5 @@ export function guardUnitProcesses(
     spawnSync: (file: unknown, args: unknown) =>
       answer(file, args) ?? start(file, args),
   });
+  if (runtime.execve !== undefined) runtime.execve = start;
 }

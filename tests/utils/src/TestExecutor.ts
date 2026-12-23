@@ -143,7 +143,8 @@ export namespace TestExecutor {
    *
    * Files are selected before any runs. Each must export a callable named after
    * its basename. An import, registration or test failure, or a worker that
-   * ends early, fails only that file; all others still execute. A file's output
+   * ends early, fails only that file; all others still execute. An end that
+   * another file can have caused fails the run instead, and the file runs again. A file's output
    * and nested causes are printed together when it settles. A case may skip, by
    * returning `false`, only where the population expects it to.
    *
@@ -154,7 +155,7 @@ export namespace TestExecutor {
    *   them.
    * @evidence contracts/common.md#principled-implementation One walk selects the TypeScript file prefix and substring filters before the pool runs a file. Import, registration and invocation failures, early worker ends and unexpected skips are failures while independent files continue, and the verdict also requires every selected file to have settled once.
    * @evidence contracts/common.md#clear-and-simple-design Main discovers, prints and judges; the pool owns processes and the worker owns import and invocation. Package entries still provide only their locations.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is replaced, and a file runs again only in a run that has already failed. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
    * @evidence contracts/common.md#meaningful-documentation Documents selection before execution, the file-level failure boundary, grouped output and the condition for a skip.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths address directories and files on Windows and POSIX. Directory links are not traversed, matching the former lstat-based discovery.
    * @evidence contracts/performance.md#efficient-algorithms One traversal visits each directory entry. At most four files, and no more than the available cores, run at the same time; retained results grow with the selected files.
@@ -270,8 +271,8 @@ export namespace TestExecutor {
         say(
           `  … ${path.basename(unit.file, ".ts")} still runs after ${milliseconds.toLocaleString()} ms`,
         ),
-      onBroken: (message, output) => {
-        print(output);
+      onBroken: (message, explanation) => {
+        print(explanation);
         fail(message);
       },
     });
@@ -327,7 +328,8 @@ export namespace TestExecutor {
   const SLOWEST = 20;
   // A case that hangs keeps the run open for this long after all others have
   // settled. No case starts a process or waits for a clock, so the slowest take
-  // seconds, and minutes already prove a hang on a loaded machine.
+  // seconds, and minutes already prove a hang on a loaded machine. It can take
+  // twice as long, because the pool runs it again if other files ran before it.
   const CASE_LIMIT_MS = 120_000;
   // Nothing useful is left to wait for after a refused deed or the last file.
   const CASE_GRACE_MS = 30_000;

@@ -10,19 +10,20 @@ import type { createUnitRefusals } from "./createUnitRefusals";
 import { serveUnitCases } from "./serveUnitCases";
 
 // Cases may replace functions of the builtin modules. The protocol keeps its own.
-const { readSync, writeSync } = fs;
+const { readSync } = fs;
 const CHANNEL = 3;
 const OPEN_NOTICE_MS = 10_000;
 
 const require = createRequire(import.meta.url);
 const traceRuntime = require(E2eProcessTrace.runtimePath);
 // The pool preloaded this very module.
-const { enterCase } = require("./installUnitProcessGuard.cjs") as {
+const { enterCase, write } = require("./installUnitProcessGuard.cjs") as {
   enterCase: ReturnType<typeof createUnitRefusals>["enter"];
+  write: (bytes: Buffer) => number;
 };
 await serveUnitCases({
   read: (buffer) => readSync(CHANNEL, buffer, 0, buffer.length, null),
-  write: (bytes) => writeSync(CHANNEL, bytes),
+  write,
   print: (text) => console.log(text),
   now: Date.now,
   enterCase,
