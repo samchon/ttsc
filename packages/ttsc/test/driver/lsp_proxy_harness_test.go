@@ -3,7 +3,6 @@ package driver_test
 import (
   "context"
   "errors"
-  "fmt"
   "io"
   "net/url"
   "os"
@@ -14,11 +13,6 @@ import (
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-)
-
-const (
-  proxyHarnessFrameTimeout    = 10 * time.Second
-  proxyHarnessShutdownTimeout = 3 * time.Second
 )
 
 // proxyHarness wires the byte-level LSP proxy onto in-memory pipes so
@@ -109,39 +103,14 @@ func (h *proxyHarness) shutdown() error {
   if h.t.Failed() {
     _ = h.editorOutR.Close()
     _ = h.upstreamInR.Close()
-  }
-  forced := false
-  select {
-  case <-h.runDone:
-  case <-time.After(proxyHarnessShutdownTimeout):
-    forced = true
-    _ = h.editorOutR.Close()
-    _ = h.upstreamInR.Close()
     h.cancel()
-    select {
-    case <-h.runDone:
-    case <-time.After(time.Second):
-      h.t.Fatal("proxy.Run did not return after cancel")
-    }
   }
+  <-h.runDone
   h.cancel()
   _ = h.editorOutR.Close()
   _ = h.upstreamInR.Close()
   h.runErrMu.Lock()
   defer h.runErrMu.Unlock()
-  if forced {
-    if h.runErr != nil {
-      return fmt.Errorf(
-        "proxy.Run did not drain within %s: %w",
-        proxyHarnessShutdownTimeout,
-        h.runErr,
-      )
-    }
-    return fmt.Errorf(
-      "proxy.Run did not drain within %s",
-      proxyHarnessShutdownTimeout,
-    )
-  }
   return h.runErr
 }
 
@@ -164,43 +133,26 @@ func (h *proxyHarness) sendUpstream(body []byte) {
 
 // recvUpstream returns the next frame the proxy forwarded to the
 // upstream tsgo server (i.e. an editor->server message after the proxy's
-// intercepts). Uses a bounded wait so a missing frame fails deterministically.
+// intercepts). A frame that never comes is a deadlock, which a synctest bubble
+// reports at once and go test at its own limit, both with every goroutine.
 func (h *proxyHarness) recvUpstream() []byte {
   h.t.Helper()
-  return h.readWithTimeout(h.upstreamInFR, "upstream")
+  return h.read(h.upstreamInFR, "upstream")
 }
 
 // recvEditor returns the next frame the proxy sent back to the editor.
 func (h *proxyHarness) recvEditor() []byte {
   h.t.Helper()
-  return h.readWithTimeout(h.editorOutFR, "editor")
+  return h.read(h.editorOutFR, "editor")
 }
 
-func (h *proxyHarness) readWithTimeout(fr *driver.FrameReader, label string) []byte {
+func (h *proxyHarness) read(fr *driver.FrameReader, label string) []byte {
   h.t.Helper()
-  type readResult struct {
-    body []byte
-    err  error
+  _, body, err := fr.Read()
+  if err != nil && !errors.Is(err, driver.ErrFrameClosed) {
+    h.t.Fatalf("%s frame read: %v", label, err)
   }
-  result := make(chan readResult, 1)
-  go func() {
-    _, body, err := fr.Read()
-    result <- readResult{body, err}
-  }()
-  select {
-  case r := <-result:
-    if r.err != nil && !errors.Is(r.err, driver.ErrFrameClosed) {
-      h.t.Fatalf("%s frame read: %v", label, r.err)
-    }
-    return r.body
-  case <-time.After(proxyHarnessFrameTimeout):
-    h.t.Fatalf(
-      "%s frame did not arrive in %s",
-      label,
-      proxyHarnessFrameTimeout,
-    )
-    return nil
-  }
+  return body
 }
 
 // expectNoUpstreamFrame asserts that nothing the editor sent so far reached the
@@ -211,19 +163,9 @@ func (h *proxyHarness) readWithTimeout(fr *driver.FrameReader, label string) []b
 func (h *proxyHarness) expectNoUpstreamFrame() {
   h.t.Helper()
   const marker = `{"jsonrpc":"2.0","method":"$/marker"}`
-  arrived := make(chan []byte, 1)
-  go func() {
-    _, body, _ := h.upstreamInFR.Read()
-    arrived <- body
-  }()
   go func() { _ = driver.WriteFrame(h.editorInW, []byte(marker)) }()
-  select {
-  case body := <-arrived:
-    if string(body) != marker {
-      h.t.Fatalf("upstream received a frame it should not have:\n%s", body)
-    }
-  case <-time.After(proxyHarnessFrameTimeout):
-    h.t.Fatal("the proxy stopped forwarding the editor's messages")
+  if body := h.recvUpstream(); string(body) != marker {
+    h.t.Fatalf("upstream received a frame it should not have:\n%s", body)
   }
 }
 

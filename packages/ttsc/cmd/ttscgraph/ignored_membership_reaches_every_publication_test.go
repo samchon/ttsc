@@ -9,7 +9,6 @@ import (
   "slices"
   "strings"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -179,17 +178,12 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
     // Let the clock pass it, so each stage counts its own questions only.
     settle := func() {
       t.Helper()
-      deadline := time.Now().Add(10 * time.Second)
       for path := range session.ignored.rules {
         for {
           metadata := readDiskMetadata(path)
           if metadata.status != diskFile || session.disk.separable(metadata) {
             break
           }
-          if time.Now().After(deadline) {
-            t.Fatalf("no clock reference passed %s", path)
-          }
-          time.Sleep(time.Millisecond)
           session.disk.begin()
         }
       }

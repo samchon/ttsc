@@ -8,7 +8,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-  "time"
 
   "golang.org/x/sys/unix"
 )
@@ -22,8 +21,8 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production fingerprint returns without a FIFO peer and retains the observed link target.
 // @evidence contracts/testing.md#independent-expectations A literal frame includes the authored absolute target and missing marker, hashed independently of the production helper.
-// @evidence contracts/testing.md#distinguishing-cases A symlink to a FIFO is distinct from a missing entry or a symlink reaching readable regular bytes. The deadline catches a blocked read.
-// @evidence contracts/testing.md#execution-ownership The Go unit owns its named pipe and symlink. A rescue descriptor is only used to release a blocked fingerprint when reporting a regression.
+// @evidence contracts/testing.md#distinguishing-cases A symlink to a FIFO is distinct from a missing entry or a symlink reaching readable regular bytes. A read of the pipe never returns, and the limit of go test prints where it stands.
+// @evidence contracts/testing.md#execution-ownership The Go unit owns its named pipe and symlink, and starts no process.
 func TestLSPReloadFileFingerprintIgnoresFIFOContent(t *testing.T) {
   root := t.TempDir()
   pipe := filepath.Join(root, "input.pipe")
@@ -35,18 +34,8 @@ func TestLSPReloadFileFingerprintIgnoresFIFOContent(t *testing.T) {
     t.Fatal(err)
   }
   expected := fmt.Sprintf("%x", sha256.Sum256([]byte("symlink\x00"+pipe+"\x00missing\x00")))
-  result := make(chan string, 1)
-  go func() { result <- projectInputReloadFileDigest(link) }()
-  select {
-  case got := <-result:
-    if got != expected {
-      t.Fatalf("fingerprint = %q, want %q", got, expected)
-    }
-  case <-time.After(2 * time.Second):
-    if fd, err := unix.Open(pipe, unix.O_RDWR|unix.O_NONBLOCK, 0); err == nil {
-      unix.Close(fd)
-    }
-    t.Fatal("fingerprinting the link waited for a FIFO writer")
+  if got := projectInputReloadFileDigest(link); got != expected {
+    t.Fatalf("fingerprint = %q, want %q", got, expected)
   }
 
   sources := filepath.Join(root, "sources")

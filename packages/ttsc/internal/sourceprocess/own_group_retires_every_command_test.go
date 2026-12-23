@@ -8,6 +8,7 @@ import (
   "os/exec"
   "syscall"
   "testing"
+  "testing/synctest"
   "time"
 )
 
@@ -26,7 +27,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real ownGroup and completeGroup decide; the process, its group and the clock are supplied as values.
 // @evidence contracts/testing.md#independent-expectations Expected records are literal protocol JSON.
 // @evidence contracts/testing.md#distinguishing-cases Exit, signal, failed join, failed observation, survivor, cancellation, deadline and each refusal give different records.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit for every system; it starts no process.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit for every system. Each row runs in a synctest bubble, so its deadline costs no time; it starts no process.
 func TestOwnGroupRetiresEveryCommand(t *testing.T) {
   status := func(code int) *commandExit { return &commandExit{status: &code} }
   signalled := func(name string) *commandExit { return &commandExit{signal: &name} }
@@ -73,7 +74,7 @@ func TestOwnGroupRetiresEveryCommand(t *testing.T) {
     {name: "verbatim arguments", req: request{WindowsVerbatimArguments: true},
       want: `{"version":1,"pid":0,"status":null,"signal":null,"error":{"code":"EINVAL","message":"Windows verbatim arguments are unavailable on POSIX"},"cancelled":false,"cleanup":{"directChildJoined":false,"boundaryEmpty":false,"orphanReaping":""}}`},
   } {
-    t.Run(row.name, func(t *testing.T) {
+    verify := func(t *testing.T) {
       directory := t.TempDir()
       cancel := make(chan struct{})
       if row.cancelledBefore {
@@ -143,7 +144,8 @@ func TestOwnGroupRetiresEveryCommand(t *testing.T) {
       if left, err := os.ReadDir(directory); err != nil || len(left) != 0 {
         t.Errorf("input files left behind: %v, %v", left, err)
       }
-    })
+    }
+    t.Run(row.name, func(t *testing.T) { synctest.Test(t, verify) })
   }
 }
 

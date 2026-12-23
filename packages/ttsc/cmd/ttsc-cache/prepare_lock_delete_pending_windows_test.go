@@ -6,7 +6,6 @@ import (
   "os"
   "path/filepath"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
   "golang.org/x/sys/windows"
@@ -72,9 +71,7 @@ func TestPrepareSelectedPackWaitsOutDeletePendingLock(t *testing.T) {
   if err := os.WriteFile(filepath.Join(admitted, ".complete"), []byte(pack.SHA256+"\n"), 0600); err != nil {
     t.Fatal(err)
   }
-  ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-  defer cancel()
-  downloaded, err := prepareSelectedPack(ctx, store, pack, nil, &preparationReceipt{})
+  downloaded, err := prepareSelectedPack(context.Background(), store, pack, nil, &preparationReceipt{})
   if err != nil || downloaded {
     t.Fatalf("delete-pending lock: downloaded=%v error=%v", downloaded, err)
   }

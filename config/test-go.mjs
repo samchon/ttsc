@@ -72,7 +72,9 @@ if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
 const report = createGoTestReport();
 const populations =
-  mode === "vet" ? [] : [refuseOwnPrograms(), refuseUnlistedLintTests()];
+  mode === "vet"
+    ? []
+    : [refuseOwnPrograms(), refuseRealTime(), refuseUnlistedLintTests()];
 if (mode === "programs") populations.push(refuseSystemFiles());
 populations.push(await run([
   ...(mode === "programs" ? [] : firstParty),
@@ -119,6 +121,39 @@ function refuseOwnPrograms() {
       ? `A unit test must not start a process:\n${stdout}`
       : `The search for programs in Go tests failed: ${stderr}`,
   );
+  return 1;
+}
+
+// A unit test waits for no real time. A deadline that only ends a hung test is
+// the one of `go test`, which prints every goroutine. A test of a period runs in
+// a synctest bubble, whose clock moves when nothing else can: synctest.Wait
+// panics outside of one, so it stands on the line after each time.Sleep.
+function refuseRealTime() {
+  const { status, stdout, stderr } = spawnSync(
+    "git",
+    ["ls-files", "-z", "--", "packages/*_test.go", "website/compiler/*_test.go"],
+    { cwd: root, encoding: "utf8" },
+  );
+  const files = status === 0 ? stdout.split("\0").filter(Boolean) : [];
+  if (files.length === 0) {
+    console.error(`The search for real time in Go tests failed: ${stderr}`);
+    return 1;
+  }
+  const timer =
+    /\btime\.(?:After|AfterFunc|NewTimer|NewTicker|Tick)\b|\bcontext\.With(?:Timeout|Deadline)(?:Cause)?\b|\.Set(?:Read|Write)?Deadline\(/;
+  const waits = files.flatMap((file) => {
+    const lines = fs.readFileSync(path.join(root, file), "utf8").split(/\r?\n/);
+    return lines.flatMap((line, index) =>
+      !/^\s*\/\//.test(line) &&
+      (timer.test(line) ||
+        (/\btime\.Sleep\b/.test(line) &&
+          lines[index + 1]?.trim() !== "synctest.Wait()"))
+        ? [`${file}:${index + 1}:${line}`]
+        : [],
+    );
+  });
+  if (waits.length === 0) return 0;
+  console.error(`A unit test must not wait for real time:\n${waits.join("\n")}`);
   return 1;
 }
 

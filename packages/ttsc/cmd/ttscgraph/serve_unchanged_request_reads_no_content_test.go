@@ -6,7 +6,6 @@ import (
   "path/filepath"
   "sync"
   "testing"
-  "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -79,13 +78,7 @@ func TestServeUnchangedRequestReadsNoContent(t *testing.T) {
   // A stamp inside the reference's own tick cannot stand for content yet, so
   // wait until the clock has left the file written last.
   settle := func(path string) {
-    t.Helper()
-    deadline := time.Now().Add(10 * time.Second)
     for disk.begin(); !disk.separable(readDiskMetadata(path)); disk.begin() {
-      if time.Now().After(deadline) {
-        t.Fatalf("no clock reference passed %s", path)
-      }
-      time.Sleep(time.Millisecond)
     }
   }
   settle(manifest)

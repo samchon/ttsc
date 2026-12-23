@@ -218,7 +218,6 @@ func assertLSPRawPluginSelectionRestart(
     }
   }
   change()
-  deadline := time.After(30 * time.Second)
   for restarted := false; !restarted; {
     select {
     case tick <- time.Time{}:
@@ -227,8 +226,6 @@ func assertLSPRawPluginSelectionRestart(
         t.Fatalf("proxy result = %v, want plugin selection restart", err)
       }
       restarted = true
-    case <-deadline:
-      t.Fatal("the proxy did not restart after a change at a non-UTF-8 path")
     }
   }
   _, body, err := NewFrameReader(&editorOut).Read()

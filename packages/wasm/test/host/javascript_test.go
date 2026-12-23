@@ -3,7 +3,6 @@ package host_test
 import (
   "fmt"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/wasm/host"
 )
@@ -95,13 +94,7 @@ func await(t *testing.T, promise any) settlement {
   if !ok {
     t.Fatalf("%#v is not a promise", promise)
   }
-  select {
-  case end := <-settled:
-    return end
-  case <-time.After(time.Minute):
-    t.Fatal("the promise did not settle")
-    return settlement{}
-  }
+  return <-settled
 }
 
 // value implements host.JavaScriptValue over a Go value. nil is undefined and

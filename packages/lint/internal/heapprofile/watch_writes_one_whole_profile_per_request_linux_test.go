@@ -7,7 +7,6 @@ import (
   "path/filepath"
   "syscall"
   "testing"
-  "time"
 )
 
 // TestWatchWritesOneWholeProfilePerRequest verifies each request leaves one
@@ -43,12 +42,12 @@ func TestWatchWritesOneWholeProfilePerRequest(t *testing.T) {
     }
     file := filepath.Join(dir, fmt.Sprintf("%d-%d.heap.pb.gz", os.Getpid(), request))
     var profile []byte
-    for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
+    for {
       var err error
       if profile, err = os.ReadFile(file); err == nil {
         break
       }
-      if !os.IsNotExist(err) || time.Now().After(deadline) {
+      if !os.IsNotExist(err) {
         t.Fatalf("request %d: %v", request, err)
       }
     }

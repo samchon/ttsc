@@ -22,6 +22,8 @@ A case returns `false`, and a Go test calls `t.Skip`, only on the platforms that
 
 The unit runner fails a case that starts any process, and names the command. There is no exception; the Windows query for a directory's case policy is answered in process. It also fails a case that connects to another machine, writes into the checkout or the user's home outside its temporary folder, or replaces a timer, `Date.now`, `process.execPath`, `process.platform` or the `write` of a standard stream. Go unit tests run without any program on `PATH`.
 
+`config/test-go.mjs` refuses a Go test that starts a timer or sets a deadline. Let a hung test reach the limit of `go test`, and run a test of a period in a `synctest` bubble.
+
 Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
 
 ```powershell

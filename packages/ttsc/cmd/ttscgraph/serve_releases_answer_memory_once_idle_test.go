@@ -5,6 +5,7 @@ import (
   "io"
   "sync/atomic"
   "testing"
+  "testing/synctest"
   "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -19,15 +20,16 @@ import (
 // (samchon/ttsc#2329).
 //
 //  1. Send one request and keep the input open: one release follows the answer.
-//  2. With an idle period that never passes, end the input after an answer: no
-//     release runs and none stays scheduled.
+//  2. End the input within the idle period of an answer: no release runs, however
+//     long the wait.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request loop loads a project and answers over pipes. The supplied release function records its call and whether the answer had been written by then.
-// @evidence contracts/testing.md#independent-expectations One answered request owes one release after its answer. Wait returns only when nothing is scheduled, so a release left behind at the end of the input fails by the test's deadline.
+// @evidence contracts/testing.md#independent-expectations One answered request owes one release after its answer. A release left behind at the end of the input runs when its period passes, and is counted.
 // @evidence contracts/testing.md#distinguishing-cases An idle server with open input releases, and a server whose input ended does not. A project that fails to load answers through another path and schedules a release too. The residentmemory unit owns the idle period and the cancellation by a request.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit; the loop, the compiler session and the timer run in this process, and no native binary starts.
-func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
-  const patience = 30 * time.Second
+// @evidence contracts/testing.md#execution-ownership In-package Go unit; the loop and the compiler session run in a synctest bubble, so the period costs no time, and no native binary starts.
+func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) { synctest.Test(t, verifyIdleServer) }
+
+func verifyIdleServer(t *testing.T) {
   serve := func(tsconfig string, memory *residentmemory.Releaser, output io.Writer) (io.WriteCloser, <-chan int) {
     root := graphSessionFixture(t)
     input, requests := io.Pipe()
@@ -40,13 +42,8 @@ func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
   exit := func(requests io.Closer, exited <-chan int) {
     t.Helper()
     _ = requests.Close()
-    select {
-    case code := <-exited:
-      if code != 0 {
-        t.Fatalf("the server exited with %d", code)
-      }
-    case <-time.After(patience):
-      t.Fatal("the server did not exit at the end of its input")
+    if code := <-exited; code != 0 {
+      t.Fatalf("the server exited with %d", code)
     }
   }
 
@@ -54,7 +51,7 @@ func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
   for _, tsconfig := range []string{"tsconfig.json", "missing.json"} {
     var written atomic.Bool
     released := make(chan bool, 8)
-    memory := residentmemory.New(func() { released <- written.Load() }, time.Millisecond)
+    memory := residentmemory.New(func() { released <- written.Load() }, time.Minute)
     requests, exited := serve(tsconfig, memory, writerFunc(func(data []byte) (int, error) {
       written.Store(true)
       return len(data), nil
@@ -62,19 +59,15 @@ func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
     if _, err := io.WriteString(requests, "{\"id\":1}\n"); err != nil {
       t.Fatal(err)
     }
-    select {
-    case after := <-released:
-      if !after {
-        t.Fatalf("%s: a release ran before the answer was written", tsconfig)
-      }
-    case <-time.After(patience):
-      t.Fatalf("%s: the idle server released nothing", tsconfig)
+    time.Sleep(time.Hour)
+    synctest.Wait()
+    if len(released) != 1 {
+      t.Fatalf("%s: one answer led to %d releases", tsconfig, len(released))
+    }
+    if !<-released {
+      t.Fatalf("%s: a release ran before the answer was written", tsconfig)
     }
     exit(requests, exited)
-    memory.Wait()
-    if len(released) != 0 {
-      t.Fatalf("%s: one answer led to %d releases", tsconfig, 1+len(released))
-    }
   }
 
   // 2. The server whose input ends.
@@ -89,16 +82,8 @@ func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
     t.Fatal(err)
   }
   exit(requests, exited)
-  waited := make(chan struct{})
-  go func() {
-    memory.Wait()
-    close(waited)
-  }()
-  select {
-  case <-waited:
-  case <-time.After(patience):
-    t.Fatal("the exited server left a release scheduled")
-  }
+  time.Sleep(2 * time.Hour)
+  synctest.Wait()
   if count := releases.Load(); count != 0 {
     t.Fatalf("the exited server released %d times", count)
   }

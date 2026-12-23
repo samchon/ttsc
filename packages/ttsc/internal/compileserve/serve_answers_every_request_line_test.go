@@ -201,8 +201,9 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     if code := <-done; code != 0 {
       t.Errorf("exit status %d", code)
     }
-    // The last answer scheduled a release, which the bubble waits for.
+    // The last answer scheduled a release, which ends before the test does.
     time.Sleep(residentmemory.IdlePeriod)
+    synctest.Wait()
   })
 }
 

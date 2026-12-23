@@ -6,7 +6,6 @@ import (
   "errors"
   "io"
   "testing"
-  "time"
 )
 
 // TestLSPInitializeConstrainsPositionEncodingToUTF16 checks authored offer
@@ -19,7 +18,6 @@ import (
 // consumer, an actual negotiated session or all sibling fields/byte spelling.
 // A separate empty-stream group owns pre-initialize EOF, unchanged empty
 // editor output, nil proxy result and actual in-process upstream input closure.
-// Its bounded wait is a test failure guard, not a product close deadline.
 //
 //  1. Forward an initialize request offering UTF-8 first and assert the upstream
 //     frame offers UTF-16 alone while selected decoded sibling values survive.
@@ -142,23 +140,9 @@ func TestLSPInitializeConstrainsPositionEncodingToUTF16(t *testing.T) {
     if editorOut.Len() != 0 {
       t.Fatalf("empty stream invented editor bytes: %q", editorOut.Bytes())
     }
-    closed := make(chan error, 1)
-    go func() {
-      var one [1]byte
-      n, err := upstreamRead.Read(one[:])
-      if n != 0 {
-        closed <- errors.New("empty stream wrote upstream bytes")
-        return
-      }
-      closed <- err
-    }()
-    select {
-    case err := <-closed:
-      if !errors.Is(err, io.EOF) {
-        t.Fatalf("upstream input closure = %v", err)
-      }
-    case <-time.After(2 * time.Second):
-      t.Fatal("empty editor EOF did not close its upstream input")
+    var one [1]byte
+    if n, err := upstreamRead.Read(one[:]); n != 0 || !errors.Is(err, io.EOF) {
+      t.Fatalf("upstream input held %d bytes and closed with %v", n, err)
     }
   })
 }

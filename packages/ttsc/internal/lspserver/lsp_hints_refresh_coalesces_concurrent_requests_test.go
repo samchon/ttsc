@@ -5,7 +5,6 @@ import (
   "sync/atomic"
   "testing"
   "testing/synctest"
-  "time"
 )
 
 // TestLSPHintsRefreshCoalescesConcurrentRequests checks callback coalescing.
@@ -54,12 +53,13 @@ func verifyHintsRefreshCoalesces(t *testing.T) {
   }
 
   refresh.schedule(task)
-  waitForRefreshRun(t, started, "the first scheduled refresh never ran")
+  <-started
   for i := 0; i < 5; i++ {
     refresh.schedule(task)
   }
   close(release)
-  waitForRefreshRun(t, started, "the coalesced requests never produced a rerun")
+  // A run that never comes is a deadlock, which the bubble reports.
+  <-started
 
   // Nothing else may follow: five requests during one run are one rerun, not
   // five. A stray extra run would show up as a third start.
@@ -80,13 +80,8 @@ func verifyHintsRefreshCoalesces(t *testing.T) {
   // The scheduler is idle now, and a later request must still run.
   idle := make(chan uint64, 1)
   refresh.schedule(func(generation uint64) { idle <- generation })
-  select {
-  case generation := <-idle:
-    if generation != 3 {
-      t.Fatalf("a refresh scheduled while idle ran as generation %d, want 3", generation)
-    }
-  case <-time.After(5 * time.Second):
-    t.Fatal("a refresh scheduled while idle never ran")
+  if generation := <-idle; generation != 3 {
+    t.Fatalf("a refresh scheduled while idle ran as generation %d, want 3", generation)
   }
 }
 
@@ -110,14 +105,5 @@ func verifyClosedRefreshStartsNothing(t *testing.T) {
   synctest.Wait()
   if got := runs.Load(); got != 1 {
     t.Fatalf("a scheduler closed during its first run ran %d times", got)
-  }
-}
-
-func waitForRefreshRun(t *testing.T, started <-chan struct{}, message string) {
-  t.Helper()
-  select {
-  case <-started:
-  case <-time.After(5 * time.Second):
-    t.Fatal(message)
   }
 }

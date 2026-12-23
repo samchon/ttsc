@@ -5,7 +5,6 @@ import (
   "slices"
   "sync"
   "testing"
-  "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -56,11 +55,7 @@ func TestTransformPrintsSourcesOnSeveralWorkers(t *testing.T) {
   first := &transformRun{next: transformAnswer{prints: map[string]printedSource{}}}
   expect("two workers", first.printSources(slices.Clone(sources), 2, func(output *transformOutput) {
     if output.key == "a.ts" {
-      select {
-      case <-second:
-      case <-time.After(10 * time.Second):
-        t.Error("no source was printed beside the first one")
-      }
+      <-second
     } else {
       once.Do(func() { close(second) })
     }

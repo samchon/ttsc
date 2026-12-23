@@ -5,7 +5,6 @@ import (
   "sync"
   "testing"
   "testing/synctest"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -65,11 +64,7 @@ func TestLSPProxyAnswersCancelledRequests(t *testing.T) {
         _ = h.recvUpstream()
         h.sendUpstream([]byte(c.upstream))
       }
-      select {
-      case <-started:
-      case <-time.After(5 * time.Second):
-        t.Fatal("the plugin was not asked")
-      }
+      <-started
       h.sendEditor([]byte(`{"jsonrpc":"2.0","method":"$/cancelRequest","params":{"id":7}}`))
       reply := h.recvEditor()
       if c.upstream != "" {

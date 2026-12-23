@@ -3,9 +3,7 @@ package driver
 import (
   "encoding/json"
   "strings"
-  "sync/atomic"
   "testing"
-  "time"
 
   "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
@@ -15,16 +13,13 @@ import (
 // meetingDisk lets a request return only when another one is in the disk too.
 type meetingDisk struct {
   linkedDisk
-  met   chan struct{}
-  alone *atomic.Int32
+  met chan struct{}
 }
 
 func (d meetingDisk) meet() {
   select {
   case d.met <- struct{}{}:
   case <-d.met:
-  case <-time.After(10 * time.Second):
-    d.alone.Add(1)
   }
 }
 
@@ -70,11 +65,11 @@ func (d meetingDisk) Stat(path shimtspath.RootedPath) vfs.FileInfo {
 // @evidence contracts/testing.md#behavioral-verification The production view is asked from goroutines over a disk in memory, and its answers are encoded as its document is.
 // @evidence contracts/testing.md#independent-expectations Two requests can meet in the disk only if neither waits for the view, and the authored change would give other answers.
 // @evidence contracts/testing.md#distinguishing-cases Each of the five lookups is its own pair, and disk answers stand beside embedded ones.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit; it waits for no time unless it fails and starts no process.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit; a request that stays alone in the disk ends by the limit of go test. It starts no process.
 func TestCompilationSnapshotAsksTheDiskWithoutWaiting(t *testing.T) {
   t.Parallel()
   root := shimtspath.NormalizePath(t.TempDir())
-  disk := meetingDisk{linkedDisk: newLinkedDisk(root), met: make(chan struct{}), alone: new(atomic.Int32)}
+  disk := meetingDisk{linkedDisk: newLinkedDisk(root), met: make(chan struct{})}
   view := emptySnapshot(bundled.WrapFS(disk), "stage")
   // The paths are absent, so no lookup asks a second question of its own.
   lookups := map[string]func(path string) bool{
@@ -96,9 +91,6 @@ func TestCompilationSnapshotAsksTheDiskWithoutWaiting(t *testing.T) {
       }
       if first, second := <-answers, <-answers; first || second {
         t.Errorf("%s: %s found an absent path", round, name)
-      }
-      if alone := disk.alone.Swap(0); alone != 0 {
-        t.Errorf("%s: %d requests of %s were alone in the disk", round, alone, name)
       }
     }
     for _, path := range []string{root + "/first", root + "/second"} {

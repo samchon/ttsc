@@ -27,7 +27,7 @@ import (
 //  1. Take a pack's guard beside a partial download, and require that nobody else
 //     gets the guard meanwhile.
 //  2. Close only its handle, as the system does for a killed process, and prepare
-//     the pack under a deadline far below the wait for a held guard.
+//     the pack.
 //  3. Require the admitted pack, the removal of every download without a holder
 //     and of the day-old stray, and the survival of the held one and the recent
 //     stray.
@@ -131,9 +131,7 @@ func TestPreparationGuardEndsWithItsHolder(t *testing.T) {
     t.Fatal(err)
   }
 
-  ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-  defer cancel()
-  receipt, err := preparePacks(ctx, store, manifest, []string{"base"})
+  receipt, err := preparePacks(context.Background(), store, manifest, []string{"base"})
   if err != nil || receipt.DownloadedPacks != 1 {
     t.Fatalf("preparation after a killed holder: %+v %v", receipt, err)
   }
