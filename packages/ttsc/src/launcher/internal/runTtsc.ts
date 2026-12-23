@@ -1,3 +1,4 @@
+import type os from "node:os";
 import path from "node:path";
 
 import { TtscCompiler } from "../../TtscCompiler";
@@ -45,8 +46,10 @@ import { runWatch } from "./watch/runWatch";
  * transaction against concurrent path replacement.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
- * @param output - Streams of the reports, those of the process by default. A
- *   watch always reports its cycles to the process.
+ * @param host - Streams of the reports, and the environment and directories the
+ *   `cache`, `clean` and `prepare` commands read; those of the process by
+ *   default. A build always reads the process's environment, and a watch reports
+ *   its cycles to the process.
  * @returns The selected lane's status, or `2` for an error caught by this
  *   entry.
  * @evidence contracts/common.md#principled-implementation Command and schema identities select the declared build, check, edit and cache lanes; emit tri-state and ordered passthrough values preserve compiler authority. Cleanup prevalidates the complete target population and protected physical identities before removals, without atomic replacement or rollback guarantees.
@@ -60,8 +63,9 @@ import { runWatch } from "./watch/runWatch";
  */
 export function runTtsc(
   argv: readonly string[] = process.argv.slice(2),
-  output: IOutput = process,
+  host: ICommandHost = process,
 ): number {
+  const output: IOutput = host;
   try {
     if (argv.length === 0) {
       return runCompatibleBuild([], "build", output);
@@ -92,11 +96,11 @@ export function runTtsc(
       case "format":
         return runCompatibleBuild(rest, "format", output);
       case "cache":
-        return runCache(rest, output);
+        return runCache(rest, host);
       case "clean":
-        return runClean(rest, output);
+        return runClean(rest, host);
       case "prepare":
-        return runPrepare(rest, output);
+        return runPrepare(rest, host);
       case "--tsconfig":
         return runCompatibleBuild(argv, "build", output);
       default:
@@ -154,12 +158,13 @@ function runCompatibleBuild(
   return result.status;
 }
 
-function runPrepare(argv: readonly string[], output: IOutput): number {
+function runPrepare(argv: readonly string[], output: ICommandHost): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const compiler = new TtscCompiler({
     cacheDir: options.cacheDir,
     cwd,
+    env: output.environment,
     tsconfig: options.tsconfig,
   });
   const prepared = compiler.prepare();
@@ -181,7 +186,8 @@ function runPrepare(argv: readonly string[], output: IOutput): number {
   return 0;
 }
 
-function runClean(argv: readonly string[], output: IOutput): number {
+function runClean(argv: readonly string[], output: ICommandHost): number {
+  const { directories, environment = process.env } = output;
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
@@ -190,10 +196,10 @@ function runClean(argv: readonly string[], output: IOutput): number {
     cacheDir: options.cacheDir
       ? path.resolve(cwd, options.cacheDir)
       : undefined,
-    env: process.env,
+    env: environment,
     // Someone who upgraded gets the disk of the pre-0.17 machine-global cache
     // back.
-    others: legacyGlobalCacheTargets,
+    others: () => legacyGlobalCacheTargets(environment, directories),
   });
   if (removed.length === 0 && kept.length === 0) {
     output.stdout.write(
@@ -211,7 +217,7 @@ function runClean(argv: readonly string[], output: IOutput): number {
   return 0;
 }
 
-function runCache(argv: readonly string[], output: IOutput): number {
+function runCache(argv: readonly string[], output: ICommandHost): number {
   const [command, ...rest] = argv as [string | undefined, ...string[]];
   const leadingFlag =
     command === undefined ? undefined : resolveFlagSpec(command)?.name;
@@ -235,12 +241,16 @@ function runCache(argv: readonly string[], output: IOutput): number {
   }
 }
 
-function runCachePaths(argv: readonly string[], output: IOutput): number {
+function runCachePaths(argv: readonly string[], output: ICommandHost): number {
   const options = parseCachePathsArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const cacheDir = resolveCacheDir(cwd, options.cacheDir);
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
-  const paths = resolveSourceBuildCachePaths(projectRoot, cacheDir);
+  const paths = resolveSourceBuildCachePaths(
+    projectRoot,
+    cacheDir,
+    output.environment,
+  );
   const identities = createFilesystemPathIdentityContext();
   const rootIdentity = identities.resolve(paths.root);
   const goIdentity = identities.resolve(paths.goBuildRoot);
@@ -558,4 +568,13 @@ function formatError(error: unknown): string {
 interface IOutput {
   stderr: { write(text: string): unknown };
   stdout: { write(text: string): unknown };
+}
+
+/** What a command takes from the machine. The process supplies what is absent. */
+interface ICommandHost extends IOutput {
+  /** The environment that selects caches and the tools of `prepare`. */
+  environment?: NodeJS.ProcessEnv;
+
+  /** The account's directories, where earlier releases kept their caches. */
+  directories?: Pick<typeof os, "homedir" | "tmpdir">;
 }

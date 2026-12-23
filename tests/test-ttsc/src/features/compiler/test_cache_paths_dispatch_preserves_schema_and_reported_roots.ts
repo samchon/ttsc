@@ -16,7 +16,7 @@ import { runTtsc } from "../../../../../packages/ttsc/src/launcher/internal/runT
  *    with explicit and relocated roots.
  * 2. Require independently authored path fields for each successful query.
  * 3. Reject attached/spaced JSON values and unsupported/unknown options with their
- *    literal errors, restoring the environment afterward.
+ *    literal errors.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual runTtsc and its private parseCachePathsArgs, project resolver and cache report operation. Four accepted argv/environment queries require status zero and literal cwd/project/cache/plugin/Go roots plus required, cacheable and accelerator arrays. Four invalid lists require status two, empty stdout and exact stderr.
  * @evidence contracts/testing.md#independent-expectations Expected path components, source provenance and complete error messages are authored literals from the cache command contract; one command's report is never used as another's oracle.
@@ -27,8 +27,6 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
   const allocated = fs.mkdtempSync(
     path.join(os.tmpdir(), "ttsc-cache-source-"),
   );
-  const envKeys = ["TTSC_CACHE_DIR", "TTSC_GO_CACHE_DIR", "GOCACHE"] as const;
-  const previous = new Map(envKeys.map((key) => [key, process.env[key]]));
   let stdout = "";
   let stderr = "";
   const failures: Error[] = [];
@@ -39,7 +37,9 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
       failures.push(new Error(argv.join(" "), { cause }));
     }
   };
-  const output = {
+  const environment: NodeJS.ProcessEnv = {};
+  const host = {
+    environment,
     stderr: { write: (text: string) => (stderr += text) },
     stdout: { write: (text: string) => (stdout += text) },
   };
@@ -52,10 +52,8 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
       path.join(root, "src", "main.ts"),
       "export const value = 1;\n",
     );
-    process.env.TTSC_CACHE_DIR = "";
-    process.env.GOCACHE = "";
     const goRoot = path.join(root, "go-cache");
-    process.env.TTSC_GO_CACHE_DIR = goRoot;
+    environment.TTSC_GO_CACHE_DIR = goRoot;
     for (const [argv, cacheRoot] of [
       [
         ["--json", "--cwd", root, "--cache-dir", ".cache"],
@@ -77,7 +75,7 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
     ] as const) {
       stdout = stderr = "";
       check(argv, () => {
-        assert.equal(runTtsc(["cache", "paths", ...argv], output), 0);
+        assert.equal(runTtsc(["cache", "paths", ...argv], host), 0);
         assert.equal(stderr, "");
         assert.deepEqual(JSON.parse(stdout), {
           cacheRoot,
@@ -93,11 +91,11 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
       });
     }
     const externalCache = path.join(root, "external-ttsc-cache");
-    process.env.TTSC_CACHE_DIR = externalCache;
+    environment.TTSC_CACHE_DIR = externalCache;
     stdout = stderr = "";
     check(["--json", "--cwd", root, "(TTSC_CACHE_DIR)"], () => {
       assert.equal(
-        runTtsc(["cache", "paths", "--json", "--cwd", root], output),
+        runTtsc(["cache", "paths", "--json", "--cwd", root], host),
         0,
       );
       assert.equal(stderr, "");
@@ -113,7 +111,6 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
         requiredRoots: [path.join(externalCache, "plugins")],
       });
     });
-    process.env.TTSC_CACHE_DIR = "";
     for (const [argv, expected] of [
       [["--json=true"], "ttsc: --json does not take a value\n"],
       [["--json", "false"], 'ttsc: cache paths does not support "false"\n'],
@@ -125,15 +122,12 @@ export function test_cache_paths_dispatch_preserves_schema_and_reported_roots():
     ] as const) {
       stdout = stderr = "";
       check(argv, () => {
-        assert.equal(runTtsc(["cache", "paths", ...argv], output), 2);
+        assert.equal(runTtsc(["cache", "paths", ...argv], host), 2);
         assert.equal(stdout, "");
         assert.equal(stderr, expected);
       });
     }
   } finally {
-    for (const [key, value] of previous)
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
     fs.rmSync(allocated, {
       recursive: true,
       force: true,

@@ -24,6 +24,9 @@ import { publishLinkedTransformPlugins } from "./publishLinkedTransformPlugins";
  * neither validates its bytes nor certifies the compiler embedded in an
  * arbitrary native host or every descendant's eventual selection.
  *
+ * `inherited` is the environment the caller's own is laid over: that of this
+ * process, unless another is given.
+ *
  * @evidence contracts/common.md#principled-implementation Native-aware layer merging gives caller values precedence over inherited values and places the explicit compiler hint in the final channel layer; unrelated invocation channels are then cleared or restored from the caller's own declarations.
  * @evidence contracts/common.md#clear-and-simple-design One constructor serves compile, transform and descriptor-evaluation children, with each channel's ownership policy delegated to its named helper.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A fresh explicit environment carries selected authority without mutating process.env, patching spawn behavior or guessing a compiler from the outer sidecar's identity.
@@ -37,9 +40,10 @@ import { publishLinkedTransformPlugins } from "./publishLinkedTransformPlugins";
 export function inheritedSidecarEnv(
   callerEnv: NodeJS.ProcessEnv | undefined,
   tsgoBinary?: string,
+  inherited: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
   const env = SidecarEnvironment.merge(
-    process.env,
+    inherited,
     callerEnv,
     tsgoBinary === undefined ? undefined : { TTSC_TSGO_BINARY: tsgoBinary },
   );

@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { SidecarEnvironment } from "../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { runTtsc } from "../../../../packages/ttsc/src/launcher/internal/runTtsc";
 import { legacyGlobalCacheTargets } from "../../../../packages/ttsc/src/plugin/internal/source/legacyGlobalCacheTargets";
 
 /**
- * Capture one synchronous source dispatcher call with fixture-owned cache
- * inputs.
+ * Run one synchronous command of the source dispatcher with cache inputs of the
+ * fixture, and return its status and reports.
  *
  * @param inputs Variables to give beside the fixture's own, `undefined` for
  *   none, and what runs the command, for a command that starts others.
@@ -23,66 +24,37 @@ export function withCapturedTtscCacheCommand(
   const home = path.join(root, "clean-process-home");
   const temporary = path.join(home, "tmp");
   fs.mkdirSync(temporary, { recursive: true });
-  const environment: Record<string, string | undefined> = {
+  const environment = SidecarEnvironment.merge(process.env, {
     HOME: home,
     USERPROFILE: home,
     LOCALAPPDATA: path.join(home, "AppData", "Local"),
     XDG_CACHE_HOME: path.join(home, "xdg"),
-    TMPDIR: temporary,
-    TEMP: temporary,
-    TMP: temporary,
     TTSC_CACHE_DIR: "",
     TTSC_GO_CACHE_DIR: "",
     GOCACHE: "",
     ...inputs.environment,
-  };
-  const previous = Object.entries(environment).map(([requested, next]) => {
-    const existing = Object.keys(process.env).find((name) =>
-      process.platform === "win32"
-        ? name.toUpperCase() === requested.toUpperCase()
-        : name === requested,
-    );
-    const name = existing ?? requested;
-    return {
-      name,
-      next,
-      present: existing !== undefined,
-      value: process.env[name],
-    };
   });
+  const directories = { homedir: () => home, tmpdir: () => temporary };
+  // No cleanup call can reach a migration root outside this owned fixture.
+  for (const target of legacyGlobalCacheTargets(environment, directories)) {
+    const relative = path.relative(root, target);
+    assert.ok(
+      relative !== "" &&
+        !path.isAbsolute(relative) &&
+        relative !== ".." &&
+        !relative.startsWith(".." + path.sep),
+      target,
+    );
+  }
   let stdout = "";
   let stderr = "";
-  try {
-    for (const record of previous)
-      if (record.next === undefined) delete process.env[record.name];
-      else process.env[record.name] = record.next;
-    // No cleanup call can reach a migration root outside this owned fixture and
-    // the temporary folder its caller gave.
-    for (const target of legacyGlobalCacheTargets())
-      assert.ok(
-        [root, environment.TMPDIR!].some((owned) => {
-          const relative = path.relative(owned, target);
-          return (
-            relative !== "" &&
-            !path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(".." + path.sep)
-          );
-        }),
-        target,
-      );
-    const status = (inputs.run ?? ((command) => command()))(() =>
-      runTtsc(argv, {
-        stderr: { write: (text) => (stderr += text) },
-        stdout: { write: (text) => (stdout += text) },
-      }),
-    );
-    return { status, stderr, stdout };
-  } finally {
-    for (const record of previous) {
-      if (record.present && record.value !== undefined)
-        process.env[record.name] = record.value;
-      else delete process.env[record.name];
-    }
-  }
+  const status = (inputs.run ?? ((command) => command()))(() =>
+    runTtsc(argv, {
+      directories,
+      environment,
+      stderr: { write: (text) => (stderr += text) },
+      stdout: { write: (text) => (stdout += text) },
+    }),
+  );
+  return { status, stderr, stdout };
 }

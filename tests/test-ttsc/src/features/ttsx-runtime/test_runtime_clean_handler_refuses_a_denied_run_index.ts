@@ -17,7 +17,7 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  * @evidence contracts/testing.md#behavioral-verification Actual readdir must first deny the authored index with EACCES or EPERM; direct runTtsc then returns two and preserves the runtime tree without treating unreadability as absence.
  * @evidence contracts/testing.md#independent-expectations Host-enforced denial, literal nonzero failure and continued runtime existence define the fail-closed expectation; no errno-producing function is replaced.
  * @evidence contracts/testing.md#distinguishing-cases Windows and hosts whose actual chmod still permits listing retain the original false/skipped population. Denial, readable and missing indices are not conflated; this entry only owns denial, not synthetic platform capability.
- * @evidence contracts/testing.md#execution-ownership The direct source dispatcher receives owned filesystem input with synchronous restored stream/environment capture, without a test-created child, compiler or worker. Finally restores the index mode and reclaims the root, collecting cleanup failure; external CLI bootstrap and process exit are not exercised.
+ * @evidence contracts/testing.md#execution-ownership The direct source dispatcher receives owned filesystem input with supplied streams and environment, without a test-created child, compiler or worker. Finally restores the index mode and reclaims the root, collecting cleanup failure; external CLI bootstrap and process exit are not exercised.
  */
 export function test_runtime_clean_handler_refuses_a_denied_run_index():
   | void
