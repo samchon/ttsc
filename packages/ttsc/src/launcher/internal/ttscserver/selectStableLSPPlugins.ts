@@ -17,8 +17,9 @@ import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
  * @param props.inputs The inputs of a selection nothing else proves.
  * @param props.capture What the session holds of a selection's proven inputs,
  *   or undefined when one of them moved.
- * @param props.confirms Whether the second selection repeats the first one and
- *   its fingerprints are still current.
+ * @param props.confirms Whether the second selection repeats the first one, its
+ *   fingerprints are still current, and no input it leaves unproven moved since
+ *   the first load.
  * @returns The accepted selection with its captured inputs, or undefined when
  *   every attempt moved.
  * @evidence contracts/common.md#principled-implementation Acceptance after one load needs both the recorded proofs and unmoved remaining inputs; every doubt falls to the comparison of two complete loads.

@@ -17,6 +17,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
+import { HostInputObservationPhase } from "../../../plugin/internal/load/HostInputObservationPhase";
 import { hashHostInputPaths } from "../../../plugin/internal/load/hashHostInputPaths";
 import { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { realpathHostInputPaths } from "../../../plugin/internal/load/realpathHostInputPaths";
@@ -54,7 +55,7 @@ import { witnessLSPReloadInputs } from "./witnessLSPReloadInputs";
  * - Delegate with inherited stdio and convert a reported POSIX signal to an exit
  *   status. Windows termination has no POSIX signal number.
  *
- * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection and current reload fingerprints confirm; native metadata dispatch skips preparation, and a failed implicit config reading hands over the files it asked for in place of plugins. Native refusal and final status or reported signal propagate, without certifying descendant completion.
+ * @evidence contracts/common.md#principled-implementation The native host's shared parser resolves the complete original invocation before project reads; its effective cwd/config/binary drive preparation while final caller argv remains intact. A discovered project hands off a selection whose inputs provably stood since before its load, or one that a repeated selection, current reload fingerprints and the unmoved state of each input the repetition does not prove confirm; native metadata dispatch skips preparation, and a failed implicit config reading hands over the files it asked for in place of plugins. Native refusal and final status or reported signal propagate, without certifying descendant completion.
  * @evidence contracts/common.md#clear-and-simple-design A private native query supplies effective launch options to Node-owned package preparation. No JavaScript flag parser competes with the Go parser; selection confirmation, snapshots and manifest transport remain private responsibilities beneath this synchronous launcher.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Bounded confirmation addresses real startup filesystem drift and fails explicitly when unstable; native process and environment APIs carry the selected plugins without foreign patching or test-specific branches.
  * @evidence contracts/common.md#meaningful-documentation The native description names setup responsibilities and platform-specific termination meaning; private context/member documentation records ownership with paragraph and tag separation following the documentation skill.
@@ -349,6 +350,7 @@ function resolveLspExecutionContext(
           second.loaded.nativePlugins,
         ) &&
       initialLSPProjectInputsEqual(first.projectInputs, second.projectInputs) &&
+      unprovenInputsStand(first.settled, second.loaded) &&
       [...second.projectInputs.values()].every(
         initialLSPProjectInputSnapshotIsCurrent,
       ),
@@ -363,6 +365,7 @@ function resolveLspExecutionContext(
         cwd,
         pluginConfigOrigin,
       );
+      const settled = settleHostInputs(loaded);
       const { compilerInputs, tsgoBinary } = selectLSPCompiler(
         edges,
         launch,
@@ -371,6 +374,7 @@ function resolveLspExecutionContext(
       return {
         compilerInputs,
         loaded,
+        settled,
         projectInputs: captureInitialLSPProjectInputs(edges, {
           identities: loaded.identities,
           nativePlugins: loaded.nativePlugins,
@@ -510,9 +514,76 @@ function selectLSPCompiler(
   return { compilerInputs, tsgoBinary: tsgo.binary };
 }
 
+type LoadedHostInputs = Pick<
+  ReturnType<typeof loadProjectPlugins>,
+  | "deferredHostInputs"
+  | "hostInputHashes"
+  | "hostInputRealpaths"
+  | "hostInputs"
+>;
+
 /**
- * The inputs of a selection its capture does not prove by content: the reload
- * inputs its hosts reported, and host inputs the load recorded no hash for.
+ * The host inputs a load proves nothing complete about. A load leaves out the
+ * hash or the target of an input that moved while it ran, and of one whose
+ * reader gave none.
+ */
+function unprovenHostInputs(loaded: LoadedHostInputs): string[] {
+  const deferred = new Set(
+    loaded.deferredHostInputs.map((file) => path.resolve(file)),
+  );
+  return loaded.hostInputs
+    .map((file) => path.resolve(file))
+    .filter(
+      (file) =>
+        !deferred.has(file) &&
+        !(
+          Object.hasOwn(loaded.hostInputHashes, file) &&
+          Object.hasOwn(loaded.hostInputRealpaths, file)
+        ),
+    );
+}
+
+/**
+ * The state of every host input right after its load: the recorded one, or the
+ * present one of an input the load does not prove.
+ */
+function settleHostInputs(loaded: LoadedHostInputs) {
+  const unproven = observeHostInputs(unprovenHostInputs(loaded));
+  return {
+    hashes: { ...unproven.hashes, ...loaded.hostInputHashes },
+    realpaths: { ...unproven.realpaths, ...loaded.hostInputRealpaths },
+  };
+}
+
+/**
+ * Whether each input a confirming load does not prove is as it was right after
+ * the first load. That load may have read a text which then changed
+ * (samchon/ttsc#2883).
+ */
+function unprovenInputsStand(
+  settled: ReturnType<typeof settleHostInputs>,
+  confirming: LoadedHostInputs,
+): boolean {
+  const files = unprovenHostInputs(confirming);
+  const { hashes, realpaths } = observeHostInputs(files);
+  return files.every(
+    (file) =>
+      hashes[file] === settled.hashes[file] &&
+      realpaths[file] === settled.realpaths[file],
+  );
+}
+
+function observeHostInputs(files: readonly string[]) {
+  const phase = HostInputObservationPhase.create();
+  return {
+    hashes: hashHostInputPaths(files, phase),
+    realpaths: realpathHostInputPaths(files, phase),
+  };
+}
+
+/**
+ * The inputs of a selection its capture does not prove: the reload inputs its
+ * hosts reported, and the host inputs its load left unproven.
  */
 function unprovenLSPInputs({
   loaded,
@@ -521,9 +592,6 @@ function unprovenLSPInputs({
   loaded: ReturnType<typeof loadProjectPlugins>;
   projectInputs: LSPExecutionContext["initialProjectInputs"];
 }) {
-  const deferred = new Set(
-    loaded.deferredHostInputs.map((file) => path.resolve(file)),
-  );
   const snapshots = [...projectInputs.values()];
   return {
     directories: snapshots.flatMap((snapshot) =>
@@ -533,12 +601,7 @@ function unprovenLSPInputs({
       })),
     ),
     files: [
-      ...loaded.hostInputs
-        .map((file) => path.resolve(file))
-        .filter(
-          (file) =>
-            !deferred.has(file) && !Object.hasOwn(loaded.hostInputHashes, file),
-        ),
+      ...unprovenHostInputs(loaded),
       ...snapshots.flatMap((snapshot) => snapshot.reloadFiles ?? []),
     ],
   };

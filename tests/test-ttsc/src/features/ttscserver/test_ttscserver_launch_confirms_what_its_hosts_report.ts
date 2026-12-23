@@ -6,6 +6,7 @@ import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/int
 import type { LSPLaunchEdges } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/LSPLaunchEdges";
 import { runTtscserver } from "../../../../../packages/ttsc/src/launcher/internal/ttscserver/runTtscserver";
 import { hashHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/hashHostInputPaths";
+import { realpathHostInputPaths } from "../../../../../packages/ttsc/src/plugin/internal/load/realpathHostInputPaths";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
@@ -46,12 +47,14 @@ type Row = {
  * hosts report decides whether one load stood, and every part of two reports
  * decides whether the second repeats the first.
  *
- * 1. A reload directory, a reload file and a host input without a digest that move
- *    during the load cost a second one; an entry a host does not count, a
- *    deferred input and an input proven by its digest do not.
+ * 1. A reload directory, a reload file and a host input without a digest or a
+ *    target that move during the load cost a second one; an entry a host does
+ *    not count, a deferred input and a proven input do not.
  * 2. When a second load is needed anyway, a report or a plugin that differs in any
  *    one part starts over, and one that lists the same in another order does
- *    not. A reload file edited after the second report starts over too.
+ *    not. A reload file edited after the second report starts over too, and
+ *    so does an input that moved during the second load (samchon/ttsc#2883).
+ *    One that no load proves is accepted while it stands.
  * 3. A config the caller named in another folder is judged from that folder, in
  *    the first attempt and in a later one. A config nobody named that is
  *    missing, or lacks its base, starts without plugins and hands over the
@@ -73,6 +76,12 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
     TestProject.tmpdir("ttscserver-confirm-"),
   );
   const append = (file: string): void => fs.appendFileSync(file, "\n");
+  /** What a load records of a file that did not move meanwhile. */
+  const proven = (file: string): Record<string, unknown> => ({
+    hostInputHashes: hashHostInputPaths([file]),
+    hostInputRealpaths: realpathHostInputPaths([file]),
+    hostInputs: [file],
+  });
   /** The first load differs, and each attempt needs its second one. */
   const differing = (
     name: string,
@@ -140,17 +149,58 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       name: "deferred host input moved",
     },
     {
-      loaded: (at) => ({
-        hostInputHashes: hashHostInputPaths([at("app", "input.json")]),
-        hostInputs: [at("app", "input.json")],
-      }),
+      loaded: (at) => proven(at("app", "input.json")),
       loads: 1,
       move: (at, load) =>
         load === 1 && fs.writeFileSync(at("app", "input.json"), "{}\n"),
-      name: "host input with a digest written again",
+      name: "proven host input written again",
+    },
+    {
+      loaded: (at) => ({
+        ...proven(at("app", "input.json")),
+        hostInputRealpaths: {},
+      }),
+      loads: 2,
+      move: (at, load) =>
+        load === 1 && fs.writeFileSync(at("app", "input.json"), "{}\n"),
+      name: "host input without a target written again",
     },
     // 2.
     { loads: 2, moved: [1], name: "a repeated selection" },
+    {
+      loaded: (at) => ({ hostInputs: [at("app", "input.json")] }),
+      loads: 2,
+      moved: [1],
+      name: "an input that no load proves",
+    },
+    // A load leaves out the proof of what moved while it ran.
+    ...[true, false].map(
+      (before): Row => ({
+        loaded: (at, load) =>
+          load === 2 || !before
+            ? { hostInputs: [at("app", "input.json")] }
+            : proven(at("app", "input.json")),
+        loads: 4,
+        move: (at, load) => load === 2 && append(at("app", "input.json")),
+        moved: [1, 3],
+        name: `an input edited in the second load, ${before ? "" : "not "}proven before`,
+      }),
+    ),
+    {
+      loaded: (at, load) => ({
+        ...proven(at("app", "linked", "entry.ts")),
+        ...(load === 2 && { hostInputRealpaths: {} }),
+      }),
+      loads: 4,
+      move: (at, load) => {
+        if (load !== 2) return;
+        fs.writeFileSync(at("app", "second", "entry.ts"), "");
+        fs.unlinkSync(at("app", "linked"));
+        fs.symlinkSync(at("app", "second"), at("app", "linked"), "junction");
+      },
+      moved: [1, 3],
+      name: "an equal file under a link pointed elsewhere in the second load",
+    },
     ...["files", "globs"].flatMap((name) => [
       differing(name, {
         reported: (_, load) => ({ [name]: load === 1 ? ["a"] : ["b"] }),
@@ -399,6 +449,7 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       for (const file of ["input.json", "rules.json", "tsconfig.json"])
         fs.writeFileSync(at(project, file), "{}\n");
     fs.writeFileSync(at("app", "first", "entry.ts"), "");
+    fs.symlinkSync(at("app", "first"), at("app", "linked"), "junction");
     return at;
   });
   // File times keep a slack before the witness that follows them.
