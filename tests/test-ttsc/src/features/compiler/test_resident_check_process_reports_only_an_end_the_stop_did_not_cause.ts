@@ -21,13 +21,14 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *    elsewhere.
  * 4. Leave a host that survives even the forced end, and require the owner to say
  *    so instead of authorizing a replacement.
- * 5. Block the event loop until just behind each deadline of a stop while the host
- *    ends, and require the owner to hear that end before it judges the host.
+ * 5. Block the event loop until just behind each deadline of a stop: before the
+ *    host got the end of its input, while it ends, and while it dies. Require
+ *    the verdict of a loop that was never blocked.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner runs against a host that lives in this process behind the start function the owner takes; its start request, written lines, results, signals and closing outcome are observed.
  * @evidence contracts/testing.md#independent-expectations Each row authors one end or one reply line, and the issue decides which ends are an ordinary stop.
  * @evidence contracts/testing.md#distinguishing-cases The same forced end succeeds for a busy host and fails for an idle one. The interrupt code of Windows is an ordinary status elsewhere, and a natural exit during the grace period stays graceful, also when the loop was blocked past that period.
- * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently, except the two that block the loop.
+ * @evidence contracts/testing.md#execution-ownership The case starts no process; its shortened grace periods run concurrently, except the three that block the loop.
  */
 export async function test_resident_check_process_reports_only_an_end_the_stop_did_not_cause(): Promise<void> {
   const open = (
@@ -268,21 +269,48 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
   // 5. Synchronous work of the owner's thread, such as a plugin's build, that
   // outlasts a deadline. The end waits behind the expired timer.
   const grace = 100;
+  // Just behind the deadline, the lateness of the timer tells nothing.
+  const block = (): void =>
+    void Atomics.wait(
+      new Int32Array(new SharedArrayBuffer(4)),
+      0,
+      0,
+      grace + 10,
+    );
   const endWhileBlocked = (
     host: AuthoredHostProcess,
     end: number | NodeJS.Signals,
   ): void => {
     setImmediate(() => host.exit(end));
-    // Just behind the deadline, the lateness of the timer tells nothing.
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, grace + 10);
+    block();
   };
-  await ledger.rowAsync("ended while the loop was blocked", async () => {
+  await ledger.rowAsync("asked just before the loop was blocked", async () => {
     const { owner, host } = open({ deaf: true }, "linux", grace);
+    // As a pipe does, the end of the input reaches the host in a later turn.
+    host.stdin._final = (done) =>
+      void setImmediate(() => {
+        done();
+        host.exit(0);
+      });
+    // From here, the expired timers run before that turn.
+    await new Promise((resolve) => setImmediate(resolve));
+    const closed = owner.close();
+    await new Promise<void>((resolve) => process.nextTick(resolve));
+    block();
+    await closed;
+    assert.deepEqual(host.signals, [], "a host nobody asked is not killed");
+  });
+  // The kill of a host that has ended changes nothing, here as in the system.
+  await ledger.rowAsync("ended while the loop was blocked", async () => {
+    const { owner, host } = open(
+      { deaf: true, ignores: ["SIGKILL"] },
+      "linux",
+      grace,
+    );
     const closed = owner.close();
     await new Promise((resolve) => setImmediate(resolve));
     endWhileBlocked(host, 0);
     await closed;
-    assert.deepEqual(host.signals, [], "an ended host is not killed");
   });
   // The forced end is on its way when the loop is blocked.
   await ledger.rowAsync("killed before the loop was blocked", async () => {

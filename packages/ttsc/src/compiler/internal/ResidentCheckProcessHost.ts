@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import path from "node:path";
+import { performance } from "node:perf_hooks";
 import { type Interface, createInterface } from "node:readline";
 
 import { E2ETrace } from "../../internal/E2ETrace";
@@ -31,11 +32,11 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  *
  * WARNING (samchon/ttsc#1758): the launcher's loop also runs synchronous work,
  * such as a plugin's build. After it, Node runs the expired timers before it
- * delivers an exit that happened meanwhile, so a judgment at the deadline
- * killed or gave up children that had ended well, however short the block was.
- * A deadline therefore only opens the judgment: the loop first delivers what
- * was ready. The delays are no hard bounds: a loop that keeps blocking
- * postpones them.
+ * delivers what happened meanwhile, so a judgment at the deadline killed
+ * children whose EOF was not sent yet and gave up children that had ended well,
+ * however short the block was. The flush and the join deadline therefore wait
+ * until the loop has slept behind them. A loop that never sleeps postpones
+ * both.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -340,7 +341,7 @@ export class ResidentCheckProcessHost {
         // work against either delivery or the child's later EOF grace.
         queueMicrotask(() => {
           if (this.didClose || this.terminationTimer !== undefined) return;
-          this.flushDeadline = this.afterGrace(() =>
+          this.flushDeadline = this.afterSleep(() =>
             this.forceTerminationAndJoin(),
           );
         });
@@ -362,28 +363,38 @@ export class ResidentCheckProcessHost {
       this.terminationDeadline !== undefined
     )
       return;
-    this.terminationTimer = this.afterGrace(() =>
-      this.forceTerminationAndJoin(),
+    // The child has its EOF. Once it has ended, a kill changes nothing: Unix
+    // keeps its status until the loop collects it, and Windows refuses the kill
+    // (`uv__kill` in libuv's `src/win/process.c`).
+    this.terminationTimer = setTimeout(
+      () => this.forceTerminationAndJoin(),
+      this.grace,
     );
   }
 
   /**
-   * Run `action` after one grace period and the events that were ready at its
-   * end. The loop polls for events between two ticks, so the first tick behind
-   * the deadline can still precede an end that happened before it. That end
-   * takes more than one turn: the exit, the end of each pipe, then `close`,
-   * which clears this timer.
+   * Run `action` once the loop has slept behind the end of one grace period. It
+   * sleeps only if no event is ready, so it has then delivered whatever was
+   * ready at the deadline.
+   *
+   * No number of turns tells that: on Windows one poll takes at most 128 events
+   * (`uv__poll` in libuv's `src/win/core.c`). The idle time does. Node enables
+   * it for every loop (`UV_METRICS_IDLE_TIME`), and libuv then polls without a
+   * wait first and counts only a wait that follows an empty poll
+   * (`uv__io_poll` in `src/unix/linux.c`, read in Node 22.15.0).
    */
-  private afterGrace(action: () => void): NodeJS.Timeout {
+  private afterSleep(action: () => void): NodeJS.Timeout {
     const due = performance.now() + this.grace;
-    let turns = DELIVERY_TURNS;
+    let before: number | undefined;
     const timer = setInterval(
       () => {
-        if (performance.now() < due || turns-- > 0) return;
+        if (performance.now() < due) return;
+        const { idle } = performance.eventLoopUtilization();
+        if (idle === (before ??= idle)) return;
         clearInterval(timer);
         action();
       },
-      Math.min(this.grace, DELIVERY_TICK_MS),
+      Math.min(this.grace, SLEEP_CHECK_MS),
     );
     return timer;
   }
@@ -398,7 +409,7 @@ export class ResidentCheckProcessHost {
         // The deadline still requires actual close, even if kill fails.
       }
     }
-    this.terminationDeadline = this.afterGrace(() => {
+    this.terminationDeadline = this.afterSleep(() => {
       this.rejectExit?.(
         new Error("ttsc: resident check host did not close after termination"),
       );
@@ -430,14 +441,7 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
-/**
- * Turns of the loop between a deadline and its judgment. An upper bound for an
- * end that is ready: its exit with the remaining output, the end of the pipes,
- * and the close of their handles.
- */
-const DELIVERY_TURNS = 3;
-
-const DELIVERY_TICK_MS = 20;
+const SLEEP_CHECK_MS = 20;
 
 /**
  * One validated reply. `programFilesHeld` tells the client about the file list
