@@ -215,7 +215,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
   }
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(base))
-  fs, resolved, err := configoverlay.Open(fs, cwdDir, resolved)
+  fs, resolved, err := configoverlay.Open(fs, cwd, resolved)
   if err != nil {
     return nil, nil, err
   }

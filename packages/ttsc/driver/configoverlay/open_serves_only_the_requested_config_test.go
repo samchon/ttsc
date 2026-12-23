@@ -20,6 +20,7 @@ import (
 //  1. Leave the filesystem alone without a channel or for another request.
 //  2. Refuse a malformed channel, an occupied place and an unreadable config.
 //  3. Serve the generated text at the owner's directory and delegate the rest.
+//  4. Pass the directory as the native string that released lint hosts pass.
 //
 // @evidence contracts/testing.md#behavioral-verification Opens the channel over real files and asserts the returned path, the served text, the untouched disk and each refusal.
 // @evidence contracts/testing.md#independent-expectations The authored paths and texts define the virtual location and content.
@@ -43,7 +44,10 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     return string(encoded)
   }
   valid := channel(generated, owner)
-  fs, cwd := osvfs.FS(), tspath.RootedDirectoryPathFromAbsolute(store)
+  // The directory goes in as the native string a released lint host passes. The
+  // case stops compiling when Open asks for a path type instead.
+  var cwd string = store
+  fs := osvfs.FS()
 
   for _, untouched := range []struct{ name, channel, request string }{
     {"no channel", "", generated},

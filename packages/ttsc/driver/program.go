@@ -940,7 +940,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   }
   // Selected as the caller named the project, before a wrapper replaces it.
   programFiles := programFilesReport(fs, directory, tsconfigPath)
-  fs, tsconfigPath, err = configoverlay.Open(fs, directory, tsconfigPath)
+  fs, tsconfigPath, err = configoverlay.Open(fs, string(directory), tsconfigPath)
   if err != nil {
     return nil, nil, err
   }
