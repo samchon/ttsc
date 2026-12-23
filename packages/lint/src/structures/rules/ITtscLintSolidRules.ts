@@ -247,21 +247,27 @@ export interface ITtscLintSolidRules {
    *   element. `createMemo` may take one, because Solid 2 allows it.
    * - A signal or memo that JSX renders without calling it, as a child or as an
    *   attribute of a DOM element. An event handler and the prop of a component
-   *   may take the function itself.
+   *   may take the function itself. The index of a `<For>` row and the item of an
+   *   `<Index>` row are signals too.
    * - `const { a } = props`, or the same with a store, in the function that
    *   declares it. In JSX or in another function, such as an effect, something
    *   else tracks the read.
    *
-   * Props are the only parameter of a function, called `props` or belonging to a
-   * component, and the results of `mergeProps` and `splitProps`. Only what a
-   * Solid module exports counts, so `createEffect` of another library is left
-   * alone. Unlike upstream, the members of a namespace import count too.
+   * Props are the only parameter of a function, with `props` or `Props` in its
+   * name or belonging to a component, and the results of `mergeProps` and
+   * `splitProps`. Only what a Solid module exports counts, so `createEffect` of
+   * another library is left alone. Unlike upstream, so is a parameter that has
+   * the name of an import, while the members of a namespace import and the
+   * signals of a `mapArray` or `indexArray` whose result is returned count.
    *
    * These are the parts of the upstream rule that one place decides. It also
    * follows each read of a signal, a store and props through derived functions
    * to a tracked scope, and reports untracked reads, writes, results that are
-   * not captured, an async function in the prop of a component and in
-   * `runWithOwner`. None of that is reported here.
+   * not captured, another name for props as in `const d = props`, and an async
+   * function in an attribute, in `runWithOwner` and in the function that
+   * `createReaction` returns. None of that is reported here. Everything in JSX
+   * counts as tracked, where upstream leaves out what Solid reads once: an event
+   * handler, the `value` of a provider and a `static*` prop of a component.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */

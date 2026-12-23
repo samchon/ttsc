@@ -971,18 +971,24 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
 // it is imported under or as a member of a namespace import, or "" for any other
 // function.
 func (s *solidState) calledExport(ctx *Context, call *shimast.Node) string {
-  callee := stripParens(call.Expression())
-  if exported := s.solidImport[identifierText(callee)]; exported != "" {
-    if binding := lexicalScopesOf(ctx, callee).bindingOf(callee); binding == nil ||
+  return s.exportOf(ctx, call.Expression())
+}
+
+// exportOf returns the name of the Solid export that a callee or the tag of an
+// element reads, or "".
+func (s *solidState) exportOf(ctx *Context, reference *shimast.Node) string {
+  reference = stripParens(reference)
+  if exported := s.solidImport[identifierText(reference)]; exported != "" {
+    if binding := lexicalScopesOf(ctx, reference).bindingOf(reference); binding == nil ||
       binding.declaration.Kind != shimast.KindImportSpecifier {
       return ""
     }
     return exported
   }
-  if callee.Kind != shimast.KindPropertyAccessExpression {
+  if reference.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  namespace := stripParens(callee.Expression())
+  namespace := stripParens(reference.Expression())
   if !isSolidModuleSource(s.importedFrom[identifierText(namespace)]) {
     return ""
   }
@@ -990,7 +996,7 @@ func (s *solidState) calledExport(ctx *Context, call *shimast.Node) string {
     binding.declaration.Kind != shimast.KindNamespaceImport {
     return ""
   }
-  return identifierText(callee.Name())
+  return identifierText(reference.Name())
 }
 
 // solidMergesThroughProxy reports whether `mergeProps` needs a Proxy for an
@@ -1089,9 +1095,10 @@ func solidShowsConditionally(node *shimast.Node) bool {
 }
 
 // solidIsChildExpression reports whether a JSX container is a child of an
-// element and not the value of an attribute.
+// element and not the value of an attribute. `{...a}` spreads a list of children
+// and is no child itself.
 func solidIsChildExpression(container *shimast.Node) bool {
-  if container.Parent == nil {
+  if container.Parent == nil || container.AsJsxExpression().DotDotDotToken != nil {
     return false
   }
   return container.Parent.Kind == shimast.KindJsxElement || container.Parent.Kind == shimast.KindJsxFragment

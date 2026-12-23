@@ -36,16 +36,23 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/jsx-no-undef", "interface T {} <T />;", []string{"<T />"}},
 
     {"solid/prefer-for", "<a>{xs.map((x) => <b />)}</a>; <>{xs.map(function () {})}</>; <a>{(xs?.map((x) => x))}</a>; <a>{xs['map']((x) => <b />)}</a>;", []string{"xs.map((x) => <b />)", "xs.map(function () {})", "xs?.map((x) => x)", "xs['map']((x) => <b />)"}},
-    {"solid/prefer-for", "<>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map((x) => <b />) : null}</a>; <a>{xs.map((x) => x) ?? d}</a>; <a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>;", nil},
+    {"solid/prefer-for", "<>{c && xs.map((x) => <b />)}</>; <a>{c ? xs.map((x) => <b />) : null}</a>; <a>{xs.map((x) => x) ?? d}</a>; <a b={xs.map((x) => x)} />; <a>{f(xs.map((x) => x))}</a>; <a>{xs.map((x) => x).length}</a>; <a>{xs.map((x) => x) ? 1 : 2}</a>; <a>{xs.map(f)}</a>; <a>{xs.filter((x) => x)}</a>; <a>{xs.map((x) => x, y)}</a>; <a>{xs.map((x) => x) + 1}</a>; xs.map((x) => <b />); <a>{() => { xs.map((x) => x); }}</a>; <a>{...xs.map((x) => <b />)}</a>;", nil},
 
     {"solid/prefer-show", "<a>{b && <c />}</a>; <>{(b && (<c>d</c>))}</>; <a>{b ? <c /> : <d />}</a>; <a>{b ? 'e' : <></>}</a>; <a>{b && content}</a>; <a>{b ? f : 1}</a>; <a>{() => b && <g />}</a>;", []string{"b && <c />", "b && (<c>d</c>)", "b ? <c /> : <d />", "b ? 'e' : <></>", "b && content", "b ? f : 1", "b && <g />"}},
     // Upstream asks for `<Show>` at an `undefined` arm too, which shows nothing.
-    {"solid/prefer-show", "<a b={c && <d />} />; <a>{b || <c />}</a>; <a>{b ?? <c />}</a>; <a>{b && 'c'}</a>; <a>{b ? 1 : undefined}</a>; <a>{b && c()}</a>; <a>{b}</a>; <a>{/* c */}</a>;", nil},
+    {"solid/prefer-show", "<a b={c && <d />} />; <a>{b || <c />}</a>; <a>{b ?? <c />}</a>; <a>{b && 'c'}</a>; <a>{b ? 1 : undefined}</a>; <a>{b && c()}</a>; <a>{b}</a>; <a>{/* c */}</a>; <a>{...b && <c />}</a>;", nil},
 
     {"solid/reactivity", "const [a, setA] = createSignal(0); const [b] = useState(0); <c d={a}>{a}</c>; <c>{(a)}{a()}{b}{setA}</c>; function F(a) { return <c>{a}</c>; } function G() { const a = 1; return <c>{a}</c>; } xs.map((a) => <c>{a}</c>);", []string{"a", "a", "(a)"}},
     {"solid/reactivity", "const [, set] = createSignal(0); const a = createSignal(0); const { b } = createSignal(0); <c>{set}{a}{b}</c>;", nil},
     {"solid/reactivity", "const [a] = createSignal(0); <A b={a} onC={a} />; <c onClick={a} on:d={a} />; <c ref={a} use:e={a} />; <A>{a}</A>;", []string{"a", "a", "a"}},
     {"solid/reactivity", "import { createMemo, useTransition } from 'solid-js'; const a = createMemo(f), [b] = useTransition(), [...c] = useTransition(); <d>{a}{b}{c}</d>;", []string{"a", "b"}},
+    {"solid/reactivity", "const [a] = createSignal(0); <b>{...a}</b>; <b>{...(async () => 7)}</b>;", nil},
+    {"solid/reactivity", "import { createMemo, createSignal } from 'solid-js'; let a, b, d, e; a = createMemo(f); [b] = createSignal(0); ({ 0: d } = createSignal(0)); const [g] = makePersisted(createSignal(0), h), { 0: i } = createSignal(0), { '0': j } = createSignal(0); <c>{a}{b}{d}{e}{g}{i}{j}</c>;", []string{"a", "b", "d", "g", "i", "j"}},
+    // A row of a list has a signal for the part of it that can change.
+    {"solid/reactivity", "import { For, Index, indexArray, mapArray } from 'solid-js'; <For each={x}>{(a, b) => <c>{a}{b}</c>}</For>; <For each={x} keyed={false}>{(d, e) => <c>{d}{e}</c>}</For>; <For each={x} keyed={f}>{(g, h) => <c>{g}{h}</c>}</For>; <For each={x} keyed>{(i, j) => <c>{i}{j}</c>}</For>; <For each={x} keyed={true}>{(k, l) => <c>{k}{l}</c>}</For>; <Index each={x}>{(m, n) => <c>{m}{n}</c>}</Index>; const r = mapArray(x, (o, p) => <c>{o}{p}</c>); const s = indexArray(x, (q, t) => <c>{q}{t}</c>);", []string{"b", "d", "g", "h", "j", "l", "m", "p", "q"}},
+    // Upstream leaves out a call whose result is returned and the members of a
+    // namespace, which give the same signals.
+    {"solid/reactivity", "import { For, mapArray } from 'solid-js'; import * as S from 'solid-js'; const f = () => mapArray(x, (a, b) => <c>{b}</c>); <S.Index each={x}>{(d) => <c>{d}</c>}</S.Index>; function F(For) { return <For each={x}>{(e, g) => <c>{g}</c>}</For>; } <For each={x}>{(h, i = 1) => <c>{i}</c>}</For>; <For each={x}>{xs.map((j, k) => <c>{k}</c>)}</For>;", []string{"b", "d"}},
     {"solid/reactivity", "import { createComputed, createEffect as e, mapArray, mergeProps, on } from 'solid-js'; import * as S from 'solid-js'; e((async () => 1)); createComputed(async function () {}); S.createRenderEffect(async () => 2); mapArray(async () => 3, f); mergeProps(a, async () => 4); on(async () => 5, f); on([a, async () => 6], f); <b>{async () => 7}</b>;", []string{"(async () => 1)", "async function () {}", "async () => 2", "async () => 3", "async () => 4", "async () => 5", "async () => 6", "async () => 7"}},
     // Solid 2 takes an async function in `createMemo`, the source of a resource is
     // the first of two functions, and the rest is called without being tracked.
@@ -53,7 +60,14 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/reactivity", "import { createResource } from 'solid-js'; const f = async () => {}; createResource(async () => 1, f);", []string{"async () => 1"}},
     {"solid/reactivity", "import { createEffect } from 'effector'; createEffect(async () => {});", nil},
     {"solid/reactivity", "import { createSignal } from 'solid-js'; import { createEffect } from 'effector'; createEffect(async () => {});", nil},
+    // Upstream reports the other name d as well, though it reads nothing yet.
     {"solid/reactivity", "function A(props) { const { b } = props; const { c } = (props); const d = props; return () => { const { e } = props; }; } const B = (p) => { const { f } = p; return <a />; }; function useC(ownProps) { const { g } = ownProps; }", []string{"{ b }", "{ c }", "{ f }", "{ g }"}},
+    // A callback that runs in place renders for the component around it, and a call
+    // around a component does not hide its name.
+    {"solid/reactivity", "const List = (p) => { const { xs } = p; return xs.map((x) => <li>{x}</li>); }; memo(function Item(p) { const { a } = p; return <b />; }); memo(function item(p) { const { c } = p; return <b />; }); const E = (p) => { const { d } = p; return () => <b />; };", []string{"{ xs }", "{ a }"}},
+    {"solid/reactivity", "function A(props) { let a; ({ a } = props); this.b = props; a = props.a; }", []string{"{ a }"}},
+    {"solid/reactivity", "import { createStore } from 'solid-js'; const [a] = createStore([]); const [b] = a; function f() { const [c] = a; }", []string{"[b]"}},
+    {"solid/reactivity", "import { createStore } from 'solid-js'; let a; function f() { [a] = createStore({}); const { b } = a; } const { c } = a;", []string{"{ b }"}},
     // Nothing here is known to be props: a global, an ordinary parameter, one of
     // several, one with a default, a render prop and a parameter that shadows.
     {"solid/reactivity", "const { a } = props; const b = (p) => { const { c } = p; return <a />; }; const D = (p) => { const { e } = p; return 1; }; function F(props, ref) { const { g } = props; } function H(props = {}) { const { i } = props; } <a>{(props) => { const { j } = props; return j; }}</a>; css`${(props) => { const { k } = props; return k; }}`; xs.map((props) => { const { l } = props; });", nil},
@@ -88,7 +102,7 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/no-react-specific-props", "<a className='b' />; <a htmlFor='b' />; <a key='b' />; <A className='b' htmlFor='c' key='d' />; <a class='b' for='c' />;", []string{"className='b'", "htmlFor='b'", "key='b'"}},
     {"solid/no-unknown-namespaces", "<a custom:b />; <a style:b='1' />; <a class:b />; <A on:b={c} />; <a b />;", []string{"custom:b", "style:b='1'", "class:b", "on:b={c}"}},
     // Upstream looks for `classlist`, a name that Solid does not have.
-    {"solid/prefer-classlist","<a class={cn({ b })} />; <a className={classnames(({ b }))} />; <a class={clsx({ b })} />; <a class={clsx({ b })} classList={c} />; <a class={cn('b')} />; <a class={cn({ b }, c)} />; <a class={x.cn({ b })} />; <a title={cn({ b })} />;", []string{"class={cn({ b })}", "className={classnames(({ b }))}", "class={clsx({ b })}"}},
+    {"solid/prefer-classlist", "<a class={cn({ b })} />; <a className={classnames(({ b }))} />; <a class={clsx({ b })} />; <a class={clsx({ b })} classList={c} />; <a class={cn('b')} />; <a class={cn({ b }, c)} />; <a class={x.cn({ b })} />; <a title={cn({ b })} />;", []string{"class={cn({ b })}", "className={classnames(({ b }))}", "class={clsx({ b })}"}},
     {"solid/no-proxy-apis", "new Proxy({}, {}); Proxy.revocable({}, {}); mergeProps(a); new Map(); Proxy; x.revocable();", []string{"new Proxy({}, {})", "Proxy.revocable({}, {})"}},
     {"solid/no-proxy-apis", "import { mergeProps } from 'solid-js'; const own = {}, made = a, later = () => b; mergeProps(props, nextProps, {}, own, made, later, () => c, ...d);", []string{"made", "later", "() => c", "...d"}},
     {"solid/no-proxy-apis", "import a = require('b'); import { mergeProps } from 'solid-js'; mergeProps(a, d); const c = class E { f() { mergeProps(E); } };", []string{"d"}},
