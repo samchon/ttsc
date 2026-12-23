@@ -126,6 +126,7 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     return { binary, digests };
   };
   const builds = () => commands.filter(({ args }) => args[0] === "build");
+  const workspaces = () => commands.filter(({ args }) => args[0] === "work");
   const published = (cache: string) => {
     const { pluginRoot } = resolveSourceBuildCachePaths(
       root,
@@ -446,8 +447,11 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     AuthoredGoTool.settle();
     once("work", change);
     build(cache);
-    const workspaces = commands.filter(({ args }) => args[0] === "work");
-    assert.deepEqual([workspaces.length, builds().length], [epochs, 1], cache);
+    assert.deepEqual(
+      [workspaces().length, builds().length],
+      [epochs, 1],
+      cache,
+    );
     assert.equal(published(cache).length, 1, cache);
     released();
   }
