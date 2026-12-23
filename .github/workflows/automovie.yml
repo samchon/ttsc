@@ -4,7 +4,6 @@ name: automovie
 # watch regressions.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       lint_only_fixture:
@@ -23,59 +22,17 @@ on:
         description: Measure compiler and rule costs, workspace emit, runtime and bundler reuse
         type: boolean
         default: false
-      # Campaign only: these inputs select experiment.yml instead of the watch.
-      experiment:
-        description: Run a command or the formatter instead of the watch
-        type: choice
-        options: [none, run, format]
-        default: none
-      label:
-        description: Name of the run, for finding it again
-        type: string
-        required: false
-      os:
-        description: Runner of the command
-        type: choice
-        options: [linux, windows, macos, arm, all]
-        default: linux
-      build:
-        description: Preparation of the command
-        type: choice
-        options: [js, go, native, none]
-        default: js
-      command:
-        description: Bash commands to run, or the paths whose formatting to show
-        type: string
-        required: false
-      patch:
-        description: Unified diff to apply first
-        type: string
-        required: false
-
-run-name: ${{ inputs.experiment != 'none' && inputs.experiment && format('{0} {1} {2}', inputs.experiment, inputs.os, inputs.label) || '' }}
 
 defaults:
   run:
     shell: pwsh
 
 concurrency:
-  # Each of the four workers of the campaign has one lane: one run at a time, and
-  # a newer dispatch replaces the waiting one. The label starts with the worker's
-  # name; every other label shares a fifth lane. The test suite of the pull
-  # request finds the remaining runners free.
-  group: >-
-    ${{ github.workflow }}-${{ (!inputs.experiment || inputs.experiment == 'none') && github.ref || startsWith(inputs.label, 'unit-runner') && 'unit-runner' || startsWith(inputs.label, 'lint') && 'lint' || startsWith(inputs.label, 'watch') && 'watch' || startsWith(inputs.label, 'plugin') && 'plugin' || 'unnamed' }}
-  cancel-in-progress: ${{ !inputs.experiment || inputs.experiment == 'none' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  experiment:
-    if: ${{ inputs.experiment && inputs.experiment != 'none' }}
-    uses: ./.github/workflows/experiment.yml
-
   watch:
-    # A draft leaves its runners to the test suite, and marking it ready starts
-    # this. The condition on the draft goes away with experiment.yml.
-    if: ${{ (!inputs.experiment || inputs.experiment == 'none') && !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.isolate && 120 || 60 }}
     env:
