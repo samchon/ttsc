@@ -5,24 +5,29 @@ import path from "node:path";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies VS Code install script uses a Windows command shim.
+ * Verifies the VS Code install script finds the editor's command, starts it
+ * through a shim on Windows, and answers with the status it ended with.
  *
  * Windows commonly exposes VS Code's CLI as `code.cmd`, which direct
  * `spawnSync("code")` does not reliably resolve. The npm `ttsc-vscode` shim
  * must route through `cmd.exe` on Windows while keeping direct `code` execution
  * on POSIX.
  *
- * 1. Require the packaged install helper without running its CLI entrypoint.
- * 2. Build POSIX and Windows command shapes, including metacharacters.
- * 3. Assert Windows carries quoted argv fragments through its environment.
- * 4. With no installed `code.cmd` the command falls back to the bare `code.cmd`;
- *    with an installed `code.cmd` under LOCALAPPDATA it is chosen even though
- *    `where.exe` reports a different (nonexistent) path.
+ * 1. Build the command: POSIX starts `code` with the arguments themselves, and
+ *    Windows starts `cmd.exe`, which reads each argument quoted from its own
+ *    environment slot, a quote and the backslashes around it included.
+ * 2. Look for `code.cmd`: each installed place is chosen when those before it are
+ *    absent, and what `where.exe` reports comes last. Without any of them, or
+ *    when `where.exe` fails, the bare `code.cmd` is left.
+ * 3. Run the script to install: it answers with the last command's status, and
+ *    fails with a reason when the command or the bundled package is missing.
+ * 4. Run it to uninstall, on both platforms, and with an unknown word: a missing
+ *    command, a failed one and the usage are told apart.
  *
- * @evidence contracts/testing.md#behavioral-verification Requires the real packages/vscode/bin/install.js and calls createCodeCommand for linux and for win32 (with injected existsSync/spawnSync), and findWindowsCodeCommand, asserting the full returned command objects including the TTSC_VSCODE_COMMAND_SHIM_ARG_n environment slots and windowsVerbatimArguments.
+ * @evidence contracts/testing.md#behavioral-verification Requires the real packages/vscode/bin/install.js and calls createCodeCommand for linux and for win32 (with injected existsSync/spawnSync), and findWindowsCodeCommand, asserting the full returned command objects including the TTSC_VSCODE_COMMAND_SHIM_ARG_n environment slots and windowsVerbatimArguments. It then calls main with a supplied system and compares its status, the commands it ran and what it printed.
  * @evidence contracts/testing.md#independent-expectations The expected objects are literal: the argument `C:\tmp & 100%\ttsc.vsix` contains a space, an ampersand and a percent sign and must appear quoted inside its own environment slot, while the cmd payload only holds %slot% placeholders. cmd.exe itself never interprets these strings in this test, so the quoting is checked as data, not as shell behavior.
  * @evidence contracts/testing.md#distinguishing-cases The linux platform returns a direct `code` command with unmodified args; win32 returns the cmd shim. For lookup, an absent installation yields the default `code.cmd` and a present LOCALAPPDATA installation is chosen while the differing path `where.exe` reports does not exist. Every candidate place is chosen when the earlier ones are absent, and a failed where.exe adds none. The script itself distinguishes a missing CLI, a failed and a signalled one, a missing package and an unknown word.
- * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it loads install.js without running its CLI main and calls its exported functions with injected filesystem and process doubles, so no VS Code, cmd.exe or child process runs.
+ * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttscserver; it loads install.js, whose main does not start on loading, and calls its exported functions with injected filesystem and process doubles, so no VS Code, cmd.exe or child process runs.
  */
 export const test_vscode_install_script_uses_windows_command_shim = () => {
   const repo = TestProject.WORKSPACE_ROOT;

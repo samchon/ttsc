@@ -205,7 +205,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     /^ttscserver: platform-specific binary not found \(@ttsc\/.*\)\.\nSet TTSCSERVER_BINARY .*\n$/,
   );
 
-  // 2 and 4. The options query, and a run without a session.
+  // 1 and 2. The options query, and a run without a session.
   for (const [argv, sent] of [
     [[], []],
     [["--version"], ["--version"]],
@@ -302,7 +302,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     );
   }
 
-  // 5 and 6. A session with plugins, started from inside another launch.
+  // 2 and 3. A session with plugins, started from inside another launch.
   const inherited = {
     ...outer,
     TTSC_BATCH: "1",

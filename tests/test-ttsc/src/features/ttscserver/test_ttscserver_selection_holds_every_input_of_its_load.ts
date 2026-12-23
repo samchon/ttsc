@@ -25,14 +25,14 @@ type SourceHolds = NonNullable<
  *    One source of another state refuses the selection.
  * 2. The names, suffixes and directories a build passes over travel in their own
  *    member. A deferred input neither travels nor refuses.
- * 3. A manifest only discovery read holds by what discovery reads when it is a
- *    link too, and refuses once it is gone.
+ * 3. A manifest only discovery read holds by what discovery reads, on Linux and
+ *    macOS also when it is a link, and refuses once it is gone.
  * 4. Each kind of external input travels with the metadata of its kind, a missing
  *    one with its path alone, and an environment variable not at all.
  *
  * @evidence contracts/testing.md#behavioral-verification The real capture runs over real files, links and directories, and the value a session receives is compared whole.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from the authored text under the written framing, omissions are written out, and metadata comes from the native stat of the authored entry.
- * @evidence contracts/testing.md#distinguishing-cases Each kind of source and entry has a row of its own, with the changed state beside the held one.
+ * @evidence contracts/testing.md#distinguishing-cases Each kind of source and entry has a row of its own, with the changed state beside the held one. The rows of a linked manifest run on Linux and macOS only, because a file link needs a privilege on Windows.
  * @evidence contracts/testing.md#execution-ownership The unit owns its temporary directory; the answer of the Go tool is supplied, so no process starts.
  */
 export function test_ttscserver_selection_holds_every_input_of_its_load(): void {
