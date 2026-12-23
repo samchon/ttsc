@@ -7,6 +7,7 @@ import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { TtscGraphOrder } from "./TtscGraphOrder";
 import { TtscGraphReadonly } from "./TtscGraphReadonly";
 import { TtscGraphRows } from "./TtscGraphRows";
+import { assembleGraphDump } from "./assembleGraphDump";
 import { copyGraphRecords } from "./copyGraphRecords";
 import { copyGraphSnapshot } from "./copyGraphSnapshot";
 import { DUMP_SCHEMA_VERSION } from "./loadGraph";
@@ -40,7 +41,7 @@ export class TtscGraphShardStore {
   /** The digest of the committed universe, once a compact name needed it. */
   private universe: string | undefined;
   private dump: TtscGraphReadonly<ITtscGraphDump> | undefined;
-  private rows: Rows = {
+  private rows: assembleGraphDump.IRows = {
     sources: rowsOf((left, right) =>
       TtscGraphOrder.text(left.file, right.file),
     ),
@@ -207,7 +208,7 @@ export class TtscGraphShardStore {
     const inputs = this.stageInputs(removed, added, universe);
     const ownership = this.stageOwnership(removed, added);
     const rows = advanceRows(this.rows, removed, added);
-    const dump = assemble(
+    const dump = assembleGraphDump(
       transaction,
       universe === held ? universe : copyGraphSnapshot(universe),
       rows,
@@ -483,18 +484,6 @@ interface Held {
   readonly shard: Shard;
 }
 
-/** Every row of one generation, in the order its dump promises. */
-interface Rows {
-  readonly sources: TtscGraphRows<
-    TtscGraphReadonly<ITtscGraphDump.ISourceDigest>
-  >;
-  readonly diagnostics: TtscGraphRows<
-    TtscGraphReadonly<ITtscGraphDump.IDiagnostic>
-  >;
-  readonly nodes: TtscGraphRows<TtscGraphReadonly<ITtscGraphDump.INode>>;
-  readonly edges: TtscGraphRows<TtscGraphReadonly<ITtscGraphDump.IEdge>>;
-}
-
 function rowsOf<T extends object>(
   compare: (left: T, right: T) => number,
 ): TtscGraphRows<T> {
@@ -547,10 +536,10 @@ function absentTarget(id: string): Error {
 
 /** Replace the rows of the touched shards. */
 function advanceRows(
-  rows: Rows,
+  rows: assembleGraphDump.IRows,
   removed: readonly Shard[],
   added: readonly Shard[],
-): Rows {
+): assembleGraphDump.IRows {
   const advance = <T extends object>(
     base: TtscGraphRows<T>,
     of: (shard: Shard) => readonly T[],
@@ -563,38 +552,6 @@ function advanceRows(
     nodes: advance(rows.nodes, (shard) => shard.nodes),
     edges: advance(rows.edges, (shard) => shard.edges),
   };
-}
-
-/** The dump of one generation, whose rows are written out when they are read. */
-function assemble(
-  transaction: ITtscGraphSnapshot.ITransaction,
-  universe: Universe,
-  { sources, diagnostics, nodes, edges }: Rows,
-): TtscGraphReadonly<ITtscGraphDump> {
-  return Object.freeze({
-    project: transaction.project,
-    tsconfig: transaction.tsconfig,
-    provenance: Object.freeze({
-      ...copyGraphSnapshot({
-        schemaVersion: transaction.schemaVersion,
-        capabilities: transaction.capabilities,
-        producer: transaction.producer,
-      }),
-      universe,
-      get sources() {
-        return sources.all;
-      },
-    }),
-    get diagnostics() {
-      return diagnostics.all;
-    },
-    get nodes() {
-      return nodes.all;
-    },
-    get edges() {
-      return edges.all;
-    },
-  });
 }
 
 function assertShardContents(key: string, shard: Shard): void {

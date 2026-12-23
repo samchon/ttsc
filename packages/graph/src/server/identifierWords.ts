@@ -1,0 +1,56 @@
+/**
+ * Split an identifier or phrase into lowercase words: CamelCase, snake, dotted,
+ * and space boundaries all break, so `getHTTPResponse`, `find_by_id`, and
+ * `OrderService.create` split the way a query would.
+ *
+ * @evidence contracts/common.md#principled-implementation A lower-to-upper step, the last capital of an acronym and every character that is no ASCII letter or digit end a word, which are the boundaries identifiers are written with.
+ * @evidence contracts/common.md#clear-and-simple-design Queries, names and paths share one splitter, so both sides of a comparison have the same words.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts No word list or known name decides a boundary.
+ * @evidence contracts/common.md#meaningful-documentation Native prose names the boundaries by example.
+ * @evidence contracts/performance.md#efficient-algorithms A fixed number of passes reads the text; no boundary is searched for again from each letter of a run.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The words belong to the caller, which knows how often it needs them.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The words transfer to the caller and nothing is retained.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation splits a text in memory; a path is only read as one.
+ */
+export function identifierWords(text: string): string[] {
+  return text
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
+    .split(/[^a-zA-Z0-9]+/)
+    .filter((word) => word.length > 0)
+    .map((word) => word.toLowerCase());
+}
+
+export namespace identifierWords {
+  /**
+   * The words of a name that holds one of these parts, and none for any other
+   * name.
+   *
+   * A word is a piece of the lowercased name, so a name without a part of the
+   * searched words has no word that could match them. That is nearly every name
+   * of a project, and a ranking asks about them all.
+   *
+   * @param name The name as it is written.
+   * @param lowered The same name in lowercase, which every ranking has already.
+   * @param parts Lowercase texts, one of which each matching word contains.
+   * @evidence contracts/common.md#principled-implementation A word is contained in the lowercased name, so a part that no name contains is in no word either.
+   * @evidence contracts/common.md#clear-and-simple-design Every ranking asks one function, and each states only which parts its matches must have.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The parts are necessary for a match by the caller's own rule; no match is given up for speed.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why the other names have no words and what the caller owes.
+   * @evidence contracts/performance.md#efficient-algorithms A name without a part costs one search for each part instead of the split.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the words if it asks about a name again.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The words transfer to the caller and nothing is retained.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation compares texts in memory.
+   */
+  export function matching(
+    name: string,
+    lowered: string,
+    parts: readonly string[],
+  ): readonly string[] {
+    return parts.some((part) => lowered.includes(part))
+      ? identifierWords(name)
+      : NO_WORDS;
+  }
+}
+
+const NO_WORDS: readonly string[] = [];

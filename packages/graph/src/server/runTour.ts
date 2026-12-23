@@ -9,6 +9,7 @@ import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
 import { exportFanIn } from "./exportSurface";
+import { identifierWords } from "./identifierWords";
 import { isSupportPath, isTestPath } from "./pathPolicy";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
@@ -520,7 +521,7 @@ function queryTermsOf(
   const project = graph.project.toLowerCase();
   const out: string[] = [];
   for (const name of names) {
-    for (const term of subwords(name)) {
+    for (const term of identifierWords(name)) {
       if (term.length <= 2 || project.includes(term)) continue;
       if (!out.includes(term)) out.push(term);
     }
@@ -549,6 +550,10 @@ function rankTourSeedItems(
 ): IRankedTourSeed[] {
   const hasTerms = terms.length > 0;
   const termStems = hasTerms ? terms.map(stemWord) : [];
+  // A word matches a term by equality, by an equal stem or by six leading
+  // characters of the stems, and a stem opens its word. Either way the word
+  // holds the first six characters of the term's stem.
+  const termHeads = termStems.map((stem) => stem.slice(0, 6));
   const fileTermMatches = hasTerms ? new Map<string, number>() : undefined;
   const items: IRankedTourSeed[] = [];
   for (const node of graph.nodes) {
@@ -556,10 +561,14 @@ function rankTourSeedItems(
     let matched: ReadonlySet<string>;
     let matchScore: number;
     if (hasTerms) {
-      matched = matchedQueryTerms(node, terms, termStems);
+      matched = matchedQueryTerms(node, terms, termStems, termHeads);
       let fileMatches = fileTermMatches!.get(node.file);
       if (fileMatches === undefined) {
-        fileMatches = matchedTerms(subwords(node.file), terms, termStems).size;
+        fileMatches = matchedTerms(
+          identifierWords(node.file),
+          terms,
+          termStems,
+        ).size;
         fileTermMatches!.set(node.file, fileMatches);
       }
       matchScore = matched.size * 8 + fileMatches * 2;
@@ -963,29 +972,23 @@ function matchedQueryTerms(
   node: ITtscGraphNode,
   terms: string[],
   termStems: readonly string[],
+  termHeads: readonly string[],
 ): ReadonlySet<string> {
-  // A word matches a term by equality, by an equal stem or by six leading
-  // characters of the stems, and a stem opens its word. Either way the word
-  // holds the first six characters of the term's stem, so a name without them
-  // is not worth splitting. That is nearly every name of a project.
-  const holds = (name: string): boolean => {
-    const lower = name.toLowerCase();
-    return termStems.some((stem) => lower.includes(stem.slice(0, 6)));
-  };
-  const words = holds(node.name) ? subwords(node.name) : [];
-  if (
-    node.qualifiedName !== undefined &&
-    node.qualifiedName !== node.name &&
-    holds(node.qualifiedName)
-  )
-    words.push(...subwords(node.qualifiedName));
+  const wordsOf = (name: string): readonly string[] =>
+    identifierWords.matching(name, name.toLowerCase(), termHeads);
+  const own = wordsOf(node.name);
+  const qualified =
+    node.qualifiedName !== undefined && node.qualifiedName !== node.name
+      ? wordsOf(node.qualifiedName)
+      : own;
+  const words = qualified === own ? own : [...own, ...qualified];
   return words.length === 0
     ? EMPTY_MATCHED_TERMS
     : matchedTerms(words, terms, termStems);
 }
 
 function matchedTerms(
-  words: string[],
+  words: readonly string[],
   terms: string[],
   termStems: readonly string[],
 ): Set<string> {
@@ -1041,7 +1044,7 @@ function diverseTourSeeds<
   }
   const stemmedNameWords: (string[] | undefined)[] = new Array(items.length);
   const wordsOf = (index: number): string[] =>
-    (stemmedNameWords[index] ??= subwords(items[index]!.node.name).map(
+    (stemmedNameWords[index] ??= identifierWords(items[index]!.node.name).map(
       stemWord,
     ));
   const uncovered = new Set(terms);
@@ -1159,15 +1162,6 @@ function sharedPathDepth(a: string, b: string): number {
 
 function isNoisePath(file: string): boolean {
   return isSupportPath(file);
-}
-
-function subwords(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
-    .split(/[^a-zA-Z0-9]+/)
-    .filter((word) => word.length > 0)
-    .map((word) => word.toLowerCase());
 }
 
 /**

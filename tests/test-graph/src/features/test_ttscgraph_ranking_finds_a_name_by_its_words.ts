@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import vm from "node:vm";
 
+import { identifierWords } from "../../../../packages/graph/src/server/identifierWords";
 import { runLookup } from "../../../../packages/graph/src/server/runLookup";
 import { runTour } from "../../../../packages/graph/src/server/runTour";
 import {
@@ -16,16 +17,17 @@ import {
  * request, because nearly every name of a project holds none. A test of the
  * unsplit name that is too narrow loses a declaration without a trace.
  *
- * 1. Rank a small graph by lookup and by tour.
- * 2. Add four hundred unrelated names to the same file and require the same
- *    answers.
+ * 1. Rank a small graph by lookup and by tour, and again with four hundred
+ *    unrelated names in the same file.
+ * 2. Ask for the words of a name with a searched part and of one without: the
+ *    second has none.
  * 3. Ask for a name that starts with an acronym: its two words find a name that
  *    holds them the other way around, by lookup and before another flow by
  *    tour.
  * 4. Ask for a very long run of capitals: it is read once, not once from each of
  *    its letters (samchon/ttsc#2620).
  *
- * @evidence contracts/testing.md#behavioral-verification The real runLookup and runTour rank an authored graph. The hits and the tour's flow are asserted, so a ranking that matches nothing fails.
+ * @evidence contracts/testing.md#behavioral-verification The real runLookup and runTour rank an authored graph. The hits and the tour's flow are asserted, so a ranking that matches nothing fails. The function both rankings take a name's words from gives none for a name without a searched part; that they take them there is read, not observed.
  * @evidence contracts/testing.md#independent-expectations The matching names, their order and the four hundred unrelated ones are authored.
  * @evidence contracts/testing.md#distinguishing-cases A CamelCase part, a qualified member and a derived word ("cancellation" for `cancelOrder`) must match while the unrelated plain and qualified names grow. A reading of the capitals that starts at each of them exceeds the limit of its context.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over the in-process graph memory; no compiler, process or build.
@@ -37,6 +39,18 @@ export function test_ttscgraph_ranking_finds_a_name_by_its_words(): void {
     flows: [["OrderService.cancelOrder -[calls]-> chargeOrderCard"]],
   });
   assert.deepEqual(rank(200), small);
+
+  // 2.
+  const words = (name: string) =>
+    identifierWords.matching(name, name.toLowerCase(), ["cancel", "http"]);
+  assert.deepEqual(words("OrderService.cancelOrder"), [
+    "order",
+    "service",
+    "cancel",
+    "order",
+  ]);
+  assert.deepEqual(words("getHTTPResponse"), ["get", "http", "response"]);
+  assert.deepEqual(words("UnrelatedOwner.run1"), []);
 
   // 3.
   const other = declaration("function", "alphaStart", 1);

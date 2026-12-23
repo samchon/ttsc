@@ -4,6 +4,7 @@ import { ITtscGraphLookup } from "../structures/ITtscGraphLookup";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { isArtifactNodeKind } from "../structures/TtscGraphArtifactNodeKind";
 import { exportFanIn } from "./exportSurface";
+import { identifierWords } from "./identifierWords";
 import { isExternalNode, isSupportPath, isTestPath } from "./pathPolicy";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { decoratorsOf, docTagsOf, signatureOf } from "./runDetails";
@@ -49,7 +50,7 @@ export function runLookup(
   graph: TtscGraphMemory,
   props: ITtscGraphLookup.IRequest,
 ): IRunnerOutput<ITtscGraphLookup> {
-  const terms = subwords(props.query);
+  const terms = identifierWords(props.query);
   const codeTerms = exactCodeTerms(props.query);
   const requestedKinds = requestedSymbolKinds(props.query);
   const queryLc = props.query.trim().toLowerCase();
@@ -57,9 +58,10 @@ export function runLookup(
   const wantsSupport = wantsSupportSymbol(queryLc);
   const includeExternal = props.includeExternal === true;
   // The reverse citation question is answered before the name tokenizer gets a
-  // veto. `subwords` splits on ASCII alphanumerics, so a target written in
-  // another script, or one made only of punctuation, produces no term and used
-  // to return "no searchable terms" while the index held that exact address.
+  // veto. `identifierWords` splits on ASCII alphanumerics, so a target written
+  // in another script, or one made only of punctuation, produces no term and
+  // used to return "no searchable terms" while the index held that exact
+  // address.
   const target = documentationTarget(props.query);
   const cited =
     target === undefined ? [] : citationsOf(graph, target, includeExternal);
@@ -217,8 +219,6 @@ function hitOf(
   return hit;
 }
 
-const NO_WORDS: readonly string[] = [];
-
 /** Score one node against the query; 0 means no match. */
 function scoreNode(
   graph: TtscGraphMemory,
@@ -237,18 +237,13 @@ function scoreNode(
   const qualified = hasDistinctQualified
     ? node.qualifiedName!.toLowerCase()
     : name;
-  // A word is a piece of the lowercased name, so a name that contains no term
-  // has no matching word to split out. That is nearly every name of a project.
-  const nameSubs = terms.some((term) => name.includes(term))
-    ? subwords(node.name)
-    : NO_WORDS;
-  const qualifiedSubs =
-    hasDistinctQualified && terms.some((term) => qualified.includes(term))
-      ? subwords(node.qualifiedName!)
-      : nameSubs;
+  const nameSubs = identifierWords.matching(node.name, name, terms);
+  const qualifiedSubs = hasDistinctQualified
+    ? identifierWords.matching(node.qualifiedName!, qualified, terms)
+    : nameSubs;
   let pathSubs = fileSubwords.get(node.file);
   if (pathSubs === undefined) {
-    pathSubs = subwords(node.file);
+    pathSubs = identifierWords(node.file);
     fileSubwords.set(node.file, pathSubs);
   }
 
@@ -334,7 +329,7 @@ function isInternalish(node: ITtscGraphNode): boolean {
     name.startsWith("_") ||
     name.includes("._") ||
     (name.toLowerCase().includes("internal") &&
-      subwords(name).some(
+      identifierWords(name).some(
         (word) => word === "internal" || word === "internals",
       ))
   );
@@ -402,20 +397,6 @@ function bound(
 ): number {
   const n = value === undefined || !Number.isFinite(value) ? fallback : value;
   return Math.max(min, Math.min(max, Math.floor(n)));
-}
-
-/**
- * Split an identifier or phrase into lowercase subword tokens: CamelCase,
- * snake, dotted, and space boundaries all break, so `getHTTPResponse`,
- * `find_by_id`, and `OrderService.create` tokenize the way a query would.
- */
-function subwords(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/(?<=[A-Z])(?=[A-Z][a-z])/g, " ")
-    .split(/[^a-zA-Z0-9]+/)
-    .filter((w) => w.length > 0)
-    .map((w) => w.toLowerCase());
 }
 
 /**
