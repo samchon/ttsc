@@ -19,15 +19,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Every row runs even if one fails.
  *
  * 1. Both lanes ask a check and a watch for the same project with every option.
- * 2. One transcript per lane holds a first cycle, a changed one and a throw.
- * 3. Only inputs that moved are published again, and a check that reported none
+ *    One transcript per lane holds a first cycle, a changed one and a throw.
+ * 2. Only inputs that moved are published again, and a check that reported none
  *    keeps those of the last one.
- * 4. A second check that differs in any one part requests a cycle, and one that
+ * 3. A second check that differs in any one part requests a cycle, and one that
  *    differs only in its files refreshes the watch alone.
- * 5. A part that may have missed a change withdraws the completeness of every
- *    later batch.
- * 6. Closing, waiting, a membership question and a terminal failure reach the part
- *    or the owner they are for.
+ * 4. A part that may have missed a change withdraws the completeness of every
+ *    later batch. Closing, waiting, a membership question and a terminal
+ *    failure reach the part or the owner they are for.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.

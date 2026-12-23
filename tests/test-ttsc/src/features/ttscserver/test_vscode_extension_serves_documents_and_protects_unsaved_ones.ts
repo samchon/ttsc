@@ -18,9 +18,9 @@ const UNSAVED =
  * 1. Activate without a project, then with two; compare the clients' options.
  * 2. Close, open and select documents, and change the workspace folders.
  * 3. Run the commands against each answer of the server and each target, also
- *    where the server is not running yet.
- * 4. Pass server commands through the middleware.
- * 5. Configure server paths, fail starts, restart and deactivate.
+ *    where the server is not running yet. Pass server commands through the
+ *    middleware.
+ * 4. Configure server paths, fail starts, restart and deactivate.
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor; its messages, edits, requests, client options and client lifetimes are asserted in order.
  * @evidence contracts/testing.md#independent-expectations The messages and command names are the ones the package documents, the edits are authored protocol answers, and the expected servers follow from which authored projects install ttsc and have open documents.
@@ -279,7 +279,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
       ],
     ]);
 
-    // 4. Commands that the editor sends for code actions.
+    // Commands that the editor sends for code actions.
     const middleware = client.options.middleware!.executeCommand!;
     const own = `${executeCommandIDPrefix(at("a"))}ttsc.lint.fix`;
     // A server encodes other characters than the editor: no colon, which only
@@ -332,7 +332,7 @@ export const test_vscode_extension_serves_documents_and_protects_unsaved_ones =
     assert.deepEqual(editor.take(), [UNSAVED]);
     other.isDirty = false;
 
-    // 5. Configuration, failure and the end.
+    // 4. Configuration, failure and the end.
     const configure = (name: string) =>
       editor.fire("configuration", {
         affectsConfiguration: (section: string) => section === name,

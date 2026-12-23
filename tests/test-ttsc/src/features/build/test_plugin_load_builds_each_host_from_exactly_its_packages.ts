@@ -22,13 +22,13 @@ import type { answerCommands } from "../../internal/answerCommands";
  * manifest entry, because the driver pairs both by position.
  *
  * 1. Load a check with each kind of transform. Compare every build's entry and
- *    packages in Go's initialization order, and each plugin's binary.
- * 2. Decline the omission of the check's own binary: both binaries stand already.
- * 3. Fail a build, and let Go see a program where a library is linked. No binary
+ *    packages in Go's initialization order, and each plugin's binary. Decline
+ *    the omission of the check's own binary: both binaries stand already.
+ * 2. Fail a build, and let Go see a program where a library is linked. No binary
  *    may come of either, and the next load builds again.
- * 4. Transform with the check alone, and compare the request to its host with the
+ * 3. Transform with the check alone, and compare the request to its host with the
  *    answer for each status.
- * 5. Count how often an unchanged load asks the disk for a large SDK.
+ * 4. Count how often an unchanged load asks the disk for a large SDK.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole over real descriptors, sources and cache. The authored build reads the workspace the product composed and writes what it found as the binary.
  * @evidence contracts/testing.md#independent-expectations Entries, package names and their order are literals of the host contract.
@@ -245,7 +245,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
   );
   assert.deepEqual(load(["linked", "host"], true, true).plugins, {});
 
-  // 2. An emitting build needs the check alone, while the host keeps it.
+  // An emitting build needs the check alone, while the host keeps it.
   const declined = load(["check", "host"], () => false);
   assert.deepEqual(declined.builds, [], "both binaries were built before");
   assert.deepEqual(declined.plugins, {
@@ -253,7 +253,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     host: beside(taking),
   });
 
-  // 3. Neither a failed build nor a program in place of a library is served.
+  // 2. Neither a failed build nor a program in place of a library is served.
   fs.writeFileSync(file("host/main.go"), "package main\n\n// edited\n");
   AuthoredGoTool.settle();
   failing = { status: 1, stderr: "./main.go:3:1: undefined: missing\n" };
@@ -271,7 +271,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
   fs.writeFileSync(file("check/_linked/linked.go"), "package linked\n");
   AuthoredGoTool.settle();
 
-  // 4. The check alone joins the utility host, which returns the source as
+  // 3. The check alone joins the utility host, which returns the source as
   // authored with the check's findings and status.
   for (const [status, category] of [
     [0, "warning"],
@@ -345,7 +345,7 @@ export function test_plugin_load_builds_each_host_from_exactly_its_packages(): v
     }
   }
 
-  // 5. An SDK that is no ttsc package is proven file by file. An unchanged load
+  // 4. An SDK that is no ttsc package is proven file by file. An unchanged load
   // asks the disk for it once for all selections and the report of its sources,
   // and once for each finished key. It grows last, since every load after that
   // reads it.

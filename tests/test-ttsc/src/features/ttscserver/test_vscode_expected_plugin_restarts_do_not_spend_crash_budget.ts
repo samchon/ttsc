@@ -11,12 +11,12 @@ import * as mod from "../../../../../packages/vscode/src/expectedServerRestart";
  * still delegate to the library's normal policy.
  *
  * 1. Wrap a fallback handler with the extension's pure restart controller.
- * 2. Announce and consume six consecutive expected closes.
- * 3. Assert every close restarts without invoking the fallback crash handler.
- * 4. Send one unannounced close and one error and assert both delegate.
- * 5. Close before the first start succeeded and after the client was retired, and
+ *    Announce and consume six consecutive expected closes.
+ * 2. Assert every close restarts without invoking the fallback crash handler.
+ * 3. Send one unannounced close and one error and assert both delegate. Close
+ *    before the first start succeeded and after the client was retired, and
  *    assert both end without a restart.
- * 6. Launch over starts that fail and succeed, and ask for messages in each phase.
+ * 4. Launch over starts that fail and succeed, and ask for messages in each phase.
  *
  * @evidence contracts/testing.md#behavioral-verification Builds the controller with createExpectedServerRestartHandler around a counting fallback, calls expectRestart then errorHandler.closed() six times, then one unannounced closed() and one error(), and asserts the returned actions and the fallback call counters.
  * @evidence contracts/testing.md#independent-expectations Supported language-client action values are authored literals: CloseAction.Restart is 2, CloseAction.DoNotRestart and ErrorAction.Continue are 1. Each announced close returns the supplied restart object by identity; unannounced closes and errors return distinct fallback objects and literal call counts.

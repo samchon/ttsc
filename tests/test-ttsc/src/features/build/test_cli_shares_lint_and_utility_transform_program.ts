@@ -12,11 +12,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that a CLI check prepares one command for lint and a linked
  * transform. A different compiler input requires separate checks.
  *
- * 1. Give the planner an admitted check and its linked transform host.
- * 2. Verify command order, lint arguments and one output projection.
- * 3. Exercise every pinned compiler spelling and alias at the forwarding boundary.
- * 4. Vary the command, compiler options and incremental state.
- * 5. Plan an executable host alone and beside a linked transform, without each
+ * 1. Give the planner an admitted check and its linked transform host. Verify
+ *    command order, lint arguments and one output projection.
+ * 2. Exercise every pinned compiler spelling and alias at the forwarding boundary.
+ * 3. Vary the command, compiler options and incremental state.
+ * 4. Plan an executable host alone and beside a linked transform, without each
  *    capability that delegated projects need, and with a check it does not
  *    link.
  *

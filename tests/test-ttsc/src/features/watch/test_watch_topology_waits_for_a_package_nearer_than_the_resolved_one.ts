@@ -31,22 +31,21 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    a further build over the same members asks the disk nothing about it
  *    (samchon/ttsc#2702).
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
- *    starts.
- * 3. Create the first package empty, put another empty directory in its place,
- *    then write its manifest, a directory and its declarations: only the last
- *    starts a build. Create the scoped one with its manifest and an empty
+ *    starts. Create the first package empty, put another empty directory in its
+ *    place, then write its manifest, a directory and its declarations: only the
+ *    last starts a build. Create the scoped one with its manifest and an empty
  *    directory, then its declarations: the same holds.
- * 4. Nest an unrelated package in the first package's own folder, then the other
- *    member package: only that one starts a build (samchon/ttsc#2447).
- * 5. While a build runs, create one package whole and the other empty in a nearer
+ * 3. Nest an unrelated package in the first package's own folder, then the other
+ *    member package: only that one starts a build (samchon/ttsc#2447). While a
+ *    build runs, create one package whole and the other empty in a nearer
  *    `node_modules` that exists already: the build's report starts one more.
- * 6. Write the declarations of the empty one: one build starts.
- * 7. Start again over both packages standing without declarations. One gets them
+ *    Write the declarations of the empty one: one build starts.
+ * 4. Start again over both packages standing without declarations. One gets them
  *    in a folder deep inside while the first build runs, the other afterwards:
- *    each starts a build (samchon/ttsc#2578).
- * 8. Start again and create the first `node_modules` in the own folder of a
- *    package whose members all lie deeper: an unrelated package in it is asked
- *    about, and a member's package starts a build.
+ *    each starts a build (samchon/ttsc#2578). Start again and create the first
+ *    `node_modules` in the own folder of a package whose members all lie
+ *    deeper: an unrelated package in it is asked about, and a member's package
+ *    starts a build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order, written out over the same tree, fixes which copy each source receives.
@@ -290,7 +289,6 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
       "a package no member belongs to",
     );
 
-    // 3.
     const dep = path.join(nearer, "dep");
     fs.mkdirSync(dep);
     await expect(false, dep, "an empty nearer package");
@@ -308,7 +306,7 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
     await expect(false, path.dirname(scoped), "a part of a scoped package");
     await expect(true, create(scoped, "dist", "index.d.ts"), "the rest of it");
 
-    // 4.
+    // 3.
     const nested = path.join(dep, "node_modules");
     create(nested, "other", "index.d.ts");
     await expect(
@@ -384,7 +382,7 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
     "the declarations of a package that was empty then",
   );
 
-  // 7.
+  // 4.
   const unbuilt = ["dep", path.join("@scope", "scoped")].map((name) =>
     path.join(nearer, name),
   );
@@ -400,7 +398,7 @@ async function wait(owner: "app" | "sibling"): Promise<void> {
     "declarations of a package that stood before the watch",
   );
 
-  // 8. No member lies in the package's own folder, only below it.
+  // No member lies in the package's own folder, only below it.
   await waitPastFileTimeSlack(base);
   const settled = openAll();
   try {

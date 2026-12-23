@@ -13,13 +13,13 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * file the text of another file, and a request nobody settles hangs an editor.
  *
  * 1. Read what the client starts and writes, and answer concurrent requests in
- *    order, across split and joined lines.
- * 2. Refuse malformed and mismatched replies.
- * 3. End or break the host while two requests wait, with its output ending before
+ *    order, across split and joined lines. Refuse malformed and mismatched
+ *    replies.
+ * 2. End or break the host while two requests wait, with its output ending before
  *    and after its cause is known, and require the cause in both errors and in
  *    the error of a later request.
- * 4. Cancel before and after a request is written.
- * 5. Stop hosts that obey, ignore a cooperative signal or already ended.
+ * 3. Cancel before and after a request is written.
+ * 4. Stop hosts that obey, ignore a cooperative signal or already ended.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against a host that lives in this process behind the start function the client takes; its start request, written lines, results, signals and listeners are observed.
  * @evidence contracts/testing.md#independent-expectations Literal request files, reply lines, standard error texts and exit codes define every result.
@@ -103,7 +103,7 @@ export async function test_resident_transform_process_settles_every_request_when
     ["1", "2"],
   );
 
-  // 2. Replies no request can take.
+  // Replies no request can take.
   await assert.rejects(
     ask(echo.client, "swapped.ts"),
     /invalid transform reply/,
@@ -123,7 +123,7 @@ export async function test_resident_transform_process_settles_every_request_when
   });
   await refuses(corrupt, /malformed reply/);
 
-  // 3. Every end of a host, with the cause the user needs.
+  // 2. Every end of a host, with the cause the user needs.
   // Node may read the end of stdout before the panic text and the exit code
   // (samchon/ttsc#2735). Rows with a grace period are hosts whose close never
   // comes by itself.
@@ -222,7 +222,7 @@ export async function test_resident_transform_process_settles_every_request_when
     }
   }
 
-  // 4. Cancellation. Before the write it concerns one caller only.
+  // 3. Cancellation. Before the write it concerns one caller only.
   const listening = new AbortController();
   const early = new AbortController();
   early.abort("closed");
@@ -252,7 +252,7 @@ export async function test_resident_transform_process_settles_every_request_when
   assert.equal(getEventListeners(listening.signal, "abort").length, 0);
   assert.equal(slow.host.running, false);
 
-  // 5. Stopping.
+  // 4. Stopping.
   const waiting = ask(joined.client, "a.ts");
   joined.client.dispose();
   joined.client.dispose();

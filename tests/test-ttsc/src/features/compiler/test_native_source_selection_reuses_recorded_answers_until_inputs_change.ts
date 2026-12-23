@@ -21,14 +21,14 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * a declared compiler source was missing from one of the two compared digests
  * (samchon/ttsc#1877).
  *
- * 1. Select once, then again: the second answer needs no Go.
- * 2. Move each input of the selection, one at a time.
- * 3. Move variables only a bundler or a terminal reads, then the lookup path of
+ * 1. Select once, then again: the second answer needs no Go. Move each input of
+ *    the selection, one at a time.
+ * 2. Move variables only a bundler or a terminal reads, then the lookup path of
  *    the toolchain. Then share one batch of observations between two
  *    selections.
- * 4. Select a directory Go refuses, and select in proposal mode.
- * 5. Move an input between its identity and Go's answer, then move it back.
- * 6. Damage the record.
+ * 3. Select a directory Go refuses, and select in proposal mode.
+ * 4. Move an input between its identity and Go's answer, then move it back. Then
+ *    damage the record.
  *
  * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
  * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
@@ -128,7 +128,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.equal(again.value.Name, "main");
   assert.deepEqual(again.value.GoFiles, ["main.go"]);
 
-  // 2. Each input is one row: unchanged it needs no Go, moved it does.
+  // Each input is one row: unchanged it needs no Go, moved it does.
   const ledger = new TestFailureLedger();
   const append = (file: string) => () => {
     fs.appendFileSync(file, "\n// edited\n");
@@ -166,7 +166,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   fs.writeFileSync(settings, "GOFLAGS=-tags=tagged\n");
   assert.deepEqual(own().value.GoFiles, ["main.go", "tagged.go"]);
 
-  // 3. The workspace asks what can select another toolchain, and no more.
+  // 2. The workspace asks what can select another toolchain, and no more.
   const workspaces = () =>
     go.commands.filter((args) => args[0] === "work").length;
   let prepared = workspaces();
@@ -199,7 +199,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   shared.set(settings, "moved");
   assert.equal(batch().listed, true);
 
-  // 4. Neither an error nor the other mode answers for a selection.
+  // 3. Neither an error nor the other mode answers for a selection.
   const empty = path.join(module, "cmd", "empty");
   for (let attempt = 0; attempt < 2; ++attempt) {
     const selections = new Map<string, NativeSourcePackages.Package>();
@@ -224,7 +224,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.equal(proposed.value[0]!.observation.Name, "main");
   assert.equal(propose().listed, false);
 
-  // 5. An input that moves around Go's answer, then returns, finds no record
+  // 4. An input that moves around Go's answer, then returns, finds no record
   // of the answer that was given in between.
   const local = { ...base, GOTOOLCHAIN: "local" };
   const main = path.join(tool, "main.go");
@@ -312,7 +312,7 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
       }
     });
 
-  // 6. A record of another shape is asked again, not believed.
+  // A record of another shape is asked again, not believed.
   own();
   const answers = path.join(
     listed((store) => store.root).value,

@@ -40,8 +40,8 @@ type Watch = ReturnType<typeof open>;
  * 3. A part that may have missed a change is reported, and no later batch claims
  *    to be complete.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
- *    that had failed already.
- * 5. Shutdown closes the shared process after everything that leases it.
+ *    that had failed already. Shutdown closes the shared process after
+ *    everything that leases it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real runWatch runs; the calls it makes on its parts, what it prints, its replies and its exit code are compared.
  * @evidence contracts/testing.md#independent-expectations Transcripts, messages and statuses are authored literals, and each argument is compared with the object the row handed in.

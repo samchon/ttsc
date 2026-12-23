@@ -24,9 +24,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    inside counts for, or the project itself by an older one: two loads each.
  * 3. Create an unrelated entry beside the project: one load.
  * 4. Let the proven inputs move once, then let no confirmation ever agree: two
- *    loads, and an undefined answer after every attempt.
- * 5. Let an input move during the first load and the first confirmation refuse:
- *    the third load is judged by what moved since it began, so it is the last.
+ *    loads, and an undefined answer after every attempt. Let an input move
+ *    during the first load and the first confirmation refuse: the third load is
+ *    judged by what moved since it began, so it is the last.
  *
  * @evidence contracts/testing.md#behavioral-verification The real selection loop and the real witness run over real files; the number of loads and the accepted selection are observed.
  * @evidence contracts/testing.md#independent-expectations Whether each authored change concerns a reported input is written beside it, and the expected loads follow from the acceptance rule.
@@ -253,7 +253,7 @@ export async function test_ttscserver_loads_a_standing_selection_once(): Promise
     false,
   );
 
-  // 5. A later attempt has a witness of its own.
+  // A later attempt has a witness of its own.
   verify(
     "a refused confirmation starts over",
     run(again, {

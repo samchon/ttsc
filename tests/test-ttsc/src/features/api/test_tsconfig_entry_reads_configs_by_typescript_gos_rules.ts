@@ -28,8 +28,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    are the file and the file with `.json`, and a module specifier has none.
  * 4. Resolve presets by each form of the compiler's package rule and by the forms
  *    only Node decides, and compare what each lookup asked and whether it is
- *    proven (samchon/ttsc#2602).
- * 5. Assert the plugin-path predicate answers relative and bare spellings.
+ *    proven (samchon/ttsc#2602). Assert the plugin-path predicate answers
+ *    relative and bare spellings.
  *
  * @evidence contracts/testing.md#behavioral-verification Parses authored JSONC and resolves real relative, extensionless, linked and package-config fixtures; checks missing candidates and relative versus bare plugin spelling.
  * @evidence contracts/testing.md#independent-expectations Literal parsed data and authored config paths determine expectations; the preset package explicitly declares its tsconfig and missing paths are deliberately absent.

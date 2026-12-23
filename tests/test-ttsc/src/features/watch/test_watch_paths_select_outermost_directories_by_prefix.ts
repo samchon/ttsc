@@ -17,17 +17,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * recursive watcher hears nothing behind a link, so a directory reached through
  * one keeps its own watcher (#2230).
  *
- * 1. Create nested, sibling and prefix-sharing directories under one root.
- * 2. Select the outermost keys with the prefix walk.
- * 3. Compare them with the keys no other entry contains under isPathWithin, and
+ * 1. Create nested, sibling and prefix-sharing directories under one root. Select
+ *    the outermost keys with the prefix walk.
+ * 2. Compare them with the keys no other entry contains under isPathWithin, and
  *    with the expected spellings.
- * 4. Add directories behind two links, one of them outside the population, and
+ * 3. Add directories behind two links, one of them outside the population, and
  *    require exactly the first directory behind each link.
- * 5. Repeat the selection, name entries, retarget a link and require that the link
+ * 4. Repeat the selection, name entries, retarget a link and require that the link
  *    index lists each parent once and asks again only about what was named.
- * 6. Doubt a directory above a listed one, then release both: each time the listed
- *    one is listed again.
- * 7. Ask about a non-ASCII name and about two names that differ only in case.
+ *    Doubt a directory above a listed one, then release both: each time the
+ *    listed one is listed again. Ask about a non-ASCII name and about two names
+ *    that differ only in case.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls outermostDirectories and the link index on real native directories and links and asserts the exact selected key sets and filesystem questions.
  * @evidence contracts/testing.md#independent-expectations The expected spellings are listed by hand from the created layout, and the pairwise reference uses the separate isPathWithin predicate the selection previously ran.

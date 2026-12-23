@@ -32,20 +32,18 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 2. Report a build that left three imports unresolved: a file missing in a
  *    directory beside the project, one whose directories are missing too, and a
  *    package. One question to the compiler yields one watcher for each, none
- *    recursive, and an unrelated file beside a place starts nothing.
- * 3. Report the same imports again: nothing is asked and no watcher moves, except
- *    that of a directory another one has replaced.
- * 4. Create the first missing directory: the watch moves into it without a build.
- *    Create the second: a build starts, whose report asks again.
- * 5. Create one file right after that answer and install the package before the
- *    next one, both without an event: each starts one build.
- * 6. Create the last file: its event starts a build under its path.
- * 7. Remove its directories, and create them while the watch above them opens: a
- *    build starts without an event.
- * 8. Name a place that exists already, twice: one build starts, not one for every
- *    report.
- * 9. Remove the imports, which the edit's event tells: every watcher of the places
- *    closes.
+ *    recursive, and an unrelated file beside a place starts nothing. Report the
+ *    same imports again: nothing is asked and no watcher moves, except that of
+ *    a directory another one has replaced.
+ * 3. Create the first missing directory: the watch moves into it without a build.
+ *    Create the second: a build starts, whose report asks again. Create one
+ *    file right after that answer and install the package before the next one,
+ *    both without an event: each starts one build. Create the last file: its
+ *    event starts a build under its path. Remove its directories, and create
+ *    them while the watch above them opens: a build starts without an event.
+ * 4. Name a place that exists already, twice: one build starts, not one for every
+ *    report. Remove the imports, which the edit's event tells: every watcher of
+ *    the places closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production trace reader, places and topology act on real files; the compiler's trace and the watch events are authored, and the events reach the topology through a watcher it holds.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest existing directory of each import and the file that resolves it, and the trace's sentences are the compiler's own diagnostic texts. The diagnostics carry a localized text with no path in it.

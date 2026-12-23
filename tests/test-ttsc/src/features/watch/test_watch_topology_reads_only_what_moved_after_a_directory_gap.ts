@@ -24,15 +24,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *
  * 1. With 10 and with 40 members, deliver an event without a name after no change,
  *    after one edit, and after a same-size edit that restored the modification
- *    time: only the edited file is read, and nothing is listed.
- * 2. Replace a member by a rename and delete another one: both are reported.
- * 3. Hold the scan, lose names twice more and edit a member with a named event:
+ *    time: only the edited file is read, and nothing is listed. Replace a
+ *    member by a rename and delete another one: both are reported.
+ * 2. Hold the scan, lose names twice more and edit a member with a named event:
  *    the named edit is reported meanwhile, and one more scan follows.
- * 4. On a recursive and a per-directory backend, create a source, a directory with
+ * 3. On a recursive and a per-directory backend, create a source, a directory with
  *    a source and a source in a deeper directory: one question names the three
  *    and the manifest the deeper directory may have lost.
- * 5. Edit a manifest above a member in place, then delete it: each rebuilds.
- * 6. Lose names while nothing tells when membership was read, and lose more names
+ * 4. Edit a manifest above a member in place, then delete it: each rebuilds. Lose
+ *    names while nothing tells when membership was read, and lose more names
  *    than a question should hold: each lists the Program once instead.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology recovers authored gaps over real files; its metadata reads, content reads, questions, listings and reports are observed.
@@ -133,7 +133,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
   await waitPastFileTimeSlack(root);
   const watch = open();
   try {
-    // 4.
+    // 3.
     watch.topology.refresh(false, members, undefined, Date.now());
     await watch.settled();
     const created = ["added.ts", "fresh/new.ts", "a/b/deep.ts"].map((name) =>
@@ -152,7 +152,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     watch.topology.refresh(true, members, undefined, Date.now());
     assert.deepEqual((await watch.settled()).changes, []);
 
-    // 5.
+    // 4.
     const rebuilt: WatchInputChange[] = [
       { invalidate: true, kind: "compiler", path: manifest },
     ];
@@ -167,7 +167,7 @@ async function appear(platform: "linux" | "win32"): Promise<void> {
     watch.topology.close();
   }
 
-  // 6. A report that does not say when its build began dates no entry until the
+  // A report that does not say when its build began dates no entry until the
   // listing its registration starts has ended.
   let end: () => void = () => {};
   const undated = open(new Promise<void>((resolve) => (end = resolve)));
@@ -305,7 +305,7 @@ async function recover(size: number): Promise<void> {
     gap();
     await recovered([files[4]!], "an edit under its old time");
 
-    // 2. Entries.
+    // Entries.
     const staged = path.join(root, "staged.ts");
     fs.writeFileSync(staged, "export const value5 = 5;\n");
     fs.renameSync(staged, files[5]!);
@@ -324,7 +324,7 @@ async function recover(size: number): Promise<void> {
     await topology.whenIdle();
     reset();
 
-    // 3. A scan in progress.
+    // 2. A scan in progress.
     let release: () => void = () => {};
     hold = new Promise((resolve) => (release = resolve));
     gap();

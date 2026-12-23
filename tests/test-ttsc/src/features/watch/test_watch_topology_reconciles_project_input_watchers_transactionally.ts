@@ -17,13 +17,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * hold the very watches the desired set lacks.
  *
  * 1. Reject descendant creation and assert the ancestor stays open while the
- *    watcher of another directory closes.
- * 2. Retry successfully and assert creation precedes ancestor closure.
- * 3. Replace two watchers by two others in a system that grants two, and assert
+ *    watcher of another directory closes. Retry successfully and assert
+ *    creation precedes ancestor closure.
+ * 2. Replace two watchers by two others in a system that grants two, and assert
  *    both open without a report.
- * 4. Desire three in a system that grants one and assert one report that names
+ * 3. Desire three in a system that grants one and assert one report that names
  *    the system's limit under the refusal's own code, and no further attempt.
- * 5. Reject the descendant root and assert retry selection falls back upward.
+ * 4. Reject the descendant root and assert retry selection falls back upward.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls syncWatchers with a fake watcher map and a creator that throws or succeeds, and compares the order of creations and closures, the live keys, the reports and the result; then calls projectInputAvailableWatchDirectory with a rejected descendant and asserts it returns the existing parent.
  * @evidence contracts/testing.md#independent-expectations The expected event order, map keys and boolean results are authored literals: a desired set that fits the granted number opens whole, whatever was open before. The fallback directory is the parent created in the test and resolved with fs.realpathSync.native rather than computed by the function.

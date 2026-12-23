@@ -20,9 +20,9 @@ import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
  * 1. Prepare a thread twice, start two processes, and require one thread, taken by
  *    the first process with its host's options as the first command.
  * 2. Prepare one for a shared process, and dismiss after that process took it.
- * 3. Leave one unused, and require its retirement and the wait for its end.
- * 4. Let one die unused, and require the next process to open its own.
- * 5. Drive the thread's side: a host that answers and ends with a receipt, and a
+ * 3. Leave one unused, and require its retirement and the wait for its end. Let
+ *    one die unused, and require the next process to open its own.
+ * 4. Drive the thread's side: a host that answers and ends with a receipt, and a
  *    port retired without a host.
  *
  * @evidence contracts/testing.md#behavioral-verification The production pool, client and thread entry run; the threads opened, the commands they hear, the hosts started and the receipts are observed.
@@ -87,14 +87,13 @@ export async function test_resident_check_process_takes_the_owner_thread_opened_
   pool.start(options("/third"));
   assert.equal(taken.at(-1), undefined, "an ending thread takes no host");
 
-  // 4.
   pool.prepare();
   threads[3]!.emit("error", new Error("out of memory"));
   threads[3]!.emit("exit", 1);
   pool.start(options("/fourth"));
   assert.equal(taken.at(-1), undefined, "a dead thread takes no host");
 
-  // 5.
+  // 4.
   const starter = AuthoredHostProcess.starter({
     line: (_, host) =>
       void host.stdout.write(

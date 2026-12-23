@@ -30,15 +30,15 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 2. Remove each link and create it anew with another target, as an install does:
  *    each step starts one build, though a build without the package came
  *    between them. Once the build reported the new members, moving one link
- *    back in a single step starts one again.
- * 3. Edit the file behind the moved directory link: its new target is watched.
- * 4. Remove every such member: the links are released. The directories of packages
+ *    back in a single step starts one again. Edit the file behind the moved
+ *    directory link: its new target is watched.
+ * 3. Remove every such member: the links are released. The directories of packages
  *    above the last source stay watched, since a declaration may still miss
  *    what appears there (samchon/ttsc#2542).
- * 5. Move a link between the start of the first build and its report. The members
- *    it reports came through the old target, and one more build starts.
- * 6. Move it again and let a later build report other members before the event
- *    arrives: the move still starts one build.
+ * 4. Move a link between the start of the first build and its report. The members
+ *    it reports came through the old target, and one more build starts. Move it
+ *    again and let a later build report other members before the event arrives:
+ *    the move still starts one build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology reads real links and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The authored layout fixes which links lead to members and which directories hold them.
@@ -226,7 +226,6 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     assert.deepEqual((await watch.event(links[moving]))[0], build);
     assert.deepEqual(await report(), []);
 
-    // 3.
     const behind = path.join(fs.realpathSync.native(links.extra), "index.d.ts");
     write(behind, "export {};\n");
     assert.deepEqual(
@@ -235,7 +234,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
       named("the directory behind the link is watched"),
     );
 
-    // 4.
+    // 3.
     present = [];
     assert.deepEqual(await report(), []);
     const packages = [links.dep, links["@scope/scoped"], links.out]
@@ -251,7 +250,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     watch.topology.close();
   }
 
-  // 5.
+  // 4.
   present = names;
   await waitPastFileTimeSlack(base);
   const building = open();
@@ -273,7 +272,6 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
     building.topology.refresh(true, members(), undefined, Date.now() + 5_000);
     assert.deepEqual(await building.settled(), []);
 
-    // 6.
     const reported = [...members(), path.join(root, "src", "more", "late.ts")];
     write(reported.at(-1)!, "export {};\n");
     move(1);

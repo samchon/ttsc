@@ -14,15 +14,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Code wrapper-command suppression ids.
  *
  * 1. Build launch commands for a `.js` launcher and a native launcher for one
- *    project candidate.
- * 2. Build a `.cmd` launch command for platform `win32` with ComSpec `cmd.exe`.
- * 3. Compute the command-ID prefix for two different project roots.
- * 4. Assert the command/args shapes, verbatim flags, shim environment and prefixes
+ *    project candidate. Build a `.cmd` launch command for platform `win32` with
+ *    ComSpec `cmd.exe`.
+ * 2. Compute the command-ID prefix for two different project roots.
+ * 3. Assert the command/args shapes, verbatim flags, shim environment and prefixes
  *    match the extension contract.
- * 5. Compare the command of each other launcher kind, and quote a configured
- *    launcher that holds backslashes before a quote.
- * 6. Build the executable of a shim whose working directory is a drive root, and
- *    read the quoted arguments from the environment it starts with.
+ * 4. Compare the command of each other launcher kind, and quote a configured
+ *    launcher that holds backslashes before a quote. Build the executable of a
+ *    shim whose working directory is a drive root, and read the quoted
+ *    arguments from the environment it starts with.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createServerLaunchCommand for a JS launcher, a native launcher and a Windows .cmd launcher, plus executeCommandIDPrefix for two roots, and asserts command, args, windowsVerbatimArguments, the cmd /d /s /c payload and the full commandShimEnvironment.
  * @evidence contracts/testing.md#independent-expectations The expected argument vectors are authored literals (--stdio, --cwd=, the suppressed command IDs ttsc.lint.fixAll,ttsc.format.document, --execute-command-id-prefix=, --tsconfig=), the shim payload is the literal six-placeholder string, and the prefix is only required to match ttsc.vscode.<16 hex>. and to differ between roots.

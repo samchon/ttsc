@@ -18,10 +18,10 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  * 2. Deliver the commands in parts that end inside a line and inside a character,
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
- *    it returned, and read them in the next.
- * 4. Let a case leave a deed for after its report, while the next file runs and
- *    after the last one, and require its own name, file and stack on the report.
- * 5. End the work by command, end the pipe as POSIX and as Windows do, and fail
+ *    it returned, and read them in the next. Let a case leave a deed for after
+ *    its report, while the next file runs and after the last one, and require
+ *    its own name, file and stack on the report.
+ * 4. End the work by command, end the pipe as POSIX and as Windows do, and fail
  *    it in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state and the trace, and reads what arrives there. A real record of refusals, of the case's own, tells whose each deed is.

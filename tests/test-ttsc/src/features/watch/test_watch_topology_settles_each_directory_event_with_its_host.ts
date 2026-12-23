@@ -21,18 +21,18 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  *
  * 1. A directory that arrives with files at two depths: one question names them,
  *    and one build is asked for without a path. A file created below it later
- *    is heard. One with too many entries is listed instead of asked about.
- * 2. A file written into an arrived directory before its watch opened is asked
+ *    is heard. One with too many entries is listed instead of asked about. A
+ *    file written into an arrived directory before its watch opened is asked
  *    about too, where the backend watches single directories.
- * 3. A deleted directory with members asks nothing: each of them is a move.
- * 4. A member that is gone while a question runs and is back before its turn is
+ * 2. A deleted directory with members asks nothing: each of them is a move. A
+ *    member that is gone while a question runs and is back before its turn is
  *    compared by its bytes.
- * 5. A build's report overtakes a listing: one that read everything ends it, an
+ * 3. A build's report overtakes a listing: one that read everything ends it, an
  *    older one has it taken again. A listing that fails is reported and leaves
  *    the members as they were.
- * 6. A manifest above a member starts one build, not a second one for its
- *    question.
- * 7. A question that fails is reported once, and the next event asks again.
+ * 4. A manifest above a member starts one build, not a second one for its
+ *    question. A question that fails is reported once, and the next event asks
+ *    again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology decides recorded notifications over real files; its questions, listings, reports and errors are observed.
  * @evidence contracts/testing.md#independent-expectations The test makes each change and authors each answer, so what has to be asked and reported follows from them.
@@ -172,7 +172,6 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     deliver(large);
     await expect({ listings: 1 }, "too many entries to name");
 
-    // 2.
     const early = at("early");
     write(path.join(early, "first.ts"));
     respond = async () => {
@@ -190,7 +189,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
       "a source written before the watch opened",
     );
 
-    // 3.
+    // 2.
     respond = async () => "same";
     fs.rmSync(made, { recursive: true });
     deliver(made);
@@ -203,7 +202,6 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     members = [main];
     await build();
 
-    // 4.
     for (const [text, message] of [
       ["export const changed = 1;\n", "other bytes"],
       ["export const changed = 1;\n", "equal bytes"],
@@ -229,7 +227,7 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
       );
     }
 
-    // 5.
+    // 3.
     respond = async () => "unknown";
     for (const [name, readSince, count] of [
       ["newer.ts", 5_000, 1],
@@ -264,14 +262,13 @@ async function settle(platform: "linux" | "win32"): Promise<void> {
     deliver(main);
     await expect({ changes: [edits(main)] }, "an edit after it");
 
-    // 6.
+    // 4.
     respond = async () => "moved";
     const manifest = write(at("package.json"), "{}\n");
     deliver(manifest);
     await expect({ changes: [moves(manifest)] }, "a manifest above a member");
     await build();
 
-    // 7.
     respond = async () => {
       throw new Error("no host");
     };

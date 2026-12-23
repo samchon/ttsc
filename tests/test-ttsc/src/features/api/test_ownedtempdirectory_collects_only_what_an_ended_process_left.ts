@@ -25,7 +25,7 @@ import { assert, fs, path } from "../../internal/script-unit";
  *    ones and the older one of the other table go. Renew the own directories:
  *    no other one changes.
  * 4. Allocate again: a process that already collected does not search again.
- * 5. Allocate in another parent: that one is collected too.
+ *    Allocate in another parent: that one is collected too.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production allocator and collector on real directories and compares the listing that remains.
  * @evidence contracts/testing.md#independent-expectations The abandoned names are derived from an allocated one by replacing its pid with one above every system's limit; the expected listing is written out.

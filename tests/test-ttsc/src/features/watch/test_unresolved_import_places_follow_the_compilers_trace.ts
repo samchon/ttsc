@@ -14,15 +14,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * words differently fails there, and this case fails with the updated record
  * until the reader follows it (samchon/ttsc#2231).
  *
- * 1. Lay the recorded trace over a real tree of the same shape.
- * 2. Require the missing files, directories and manifest of the unresolved
- *    imports, and nothing of the resolved one or above the project's tree.
- * 3. Read an unresolved type reference directive beside a directory of its name:
+ * 1. Lay the recorded trace over a real tree of the same shape. Require the
+ *    missing files, directories and manifest of the unresolved imports, and
+ *    nothing of the resolved one or above the project's tree.
+ * 2. Read an unresolved type reference directive beside a directory of its name:
  *    the directory counts only when it came after the run began. Read a missing
  *    extended config.
- * 4. Require the declarations a JavaScript package lacks, unless its script is a
+ * 3. Require the declarations a JavaScript package lacks, unless its script is a
  *    member of the Program.
- * 5. Read the recorded errors of missing references, printed from the project's
+ * 4. Read the recorded errors of missing references, printed from the project's
  *    directory and from the one above: exactly the named files are awaited, the
  *    listed extensions of a bare name, and the configuration a directory would
  *    hold (samchon/ttsc#2395).

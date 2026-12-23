@@ -24,19 +24,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Capture one exact reload file and one reload directory, prove a child-content
  *    edit leaves immediate topology current, then prove an exact-file edit and
- *    an added directory entry each make the selection stale.
- * 2. Retarget a native exact-entry link (Windows junction, POSIX file symlink) and
- *    a same-topology reload-directory link and prove lexical and physical
- *    identity invalidate the selection.
- * 3. Prove a platform-representable exact-entry link target and (on POSIX only) a
+ *    an added directory entry each make the selection stale. So does a
+ *    retargeted native exact-entry link (Windows junction, POSIX file symlink)
+ *    or same-topology reload-directory link, by lexical and physical identity.
+ * 2. Prove a platform-representable exact-entry link target and (on POSIX only) a
  *    backslash directory name and a representable raw directory-link target
  *    digest to independently framed sha256 values. An actual EILSEQ refusal
  *    must leave the directory unchanged and permit a valid UTF-8 target.
- * 4. Materialize and dispose a manifest larger than a Windows environment block;
+ * 3. Materialize and dispose a manifest larger than a Windows environment block;
  *    frame an empty existing directory and a missing directory independently,
  *    and prove each captured baseline is current. Windows missing-suffix casing
  *    follows the observed directory authority, not a platform-default guess.
- * 5. Carry intermediate links and reachable or missing physical endpoints to the
+ * 4. Carry intermediate links and reachable or missing physical endpoints to the
  *    native host under their own parents, including a representable POSIX raw
  *    link. Verify that the manifest stays outside a POSIX config alias's
  *    physical directory.

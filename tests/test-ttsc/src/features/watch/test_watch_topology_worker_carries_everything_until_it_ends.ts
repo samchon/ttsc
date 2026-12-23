@@ -28,9 +28,9 @@ import { openWatchTopology } from "../../../../../packages/ttsc/src/launcher/int
  *    error after the close, and exit under an open request. Answer a question
  *    of a worker that is closing: nothing is sent.
  * 4. At the far end, move the revision by a config, an invalidation and a moved
- *    topology but by no plain edit, each time with a new time.
- * 5. Close there under an open barrier: a later request is refused, and the port
- *    stays until the barrier is answered.
+ *    topology but by no plain edit, each time with a new time. Close there
+ *    under an open barrier: a later request is refused, and the port stays
+ *    until the barrier is answered.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker entry run against recorded endpoints; the posted messages, callbacks and settled promises are observed.
  * @evidence contracts/testing.md#independent-expectations Options, events, exit codes and times are authored literals, and each expected message restates them.
@@ -292,7 +292,7 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     assert.ok(last >= moved, "a build since then began after it");
   }
 
-  // 5. The far end closes behind its open barriers.
+  // The far end closes behind its open barriers.
   port.posted.length = 0;
   for (const [request, method] of [
     [101, "whenIdle"],

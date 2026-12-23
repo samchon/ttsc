@@ -25,10 +25,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
  * 3. Count what the check reads: every file once, then none, then the changed one.
- * 4. Ask while the files are fresh, without a change time or a cache, below a
+ *    Ask while the files are fresh, without a change time or a cache, below a
  *    linked cache and with a broken record: nothing is kept or trusted, and
  *    every answer holds.
- * 5. Add files beside an edited one: the label follows the text of each that code
+ * 4. Add files beside an edited one: the label follows the text of each that code
  *    can load.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.

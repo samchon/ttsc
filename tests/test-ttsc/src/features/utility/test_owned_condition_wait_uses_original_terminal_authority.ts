@@ -10,10 +10,11 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * work separately owned.
  *
  * 1. Keep an observation pending, then publish its independently owned condition.
- * 2. Contrast delivered-before-close with an unmet condition at terminal failure.
- * 3. Preserve actual predicate/check errors and cancel before or during work.
- * 4. Limit the unmet inspections, and meet the condition at the last one or not.
- * 5. Hold the timer: a condition met within a few turns is seen, a later one waits
+ *    Contrast delivered-before-close with an unmet condition at terminal
+ *    failure.
+ * 2. Preserve actual predicate/check errors and cancel before or during work.
+ * 3. Limit the unmet inspections, and meet the condition at the last one or not.
+ * 4. Hold the timer: a condition met within a few turns is seen, a later one waits
  *    for the timer instead of spinning.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual common waitFor operation with owned publication, error and AbortController boundaries; no elapsed interval supplies a result.

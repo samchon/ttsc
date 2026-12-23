@@ -25,13 +25,13 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    nothing starts.
  * 2. Create a source in the empty directory, create the missing file, edit the
  *    present one and create the missing directory: each starts one build, whose
- *    failure starts no other.
- * 3. Create a source in the directory that appeared: one build starts.
- * 4. Edit an included source without an event while the first build runs: its
- *    failure starts one build.
- * 5. Let the next build report its members: the included directories stay watched,
- *    whether or not they hold a member (samchon/ttsc#2615).
- * 6. Inside a project whose watches hear one directory each, write a source while
+ *    failure starts no other. Create a source in the directory that appeared:
+ *    one build starts.
+ * 3. Edit an included source without an event while the first build runs: its
+ *    failure starts one build. Let the next build report its members: the
+ *    included directories stay watched, whether or not they hold a member
+ *    (samchon/ttsc#2615).
+ * 4. Inside a project whose watches hear one directory each, write a source while
  *    the first build runs: its failure starts one build. The sources of a
  *    hidden directory, a package, an output and ttsc's cache start none, and
  *    those directories get no watcher. The members' report closes the one
@@ -266,7 +266,6 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
       );
     }
 
-    // 3.
     build(
       await watch.event(write(at("later", "src", "b.ts"))),
       "a source in a directory that appeared",
@@ -275,7 +274,7 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
     watch.topology.close();
   }
 
-  // 4.
+  // 3.
   await waitPastFileTimeSlack(base);
   const building = open();
   try {
@@ -284,7 +283,6 @@ async function wait(platform: "darwin" | "linux" | "win32"): Promise<void> {
     const shared = write(at("shared", "src", "a.ts"), "export const a = 1;\n");
     build(await building.fail(), "an edit the failed build may have missed");
 
-    // 5.
     assert.notDeepEqual(building.outside(), []);
     building.topology.refresh(true, [shared], undefined, Date.now() + 5_000);
     assert.deepEqual(await building.settled(), []);

@@ -20,14 +20,14 @@ import { getEnvironmentData } from "node:worker_threads";
  * 2. Pack an authored package, load one module from its file and delete another
  *    one, then load the entry: the first is shared and the second is served.
  * 3. Compare a packed module's names, cycle, companions and thrown position with
- *    the authored text.
- * 4. Require a dynamic import to be refused, since the pack cannot serve it.
- * 5. Remove the packed text and load the pack again, as a thread started later
- *    does: it takes the bytes that were read before.
- * 6. Install another version under the loaded entry. While its packed text is the
- *    old one, cut or not yet filled, no other thread gets those bytes. A thread
- *    started afterwards runs that version. Then remove the package: what the
- *    first entry loads afterwards is still of its own version.
+ *    the authored text. Require a dynamic import to be refused, since the pack
+ *    cannot serve it.
+ * 4. Remove the packed text and load the pack again, as a thread started later
+ *    does: it takes the bytes that were read before. Install another version
+ *    under the loaded entry. While its packed text is the old one, cut or not
+ *    yet filled, no other thread gets those bytes. A thread started afterwards
+ *    runs that version. Then remove the package: what the first entry loads
+ *    afterwards is still of its own version.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
  * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.

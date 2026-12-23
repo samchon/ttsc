@@ -23,14 +23,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    a count, or with the end of the last whole list; two equal cuts prove
  *    nothing.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
- *    emit runs again after a failed one.
- * 3. Reload: the changed configuration is read and the private state stays.
- *    Without a reload the configuration of the session stays.
- * 4. End the compiler by a refused start and by a signal: the cycle rejects or
+ *    emit runs again after a failed one. Reload: the changed configuration is
+ *    read and the private state stays. Without a reload the configuration of
+ *    the session stays.
+ * 3. End the compiler by a refused start and by a signal: the cycle rejects or
  *    fails without a listing, and the next cycle runs as before.
- * 5. Check without emitting, and emit with a visible listing: private files never
- *    show.
- * 6. Close the session: its state is gone and no run follows.
+ * 4. Check without emitting, and emit with a visible listing: private files never
+ *    show. Close the session: its state is gone and no run follows.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, build policy and output readers run whole cycles; only the compiler's process is supplied.
  * @evidence contracts/testing.md#independent-expectations Arguments follow the compiler's own command line, and its output is authored in the form it prints: diagnostics, TSFILE lines, then the listing.
@@ -209,7 +208,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.deepEqual(replayed.programFiles, program);
     assert.deepEqual(asked, [], "a delegated change runs no root build");
 
-    // 3. The session keeps its configuration until a reload, and its state
+    // The session keeps its configuration until a reload, and its state
     // through it.
     configure({ incremental: true, outDir: "dist2", rootDir: "src" });
     await cycle({ changed: [b] });
@@ -225,7 +224,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     await cycle({ reload: true });
     assert.deepEqual(only(), { args: emitting, cwd: root, kept: true });
 
-    // 4. A compiler that never ran, and one that was stopped part way.
+    // 3. A compiler that never ran, and one that was stopped part way.
     await assert.rejects(
       cycle(
         { changed: [a] },
@@ -247,7 +246,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.equal(repeated.status, 0, "a stopped emit is no current one");
     assert.deepEqual(only().args, emitting);
 
-    // 5. An analysis keeps a state of its own.
+    // 4. An analysis keeps a state of its own.
     const checked = await cycle({ changed: [a] }, failing, { emit: false });
     const analysis = stateOf(only().args)!;
     assert.deepEqual(only().args, [
@@ -276,7 +275,7 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     assert.deepEqual(verbose.emittedFiles, [output]);
     assert.doesNotMatch(verbose.stdout, /TSFILE:|tsbuildinfo/);
 
-    // 6. Nothing of the session outlives it.
+    // Nothing of the session outlives it.
     assert.deepEqual(
       fs.readdirSync(root).sort(),
       ["src", "tsconfig.json"],

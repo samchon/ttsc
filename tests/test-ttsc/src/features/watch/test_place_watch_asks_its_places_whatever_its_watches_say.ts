@@ -17,18 +17,17 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *    directory has the one watch, and the entry that is both a step and a place
  *    is told as a place. The name of a directory above asks as well.
  * 2. Deliver an unrelated name, the next step in other spellings, no name, a gap
- *    and the directory's own name: all but the first ask the places.
- * 3. Close while a decision is due: nothing is reported.
- * 4. End the watch of a directory that stands: it is opened again once, and a
+ *    and the directory's own name: all but the first ask the places. Close
+ *    while a decision is due: nothing is reported.
+ * 3. End the watch of a directory that stands: it is opened again once, and a
  *    second failure is reported and left to the next `settle`. An event between
- *    two failures gives a new attempt.
- * 5. End the watch of a directory that was removed or replaced: nothing is
- *    reported and the nearest directory is watched.
- * 6. Refuse one of two watches: it is asked for and reported once.
- * 7. Create a place together with the one its owner waits at next, where no watch
- *    has to open: both are told.
- * 8. Wait below a folder missing from the root of the disk: the root gets no
- *    watch.
+ *    two failures gives a new attempt. End the watch of a directory that was
+ *    removed or replaced: nothing is reported and the nearest directory is
+ *    watched.
+ * 4. Refuse one of two watches: it is asked for and reported once. Create a place
+ *    together with the one its owner waits at next, where no watch has to open:
+ *    both are told. Wait below a folder missing from the root of the disk: the
+ *    root gets no watch.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner decides over real directories; only the backend's watches are authored.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest directory and what stands; the counts follow from one attempt per failure.
@@ -145,7 +144,6 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.deepEqual(heard.moved, []);
   assert.equal(heard.watches.length, 1, "asking opens nothing");
 
-  // 3.
   fs.writeFileSync(path.join(names, accented), "");
   assert.equal(say(null), true);
   heard.watch.close();
@@ -154,7 +152,7 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.deepEqual(heard.moved, []);
   assert.deepEqual(heard.active(), []);
 
-  // 4.
+  // 3.
   const standing = at("standing");
   fs.mkdirSync(standing);
   const ended = open([path.join(standing, "place")]);
@@ -179,7 +177,6 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.equal(ended.errors.length, 1);
   ended.watch.close();
 
-  // 5.
   const parent = at("parent");
   const child = path.join(parent, "child");
   fs.mkdirSync(child, { recursive: true });
@@ -196,7 +193,7 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.deepEqual(gone.errors, []);
   gone.watch.close();
 
-  // 6.
+  // 4.
   const asked: string[] = [];
   const denied = at("denied");
   fs.mkdirSync(denied);
@@ -213,7 +210,6 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.equal(partly.watch.incomplete, true);
   partly.watch.close();
 
-  // 7.
   const holder = at("whole", "holder");
   const inner = path.join(holder, "inner");
   fs.mkdirSync(path.dirname(holder));
@@ -236,7 +232,6 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
   assert.deepEqual(told, [holder, inner]);
   whole.close();
 
-  // 8.
   const disk = open([
     path.join(path.parse(base).root, "ttsc-no-such-folder", "place"),
   ]);

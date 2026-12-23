@@ -25,22 +25,20 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *
  * 1. Watch a source tree with a linked directory whose target is outside the
  *    project, and a plugin source tree. Edit a file behind the link and require
- *    one change under its declared path.
- * 2. Move another directory into the place of a watched one. Its file has other
- *    bytes under the same name, so it is one change. Edit the new file.
- * 3. Point the link at another directory. The old target is released, the file
- *    behind it is one change, and an edit in the new target is another.
- * 4. Put a link in the place of the ordinary directory: the file behind it is one
+ *    one change under its declared path. Move another directory into the place
+ *    of a watched one. Its file has other bytes under the same name, so it is
+ *    one change. Edit the new file.
+ * 2. Point the link at another directory. The old target is released, the file
+ *    behind it is one change, and an edit in the new target is another. Put a
+ *    link in the place of the ordinary directory: the file behind it is one
  *    change, and an edit in its target is another.
- * 5. Replace a directory of the plugin source.
- * 6. Deliver the same events again with nothing replaced. No watcher opens or
- *    closes and nothing is reported.
- * 7. Put a link in a directory's place while the watch above it ends instead of
+ * 3. Replace a directory of the plugin source. Deliver the same events again with
+ *    nothing replaced. No watcher opens or closes and nothing is reported.
+ * 4. Put a link in a directory's place while the watch above it ends instead of
  *    naming it. The next report asks for the case policies again and watches
- *    the link's target.
- * 8. End the watch of a plugin source twice without an event in between, with a
- *    listing after the first end. The next report opens it again, and so does
- *    its next end.
+ *    the link's target. End the watch of a plugin source twice without an event
+ *    in between, with a listing after the first end. The next report opens it
+ *    again, and so does its next end.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watchers over real links and renamed directories, and authored events reach it only through a watcher it holds at that moment.
  * @evidence contracts/testing.md#independent-expectations The created layout fixes which physical directories need a watcher and which declared path each edit belongs to; a stub listing supplies the authored members.
@@ -138,7 +136,7 @@ async function end(): Promise<void> {
     await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "compiler", path: feature }]);
 
-    // 8.
+    // 4.
     topology.setExtraInputs([plugin]);
     await topology.whenIdle();
     const listens = () => active().find(({ location }) => location === plugin);

@@ -22,13 +22,12 @@ type SourceHolds = NonNullable<
  * 1. Every source directory travels with the digests of the files a build reads,
  *    empty directories included; a source that is missing or a file travels
  *    without entries, and each source is asked for its state with the project.
- * 2. One source of another state refuses the selection.
- * 3. The names, suffixes and directories a build passes over travel in their own
- *    member.
- * 4. A deferred input neither travels nor refuses.
- * 5. A manifest only discovery read holds by what discovery reads when it is a
+ *    One source of another state refuses the selection.
+ * 2. The names, suffixes and directories a build passes over travel in their own
+ *    member. A deferred input neither travels nor refuses.
+ * 3. A manifest only discovery read holds by what discovery reads when it is a
  *    link too, and refuses once it is gone.
- * 6. Each kind of external input travels with the metadata of its kind, a missing
+ * 4. Each kind of external input travels with the metadata of its kind, a missing
  *    one with its path alone, and an environment variable not at all.
  *
  * @evidence contracts/testing.md#behavioral-verification The real capture runs over real files, links and directories, and the value a session receives is compared whole.
@@ -128,7 +127,6 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
       ),
     );
 
-  // 4.
   const kept = write("kept\n", "app", "kept.json");
   const deferred = write("deferred\n", "app", "deferred.json");
   verify("deferred input", () =>
@@ -153,7 +151,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
     ),
   );
 
-  // 5.
+  // 3.
   const manifest = (version: string, script: string): string =>
     JSON.stringify({
       dependencies: { plugin: version },
@@ -192,7 +190,7 @@ export function test_ttscserver_selection_holds_every_input_of_its_load(): void 
       });
   }
 
-  // 6.
+  // 4.
   const directory = at("external");
   const settings = write("GOFLAGS=\n", "external", "go.env");
   const link = at("link");

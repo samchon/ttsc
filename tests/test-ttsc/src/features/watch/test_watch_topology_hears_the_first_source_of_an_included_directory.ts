@@ -25,18 +25,17 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    hidden, a package, an excluded and an output directory get no watcher of
  *    their own.
  * 2. Create a source in an empty directory of `src`, in one behind a link there,
- *    and in the empty directory outside: each is asked about.
- * 3. Create the missing file and the missing directory with a source: each is
- *    asked about. A further source in that directory is, too.
- * 4. Remove the directory outside: its watcher closes, since a new directory can
+ *    and in the empty directory outside: each is asked about. Create the
+ *    missing file and the missing directory with a source: each is asked about.
+ *    A further source in that directory is, too.
+ * 3. Remove the directory outside: its watcher closes, since a new directory can
  *    get the identity of the old one. Create it again: the source it returns
  *    with is asked about, and so is the next one.
- * 5. Report the same members again: no watcher opens or closes. Report one more
+ * 4. Report the same members again: no watcher opens or closes. Report one more
  *    under the same config: the patterns' directories are not walked again.
- * 6. Remove `src/empty` from the patterns: its watcher closes with the report that
- *    follows, although no member moved.
- * 7. Create a source in an empty directory while the build runs: its report asks
- *    about it.
+ *    Remove `src/empty` from the patterns: its watcher closes with the report
+ *    that follows, although no member moved. Create a source in an empty
+ *    directory while the build runs: its report asks about it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology walks real directories and hears authored events only through watchers it holds; its questions are observed.
  * @evidence contracts/testing.md#independent-expectations The authored config fixes which directories a new source can join from.
@@ -155,7 +154,6 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     assert.equal(asked.splice(0).length, 1, named("one behind a link"));
     await expect(write(at("shared", "src", "a.ts")), "one outside");
 
-    // 3.
     await expect(write(at("extra", "missing.ts")), "a missing file");
     await expect(
       write(at("later", "src", "a.ts")),
@@ -164,7 +162,7 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     );
     await expect(write(at("later", "src", "b.ts")), "one more in it");
 
-    // 4.
+    // 3.
     fs.rmSync(at("shared", "src"), { recursive: true });
     deliverWatchEvent(recorder.watchers, at("shared", "src"), "rename");
     await topology.whenIdle();
@@ -180,7 +178,7 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     );
     await expect(write(at("shared", "src", "c.ts")), "the next one in it");
 
-    // 5.
+    // 4.
     const before = active();
     assert.deepEqual(await report(Date.now() + 5_000), []);
     assert.deepEqual(active(), before, named("an equal config opens nothing"));
@@ -192,7 +190,6 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
     assert.deepEqual(await report(Date.now() + 5_000, joined), []);
     assert.ok(!watched(silent), named("an equal config is not walked again"));
 
-    // 6.
     assert.equal(watched(at("app", "src", "empty")), platform !== "win32");
     configure(["src/excluded", "src/empty"]);
     assert.deepEqual(await report(Date.now() + 5_000), []);
@@ -202,7 +199,6 @@ async function hear(platform: "darwin" | "linux" | "win32"): Promise<void> {
   }
   assert.deepEqual(active(), []);
 
-  // 7.
   await waitPastFileTimeSlack(base);
   await race(platform, tsconfig, members, () =>
     write(at("app", "src", "late", "deep", "a.ts")),

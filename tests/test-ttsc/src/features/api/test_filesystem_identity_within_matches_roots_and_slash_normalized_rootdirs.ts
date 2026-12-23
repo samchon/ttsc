@@ -18,12 +18,12 @@ import { foldAsciiCase } from "../../../../../packages/ttsc/src/internal/pathIde
  * prefix (#304). A raw string comparison silently answers "outside".
  *
  * 1. Assert containment, identity, and the sibling-prefix counter-example with
- *    native separators.
- * 2. Assert a volume-root directory contains everything on its volume.
- * 3. On Windows, assert slash-form and volume-root case aliases match native
+ *    native separators. Assert a volume-root directory contains everything on
+ *    its volume.
+ * 2. On Windows, assert slash-form and volume-root case aliases match native
  *    paths.
- * 4. Inject both Windows directory semantics and reject a case-distinct sibling.
- * 5. Key paths without a file system: only a Windows volume root folds.
+ * 3. Inject both Windows directory semantics and reject a case-distinct sibling.
+ * 4. Key paths without a file system: only a Windows volume root folds.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual identity context on descendant/self/sibling and volume-root paths. Native Windows inputs vary slash spelling and volume-root case only; injected Windows authorities independently model insensitive and sensitive directory case differences.
  * @evidence contracts/testing.md#independent-expectations The expected booleans are authored from the containment rule (a directory contains itself and its descendants but not a sibling that merely shares a name prefix, and case-differing paths match only under an insensitive directory), not computed from the context; the injected realpath/caseSensitive stubs define the Windows volumes independently of the real filesystem.

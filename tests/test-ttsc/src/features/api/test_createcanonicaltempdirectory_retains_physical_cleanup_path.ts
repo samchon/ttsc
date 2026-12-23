@@ -16,13 +16,13 @@ import { assert, fs, path } from "../../internal/script-unit";
  * parent before creation, create beneath that physical spelling, and reject any
  * child whose postflight identity is not a direct child.
  *
- * 1. Retarget a real parent alias while the helper creates its child.
- * 2. Assert writes and cleanup remain below the original physical parent.
- * 3. Reject invalid prefixes, non-directory parents/children and escaped
+ * 1. Retarget a real parent alias while the helper creates its child, and assert
+ *    writes and cleanup remain below the original physical parent.
+ * 2. Reject invalid prefixes, non-directory parents/children and escaped
  *    postflights.
- * 4. Select record-backed storage outside a project and in its managed cache, and
+ * 3. Select record-backed storage outside a project and in its managed cache, and
  *    refuse it anywhere else inside the project.
- * 5. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
+ * 4. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
  *    allocating directly or selecting ambient or record-backed storage.
  *
  * @evidence contracts/testing.md#behavioral-verification createCanonicalTempDirectory pins its physical parent across alias retargeting and rejects invalid layouts. Descriptor output capture falls back to system storage when a record-backed parent has no usable string path.

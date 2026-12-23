@@ -23,13 +23,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Materialize a fake `typescript` tree with its platform package under a temp
  *    `node_modules`, resolve it and compare with the fake metadata.
  * 2. Name the same binary by its own path and through a link, and require the same
- *    whole answer.
- * 3. Name a copy of it and require a custom compiler without a package. Do the
- *    same from a directory without a compiler, which only a second anchor
- *    finds.
- * 4. Delete the binary and assert resolveTsgo throws "TypeScript executable not
+ *    whole answer. Name a copy of it and require a custom compiler without a
+ *    package. Do the same from a directory without a compiler, which only a
+ *    second anchor finds.
+ * 3. Delete the binary and assert resolveTsgo throws "TypeScript executable not
  *    found", then restore it and assert resolution succeeds again.
- * 5. Resolve for each system in turn and require its own package, executable name
+ * 4. Resolve for each system in turn and require its own package, executable name
  *    and spelling rule of the override.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls resolveTsgo with an empty env and a fixture cwd, asserts the returned version, gitHead and binary path, then deletes the executable and asserts the "TypeScript executable not found" error instead of a fallback, and restores it and asserts the binary is resolved again.

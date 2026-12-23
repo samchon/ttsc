@@ -18,9 +18,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Delegate A from the consumer. A reaches B and the consumer, B reaches A.
  * 2. Make B fail with output, and C throw, then require the assembled result.
- * 3. Call the hook again in the same cycle and require no further check.
- * 4. Close a watch during a check and discard both late output and rejection.
- * 5. Report a member outside the workspace by its link and by its target, and
+ * 3. Call the hook again in the same cycle and require no further check. Close a
+ *    watch during a check and discard both late output and rejection.
+ * 4. Report a member outside the workspace by its link and by its target, and
  *    require both queues to check the link once.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.

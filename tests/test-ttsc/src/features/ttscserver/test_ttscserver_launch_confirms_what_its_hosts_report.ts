@@ -53,15 +53,15 @@ type Row = {
  *    one part starts over, and one that lists the same in another order does
  *    not. A reload file edited after the second report starts over too.
  * 3. A config the caller named in another folder is judged from that folder, in
- *    the first attempt and in a later one.
- * 4. A config nobody named that is missing, or lacks its base, starts without
- *    plugins and hands over the files that would make it readable. One created
- *    while its absence is recorded is read after all.
- * 5. Plugin sources alone, external inputs alone and descriptors alone are each
- *    handed to the session of a project without plugins.
- * 6. So are the installed files of the compiler and the places without one, but
- *    not the manifests that declare it. A compiler replaced during its
- *    selection is selected again.
+ *    the first attempt and in a later one. A config nobody named that is
+ *    missing, or lacks its base, starts without plugins and hands over the
+ *    files that would make it readable. One created while its absence is
+ *    recorded is read after all.
+ * 4. Plugin sources alone, external inputs alone and descriptors alone are each
+ *    handed to the session of a project without plugins. So are the installed
+ *    files of the compiler and the places without one, but not the manifests
+ *    that declare it. A compiler replaced during its selection is selected
+ *    again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher, witness and capture run over real files; the number of loads, the exit code and the manifest are observed.
  * @evidence contracts/testing.md#independent-expectations The loads of each row follow from the acceptance rule: one when all stood, two when the second repeats the first, four when the second attempt has to confirm too.
@@ -257,7 +257,6 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
         }),
       }),
     ),
-    // 4.
     {
       launch: (at) => ({ cwd: at("bare"), tsconfig: "absent.json" }),
       loads: 0,
@@ -314,7 +313,7 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       loads: 1,
       name: "a config created while its absence was recorded",
     },
-    // 5.
+    // 4.
     { loads: 1, name: "nothing to hand over", plugins: false, selected: [] },
     {
       loaded: (at) => ({ hostInputs: [at("app", "input.json")] }),
@@ -346,7 +345,6 @@ export async function test_ttscserver_launch_confirms_what_its_hosts_report(): P
       plugins: false,
       selected: ["workspaceFiles"],
     },
-    // 6.
     {
       compiler: (at, _, read) => {
         read(at("app", "package.json"));

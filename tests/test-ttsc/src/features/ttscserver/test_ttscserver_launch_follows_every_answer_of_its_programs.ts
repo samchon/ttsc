@@ -34,22 +34,20 @@ type Answers = {
  * Verifies what a language-server launch asks of the native server, the plugin
  * sidecars and the project, and what it makes of every answer.
  *
- * 1. Without an installed server nothing starts and the reason is printed.
- * 2. Every invocation asks for its launch options with the caller's arguments, and
- *    `--stdio` is added unless it is there or the invocation is a banner.
- * 3. A failed, stopped, unstartable or malformed options query ends the launch
+ * 1. Without an installed server nothing starts and the reason is printed. Every
+ *    invocation asks for its launch options with the caller's arguments, and
+ *    `--stdio` is added unless it is there or the invocation is a banner. A
+ *    failed, stopped, unstartable or malformed options query ends the launch
  *    with its own status and output, before any project is read.
- * 4. An invocation without a session runs with the caller's environment alone.
- * 5. A session gets the private manifest, the selected programs and no channel
- *    left over from an outer launch; the manifest is gone when it ends.
- * 6. Each distinct sidecar is asked once for its project inputs, as a batch.
- * 7. A sidecar that fails, stops or answers something else ends the launch.
- * 8. The end of the session is the end of the launch, and the manifest is removed
- *    whatever that end is.
- * 9. A selection that moves once is confirmed; one that never settles is refused
- *    after three attempts.
- * 10. A project without a config starts without plugins, unless the caller named
- *     it.
+ * 2. An invocation without a session runs with the caller's environment alone. A
+ *    session gets the private manifest, the selected programs and no channel
+ *    left over from an outer launch. The end of the session is the end of the
+ *    launch, and the manifest is removed whatever that end is.
+ * 3. Each distinct sidecar is asked once for its project inputs, as a batch. A
+ *    sidecar that fails, stops or answers something else ends the launch.
+ * 4. A selection that moves once is confirmed; one that never settles is refused
+ *    after three attempts. A project without a config starts without plugins,
+ *    unless the caller named it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher runs over a real project; its requests, printed text, exit status and manifest file are observed.
  * @evidence contracts/testing.md#independent-expectations Requests, environments and statuses are written out here from the launch contract and the POSIX signal numbers, not read from the launcher.
@@ -247,7 +245,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     assert.equal(run.loads + run.compilers.length, 0, "no project is read");
   }
 
-  // 3. Every other end of the query, and 8. of the session.
+  // 1. Every other end of the query, and 2. of the session.
   const ends: [string, Answer, number, string][] = [
     ["refused", { status: 2 }, 2, ""],
     ["interrupted", { signal: "SIGINT", status: null }, 130, ""],
@@ -435,7 +433,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     "an input alone is handed over too",
   );
 
-  // 7. Every other answer of a sidecar.
+  // 3. Every other answer of a sidecar.
   const refusal = "ttscserver: lint project-inputs ";
   for (const [answer, message] of [
     [{ error: new Error("spawn ENOENT") }, "failed: spawn ENOENT"],
@@ -470,7 +468,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     else assert.equal(run.stderr, `${refusal}${message}\n`, label);
   }
 
-  // 9. A selection that moves, once and without end.
+  // 4. A selection that moves, once and without end.
   const settled = launch(["--stdio"], { moved: (load) => load === 1 });
   assert.deepEqual([settled.code, settled.loads], [0, 2]);
   const renamed = launch(["--stdio"], {
@@ -490,7 +488,7 @@ export function test_ttscserver_launch_follows_every_answer_of_its_programs(): v
     ],
   );
 
-  // 10. A project without a config.
+  // A project without a config.
   const configless = launch(["--stdio"], { launch: { cwd: bare } });
   assert.deepEqual([configless.code, configless.loads], [0, 0]);
   assert.deepEqual(configless.starts[1]!.args.slice(2), ["--stdio"]);

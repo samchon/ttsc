@@ -14,11 +14,11 @@ import { AuthoredEditor } from "../../internal/AuthoredEditor";
  * again. Every switch also read the project of each open directory from disk.
  *
  * 1. Leave a project, return in time, and let the time of the other one pass.
- * 2. Leave two projects, then open one inside a project that is in use.
- * 3. Switch between open documents and count the discoveries.
- * 4. Add a project on disk and switch to it, restart, then change the launcher,
+ *    Leave two projects, then open one inside a project that is in use.
+ * 2. Switch between open documents and count the discoveries.
+ * 3. Add a project on disk and switch to it, restart, then change the launcher,
  *    its version and the config of a project alone.
- * 5. Upgrade ttsc while a project is unused and while it is in use.
+ * 4. Upgrade ttsc while a project is unused and while it is in use.
  *
  * @evidence contracts/testing.md#behavioral-verification The real extension factory runs on an in-memory editor and clock. The clients it created and stopped and the discoveries that read the disk are asserted after each event.
  * @evidence contracts/testing.md#independent-expectations One unused server for five minutes is the documented limit, and the discoveries follow from which authored directory is active or changed.
@@ -72,7 +72,7 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     await editor.expire();
     assert.deepEqual(editor.take(), stopped("b"));
 
-    // 2. Only the project left last stays, and never beside an overlapping one.
+    // Only the project left last stays, and never beside an overlapping one.
     await preview(b);
     await preview(c);
     assert.deepEqual(editor.take(), stopped("a"));
@@ -92,7 +92,7 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     assert.deepEqual(editor.running(), []);
     assert.equal(editor.timers.size, 0);
 
-    // 3. A switch reads the project of the document it shows.
+    // 2. A switch reads the project of the document it shows.
     const tabs = new AuthoredEditor();
     tabs.documents = [a, b, c];
     tabs.active = a;
@@ -114,7 +114,7 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     assert.deepEqual(tabs.running(), ["ttsc (a)", "ttsc (b)", "ttsc (c)"]);
     assert.equal(tabs.clients.length, 3);
 
-    // 4. A different answer shows that the disk changed.
+    // 3. A different answer shows that the disk changed.
     tabs.documents = [a, b, c];
     TestProject.writeFiles(root, { "c/src/tsconfig.json": "{}" });
     assert.deepEqual(await discoveries(c), ["src", "a", "b"]);
@@ -148,7 +148,7 @@ export const test_vscode_extension_keeps_what_a_short_visit_needs_again =
     }
     await tabs.deactivate();
 
-    // 5. The path of the launcher stays, so only its version tells the upgrade.
+    // 4. The path of the launcher stays, so only its version tells the upgrade.
     const upgraded = new AuthoredEditor();
     const show = async (shown: AuthoredEditor.Document): Promise<string[]> => {
       upgraded.documents = [shown];

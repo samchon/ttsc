@@ -15,8 +15,8 @@ import type { ManagedClient } from "../../../../../packages/vscode/src/ManagedCl
  * 2. Replace the stuck client, whose stop is refused until its process ends.
  * 3. Fail a start, open the root again by itself, on request and with another
  *    launcher.
- * 4. Stop clients that become ready late, never end or refuse.
- * 5. Fail an unused client, use another again as its time passes, then close.
+ * 4. Stop clients that become ready late, never end or refuse. Fail an unused
+ *    client, use another again as its time passes, then close.
  *
  * @evidence contracts/testing.md#behavioral-verification ClientRegistry runs plans while a start is pending, ends the old client before the plan opens its successor, reports a failed start once and opens it again only on request, and releases every client's resources once.
  * @evidence contracts/testing.md#independent-expectations The ordered log of launches, stops, releases and reports is written by the authored clients and compared with literals that follow from the documented lifetime.

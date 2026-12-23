@@ -15,19 +15,19 @@ import { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
  *
  * 1. Let one lane meet every end a worker can have, and compare each outcome, its
  *    output, the workers it took and the exact start of each. An end after other
- *    files fails the run, and the file runs again in a new worker.
- * 2. Refuse the start itself, with and without streams, and let a worker end
- *    before its first case.
- * 3. Report refused deeds of the running case, of an earlier one during another
+ *    files fails the run, and the file runs again in a new worker. Refuse the
+ *    start itself, with and without streams, and let a worker end before its
+ *    first case.
+ * 2. Report refused deeds of the running case, of an earlier one during another
  *    case, of the last one after the last file, and of no known case. Each names
  *    its own case or none. Let one of an earlier case end the worker, and
  *    require the innocent file's own outcome.
- * 4. Let a case wait after its refused deed, and a worker stay after its last
+ * 3. Let a case wait after its refused deed, and a worker stay after its last
  *    file, and require the end of both long before the limit of a case.
- * 5. Let two cases wait for each other in a package that has more work than its
+ * 4. Let two cases wait for each other in a package that has more work than its
  *    neighbor, so only two overlapping workers of it finish. The folder above
- *    both workers' folders holds the same entries at every start.
- * 6. Interrupt a run with two hanging workers.
+ *    both workers' folders holds the same entries at every start. Then
+ *    interrupt a run with two hanging workers.
  *
  * @evidence contracts/testing.md#behavioral-verification The real pool drives workers of the case's own over its pipe, log and process events, and outcomes arrive through its callbacks.
  * @evidence contracts/testing.md#independent-expectations Node's documentation fixes what a child reports: a code or a signal on close, an error when it cannot start, and any split of its bytes. Literal lists fix the outcome of each authored end.

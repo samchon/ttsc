@@ -16,12 +16,12 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * it lost would never learn the files.
  *
  * 1. Send requests to an owner thread that lives in this test, one after another.
- * 2. Answer each with a list, no list, a refused list, or the held list.
- * 3. Require the claim each request makes and the very array each caller gets.
- * 4. Send two requests at once, whose answers replace the list in between.
- * 5. Do the same for two projects of one process, release one of them, and ask for
- *    it again before its release was answered.
- * 6. Retire the client, and require a later request to be refused and the client
+ *    Answer each with a list, no list, a refused list, or the held list.
+ * 2. Require the claim each request makes and the very array each caller gets.
+ * 3. Send two requests at once, whose answers replace the list in between. Do the
+ *    same for two projects of one process, release one of them, and ask for it
+ *    again before its release was answered.
+ * 4. Retire the client, and require a later request to be refused and the client
  *    of the next host to claim nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The production client runs against the owner thread it is given; the posted lines and the resolved results are observed.
