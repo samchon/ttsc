@@ -19,7 +19,8 @@ import (
 // edit.
 //
 //  1. Seed a project whose `src` directory is a junction to `real-src`.
-//  2. Execute `ttsc.lint.fixAll` against the visible junction path.
+//  2. Execute `ttsc.lint.fixAll` against the visible junction path, on
+//     the overlay and on the temporary copy.
 //  3. Assert the returned WorkspaceEdit fixes the document.
 //  4. Assert both the junction path and backing file still contain source text.
 //
@@ -40,7 +41,6 @@ func TestLSPExecuteCommandMaterializesJunctionedDirectoryWithoutMutatingOriginal
   "files": ["src/main.ts"]
 }
 `)
-  seedLintRules(t, root, map[string]string{"no-var": "error"})
   realDir := filepath.Join(root, "real-src")
   realFile := filepath.Join(realDir, "main.ts")
   writeFile(t, realFile, source)
@@ -51,11 +51,8 @@ func TestLSPExecuteCommandMaterializesJunctionedDirectoryWithoutMutatingOriginal
   linkFile := filepath.Join(linkDir, "main.ts")
   uri := lintTestFileURI(t, linkFile)
 
-  got := executeLSPCommandAppliedTextForTest(t, root, uri, commandLintFixAll, source)
   want := "let legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
-  if got != want {
-    t.Fatalf("junctioned directory LSP fix text mismatch:\nwant %q\ngot  %q", want, got)
-  }
+  assertLSPFixAllOnBothPathsForTest(t, root, uri, source, want)
   assertFileText(t, realFile, source)
   assertFileText(t, linkFile, source)
 }
