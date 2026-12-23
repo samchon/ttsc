@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule reports unresolved Refunds beside a Pricing citation carrying an unfingerprinted review; messages naming Refunds must not also name an evidence-review derivative.
  * @evidence contracts/testing.md#independent-expectations Resolution failure cannot establish a review obligation for a nonexistent target.
  * @evidence contracts/testing.md#distinguishing-cases The invalid Refunds citation shares a host with Pricing and its review tag. Only Refunds derivative suppression is asserted; this case does not independently establish that Pricing review processing still acts.
- * @evidence contracts/testing.md#execution-ownership TestUnresolvedTargetProducesNoReviewFinding is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestUnresolvedTargetProducesNoReviewFinding is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestUnresolvedTargetProducesNoReviewFinding(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

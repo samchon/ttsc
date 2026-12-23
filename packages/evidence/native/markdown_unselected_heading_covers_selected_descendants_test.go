@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects only H3s and cites both unselected H2 ancestors; the graph must be clean.
  * @evidence contracts/testing.md#independent-expectations Selectors define obligations without deleting structural ancestors, so Create and Cancel can cover Validate and Refund.
  * @evidence contracts/testing.md#distinguishing-cases Two parent scopes test intermediate ancestry across siblings; selected-unit materialization is not independently counted here.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownUnselectedHeadingCoversSelectedDescendants is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownUnselectedHeadingCoversSelectedDescendants is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestMarkdownUnselectedHeadingCoversSelectedDescendants(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

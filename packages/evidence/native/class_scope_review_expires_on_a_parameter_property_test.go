@@ -22,7 +22,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification assertClassScopeReviewExpires runs accepted baseline and changed bigint parameter-property schemas; the graph must report stale Sale.
  * @evidence contracts/testing.md#independent-expectations A review over Sale must expire when its public price type changes. The initial token is production-derived, and the class's own text also changes, so this case alone does not establish parameter-property membership.
  * @evidence contracts/testing.md#distinguishing-cases The explicit constructor baseline isolates number-to-bigint type mutation; documentation-only withdrawal is covered by ClassScopeReviewExpiresWhenAParameterPropertyIsWithdrawn.
- * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewExpiresOnAParameterProperty is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewExpiresOnAParameterProperty is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassScopeReviewExpiresOnAParameterProperty(t *testing.T) {
   assertClassScopeReviewExpires(t, `

@@ -18,7 +18,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites Shared with a property-only reference over same-named interface and function declarations; the graph must be clean.
  * @evidence contracts/testing.md#independent-expectations Only the owning interface is a relevant ancestor of Shared.value; the unrelated function must not become an ambiguity candidate.
  * @evidence contracts/testing.md#distinguishing-cases Same target spelling across type/value kinds challenges resolution filtering; this case does not independently count the selected property.
- * @evidence contracts/testing.md#execution-ownership TestTypeScriptAncestorResolutionIgnoresUnrelatedSameTargetKinds is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestTypeScriptAncestorResolutionIgnoresUnrelatedSameTargetKinds is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestTypeScriptAncestorResolutionIgnoresUnrelatedSameTargetKinds(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

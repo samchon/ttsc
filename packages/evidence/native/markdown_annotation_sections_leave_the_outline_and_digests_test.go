@@ -27,7 +27,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification scanProjectMarkdown inventories the plain and the annotated document and the case compares every unit's target, symbol, parent target and digest; runIndexRule then runs graphRule.Check under requireReviewConfig with a review fingerprint read from the plain document and asserts silence for the annotated one and a stale review after an ordinary prose edit.
  * @evidence contracts/testing.md#independent-expectations Annotation sections are metadata by contract, so the annotated inventory must equal the plain one unit for unit; the review expectations follow the requireReview contract that only cited content moves a fingerprint.
  * @evidence contracts/testing.md#distinguishing-cases Sections under an H1 and an H2, a deeper ordinary heading and an HTML comment inside an explanation, and an ordinary H3 after a section whose parent must stay the H2; the ordinary prose edit is the positive control that digests still move.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownAnnotationSectionsLeaveTheOutlineAndDigests is a native Go unit entry; scanProjectMarkdown and runIndexRule run the scanner and the graph rule in-process on temporary fixtures with no product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownAnnotationSectionsLeaveTheOutlineAndDigests is a native Go unit entry; scanProjectMarkdown and runIndexRule run the scanner over strings and the graph rule over files held in memory, in-process with no product host.
  */
 func TestMarkdownAnnotationSectionsLeaveTheOutlineAndDigests(t *testing.T) {
   plain := "# Spec\n\nThe spec intro.\n\n## Pricing {#pricing}\n\nThe rate is capped at 30%.\n\n### Rounding {#rounding}\n\nRound half up.\n"

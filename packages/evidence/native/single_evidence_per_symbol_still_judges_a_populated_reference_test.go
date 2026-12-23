@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects a function citing neither of two H2s; its named zero-unit cardinality finding must appear.
  * @evidence contracts/testing.md#independent-expectations Suppression for empty references must not suppress a live host's zero coverage when units exist.
  * @evidence contracts/testing.md#distinguishing-cases Two real headings keep the denominator populated; presence is checked without requiring total diagnostic count or every missing target.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolStillJudgesAPopulatedReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolStillJudgesAPopulatedReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolStillJudgesAPopulatedReference(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

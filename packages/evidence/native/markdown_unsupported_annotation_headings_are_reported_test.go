@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runProseTagRule runs graphRule.Check over a claim document holding tagged H1, H5 and H6 headings, a tagged H2 inside a blockquote and inside a list item, a supported H3 citation section holding a tagged H5, and a tagged heading inside a fence; the case requires exactly six unreadable reports at the six unsupported lines, each naming the heading cause and the `## @evidence <target>` repair.
  * @evidence contracts/testing.md#independent-expectations The annotation contract admits only H2-H4 headings of the document and requires every unreadable tag to be reported, so the six line numbers and the two message clauses follow from the authored fixture rather than from scanner output.
  * @evidence contracts/testing.md#distinguishing-cases Depth one, five and six, container quote and list, a deeper tagged heading inside a supported section, the supported H3 control and the fenced control separate every reason a heading is or is not a carrier; prose tag lines are owned by the existing prose entries.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownUnsupportedAnnotationHeadingsAreReported is a native Go unit entry; runProseTagRule writes temporary fixtures and calls the graph rule in-process without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownUnsupportedAnnotationHeadingsAreReported is a native Go unit entry; runProseTagRule calls the graph rule in-process over files held in memory, without an installed consumer or product host.
  */
 func TestMarkdownUnsupportedAnnotationHeadingsAreReported(t *testing.T) {
   messages := runProseTagRule(t, strings.Join([]string{

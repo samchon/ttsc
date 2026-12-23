@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the same satisfied TypeScript-to-Markdown graph with null and false review flags; null must diagnose requireReview, false must stay clean.
  * @evidence contracts/testing.md#independent-expectations The configuration contract admits boolean literals only; explicit false preserves opt-in behavior.
  * @evidence contracts/testing.md#distinguishing-cases Null versus false separates malformed input from a deliberate disabled policy; other invalid JSON types are not exercised here.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewDecodesLikeItsSiblings is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewDecodesLikeItsSiblings is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewDecodesLikeItsSiblings(t *testing.T) {
   files := map[string]string{

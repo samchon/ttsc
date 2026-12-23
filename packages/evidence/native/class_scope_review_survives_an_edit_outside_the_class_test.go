@@ -19,7 +19,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule reviews unchanged Sale then appends IUnrelated to its file; the accepted token must still produce no diagnostics.
  * @evidence contracts/testing.md#independent-expectations A declaration scope excludes unrelated siblings in the same file; its seed comes from the graph and is not a literal hash oracle.
  * @evidence contracts/testing.md#distinguishing-cases A real added declaration detects file-wide digest contamination that whitespace normalization alone would miss.
- * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewSurvivesAnEditOutsideTheClass is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewSurvivesAnEditOutsideTheClass is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassScopeReviewSurvivesAnEditOutsideTheClass(t *testing.T) {
   expected := reviewedFingerprintAt(

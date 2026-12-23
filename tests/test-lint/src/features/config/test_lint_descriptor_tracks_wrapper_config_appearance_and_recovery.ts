@@ -16,9 +16,9 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  * 4. Verify the repaired wrapper and restored cwd have different input sets.
  * 5. Name a config that both directories hold, and refuse a name that is none.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the actual descriptor five times on the same context and checks which origin contributes observed config paths, hashes and physical paths. An ambiguous wrapper must throw before cwd fallback.
+ * @evidence contracts/testing.md#behavioral-verification Calls the actual descriptor on one context through every edit and checks which origin contributes observed config paths, hashes and physical paths. An ambiguous wrapper must throw before cwd fallback. A named config must be the only observed input, beside the tsconfig or in the declared project folder, and a name that is no path must throw.
  * @evidence contracts/testing.md#independent-expectations Fixture paths and SHA-256 over authored JSON specify the two origins. A missing wrapper candidate has null content and identity. The competing names determine the ambiguity diagnostic.
- * @evidence contracts/testing.md#distinguishing-cases An absent wrapper, a nearer winner, two candidates in the wrapper and each recovery distinguish stale presence, stale absence and stale failure. Plain JSON keeps this case independent of evaluator availability.
+ * @evidence contracts/testing.md#distinguishing-cases An absent wrapper, a nearer winner, two candidates in the wrapper and each recovery distinguish stale presence, stale absence and stale failure. Both directories hold the named config, so a wrong base would find a file too. An empty string, a number and null are no names. Plain JSON keeps this case independent of evaluator availability.
  * @evidence contracts/testing.md#execution-ownership The test-lint runner calls the descriptor in process with temporary files and no compiler or evaluator subprocess.
  */
 export function test_lint_descriptor_tracks_wrapper_config_appearance_and_recovery(): void {

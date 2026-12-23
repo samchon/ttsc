@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule obtains a token for an interface citation and accepts its review on namespace ISale in the same merged symbol.
  * @evidence contracts/testing.md#independent-expectations Review matching follows semantic host identity across interface/namespace declarations. The rule-produced token is setup and does not certify fingerprint correctness.
  * @evidence contracts/testing.md#distinguishing-cases Citation and review reside on different physical declaration blocks of one identity; another identity's refusal belongs to RequireReviewRefusesAReviewOnAnotherIdentity.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewMatchesAMergedIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewMatchesAMergedIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewMatchesAMergedIdentity(t *testing.T) {
   document := "## Pricing\n\nThe rate is capped at 30%.\n"

@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule materializes two independently selected functions citing opposite H2s and requires two missing findings plus both claim and target labels.
  * @evidence contracts/testing.md#independent-expectations Each claim owns the entire two-section denominator; complementary acknowledgements cannot be unioned across claims.
  * @evidence contracts/testing.md#distinguishing-cases Create and Cancel split coverage in both directions. Label and target fragments are checked globally, not paired within each individual diagnostic.
- * @evidence contracts/testing.md#execution-ownership TestClaimsCannotPoolPartialCoverage is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClaimsCannotPoolPartialCoverage is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClaimsCannotPoolPartialCoverage(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

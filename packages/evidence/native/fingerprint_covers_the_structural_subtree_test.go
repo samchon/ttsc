@@ -26,7 +26,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule reviews Pricing with H2/H3 selected, then changing only descendant Coupons must report stale Pricing.
  * @evidence contracts/testing.md#independent-expectations An aggregate H2 fingerprint covers its structural descendants; the seed comes from the rule, while the expected change follows independently from subtree coverage.
  * @evidence contracts/testing.md#distinguishing-cases The baseline must accept the token before One becomes Two in the H3; no assertion of the exact hash algorithm is made.
- * @evidence contracts/testing.md#execution-ownership TestFingerprintCoversTheStructuralSubtree is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFingerprintCoversTheStructuralSubtree is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestFingerprintCoversTheStructuralSubtree(t *testing.T) {
   config := `{"claims":[{

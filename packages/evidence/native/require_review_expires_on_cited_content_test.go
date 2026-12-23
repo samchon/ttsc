@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule accepts a token for Pricing at 30 percent, changes the same document body to 45 percent, then requires stale Pricing and quotation of the old token.
  * @evidence contracts/testing.md#independent-expectations A review of rewritten cited content expires; the expected transition is independent even though the initial token is obtained from the rule's diagnostic.
  * @evidence contracts/testing.md#distinguishing-cases Accepted-to-stale with unchanged source and heading isolates prose change. This entry uses an interface carrier only and does not assert an exact new hash.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewExpiresOnCitedContent is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewExpiresOnCitedContent is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewExpiresOnCitedContent(t *testing.T) {
   before := "## Pricing\n\nThe rate is capped at 30%.\n"

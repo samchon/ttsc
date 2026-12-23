@@ -16,7 +16,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check accepts an exclusion on LEDGER even when function hosts are selected, and losing the tag exposes deferred.
  * @evidence contracts/testing.md#independent-expectations Literal implemented/deferred obligations, the explicit LEDGER carrier path and Missing acknowledgement removal control specify the oracle.
  * @evidence contracts/testing.md#distinguishing-cases An eligible property carrier outside selected function hosts must work; removing only its tag must fail, and misplaced working-host exclusions are covered separately.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphConfinesExclusionsToDeclaredCarriers owns these assertions. runIndexRule calls graphRule.Check over temporary fixtures for the original carrier configuration and copied no-exclusion control.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphConfinesExclusionsToDeclaredCarriers owns these assertions. runIndexRule calls graphRule.Check over files held in memory for the original carrier configuration and copied no-exclusion control.
  */
 func TestEvidenceSemanticGraphConfinesExclusionsToDeclaredCarriers(t *testing.T) {
   files := map[string]string{

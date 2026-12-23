@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule first repeats a citation on one function, requiring Duplicate evidence without uniqueEvidence; moving it to a second function must report two distinct positive hosts.
  * @evidence contracts/testing.md#independent-expectations Unique ownership counts semantic implementations rather than written tag multiplicity.
  * @evidence contracts/testing.md#distinguishing-cases Repeated one-host tags versus two independent functions distinguish duplicate-edge reporting from unit-owner cardinality.
- * @evidence contracts/testing.md#execution-ownership TestUniqueEvidenceCountsSemanticHostsRatherThanDeclarations is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestUniqueEvidenceCountsSemanticHostsRatherThanDeclarations is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestUniqueEvidenceCountsSemanticHostsRatherThanDeclarations(t *testing.T) {
   config := `{"claims":[{

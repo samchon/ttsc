@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites one section from two functions under ordinary and uniqueEvidence references; exactly one unique failure must name reference 2.
  * @evidence contracts/testing.md#independent-expectations The ordinary obligation permits two positive hosts, while the strict twin independently allows at most one.
  * @evidence contracts/testing.md#distinguishing-cases Identical populations with different policy flags isolate policy ownership from resolution or selection; total graph diagnostics are not counted.
- * @evidence contracts/testing.md#execution-ownership TestReferencePoliciesStayIndependentAcrossIdenticalReferences is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestReferencePoliciesStayIndependentAcrossIdenticalReferences is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestReferencePoliciesStayIndependentAcrossIdenticalReferences(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

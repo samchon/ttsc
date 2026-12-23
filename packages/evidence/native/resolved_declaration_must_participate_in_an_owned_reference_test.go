@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule resolves a Claim exclusion only through Other's reference and requires non-participation, its source location, owning claim context and repair text.
  * @evidence contracts/testing.md#independent-expectations Global resolution does not confer participation: Claim owns docs/owed.md, while only Other owns docs/stray.md.
  * @evidence contracts/testing.md#distinguishing-cases The healthy Other citation makes the target resolvable, distinguishing this placement error from an unresolved target; total findings are not asserted.
- * @evidence contracts/testing.md#execution-ownership TestResolvedDeclarationMustParticipateInAnOwnedReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestResolvedDeclarationMustParticipateInAnOwnedReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestResolvedDeclarationMustParticipateInAnOwnedReference(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

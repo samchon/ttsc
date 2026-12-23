@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule and runReviewRule execute the actual native graph/review operations; assertions distinguish coverage, missing acknowledgement and malformed reason/description. scanProjectMarkdown retains a real HTML host and its bounded annotation prose.
  * @evidence contracts/testing.md#independent-expectations Only authored annotation prose satisfies acknowledgement/review requirements; literal delimiters cannot erase real tags and examples cannot supply prose. Expected diagnostic substrings and source lines are independent literals.
  * @evidence contracts/testing.md#distinguishing-cases A four-space literal delimiter is the positive twin of real fenced examples; hidden HTML citations and fenced-only reasons fail, while genuine Markdown host tags survive.
- * @evidence contracts/testing.md#execution-ownership One native Go unit invokes the actual in-process rules over temporary resolver inputs; no installed artifact, native producer or product host is involved.
+ * @evidence contracts/testing.md#execution-ownership One native Go unit invokes the actual in-process rules over in-memory resolver inputs; no installed artifact, native producer or product host is involved.
  */
 func TestDocumentationRegionsReachActualGraphConsumers(t *testing.T) {
   const config = `{"claims":[{"type":"typescript","files":["claim.ts"],"symbol":"function","reference":{"type":"markdown","files":["spec.md"],"symbol":"h1"}}]}`

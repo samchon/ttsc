@@ -14,7 +14,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule reads two overload signatures plus a cited implementation under exactly-one evidence and requires silence.
  * @evidence contracts/testing.md#independent-expectations An exported overload set is one semantic function host; one implementation citation satisfies that identity.
  * @evidence contracts/testing.md#distinguishing-cases Unannotated signatures challenge physical-declaration host counting; clean-only results do not independently certify claim activation.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolUsesMergedTypeScriptIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolUsesMergedTypeScriptIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolUsesMergedTypeScriptIdentity(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

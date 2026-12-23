@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification everyExpectedFingerprint obtains Pricing and Coupons tokens under overlapping H2 and H2/H3 references; both tokens must exist and one review per target must satisfy both references.
  * @evidence contracts/testing.md#independent-expectations Overlapping selectors over one structural target must accept the same review value; extracted values are setup, not independent expected digests.
  * @evidence contracts/testing.md#distinguishing-cases Two target ranks challenge selector-dependent fingerprints through accepted coverage, without asserting each diagnostic's proposed value separately.
- * @evidence contracts/testing.md#execution-ownership TestTwoRequireReviewReferencesAgreeOnOneFingerprint is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestTwoRequireReviewReferencesAgreeOnOneFingerprint is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestTwoRequireReviewReferencesAgreeOnOneFingerprint(t *testing.T) {
   config := `{"claims":[{

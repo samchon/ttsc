@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites Contract once under H2-only and H2/H3 references; exactly one singleEvidencePerSymbol failure must name reference 2.
  * @evidence contracts/testing.md#independent-expectations Distinct selected descendants are counted inside each reference denominator; one H2 scope counts one in the shallow reference and two in the deep reference.
  * @evidence contracts/testing.md#distinguishing-cases The same source and target under two overlapping selectors detect globally shared counts; only policy-count and attribution are asserted.
- * @evidence contracts/testing.md#execution-ownership TestReferencePoliciesStayIndependentAcrossHierarchicalReferences is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestReferencePoliciesStayIndependentAcrossHierarchicalReferences is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestReferencePoliciesStayIndependentAcrossHierarchicalReferences(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

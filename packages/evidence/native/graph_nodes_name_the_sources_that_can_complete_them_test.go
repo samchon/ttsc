@@ -17,10 +17,10 @@ import (
  *  2. Require the inactive claim's glob, also after the state is reused.
  *  3. Add the function and require its document and no pending input.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over real files, then GraphNodes and PendingGraphInputs project its state. The first graph publishes docs/type.md only and names src/api/**. ReuseProjectState keeps that answer. The second graph publishes both documents and names nothing.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over an in-memory project, then GraphNodes and PendingGraphInputs project its state. The first graph publishes docs/type.md only and names src/api/**. ReuseProjectState keeps that answer. The second graph publishes both documents and names nothing.
  * @evidence contracts/testing.md#independent-expectations The claims, their globs and the declarations that activate them are authored, so the withheld document and the glob that brings it back are literals.
  * @evidence contracts/testing.md#distinguishing-cases The active claim's glob must not appear. A third claim is inactive in both graphs but references TypeScript alone, which publishes no artifact, so it must not appear either.
- * @evidence contracts/testing.md#execution-ownership TestGraphNodesNameTheSourcesThatCanCompleteThem runs the rule in the Go test process over a temporary fixture. It starts no Node process and no compiler host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphNodesNameTheSourcesThatCanCompleteThem runs the rule in the Go test process over files held in memory. It starts no Node process and no compiler host.
  */
 func TestGraphNodesNameTheSourcesThatCanCompleteThem(t *testing.T) {
   const config = `{"claims":[

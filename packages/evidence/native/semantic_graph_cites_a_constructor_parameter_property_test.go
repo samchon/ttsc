@@ -16,7 +16,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check accepts price evidence on a public constructor parameter property and currency evidence on an ordinary field, leaving only uncited.
  * @evidence contracts/testing.md#independent-expectations The explicit Price/Currency/Uncited headings define three obligations, and exactly one diagnostic must name uncited while price/currency stay absent from findings.
  * @evidence contracts/testing.md#distinguishing-cases Public parameter property and normal field citations cover Price/Currency; the uncited heading proves the graph is active. The private ledger is incidental here: these assertions do not independently prove its filtering.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphCitesAConstructorParameterProperty owns these assertions. runIndexRule parses Sale.ts and loads the temporary fields document before invoking graphRule.Check in the shared Go process.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphCitesAConstructorParameterProperty owns these assertions. runIndexRule parses Sale.ts and loads the in-memory fields document before invoking graphRule.Check in the shared Go process.
  */
 func TestEvidenceSemanticGraphCitesAConstructorParameterProperty(t *testing.T) {
   files := map[string]string{

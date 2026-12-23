@@ -34,7 +34,7 @@ const annotationScenePrinciples = "# Principles\n\n## Show {#show}\n\nShow, do n
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs graphRule.Check over a Markdown checklist claim whose two H2 scenes answer two principles through visible H3 `@evidence` and `@evidenceExclude` sections; the case asserts no diagnostics, then removes scene two's pace section and asserts one checklist finding naming `docs/principles.md#pace`.
  * @evidence contracts/testing.md#independent-expectations The ownership rule says an annotation belongs to the nearest shallower heading, so each H3 section answers its H2 scene; the checklist contract then owes every principle from every scene, which fixes both the passing result and the single missing item.
  * @evidence contracts/testing.md#distinguishing-cases Citation versus exclusion sections, a deeper ordinary heading inside an explanation, two scenes sharing targets, and the negative control that differs only by one removed section; out-of-scope hosting and other owners are owned by the ownership entry.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownAnnotationHeadingsAnswerForTheirEnclosingSection is a native Go unit entry; runIndexRule writes temporary fixtures and calls the graph rule in-process without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownAnnotationHeadingsAnswerForTheirEnclosingSection is a native Go unit entry; runIndexRule calls the graph rule in-process over files held in memory, without an installed consumer or product host.
  */
 func TestMarkdownAnnotationHeadingsAnswerForTheirEnclosingSection(t *testing.T) {
   pace := "### @evidence docs/principles.md#pace\n\nCuts the dialogue short.\n"
