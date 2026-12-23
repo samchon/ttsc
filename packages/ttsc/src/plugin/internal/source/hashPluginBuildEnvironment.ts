@@ -206,7 +206,9 @@ function resolveGoCompilerIdentity(
     process.platform === "win32"
       ? resolveRealPath(selected)
       : resolveExecutableIdentityPath(selected, env, cwd);
-  // Bracket the byte reading; an executable that keeps moving refuses reuse.
+  // Bracket the byte reading; an executable that keeps changing refuses reuse.
+  // A link made meanwhile moves the change time alone. The bytes then stand,
+  // but no memo may name them by a state the file no longer has.
   let identity = "missing";
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
@@ -224,9 +226,10 @@ function resolveGoCompilerIdentity(
     identity = fs.existsSync(resolved)
       ? `sha256:${hashExecutable(resolved, identities, observed, before)}`
       : "missing";
-    if (!PluginBuildEnvironmentWitness.holds(observed)) continue;
+    if (PluginBuildEnvironmentWitness.hasChanged(observed)) continue;
     PluginBuildEnvironmentWitness.join(witness, observed);
-    if (memoKey !== null) goCompilerIdentityCache.set(memoKey, identity);
+    if (memoKey !== null && PluginBuildEnvironmentWitness.holds(observed))
+      goCompilerIdentityCache.set(memoKey, identity);
     return identity;
   }
   PluginBuildEnvironmentWitness.refuse(witness, resolved);

@@ -281,7 +281,11 @@ export namespace PluginBuildEnvironmentWitness {
    * input disagree, their combined reading has no proof for that input. A
    * refusal stays in force across subsequent reads.
    *
-   * @evidence contracts/common.md#principled-implementation New observations extend the caller's proof. Conflicting or refused observations leave proof of the combined reading unavailable.
+   * Two states that differ in nothing but the change time keep the older one.
+   * It holds no more, so the combination is as unproved as a refused one, but
+   * {@link renew} can still settle it by the content.
+   *
+   * @evidence contracts/common.md#principled-implementation New observations extend the caller's proof. Conflicting or refused observations leave proof of the combined reading unavailable; a moved change time alone leaves the state a later reading of the content is compared with.
    * @evidence contracts/common.md#clear-and-simple-design The witness owner interprets the refusal sentinel when composing readings.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An earlier positive stat cannot hide a nested refusal, and a later positive stat cannot recover it.
    * @evidence contracts/common.md#meaningful-documentation Describes how repeated observations and explicit refusal affect combined proof.
@@ -295,7 +299,10 @@ export namespace PluginBuildEnvironmentWitness {
     for (const [key, observed] of source) {
       const previous = target.get(key);
       if (previous === undefined) target.set(key, observed);
-      else if (previous !== observed) refuse(target, key);
+      else if (previous === observed) continue;
+      else if (!differsInChangeTime(previous, observed)) refuse(target, key);
+      else if (changeTime(observed) < changeTime(previous))
+        target.set(key, observed);
     }
   }
 
@@ -485,6 +492,11 @@ export namespace PluginBuildEnvironmentWitness {
    * same as a link and is accepted too, since the content is again the one the
    * reading had. A caller that has to know of it asks {@link holds}.
    *
+   * One equal reading decides. The records state the files as that reading
+   * found them, so a link that lands meanwhile does not take it back, and
+   * neither does it hide a later edit: the records no longer hold, and the next
+   * check compares the content again.
+   *
    * @param records The witness of the reading and its projections.
    * @param reread Takes the reading again and returns its witness, or
    *   `undefined` when it differs from the first one.
@@ -540,7 +552,11 @@ export namespace PluginBuildEnvironmentWitness {
    * Distinguish a moved native observation from a refused or unproved read. A
    * refusal still cannot authorize reuse.
    *
-   * @evidence contracts/common.md#principled-implementation A changed previously observed signature signals drift. Probe and refusal markers do not claim a native state.
+   * A change time that moved alone is no change here, since a hard link made
+   * elsewhere moves it. The witness still does not hold, so {@link holds}
+   * refuses its reuse and {@link renew} compares the content.
+   *
+   * @evidence contracts/common.md#principled-implementation Any other difference from a previously observed signature signals drift. Probe and refusal markers do not claim a native state, and a moved change time alone leaves the question to the content.
    * @evidence contracts/common.md#clear-and-simple-design Reuses the validation owner's current native signatures.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unchanged result here does not qualify a witness for reuse.
    * @evidence contracts/common.md#meaningful-documentation Distinguishes evidence movement from missing authority.
@@ -550,13 +566,12 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no observations or handles.
    */
   export function hasChanged(witness: Record): boolean {
-    for (const [key, recorded] of witness)
-      if (
-        key !== TOOLCHAIN_PROBE &&
-        recorded !== UNWITNESSABLE &&
-        currentSignature(key) !== recorded
-      )
+    for (const [key, recorded] of witness) {
+      if (key === TOOLCHAIN_PROBE || recorded === UNWITNESSABLE) continue;
+      const current = currentSignature(key);
+      if (current !== recorded && !differsInChangeTime(recorded, current))
         return true;
+    }
     return false;
   }
 
@@ -775,8 +790,13 @@ export namespace PluginBuildEnvironmentWitness {
     );
   }
 
-  /** A `signature`, with everything before its last field captured. */
-  const CHANGE_TIME = /^(-?\d+(?::-?\d+){4}):-?\d+$/;
+  /** The change time of a state {@link differsInChangeTime} accepted. */
+  function changeTime(state: string): bigint {
+    return BigInt(CHANGE_TIME.exec(state)![2]!);
+  }
+
+  /** A `signature`: everything before its change time, and the change time. */
+  const CHANGE_TIME = /^(-?\d+(?::-?\d+){4}):(-?\d+)$/;
 
   /**
    * The metadata a replacement moves: identity, mode, size, and modification

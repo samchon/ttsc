@@ -160,7 +160,7 @@ When a plugin assembles JavaScript, the build information marks that emit as pen
 
 ## Plugin cache
 
-The cache key includes the Go compiler and toolchain inputs. If they change during a successful plugin build, `ttsc` discards the result and retries, up to three attempts. A toolchain that keeps changing fails the build. Installing packages elsewhere can add a hard link to a file of the toolchain and move its change time; its content is then compared, and the build is kept, whether Go has already compiled or not. Source changes, native compiler errors, and cleanup failures are returned directly.
+The cache key includes the Go compiler and toolchain inputs. If they change during a successful plugin build, `ttsc` discards the result and retries, up to three attempts. A toolchain that keeps changing fails the build. Installing packages elsewhere can add a hard link to a file of the toolchain and move its change time; its content is then compared, and the build is kept while the content is the same, however many links are added. Source changes, native compiler errors, and cleanup failures are returned directly.
 
 In `ttsc --watch`, an observed Go input such as `GOENV` can trigger another build after Go package selection or plugin compilation failed. A repair that landed before the failed build registered its recovery inputs also triggers a retry.
 

@@ -21,10 +21,11 @@ type Reading = PluginBuildEnvironmentWitness.Record;
  * 3. Offer a clock that can date the executable to a record of its bytes.
  * 4. Ask whether an earlier reading covers a new one.
  * 5. Keep the last state each path was seen in, for the comparison of a retry.
+ * 6. Join two states of a file whose change time or modification time moved.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls PluginBuildEnvironmentWitness.join, executableDigest, holds, covers and retainForRecovery.
+ * @evidence contracts/testing.md#behavioral-verification Calls PluginBuildEnvironmentWitness.join, executableDigest, holds, hasChanged, covers and retainForRecovery.
  * @evidence contracts/testing.md#independent-expectations The variables and the file bytes are authored, so whether a record can hold follows from them; every verdict is a literal.
- * @evidence contracts/testing.md#distinguishing-cases Equal against different values, both checked under each value, a missing against a contradicting row, an unsettled against a settled clock, and a refusal before against after a state.
+ * @evidence contracts/testing.md#distinguishing-cases Equal against different values, both checked under each value, a missing against a contradicting row, an unsettled against a settled clock, a refusal before against after a state, and a moved change time in either order against a moved modification time.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process. The variables are parameters and one temporary folder owns the executable.
  */
 export function test_build_environment_readings_are_joined_without_lending_proof(): void {
@@ -33,6 +34,7 @@ export function test_build_environment_readings_are_joined_without_lending_proof
     addEnvironment,
     covers,
     executableDigest,
+    hasChanged,
     holds,
     join,
     refuse,
@@ -112,5 +114,24 @@ export function test_build_environment_readings_are_joined_without_lending_proof
   ] as const) {
     retainForRecovery(kept, observed);
     assert.deepEqual([...kept], [[tool, expected]]);
+  }
+
+  // 6. A state is device, inode, mode, size, modification and change time.
+  const [device, inode, mode, size, written, changed] = state!.split(":");
+  const file = [device, inode, mode, size];
+  const present = [...file, written, changed].join(":");
+  const linked = [...file, written, BigInt(changed!) - 1n].join(":");
+  const edited = [...file, BigInt(written!) - 1n, changed].join(":");
+  for (const [name, first, second, expected, moved] of [
+    ["linked between", linked, present, linked, false],
+    ["linked before", present, linked, linked, false],
+    ["edited between", edited, present, refusal, false],
+    ["edited before both", edited, edited, edited, true],
+  ] as const) {
+    const both: Reading = new Map([[tool, first]]);
+    join(both, new Map([[tool, second]]));
+    assert.equal(both.get(tool), expected, name);
+    assert.equal(holds(both), false, name);
+    assert.equal(hasChanged(both), moved, name);
   }
 }

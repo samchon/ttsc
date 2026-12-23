@@ -599,14 +599,18 @@ export namespace SourcePluginWorkspace {
           );
         if (
           toolWitness !== undefined &&
-          !PluginBuildEnvironmentWitness.holds(toolWitness)
+          PluginBuildEnvironmentWitness.hasChanged(toolWitness)
         )
           throw new Error(
             `ttsc: Go tool or environment changed while reading ${manifest}`,
           );
         // An unavailable environment observation can still execute a fresh Go
         // parse, but it cannot authorize sharing that result on another call.
-        if (toolWitness !== undefined) {
+        // Neither can one of which a hard link moved the change time.
+        if (
+          toolWitness !== undefined &&
+          PluginBuildEnvironmentWitness.holds(toolWitness)
+        ) {
           cache.set(byteKey, info);
           if (answer !== undefined)
             PluginLoadAnswers.write(identities, GO_MOD_SYNTAX, answer, {

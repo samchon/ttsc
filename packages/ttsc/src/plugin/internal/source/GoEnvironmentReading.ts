@@ -421,7 +421,7 @@ export namespace GoEnvironmentReading {
           // A delegated reread can qualify a stable launcher only. Preserve
           // the first witness so its owner can reject a changed toolchain
           // without starting an extra process for this attempt.
-          if (!PluginBuildEnvironmentWitness.holds(witness)) return reading;
+          if (PluginBuildEnvironmentWitness.hasChanged(witness)) return reading;
           delegated = [activeRoot, activeVersion];
           witnessDelegatedToolchain(
             cwd,
@@ -529,7 +529,10 @@ export namespace GoEnvironmentReading {
     projectRoot: string | undefined,
     additionalProjectRoots: readonly string[] | undefined,
   ): boolean {
-    if (witness !== undefined && !PluginBuildEnvironmentWitness.holds(witness))
+    if (
+      witness !== undefined &&
+      PluginBuildEnvironmentWitness.hasChanged(witness)
+    )
       return false;
     let bytes: Buffer | undefined;
     const result = spawnGoTool(goBinary, ["env", "GOROOT"], {
@@ -702,7 +705,10 @@ export namespace GoEnvironmentReading {
       PluginBuildEnvironmentWitness.join(witness, kept.witness);
       return kept.value;
     }
-    if (witness !== undefined && !PluginBuildEnvironmentWitness.holds(witness))
+    if (
+      witness !== undefined &&
+      PluginBuildEnvironmentWitness.hasChanged(witness)
+    )
       return undefined;
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     PluginBuildEnvironmentWitness.add(observed, goBinary);
@@ -722,7 +728,7 @@ export namespace GoEnvironmentReading {
     try {
       const value: unknown = JSON.parse(result.stdout)?.GOVERSION;
       if (typeof value !== "string" || value === "") return undefined;
-      if (!PluginBuildEnvironmentWitness.holds(observed)) return undefined;
+      if (PluginBuildEnvironmentWitness.hasChanged(observed)) return undefined;
       localVersions.set(goBinary, { identity, value, witness: observed });
       PluginBuildEnvironmentWitness.join(witness, observed);
       return value;
