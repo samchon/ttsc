@@ -521,6 +521,7 @@ function ends(root: string): Rows {
         assert.equal(watch.errors.join(""), "refused\n");
         assert.deepEqual(watch.closed(), CLOSED);
         assert.deepEqual(watch.held(), []);
+        assert.ok(watch.log.includes("owner ends"), "without any cycle");
       },
     ],
     [
