@@ -33,7 +33,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
- * @evidence contracts/testing.md#distinguishing-cases A bare dot stays inside the module while a bare parent leaves it; seven ends of `go build` and two of `go mod edit` against success; an edit before its copy against one after it; one exchange of the toolchain against a toolchain that never rests; a hard link to the tool against a tool of other bytes with its size and modification time kept and one with a written modification time, each while Go builds and between two builds.
+ * @evidence contracts/testing.md#distinguishing-cases A bare dot stays inside the module while a bare parent leaves it; seven ends of `go build` and two of `go mod edit` against success; an edit before its copy against one after it; one exchange of the toolchain against a toolchain that never rests; a hard link to the tool against a tool of other bytes with its size and modification time kept and one with a written modification time, each before Go starts, while it builds and between two builds.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers through the launch owner of the product. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the queries before a build.
  */
 export function test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources(): void {
@@ -431,6 +431,25 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     const last = build(name, automatic).binary;
     assert.equal(last === later, afterwards === 0, name);
     assert.equal(builds().length, afterwards, name);
+  }
+  // A local toolchain gets its workspace after the build was announced, once
+  // for each announcement. A link that lands then keeps the epoch, so the user
+  // reads one start, and any other change begins a new one before Go compiled.
+  for (const [name, change, epochs] of [
+    ["linked", link, 1],
+    ["replaced", replace, 2],
+    ["touched", touch, 2],
+  ] as const) {
+    const cache = `announced-${name}`;
+    fs.writeFileSync(go.binary, `the tool of ${cache}`);
+    fs.utimesSync(go.binary, past, past);
+    AuthoredGoTool.settle();
+    once("work", change);
+    build(cache);
+    const workspaces = commands.filter(({ args }) => args[0] === "work");
+    assert.deepEqual([workspaces.length, builds().length], [epochs, 1], cache);
+    assert.equal(published(cache).length, 1, cache);
+    released();
   }
 
   // One exchanged while Go reports its settings is not asked for the manifest.

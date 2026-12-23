@@ -81,10 +81,10 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * publication permission. A discarded epoch is separately recorded when the
  * bounded build owner starts again.
  *
- * Where nothing but change times moved while Go compiled, the toolchain is not
- * changed yet: another installation that links the same file of a package store
- * moves them too. It is read again, and an equal reading keeps the finished
- * binary.
+ * Where nothing but change times moved after the key was made, the toolchain is
+ * not changed yet: another installation that links the same file of a package
+ * store moves them too. It is read again, and an equal reading keeps the epoch
+ * with its workspace and its binary.
  *
  * Explicit worker scopes check cancellation between build phases, copied source
  * entries and native commands, including reader admission and final
@@ -393,6 +393,26 @@ function buildSourcePluginAttempt(
       qualified: true,
       witness: environmentWitness,
     };
+    const renewEnvironment = () =>
+      PluginBuildEnvironmentWitness.renew(
+        [environmentWitness, workspaceEnvironment.witness],
+        () => {
+          // The clock references of the first store are older than the link, so
+          // only a store opened now can keep what it reads.
+          const witness: PluginBuildEnvironmentWitness.Record = new Map();
+          return readPluginBuildEnvironment(
+            goBinary,
+            dir,
+            env,
+            witness,
+            openIdentities(),
+            undefined,
+            opts.baseDir,
+          ) === environmentDigests.get(path.resolve(dir))
+            ? witness
+            : undefined;
+        },
+      );
     if (!GoWorkspaceEnvironment.canUseOrigin(env, environmentWitness)) {
       const originQualified =
         PluginBuildEnvironmentWitness.hasToolchainProof(environmentWitness);
@@ -472,6 +492,7 @@ function buildSourcePluginAttempt(
         environmentWitness,
         opts.pluginName,
         "workspace-key-created",
+        renewEnvironment,
         settled,
       );
       if (preparedDirectory !== undefined && freshWorkspace !== undefined)
@@ -521,6 +542,7 @@ function buildSourcePluginAttempt(
         environmentWitness,
         opts.pluginName,
         "cache-hit",
+        renewEnvironment,
         settled,
       );
       OwnedSynchronousProcess.checkpoint();
@@ -551,6 +573,7 @@ function buildSourcePluginAttempt(
           environmentWitness,
           opts.pluginName,
           "lock-adoption",
+          renewEnvironment,
           settled,
         ),
       touch: () => touchCacheEntry(cacheDir),
@@ -593,26 +616,7 @@ function buildSourcePluginAttempt(
           env,
           environment,
           environmentWitness,
-          renewEnvironment: () =>
-            PluginBuildEnvironmentWitness.renew(
-              [environmentWitness, workspaceEnvironment.witness],
-              () => {
-                // The clock references of the first store are older than the
-                // link, so only a store opened now can keep what it reads.
-                const witness: PluginBuildEnvironmentWitness.Record = new Map();
-                return readPluginBuildEnvironment(
-                  goBinary,
-                  dir,
-                  env,
-                  witness,
-                  openIdentities(),
-                  undefined,
-                  opts.baseDir,
-                ) === environmentDigests.get(path.resolve(dir))
-                  ? witness
-                  : undefined;
-              },
-            ),
+          renewEnvironment,
           goBinary,
           goModReader,
           normalizeGoToolPermissions: compiler.bundled,
@@ -692,16 +696,38 @@ function pluginBuildEnvironmentChanged(
 }
 
 /**
- * Throw when the build's toolchain moved. `settled` shares native observations
- * taken since the last reading of the toolchain; omit it after a reading.
+ * Whether the build still belongs to the toolchain its key was read from.
+ *
+ * `renew` reads the toolchain again where only change times moved. An
+ * installation links its files one after another, so the next link can come
+ * while the reading is taken; three readings bound that, as three epochs do.
+ * While the key is being made there is no reading to compare with, and a caller
+ * passes none. `settled` shares native observations taken since the last
+ * reading of the toolchain; omit it after a reading.
  */
+function buildEnvironmentHolds(
+  witness: PluginBuildEnvironmentWitness.Record,
+  observation: string,
+  renew?: () => boolean,
+  settled?: Map<string, string>,
+): boolean {
+  if (PluginBuildEnvironmentWitness.holds(witness, observation, settled))
+    return true;
+  // A renewed witness states newer files than the shared observations do.
+  for (let reading = 0; reading < 3 && renew?.() === true; ++reading)
+    if (PluginBuildEnvironmentWitness.holds(witness, observation)) return true;
+  return false;
+}
+
+/** Throw when the build's toolchain moved (`buildEnvironmentHolds`). */
 function requireBuildEnvironment(
   witness: PluginBuildEnvironmentWitness.Record,
   pluginName: string,
   observation: string,
+  renew?: () => boolean,
   settled?: Map<string, string>,
 ): void {
-  if (!PluginBuildEnvironmentWitness.holds(witness, observation, settled))
+  if (!buildEnvironmentHolds(witness, observation, renew, settled))
     throw pluginBuildEnvironmentChanged(pluginName);
 }
 
@@ -895,6 +921,7 @@ function compileSourcePlugin(opts: {
             opts.environmentWitness,
             opts.pluginName,
             "go-starting",
+            opts.renewEnvironment,
           );
           if (process.env.TTSC_E2E_TRACE) {
             E2ETrace.capabilityResolution(
@@ -1034,7 +1061,13 @@ function compileSourcePlugin(opts: {
     // toolchain's. Where only the change time moved, as it does with every new
     // hard link into a package store, the reading is taken again and its
     // content decides.
-    if (!environmentHoldsForPublication(opts)) {
+    if (
+      !buildEnvironmentHolds(
+        opts.environmentWitness,
+        "publication",
+        opts.renewEnvironment,
+      )
+    ) {
       E2ETrace.capabilityResolution(
         "plugin-build-environment-publication-refused",
         {
@@ -1063,33 +1096,6 @@ function compileSourcePlugin(opts: {
     throw error;
   } finally {
     releaseSourceWorkspace(scratchDir, taskFailure, opts.cacheDir);
-  }
-}
-
-/**
- * Whether a finished build still belongs to the toolchain its key was read
- * from.
- *
- * Only here is a moved change time worth a second reading: before Go compiled,
- * a new epoch reads the toolchain again anyway and loses nothing. An
- * installation links its files one after another, so the next link can come
- * while the reading is taken; three readings bound that, as three epochs do.
- */
-function environmentHoldsForPublication(
-  opts: Pick<
-    Parameters<typeof compileSourcePlugin>[0],
-    "environmentWitness" | "renewEnvironment"
-  >,
-): boolean {
-  for (let reading = 0; ; ++reading) {
-    if (
-      PluginBuildEnvironmentWitness.holds(
-        opts.environmentWitness,
-        "publication",
-      )
-    )
-      return true;
-    if (reading === 3 || !opts.renewEnvironment()) return false;
   }
 }
 
