@@ -31,10 +31,11 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  *
  * WARNING (samchon/ttsc#1758): the launcher's loop also runs synchronous work,
  * such as a plugin's build. After it, Node runs the expired timers before it
- * delivers an exit that happened meanwhile, so a deadline that counted the
- * blocked time killed or gave up children that had ended well. A deadline that
- * comes late therefore starts again. The delays are no hard bounds: a loop that
- * keeps blocking postpones them.
+ * delivers an exit that happened meanwhile, so a judgment at the deadline
+ * killed or gave up children that had ended well, however short the block was.
+ * A deadline therefore only opens the judgment: the loop first delivers what
+ * was ready. The delays are no hard bounds: a loop that keeps blocking
+ * postpones them.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -367,17 +368,23 @@ export class ResidentCheckProcessHost {
   }
 
   /**
-   * Run `action` after one grace period in which this loop delivered its
-   * events. A timer that comes late means that the loop was blocked and what
-   * the child did meanwhile is not delivered yet, so the period starts again.
+   * Run `action` after one grace period and the events that were ready at its
+   * end. The loop polls for events between two ticks, so the first tick behind
+   * the deadline can still precede an end that happened before it. That end
+   * takes more than one turn: the exit, the end of each pipe, then `close`,
+   * which clears this timer.
    */
   private afterGrace(action: () => void): NodeJS.Timeout {
-    let due = performance.now() + this.grace;
-    const timer = setTimeout(() => {
-      if (performance.now() - due <= BLOCKED_LOOP_MS) return action();
-      due = performance.now() + this.grace;
-      timer.refresh();
-    }, this.grace);
+    const due = performance.now() + this.grace;
+    let turns = DELIVERY_TURNS;
+    const timer = setInterval(
+      () => {
+        if (performance.now() < due || turns-- > 0) return;
+        clearInterval(timer);
+        action();
+      },
+      Math.min(this.grace, DELIVERY_TICK_MS),
+    );
     return timer;
   }
 
@@ -423,8 +430,10 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
-/** A timer later than this tells that its loop was blocked, not only busy. */
-const BLOCKED_LOOP_MS = 50;
+/** Turns of the loop between a deadline and its judgment. */
+const DELIVERY_TURNS = 3;
+
+const DELIVERY_TICK_MS = 20;
 
 /**
  * One validated reply. `programFilesHeld` tells the client about the file list
