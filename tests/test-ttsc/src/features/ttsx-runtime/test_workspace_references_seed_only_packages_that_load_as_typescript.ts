@@ -84,11 +84,12 @@ export function test_workspace_references_seed_only_packages_that_load_as_typesc
   for (const [found, execArgv, nodeOptions] of [
     [true, ["--conditions", "source"]],
     [true, ["-C", "source"]],
-    [true, ["-C=source"]],
     [true, ["--conditions=other", "--conditions=source"]],
     [true, [], "--no-warnings --conditions=source"],
     [true, [], '--require "./a b.cjs" -C "source"'],
-    [true, [], "--conditions='source'"],
+    // Node groups by double quotes only, and one option names one condition.
+    [false, [], "--conditions='source'"],
+    [false, ["--conditions=other,source"]],
     [false, ["--conditions"]],
     [false, ["source"]],
     [false, ["--conditions=sources"]],

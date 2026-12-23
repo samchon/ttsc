@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { LexicalResolverThread } from "../../../compiler/internal/project/LexicalResolverThread";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
 
 /**
@@ -24,7 +25,7 @@ import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile"
  * @returns Deduplicated absolute paths of referenced workspace `tsconfig` files
  *   likely to be loaded from TypeScript source at runtime.
  * @evidence contracts/common.md#principled-implementation Only existing transitive project references outside `node_modules` whose package manifest exposes a non-declaration TypeScript target under the actual active Node export conditions are selected.
- * @evidence contracts/common.md#clear-and-simple-design Condition extraction, transitive reference walking and package-export target inspection are small, self-contained helpers in one module.
+ * @evidence contracts/common.md#clear-and-simple-design The reader of startup options that also serves the resolver thread supplies the conditions; transitive reference walking and package-export target inspection are small, self-contained helpers in one module.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package name or condition name such as `development` is hardcoded: active conditions come from Node argv/environment and target extensions come from each package's actual `exports` or `main`.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains why cold-start prebuilding seeds from `references`, how active conditions prevent wasted builds, and the return contract.
  * @evidence contracts/portability.md#os-neutral-implementation Native `node:path` resolution and `fs.statSync` handle project reference paths and package boundaries across Windows and POSIX without shell parsing.
@@ -116,63 +117,21 @@ function containsNodeModulesSegment(filePath: string): boolean {
 
 /**
  * Custom Node export conditions supplied via `--conditions` / `-C` flags in
- * `execArgv` or `NODE_OPTIONS`.
+ * `execArgv` or `NODE_OPTIONS`, as the resolver thread reads them.
  */
 function activeCustomNodeConditions(
   execArgv: readonly string[],
   nodeOptions?: string,
-): Set<string> {
-  const conditions = new Set<string>();
-  const tokens = [...execArgv, ...tokenizeNodeOptions(nodeOptions ?? "")];
-  for (let index = 0; index < tokens.length; ++index) {
-    const token = tokens[index]!;
-    let value: string | undefined;
-    if (token.startsWith("--conditions="))
-      value = token.slice("--conditions=".length);
-    else if (token.startsWith("-C=")) value = token.slice("-C=".length);
-    else if (
-      (token === "--conditions" || token === "-C") &&
-      index + 1 < tokens.length
-    ) {
-      value = tokens[++index];
-    }
-    if (value !== undefined) {
-      for (const part of value.split(",")) {
-        const trimmed = part.trim();
-        if (trimmed.length !== 0) conditions.add(trimmed);
-      }
-    }
-  }
-  return conditions;
-}
-
-/** Split `NODE_OPTIONS` into argument tokens, honoring simple quotes. */
-function tokenizeNodeOptions(input: string): string[] {
-  const tokens: string[] = [];
-  let current = "";
-  let quote: '"' | "'" | undefined;
-  for (let index = 0; index < input.length; ++index) {
-    const ch = input[index]!;
-    if (quote !== undefined) {
-      if (ch === quote) quote = undefined;
-      else if (ch === "\\" && quote === '"' && index + 1 < input.length)
-        current += input[++index]!;
-      else current += ch;
-      continue;
-    }
-    if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (/\s/.test(ch)) {
-      if (current.length !== 0) {
-        tokens.push(current);
-        current = "";
-      }
-    } else {
-      current += ch;
-    }
-  }
-  if (current.length !== 0) tokens.push(current);
-  return tokens;
+): string[] {
+  const prefix = "--conditions=";
+  // The admitted options word reported conditions only, and there are none.
+  return LexicalResolverThread.options(undefined, {
+    allowed: new Set(),
+    execArgv,
+    nodeOptions,
+  })
+    .filter((option) => option.startsWith(prefix))
+    .map((option) => option.slice(prefix.length));
 }
 
 /**

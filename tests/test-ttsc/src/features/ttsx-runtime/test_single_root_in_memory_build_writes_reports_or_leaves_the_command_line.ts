@@ -27,7 +27,7 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * @evidence contracts/testing.md#distinguishing-cases Checked and emit-only lanes, five diagnostic groups, outputs inside and outside the private directory, sources that are known, unnamed and gone, and each refused input are separate.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project whose authored API runs in this process; every session is proven closed.
  */
-export function test_single_root_builds_in_memory_equal_the_command_line(): void {
+export function test_single_root_in_memory_build_writes_reports_or_leaves_the_command_line(): void {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-memory-"));
   const compiler = new AuthoredCompiler(root);
   const at = (name: string): string => path.join(root, ...name.split("/"));
