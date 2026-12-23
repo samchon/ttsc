@@ -94,7 +94,7 @@ export function test_artifact_inputs_count_the_entries_a_reload_directory_names(
     ),
     {
       directories: [
-        { path: at("api"), recursive: true, ends: [".md", ".txt"] },
+        { path: at("api"), recursive: true, ends: [".MD", ".TXT"] },
         { path: at("conf"), recursive: false },
         { path: at("docs"), recursive: true },
         { path: at("src"), recursive: true },

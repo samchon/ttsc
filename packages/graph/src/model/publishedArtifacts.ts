@@ -611,8 +611,13 @@ function physicalPath(file: string): string {
   }
 }
 
+/**
+ * A path with forward slashes and without case. Upper case, because the lower
+ * case of a final sigma depends on its neighbors, and a part of a path has to
+ * read as it does within the whole.
+ */
 function comparable(file: string): string {
-  return file.replaceAll("\\", "/").toLowerCase();
+  return file.replaceAll("\\", "/").toUpperCase();
 }
 
 /** Accept every path a pattern can match, by its text around the wildcards. */
@@ -626,13 +631,12 @@ function sourceMatcher(pattern: string): (file: string) => boolean {
 }
 
 /**
- * The lower-case text that the name of every path a wildcard pattern matches
+ * The upper-case text that the name of every path a wildcard pattern matches
  * ends with, empty when the pattern fixes none.
  *
  * Text beside a class or an alternative is no fixed end, and a backslash
  * separates or escapes. A folder after the last wildcard is left out, because a
- * pattern can spell it otherwise than the path. Only ASCII text is taken, as
- * the lower case of other letters can depend on their neighbors.
+ * pattern can spell it otherwise than the path.
  */
 function fixedEnd(pattern: string): string {
   const tail = pattern.slice(
@@ -642,9 +646,7 @@ function fixedEnd(pattern: string): string {
       pattern.lastIndexOf("/"),
     ) + 1,
   );
-  return /[[\]{}()|,\\]/u.test(tail)
-    ? ""
-    : /[ -~]*$/u.exec(tail)![0].toLowerCase();
+  return /[[\]{}()|,\\]/u.test(tail) ? "" : comparable(tail);
 }
 
 /** The file states of each live publication, released with its inputs. */

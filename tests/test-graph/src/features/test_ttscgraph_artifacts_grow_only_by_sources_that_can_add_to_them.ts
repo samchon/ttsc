@@ -22,7 +22,7 @@ import { TestProject } from "../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The real artifactsMayGrow must accept every pattern a lint glob could match src/events/[id]/SaleEvent.ts with, reject patterns whose fixed directory or file ending differs, and answer false without pending sources or without a changed source.
  * @evidence contracts/testing.md#independent-expectations Each pattern carries an authored verdict that follows from the glob's meaning, not from the matcher.
- * @evidence contracts/testing.md#distinguishing-cases Literal, deep, shallow, braced and bracketed patterns, letter case, a file reached through a directory link, a removed file, an old and a new file of a complete generation, and a virtual library source each decide alone.
+ * @evidence contracts/testing.md#distinguishing-cases Literal, deep, shallow, braced and bracketed patterns, letter case, a sigma whose lower case depends on its neighbor, a file reached through a directory link, a removed file, an old and a new file of a complete generation, and a virtual library source each decide alone.
  * @evidence contracts/testing.md#execution-ownership Runs the predicate in the test process over a temporary project of three files; no sidecar, compiler or session starts.
  */
 export function test_ttscgraph_artifacts_grow_only_by_sources_that_can_add_to_them(): void {
@@ -74,6 +74,8 @@ export function test_ttscgraph_artifacts_grow_only_by_sources_that_can_add_to_th
   assert.equal(grows(events, ["src/index.ts", source]), true);
   assert.equal(grows(events, ["linked/events/[id]/SaleEvent.ts"]), true);
   assert.equal(grows(events, ["src/events/Removed.ts"]), true);
+  // The lower case of a sigma depends on whether a letter follows it.
+  assert.equal(grows([`${base}/src/ΟΔΟΣ*.ts`], ["src/ΟΔΟΣΑ.ts"]), true);
   assert.equal(grows(undefined, [source]), false);
   assert.equal(grows([], ["src/index.ts"]), true);
   assert.equal(grows([], []), false);

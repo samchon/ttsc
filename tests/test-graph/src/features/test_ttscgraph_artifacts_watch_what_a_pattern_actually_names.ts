@@ -45,7 +45,7 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
       expected: {
         path: path.join(CWD, "docs"),
         recursive: true,
-        ends: [".md"],
+        ends: [".MD"],
       },
       pattern: "docs/**/*.md",
       why: "a `**` pattern descends, so its whole tree is watched",
@@ -54,13 +54,13 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
       expected: {
         path: path.join(CWD, "docs"),
         recursive: false,
-        ends: [".md"],
+        ends: [".MD"],
       },
       pattern: "docs/*.md",
       why: "a single `*` names one directory's files and must not descend",
     },
     {
-      expected: { path: CWD, recursive: false, ends: [".md"] },
+      expected: { path: CWD, recursive: false, ends: [".MD"] },
       pattern: "*.md",
       why: "a pattern with no directory part names the project root, and reading it as recursive walks the entire repository per request",
     },
@@ -68,7 +68,7 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
       expected: {
         path: path.join(CWD, "docs"),
         recursive: true,
-        ends: ["readme.md"],
+        ends: ["README.MD"],
       },
       pattern: "docs/**/./README.md",
       why: "a path does not spell the folder as the pattern does, nor always its case",
@@ -77,10 +77,10 @@ export function test_ttscgraph_artifacts_watch_what_a_pattern_actually_names(): 
       expected: {
         path: path.join(CWD, "docs"),
         recursive: true,
-        ends: [".md"],
+        ends: ["Σ.MD"],
       },
-      pattern: "docs/**/*É.md",
-      why: "only ASCII text has one lower case",
+      pattern: "docs/**/*ς.md",
+      why: "both small sigmas have one upper case, whatever stands beside them",
     },
     ...[
       "docs/**/*.{md,mdx}",

@@ -26,7 +26,7 @@ export interface IArtifactDirectory {
   recursive: boolean;
 
   /**
-   * The ends of the paths that count, in lower case. Absent when every entry
+   * The ends of the paths that count, in upper case. Absent when every entry
    * does. A counted path can still be one that no pattern matches.
    */
   ends?: readonly string[];
