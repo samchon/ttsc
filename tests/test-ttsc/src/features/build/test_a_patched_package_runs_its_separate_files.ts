@@ -17,8 +17,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * An edit of equal length right after the installation stayed unseen longest
  * (samchon/ttsc#2483).
  *
- * 1. Edit, touch and remove one file of a packed package, in each install layout:
- *    the edited text runs, and every other module still comes from the pack.
+ * 1. Edit, touch and remove one file of a packed package, in the folder where
+ *    each package manager puts a patched one: the edited text runs, every other
+ *    module still comes from the pack, and the kept contents lie in the cache of
+ *    the outermost `node_modules`.
  * 2. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
@@ -36,6 +38,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export function test_a_patched_package_runs_its_separate_files(): void {
   const parent = TestProject.physicalPath(TestProject.tmpdir("ttsc-patched-"));
+  const settled = (): number => Date.now() + 60_000;
 
   for (const [name, text, expected] of [
     ["untouched", undefined, ["first", "packed", "last"]],
@@ -43,11 +46,26 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     ["longer", "edited by hand", ["first", "edited by hand", "file"]],
     ["removed", null, ["first", "packed", "last"]],
   ] as const)
-    for (const place of [
-      "node_modules/ttsc",
-      "node_modules/.pnpm/ttsc@1.0.0/node_modules/ttsc",
-      "checkout/packages/ttsc",
-    ]) {
+    for (const [place, record] of [
+      // `npm` with patch-package, Yarn's `node-modules` linker, hoisted Bun.
+      ["node_modules/ttsc", "node_modules/.cache/ttsc/identities/package.ttsc"],
+      [
+        "node_modules/.pnpm/ttsc@1.2.3_patch_hash=ce34186f_typescript@7.1.2/node_modules/ttsc",
+        "node_modules/.cache/ttsc/identities/package..pnpm_ttsc@1.2.3_patch_hash_ce34186f_typescript@7.1.2_node_modules_ttsc",
+      ],
+      // Bun's isolated linker.
+      [
+        "node_modules/.bun/ttsc@1.2.3+ce34186f45466a17/node_modules/ttsc",
+        "node_modules/.cache/ttsc/identities/package..bun_ttsc@1.2.3+ce34186f45466a17_node_modules_ttsc",
+      ],
+      // Yarn's Plug'n'Play, which unpacks the package into a folder of its own.
+      [
+        ".yarn/unplugged/ttsc-patch-ce34186f45/node_modules/ttsc",
+        ".yarn/unplugged/ttsc-patch-ce34186f45/node_modules/.cache/ttsc/identities/package.ttsc",
+      ],
+      // A checkout has no `node_modules` around it, so nothing is kept.
+      ["checkout/packages/ttsc", undefined],
+    ] as const) {
       const root = path.join(parent, name, place);
       const entry = author(root);
       const file = path.join(root, "lib", "inner.js");
@@ -77,6 +95,15 @@ export function test_a_patched_package_runs_its_separate_files(): void {
         fs.writeFileSync(file, inner("packed"));
         assert.equal(relabel(), before, root);
       }
+      // The next process finds what this one kept, and reads no file again.
+      ask(root, settled).label();
+      const next = ask(root, settled);
+      next.label();
+      if (record === undefined) assert.notDeepEqual(next.read(), [], root);
+      else {
+        assert.deepEqual(next.read(), [], root);
+        assert.ok(fs.existsSync(path.join(parent, name, `${record}.json`)));
+      }
     }
 
   // An entry is no packed module, yet its edit is an edit of the running code.
@@ -86,8 +113,6 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   // A package that was built without the pack has only its version.
   fs.rmSync(path.join(edited, "lib", "contents.js"));
   assert.equal(packageBuildLabel(edited), "1.2.3");
-
-  const settled = (): number => Date.now() + 60_000;
 
   // An added file runs once an edited one loads it, so its text counts too.
   const extended = path.join(parent, "extended", "node_modules", "ttsc");
