@@ -29,11 +29,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    once, and every save is one compile.
  * 6. Edit the entry's imports: one that no member answers lists before anything is
  *    written, so a joining source is written by its host alone
- *    (samchon/ttsc#2585). An import a member answers, one listed for already and a
- *    rule's document list nothing; a lost Program, an unknown path and an import
- *    that came back after an edit nobody read or named do (samchon/ttsc#2848).
- * 7. Edit the workspace manifest between the two plans of one cycle: the watch asks
- *    for another cycle, and for none without the edit (samchon/ttsc#2506).
+ *    (samchon/ttsc#2585). An import a member answers, one listed for already
+ *    and a rule's document list nothing; a lost Program, an unknown path and an
+ *    import that came back after an edit nobody read or named do
+ *    (samchon/ttsc#2848).
+ * 7. Edit the workspace manifest between the two plans of one cycle: the watch
+ *    asks for another cycle, and for none without the edit
+ *    (samchon/ttsc#2506).
  * 8. Certify an edit of a known source: the packages are not walked again. They
  *    are after a lost Program and an uncertified edit (samchon/ttsc#2716).
  * 9. Load plugins of the entry: the watch is told of its Go sources and those of
@@ -369,10 +371,9 @@ export async function test_watch_emit_without_own_transforms_loads_its_program_o
       ["none any more", [entry], []],
     ] satisfies [string, string[], typeof published][]) {
       program = files;
-      await save(
-        { changed: [entry], reload: step === "a joined package" },
-        [{ transform: "lint" }],
-      );
+      await save({ changed: [entry], reload: step === "a joined package" }, [
+        { transform: "lint" },
+      ]);
       assert.deepEqual(published, expected, step);
     }
   } finally {

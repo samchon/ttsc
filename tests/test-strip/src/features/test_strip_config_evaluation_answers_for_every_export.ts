@@ -225,7 +225,11 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
   const thrown = (error: unknown) => async (): Promise<unknown> => {
     throw error;
   };
-  await refused(thrown(new TypeError("no import")), "no import", "TypeError: no import");
+  await refused(
+    thrown(new TypeError("no import")),
+    "no import",
+    "TypeError: no import",
+  );
   await refused(thrown("plain text"), "plain text", "plain text");
   await refused(thrown(undefined), "undefined", "undefined");
   await refused(
@@ -245,11 +249,16 @@ export async function test_strip_config_evaluation_answers_for_every_export(): P
     const file = path.join(root, "strip.config.mjs");
     fs.writeFileSync(
       file,
-      'export default { calls: [typeof import.meta.url] };',
+      "export default { calls: [typeof import.meta.url] };",
     );
     assert.deepEqual(await evaluate(program.runStripScriptConfigLoader, file), {
       code: undefined,
-      steps: [`record ${file}`, "observe", "finish", answer({ calls: ["string"] })],
+      steps: [
+        `record ${file}`,
+        "observe",
+        "finish",
+        answer({ calls: ["string"] }),
+      ],
     });
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

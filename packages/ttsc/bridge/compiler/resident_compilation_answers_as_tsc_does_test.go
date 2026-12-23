@@ -834,7 +834,7 @@ func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
     for _, s := range []struct {
       name string
       // text is what the source is saved with, and none leaves it alone.
-      text string
+      text    string
       checked int
       // declares says that the source's declaration moved, not its importer's.
       declares bool

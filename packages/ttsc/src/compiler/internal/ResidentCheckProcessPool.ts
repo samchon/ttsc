@@ -176,7 +176,8 @@ export class ResidentCheckProcessPool {
   }
 
   /**
-   * Retire every process still held and a thread none took, and await their end.
+   * Retire every process still held and a thread none took, and await their
+   * end.
    *
    * @evidence contracts/common.md#principled-implementation Every held process closes, and each failure is reported after all have settled.
    * @evidence contracts/common.md#clear-and-simple-design The pool clears its entries before closing, so no lease can reach a closing process through it.

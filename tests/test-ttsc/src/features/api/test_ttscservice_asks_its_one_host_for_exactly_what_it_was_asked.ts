@@ -16,8 +16,7 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  * host does, and passes each answer on as the host gave it.
  *
  * The service holds no state of its own, so a wrong name, a split batch or an
- * answer it makes up shows as a stale module in a bundler
- * (samchon/ttsc#2350).
+ * answer it makes up shows as a stale module in a bundler (samchon/ttsc#2350).
  *
  * 1. Start a service over a supplied plugin and read the host's request.
  * 2. Transform and update files inside and outside the project.

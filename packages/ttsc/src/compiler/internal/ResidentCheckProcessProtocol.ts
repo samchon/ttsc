@@ -41,8 +41,9 @@ export namespace ResidentCheckProcessProtocol {
    * Owner replies separate request outcomes from native lifetime authority.
    * Absent joinError certifies actual child close; closeError independently
    * preserves strict shutdown failure for a joined child. `programFilesHeld`
-   * tells the client about the file list it holds: true replaces a list equal to
-   * the last one, false reports a list nobody can use, which ends the held one.
+   * tells the client about the file list it holds: true replaces a list equal
+   * to the last one, false reports a list nobody can use, which ends the held
+   * one.
    *
    * @evidence contracts/common.md#principled-implementation Terminal joining and strict status are independent outcomes, allowing replacement of a joined failed host while refusing unknown ownership.
    * @evidence contracts/common.md#clear-and-simple-design Request results use the request identifier, and one terminal receipt carries the host's two lifetime outcomes.

@@ -10,9 +10,10 @@ import { skipComments } from "../../../../../packages/ttsc/src/launcher/internal
  * Verifies the readers of served JavaScript pass comments in one step each,
  * whatever the comments hold.
  *
- * A regular expression that repeated a line comment inside a group read a banner
- * of slashes in exponentially many ways, so a program that loaded such a module
- * hung. The steps are counted here, since a short banner hides the growth.
+ * A regular expression that repeated a line comment inside a group read a
+ * banner of slashes in exponentially many ways, so a program that loaded such a
+ * module hung. The steps are counted here, since a short banner hides the
+ * growth.
  *
  * 1. Skip each form of comment and white space, closed and open.
  * 2. Count the steps of the scan over a long banner and over many comments.
@@ -81,7 +82,10 @@ export async function test_comments_are_skipped_in_one_step_each(): Promise<void
 
   // 3. The readers. Text no reader accepts makes a backtracking one try it all.
   const forwards = "f.apply(this, arguments);";
-  assert.equal(CommonJsRuntimeSource.observable(`${banner}\n${forwards}`), true);
+  assert.equal(
+    CommonJsRuntimeSource.observable(`${banner}\n${forwards}`),
+    true,
+  );
   assert.equal(
     CommonJsRuntimeSource.observable(`${banner}\n"use strict";\n${forwards}`),
     false,

@@ -16,8 +16,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * manifest of the asked plugins alone leaves it without one. An answer kept
  * without a proof is served after the unproved part has changed.
  *
- * 1. Ask two configured plugins for the capability of either, of both and of
- *    none.
+ * 1. Ask two configured plugins for the capability of either, of both and of none.
  * 2. Edit the file only a native plugin reads, then a source of the plugin.
  * 3. Withdraw one proof at a time; each load stands but leaves no record, and one
  *    with every proof back leaves one.

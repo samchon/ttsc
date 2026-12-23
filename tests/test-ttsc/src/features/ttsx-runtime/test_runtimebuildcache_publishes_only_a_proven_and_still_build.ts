@@ -27,17 +27,18 @@ interface Edges {
  * still, and leaves it with every path in the new run's folder.
  *
  * A build that was refused once must not answer later, when the same request
- * would be admitted. So the same request follows each refused build, and it must
- * build again.
+ * would be admitted. So the same request follows each refused build, and it
+ * must build again.
  *
  * 1. Refuse or move one fact after another while a build is published, then none.
- * 2. Ask for another request's build, for a build whose input moved, without a name
- *    and without a store: each builds, and only the moved one is replaced.
+ * 2. Ask for another request's build, for a build whose input moved, without a
+ *    name and without a store: each builds, and only the moved one is
+ *    replaced.
  * 3. Rewrite the outputs between two reads of a deferred publication, and let one
  *    fail: both report it, finish and free the request.
  * 4. Follow the order in which moved inputs are asked first.
- * 5. Restore and adopt a build, compare each path with the new folder, and
- *    rewrite the restored output: the store keeps its own.
+ * 5. Restore and adopt a build, compare each path with the new folder, and rewrite
+ *    the restored output: the store keeps its own.
  * 6. Park a build whose outputs are gone: nothing stays in the store.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.

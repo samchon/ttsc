@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Read each form of import, reference and JSX comment, with and without
  *    comments between its parts, and texts that name nothing.
- * 2. Read sources whose word is followed by a long run of comments or blanks
- *    and by no name, within a limit that a repeated reading cannot keep.
+ * 2. Read sources whose word is followed by a long run of comments or blanks and
+ *    by no name, within a limit that a repeated reading cannot keep.
  *
  * @evidence contracts/testing.md#behavioral-verification SourceImports.read answers for real files, and the long sources end it only when it finishes within the limit.
  * @evidence contracts/testing.md#independent-expectations Every list is authored beside its text from the syntax of TypeScript.

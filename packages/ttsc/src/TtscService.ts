@@ -58,7 +58,8 @@ export class TtscService {
    * launching the host. Unsupported cyclic or BigInt payloads fail here.
    *
    * @param context The project and its plugins.
-   * @param edges Stand-ins for the plugin load and the host start, for ttsc itself.
+   * @param edges Stand-ins for the plugin load and the host start, for ttsc
+   *   itself.
    */
   public constructor(
     context: ITtscCompilerContext = {},

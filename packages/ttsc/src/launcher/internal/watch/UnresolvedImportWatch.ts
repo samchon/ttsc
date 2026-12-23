@@ -91,9 +91,7 @@ export class UnresolvedImportWatch {
 
   /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
-    return (
-      this.asking ?? (this.places.pending ? Promise.resolve() : undefined)
-    );
+    return this.asking ?? (this.places.pending ? Promise.resolve() : undefined);
   }
 
   /**

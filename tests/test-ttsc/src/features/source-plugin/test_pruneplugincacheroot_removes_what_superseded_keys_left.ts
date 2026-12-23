@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Leave coordination directories whose holders ended: one goes when its binary
  *    is gone. It stays while the binary exists, a retired holder lives, a
- *    native build protects it, or somebody holds the lock, who keeps it. A
- *    link in its place is not followed.
+ *    native build protects it, or somebody holds the lock, who keeps it. A link
+ *    in its place is not followed.
  * 2. Acquire the removed key again: it starts anew. An acquisition whose directory
  *    is removed under it gets nothing and leaves nothing.
  * 3. Let a build finish right before the collector takes a key, and let another

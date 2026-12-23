@@ -103,8 +103,8 @@ export function runExternalEmitProvenance(options: {
   project?: ITtscParsedProjectConfig;
 
   /**
-   * Whether the user's own options list the Program's files, so the listing stays
-   * in the displayed output. The caller says so because the answer of
+   * Whether the user's own options list the Program's files, so the listing
+   * stays in the displayed output. The caller says so because the answer of
    * `--showConfig` omits `listFiles` (samchon/ttsc#2346).
    */
   listsFiles?: boolean;

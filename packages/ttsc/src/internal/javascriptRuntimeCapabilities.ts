@@ -123,8 +123,7 @@ export function javascriptRuntimeCapabilities(
     args,
     options,
     "runtime-capability-probe",
-    () =>
-      spawnSyncPiped(runtime, args, { ...options, additionalProjectRoots }),
+    () => spawnSyncPiped(runtime, args, { ...options, additionalProjectRoots }),
   );
   if (process.platform !== "win32" && isSpawnSyncFdExhaustion(result.error)) {
     const capture = captureProcessOutput(

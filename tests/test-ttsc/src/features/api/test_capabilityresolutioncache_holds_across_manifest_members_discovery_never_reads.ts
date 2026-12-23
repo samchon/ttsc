@@ -24,8 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    returns the answer, and a new load records the same discovery projection.
  * 3. Edit `devDependencies`, then `exports`: the reader refuses the answer, and a
  *    new load records another projection.
- * 4. Extend a config of a package, then the manifest itself: only the first
- *    keeps a projection (samchon/ttsc#2602).
+ * 4. Extend a config of a package, then the manifest itself: only the first keeps
+ *    a projection (samchon/ttsc#2602).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual loader, cache writer and cache reader judge real edits of a real manifest.
  * @evidence contracts/testing.md#independent-expectations Which members discovery reads is written literally from the discovery code: dependency maps and the members Node's package resolution reads; every expectation is a literal hit, miss or equality.

@@ -42,7 +42,7 @@ export function compilerIncludeDirectories(
 ):
   | {
       files: string[];
-      includes:{ base: string; recursive: boolean }[];
+      includes: { base: string; recursive: boolean }[];
       descends: (directory: string, name: string) => boolean;
       typeRoots: string[];
     }

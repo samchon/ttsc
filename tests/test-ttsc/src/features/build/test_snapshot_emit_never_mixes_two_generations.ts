@@ -381,13 +381,7 @@ export function test_snapshot_emit_never_mixes_two_generations(): void {
       1,
       carried,
     ],
-  ] as [
-    string,
-    RunBuildOptions,
-    IAnswer,
-    number,
-    Record<string, string>,
-  ][])
+  ] as [string, RunBuildOptions, IAnswer, number, Record<string, string>][])
     ledger.row(name, () => {
       const result = build(
         {

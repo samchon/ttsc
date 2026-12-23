@@ -46,7 +46,7 @@ export class Widget {
 }
 `
   printerOptionJsx        = "declare const h: any, F: any;\nexport const view = <><b>x</b></>;\n"
-  sourceMappingURLComment ="//# sourceMappingURL="
+  sourceMappingURLComment = "//# sourceMappingURL="
 )
 
 // TestEmitPluginTransformMatchesPlainEmitForPrinterOptions Verifies the lane

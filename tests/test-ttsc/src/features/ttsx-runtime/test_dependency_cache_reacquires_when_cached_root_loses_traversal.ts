@@ -20,10 +20,10 @@ import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory
  * 2. Remove the directory: a new one is acquired.
  * 3. On POSIX, close the directory, then its parent: a new one is acquired, in the
  *    second case below the next temporary directory.
- * 4. Offer only the project's own tree: the directory lies in the project's private
- *    installation directory, and nothing appears beside `node_modules`. A project
- *    around the kept directory gets another one, and so does one whose kept
- *    directory is reached through a link since its parent moved.
+ * 4. Offer only the project's own tree: the directory lies in the project's
+ *    private installation directory, and nothing appears beside `node_modules`.
+ *    A project around the kept directory gets another one, and so does one
+ *    whose kept directory is reached through a link since its parent moved.
  * 5. Take the process's own directory: one exit listener appears, and running it
  *    removes the directory.
  *

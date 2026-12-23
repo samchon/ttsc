@@ -59,7 +59,9 @@ export async function test_host_messages_survive_the_launcher(): Promise<void> {
   const { compilerObservationsComplete: _, ...check } = messages.check!;
   assert.deepEqual(
     runNativeCheckWithObservations(
-      { capabilities: { checkObservations: true, workspaceProjectChecks: true } },
+      {
+        capabilities: { checkObservations: true, workspaceProjectChecks: true },
+      },
       ([argument]) => {
         fs.writeFileSync(
           argument!.slice("--check-observations-json=".length),

@@ -44,7 +44,6 @@ export namespace RuntimeBuildExplanation {
    * @param decision What was decided and why.
    * @param env The environment that asks for explanations.
    * @param descriptor Where they are written.
-   *
    * @evidence contracts/common.md#principled-implementation Structured fields preserve project, plugin and reason identity; opt-in output writes the existing stderr descriptor synchronously so a closed reader fails inside this owner's catch instead of emitting an unhandled asynchronous stream error.
    * @evidence contracts/common.md#clear-and-simple-design Trace and presentation consume the same immutable call-local decision.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Reporting catches its own sink failures without adding error listeners to the process stream, retrying or overriding a build.

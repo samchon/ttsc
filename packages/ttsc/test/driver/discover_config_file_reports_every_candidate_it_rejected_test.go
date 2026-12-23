@@ -19,9 +19,9 @@ import (
 // directory with the name of a config is rejected as a directory, not as an
 // absent path: replacing it changes the answer in another way.
 //
-// 1. Place the selected config above a nested starting directory, beside a
-//    directory with the other config name.
-// 2. Discover upward and compare the complete rejected-path set and its kinds with each authored candidate.
+//  1. Place the selected config above a nested starting directory, beside a
+//     directory with the other config name.
+//  2. Discover upward and compare the complete rejected-path set and its kinds with each authored candidate.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls DiscoverConfigFile from a nested directory and asserts the selected root plus the complete rejected-candidate path set and kinds.
 // @evidence contracts/testing.md#independent-expectations Five literal fixture-relative candidate paths are independently enumerated from the supplied two names and three directory levels.

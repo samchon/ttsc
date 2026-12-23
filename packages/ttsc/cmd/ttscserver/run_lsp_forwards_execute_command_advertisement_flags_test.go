@@ -18,10 +18,10 @@ import (
 // ids and namespace custom plugin commands per project root. Parsing the flags
 // in the command is not enough; this pins the handoff into LSPServerOptions.
 //
-// 1. Substitute the runLSPServer seam and capture its options.
-// 2. Run runLSP with suppression and prefix flags.
-// 3. Assert the captured LSPServerOptions carry the parsed values, the project
-//    root and the command's own three streams.
+//  1. Substitute the runLSPServer seam and capture its options.
+//  2. Run runLSP with suppression and prefix flags.
+//  3. Assert the captured LSPServerOptions carry the parsed values, the project
+//     root and the command's own three streams.
 //
 // @evidence contracts/testing.md#behavioral-verification runLSP passes the suppress-execute-command-provider and command-prefix flags into the LSPServerOptions given to the LSP host.
 // @evidence contracts/testing.md#independent-expectations The expected option values are the literal flag values supplied on the command line.

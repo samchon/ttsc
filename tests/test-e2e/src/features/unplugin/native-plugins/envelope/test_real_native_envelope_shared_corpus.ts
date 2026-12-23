@@ -834,20 +834,21 @@ async function test_real_native_envelope_terminal_verdict_batch(
  * scenario does not claim esbuild implements native rootDirs resolution.
  *
  * 1. Add and remove automatic type packages and their parent directory, asserting
- *    every build hands esbuild nothing but each module and the project's record.
+ *    every build hands esbuild nothing but each module and the project's
+ *    record.
  * 2. Check shared compilation and reuse across an unchanged rebuild.
  * 3. Recover from deleted, initially broken, and initially absent declarations.
  *
  * Behavioral verification: Actual esbuild watch contexts rebuild after
  * automatic type-package and parent-directory changes, reuse an unchanged
  * rebuild, and recover after deleted, syntactically broken and initially absent
- * dependencies. Traced loader results must expose only modules and the
- * record, with no path in both watch channels; each expected result also checks
- * error status. Independent expectations: Type-root membership and package
- * resolution require new native Programs, while unchanged explicit rebuild
- * requires none. Literal invocation counts, deliberate source deletion and
- * malformed declaration, and independently collected esbuild errors/watch
- * channels establish the oracle. The test does not execute emitted bundles.
+ * dependencies. Traced loader results must expose only modules and the record,
+ * with no path in both watch channels; each expected result also checks error
+ * status. Independent expectations: Type-root membership and package resolution
+ * require new native Programs, while unchanged explicit rebuild requires none.
+ * Literal invocation counts, deliberate source deletion and malformed
+ * declaration, and independently collected esbuild errors/watch channels
+ * establish the oracle. The test does not execute emitted bundles.
  * Distinguishing cases: Add/remove a type package, remove/recreate its parent,
  * unchanged rebuild, successful history followed by dependency deletion, and
  * cold broken or missing dependencies exercise different recovery baselines.
@@ -859,9 +860,9 @@ async function test_real_native_envelope_terminal_verdict_batch(
  * and retain the count and error checks; waiting times bound actual
  * asynchronous host completion rather than create separate test identities.
  * Necessary boundary: Real native directory and failure proofs reach an actual
- * esbuild watcher through the project's record. Synthetic hook calls
- * cannot show that esbuild observes changes, avoids colliding directory/file
- * watch channels, or recovers without manually invalidating its context. Shared
+ * esbuild watcher through the project's record. Synthetic hook calls cannot
+ * show that esbuild observes changes, avoids colliding directory/file watch
+ * channels, or recovers without manually invalidating its context. Shared
  * execution: One esbuild context batches all successful-history mutations and
  * the unchanged rebuild over four entry modules sharing a Program. A new
  * context is necessary for each initially broken and initially absent baseline,

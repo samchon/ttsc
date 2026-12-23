@@ -30,14 +30,13 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * resolver decided, or where a config reached through a linked directory makes
  * the compiler search from another place, the chain marks
  * `configInputsComplete` false and cannot authorize persistent reuse
- * (samchon/ttsc#2602).
- * Completed ancestors are shared only within this read. Each incoming extends
- * edge still selects and observes its lexical candidates before reuse; config
- * bytes, canonical declaring directories and the final configDir are shared
- * within the invocation. Another read performs fresh discovery and evaluation.
- * The parsed files leave with the result (`configFiles`), so its consumer reads
- * a member such as `references` from the same bytes instead of the disk again
- * (samchon/ttsc#2456).
+ * (samchon/ttsc#2602). Completed ancestors are shared only within this read.
+ * Each incoming extends edge still selects and observes its lexical candidates
+ * before reuse; config bytes, canonical declaring directories and the final
+ * configDir are shared within the invocation. Another read performs fresh
+ * discovery and evaluation. The parsed files leave with the result
+ * (`configFiles`), so its consumer reads a member such as `references` from the
+ * same bytes instead of the disk again (samchon/ttsc#2456).
  *
  * @param opts Config selection, invocation directory and optional project root.
  * @param overlayTemplateOptions Receives the options an overlay must restate.
@@ -68,14 +67,12 @@ export function readProjectConfig(
   const packageInputs = new Map<string, "absent" | "scope" | "read">();
   let proven = true;
   let displaced = false;
-  const onInput = (
-    file: string,
-    kind?: "absent" | "scope" | "read",
-  ): void => {
+  const onInput = (file: string, kind?: "absent" | "scope" | "read"): void => {
     const input = path.resolve(file);
     observe?.(input);
     if (kind === undefined) configInputs.add(input);
-    else if (packageInputs.get(input) !== "read") packageInputs.set(input, kind);
+    else if (packageInputs.get(input) !== "read")
+      packageInputs.set(input, kind);
   };
   const chain: ConfigChain = {
     select: (config, specifier) =>

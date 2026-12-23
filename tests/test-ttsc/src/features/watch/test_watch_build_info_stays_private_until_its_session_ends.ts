@@ -17,9 +17,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the project, and nothing appears in the project.
  * 2. Discard the emit state: the check state stays. Asking again names the same
  *    paths.
- * 3. Remove the first directory and put someone else's in place of the second: each
- *    session goes on in a new one (samchon/ttsc#2508), and the other's keeps its
- *    files.
+ * 3. Remove the first directory and put someone else's in place of the second:
+ *    each session goes on in a new one (samchon/ttsc#2508), and the other's
+ *    keeps its files.
  * 4. Replace the second session's directory once more and release both: the first
  *    one is gone, and the others stay.
  *

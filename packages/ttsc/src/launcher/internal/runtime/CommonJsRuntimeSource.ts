@@ -238,7 +238,8 @@ interface IModuleFacts {
 
 /**
  * Facts from a complete CommonJS parse; exact for any JavaScript the parser
- * knows. Text it refuses has none: Node runs it unchanged or reports its error.
+ * knows. Text it refuses has none: Node runs it unchanged or reports its
+ * error.
  */
 function parsedFacts(source: string): IModuleFacts | undefined {
   const comments: Array<{ end: number; start: number; text: string }> = [];
@@ -531,13 +532,7 @@ function shiftMapLine(value: unknown, line: number, amount: number): boolean {
     )
       return false;
     const start = offset.line as number;
-    if (
-      !shiftMapLine(
-        section.map,
-        line - start,
-        start < line ? amount : 0,
-      )
-    )
+    if (!shiftMapLine(section.map, line - start, start < line ? amount : 0))
       return false;
     if (start === line) {
       // Section columns affect their first line alone, exactly as the prefix does.

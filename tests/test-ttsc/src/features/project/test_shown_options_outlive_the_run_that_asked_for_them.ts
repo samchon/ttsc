@@ -17,8 +17,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * Every ttsx run with an `@file` argument started `tsc --showConfig` up to
  * three times although nothing had changed (samchon/ttsc#2618). A stored answer
- * that misses one input builds and serves a program under other options, so each
- * input moves here alone.
+ * that misses one input builds and serves a program under other options, so
+ * each input moves here alone.
  *
  * 1. Ask twice from one state: only the first question starts the compiler.
  * 2. Move each input and one file that is none of them, and return to an earlier

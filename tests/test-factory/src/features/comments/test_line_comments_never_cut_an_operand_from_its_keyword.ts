@@ -18,10 +18,8 @@ const lined = <T extends Node>(node: T): T =>
 
 /** The operand a keyword's statement holds once its text is parsed. */
 const operandOf = (text: string): ts.Expression | undefined => {
-  const generator = parseClean(
-    `function* g() {\n${text}\n}`,
-    ts.ScriptKind.TSX,
-  ).statements[0] as ts.FunctionDeclaration;
+  const generator = parseClean(`function* g() {\n${text}\n}`, ts.ScriptKind.TSX)
+    .statements[0] as ts.FunctionDeclaration;
   const statements = generator.body!.statements;
   assert.equal(statements.length, 1, text);
   // The other two statements name their operand alike.

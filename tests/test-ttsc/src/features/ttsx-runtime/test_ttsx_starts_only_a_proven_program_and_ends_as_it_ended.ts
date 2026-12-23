@@ -326,7 +326,12 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
       { include: ["src"] },
       /src\/main\.ts\(1,14\): error TS2322/,
     ],
-    ["src/main.ts", "export const main = 0;\n", '{"include":["src"]', /tsconfig\.json/],
+    [
+      "src/main.ts",
+      "export const main = 0;\n",
+      '{"include":["src"]',
+      /tsconfig\.json/,
+    ],
   ] as const) {
     write("src/main.ts", source);
     write("tsconfig.json", config);

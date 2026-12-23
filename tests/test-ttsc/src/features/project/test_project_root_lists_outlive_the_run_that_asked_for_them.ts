@@ -21,15 +21,16 @@ import { answerCommands } from "../../internal/answerCommands";
  * here alone.
  *
  * 1. Ask twice from one state: only the first question starts the compiler.
- * 2. Move each input of the list and one file that is none of them, and return
- *    to an earlier state.
+ * 2. Move each input of the list and one file that is none of them, and return to
+ *    an earlier state.
  * 3. Fail the compiler, and add a file while it lists: neither answer is kept.
  * 4. Ask where an input cannot be named: the compiler answers every time. A
  *    package's config is asked once per state of its lookup.
  * 5. Prepare a solution three times through the launcher, whose entry project
  *    extends a package: only the first run starts anything. The second adopts
- *    the parked build and reads an ordinary project's config once more to record
- *    it; the third parses it only in the config reader (samchon/ttsc#2456).
+ *    the parked build and reads an ordinary project's config once more to
+ *    record it; the third parses it only in the config reader
+ *    (samchon/ttsc#2456).
  *
  * @evidence contracts/testing.md#behavioral-verification The production expansion, record store and launcher preparation run over real files; the authored compiler lists what lies on disk and counts its commands.
  * @evidence contracts/testing.md#independent-expectations Every list and count is a literal of the edit made before it.
@@ -158,7 +159,9 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
           () => {
             asked++;
             return {
-              stdout: JSON.stringify({ files: present ? ["late/only.ts"] : [] }),
+              stdout: JSON.stringify({
+                files: present ? ["late/only.ts"] : [],
+              }),
             };
           },
           () => ProjectRootFiles.expand(config, undefined, {}, open()),

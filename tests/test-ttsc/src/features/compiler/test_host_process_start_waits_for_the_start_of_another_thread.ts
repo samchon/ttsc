@@ -15,8 +15,8 @@ import { HostProcessStart } from "../../../../../packages/ttsc/src/compiler/inte
  * 2. Start while another thread holds the lock: the start runs only after that
  *    thread has finished and released it.
  * 3. Hand the lock on to a thread: that thread's data yields the very same shared
- *    memory, both threads then know that the other can start hosts, and the data
- *    of foreign code yields none.
+ *    memory, both threads then know that the other can start hosts, and the
+ *    data of foreign code yields none.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped function runs a recorded start, and a real second thread holds the lock it waits for.
  * @evidence contracts/testing.md#independent-expectations The other thread marks its own end before it releases, so the mark a start sees tells whether it waited.

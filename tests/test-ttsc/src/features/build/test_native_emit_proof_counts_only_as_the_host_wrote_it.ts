@@ -226,9 +226,8 @@ export function test_native_emit_proof_counts_only_as_the_host_wrote_it(): void 
     older,
   );
   assert.equal(observed.status, 0);
-  assert.deepEqual(
-    Object.entries(observed.emittedSources ?? {}),
-    [[output, [source]]],
-  );
+  assert.deepEqual(Object.entries(observed.emittedSources ?? {}), [
+    [output, [source]],
+  ]);
   ledger.throwIfFailed("Emit statements were believed or refused wrongly");
 }

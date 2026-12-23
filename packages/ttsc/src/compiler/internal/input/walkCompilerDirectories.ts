@@ -8,10 +8,10 @@ import { nativeCompilerInputFilesystem } from "./nativeCompilerInputFilesystem";
  * List `base`, and every directory below it that `descends` lets the compiler's
  * matcher enter, following links as the compiler does.
  *
- * WARNING (samchon/ttsc#2473): a link can lead back to a directory above it. The
- * walk lists what such a link names and goes no deeper, as the compiler enters
- * each physical directory once. Without that end one link repeats the tree
- * until the system refuses the path, and two double it at every level.
+ * WARNING (samchon/ttsc#2473): a link can lead back to a directory above it.
+ * The walk lists what such a link names and goes no deeper, as the compiler
+ * enters each physical directory once. Without that end one link repeats the
+ * tree until the system refuses the path, and two double it at every level.
  *
  * @param base The directory to start from.
  * @param descends Whether the matcher enters a named child; omitted when the
@@ -58,7 +58,8 @@ export function* walkCompilerDirectories(
     const entries = listCompilerEntries(directory, {
       readdir: (location) => {
         const listed = filesystem.readdir(location);
-        for (const entry of listed) if (entry.isDirectory()) own.add(entry.name);
+        for (const entry of listed)
+          if (entry.isDirectory()) own.add(entry.name);
         return listed;
       },
       stat: filesystem.stat,

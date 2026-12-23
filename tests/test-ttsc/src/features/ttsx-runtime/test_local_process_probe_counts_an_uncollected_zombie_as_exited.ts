@@ -19,9 +19,9 @@ import { PluginBuildLockOwner } from "../../../../../packages/ttsc/src/plugin/in
  *    the Linux process record, and on a system without that record.
  * 2. Name the process table of each platform, also where a namespace or `/proc` is
  *    missing.
- * 3. Read records with and without a usable identity. Observe owners of this table,
- *    of another one, of an earlier ttsc version and behind a reused pid, and
- *    require a foreign pid never probed.
+ * 3. Read records with and without a usable identity. Observe owners of this
+ *    table, of another one, of an earlier ttsc version and behind a reused pid,
+ *    and require a foreign pid never probed.
  * 4. Ask the running system about this process and an absent pid.
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe, table name and observation run on supplied kernel answers, then on the running kernel's own.

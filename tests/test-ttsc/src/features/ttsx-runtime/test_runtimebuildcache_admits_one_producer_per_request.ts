@@ -139,22 +139,25 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
   });
 
   try {
-    await scenario("a deferred producer serves a run that missed", async (c) => {
-      const a = c.start("a", "defer");
-      await c.wait(() => c.has("a-building"), "a");
-      const b = c.start("b", "defer");
-      await c.wait(c.waiting, "b to wait");
-      c.open("a-finish");
-      // The build is done but not stored yet: a release would have removed the
-      // generation that records b as its waiter.
-      await c.wait(() => c.has("a-returned"), "a's build to return");
-      assert.equal(c.waiting(), true, "b keeps waiting for the publication");
-      assert.equal(c.has("b-returned"), false);
-      c.open("a-publish", "b-publish");
-      assert.deepEqual(await a, built("a"));
-      assert.deepEqual(await b, reused("a"));
-      assert.equal(c.has("b-building"), false);
-    });
+    await scenario(
+      "a deferred producer serves a run that missed",
+      async (c) => {
+        const a = c.start("a", "defer");
+        await c.wait(() => c.has("a-building"), "a");
+        const b = c.start("b", "defer");
+        await c.wait(c.waiting, "b to wait");
+        c.open("a-finish");
+        // The build is done but not stored yet: a release would have removed the
+        // generation that records b as its waiter.
+        await c.wait(() => c.has("a-returned"), "a's build to return");
+        assert.equal(c.waiting(), true, "b keeps waiting for the publication");
+        assert.equal(c.has("b-returned"), false);
+        c.open("a-publish", "b-publish");
+        assert.deepEqual(await a, built("a"));
+        assert.deepEqual(await b, reused("a"));
+        assert.equal(c.has("b-building"), false);
+      },
+    );
 
     await scenario("a park-in producer publishes for a waiter", async (c) => {
       const a = c.start("a", "parkIn");

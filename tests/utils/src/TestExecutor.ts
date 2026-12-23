@@ -150,7 +150,8 @@ export namespace TestExecutor {
    * @param props One package's trees, or those of several packages that share
    *   one pool.
    * @param population Expected skips, by test name.
-   * @param edge This process, its output and the pool, unless a test supplies them.
+   * @param edge This process, its output and the pool, unless a test supplies
+   *   them.
    * @evidence contracts/common.md#principled-implementation One walk selects the TypeScript file prefix and substring filters before the pool runs a file. Import, registration and invocation failures, early worker ends and unexpected skips are failures while independent files continue, and the verdict also requires every selected file to have settled once.
    * @evidence contracts/common.md#clear-and-simple-design Main discovers, prints and judges; the pool owns processes and the worker owns import and invocation. Package entries still provide only their locations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No failure is retried or replaced. A skip is reported without coverage and must be expected; an empty selection or an unfinished run is an error.
@@ -178,7 +179,9 @@ export namespace TestExecutor {
     let finished = false;
     const guard = (code: number): void => {
       if (!finished && code === 0) {
-        edge.warn("The runner exited before finishing. Cases after the last printed result were not run.\n");
+        edge.warn(
+          "The runner exited before finishing. Cases after the last printed result were not run.\n",
+        );
         owner.exitCode = 1;
       }
     };
@@ -255,9 +258,7 @@ export namespace TestExecutor {
             say(`  - \x1b[31m${name}\x1b[0m: FAILED`);
           } else if (unplanned !== undefined) fail(unplanned);
           else if (status === "skipped")
-            say(
-              `  - ${name}: SKIPPED (returned false; no coverage claimed)`,
-            );
+            say(`  - ${name}: SKIPPED (returned false; no coverage claimed)`);
           else
             say(
               `  - \x1b[32m${name}\x1b[0m: \x1b[33m${outcome.milliseconds.toLocaleString()} ms\x1b[0m`,
@@ -298,8 +299,7 @@ export namespace TestExecutor {
     say(failures.length ? "Failed" : "Success");
     for (const failure of failures) say(`  - ${failure}`);
     const skipped = results.filter(({ status }) => status === "skipped").length;
-    if (skipped)
-      say(`${skipped} case(s) skipped; no coverage claimed.`);
+    if (skipped) say(`${skipped} case(s) skipped; no coverage claimed.`);
     say(
       "Elapsed time",
       (Date.now() - started).toLocaleString(),

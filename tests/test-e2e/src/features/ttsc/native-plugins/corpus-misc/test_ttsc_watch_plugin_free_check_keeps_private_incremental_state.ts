@@ -17,8 +17,9 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  * to its own session, takes membership from its own compiler run, and that two
  * watches over the same sources never share that state (#1865, #1866). Their
  * project's compiler declares no commit, so no resident host may stand for it
- * and it runs again for each save. A third watch emits a project that installs one: a resident host
- * answers for it (#2601) and rewrites only the output of the edited file.
+ * and it runs again for each save. A third watch emits a project that installs
+ * one: a resident host answers for it (#2601) and rewrites only the output of
+ * the edited file.
  *
  * 1. Start two `ttsc --noEmit --watch` sessions on one plugin-free project whose
  *    source has a type error.

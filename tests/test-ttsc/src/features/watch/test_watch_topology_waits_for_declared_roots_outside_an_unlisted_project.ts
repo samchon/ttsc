@@ -17,12 +17,12 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * build and no listing has named the project's members.
  *
  * A config that selects no file yet fails the first build and the listing after
- * it. The watch then heard the project's own directory alone, so the source that
- * would repair it, created outside, started nothing (samchon/ttsc#2454).
+ * it. The watch then heard the project's own directory alone, so the source
+ * that would repair it, created outside, started nothing (samchon/ttsc#2454).
  *
  * 1. Fail the first build and its listing over a config that includes an empty
- *    directory, a missing one and two files outside, one of them missing: nothing
- *    starts.
+ *    directory, a missing one and two files outside, one of them missing:
+ *    nothing starts.
  * 2. Create a source in the empty directory, create the missing file, edit the
  *    present one and create the missing directory: each starts one build, whose
  *    failure starts no other.
@@ -32,10 +32,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 5. Let the next build report its members: the included directories stay watched,
  *    whether or not they hold a member (samchon/ttsc#2615).
  * 6. Inside a project whose watches hear one directory each, write a source while
- *    the first build runs: its failure starts one build. The sources of a hidden
- *    directory, a package, an output and ttsc's cache start none, and those
- *    directories get no watcher. The members' report closes the one outside the
- *    `include`.
+ *    the first build runs: its failure starts one build. The sources of a
+ *    hidden directory, a package, an output and ttsc's cache start none, and
+ *    those directories get no watcher. The members' report closes the one
+ *    outside the `include`.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The authored config fixes which places outside the project hold roots.

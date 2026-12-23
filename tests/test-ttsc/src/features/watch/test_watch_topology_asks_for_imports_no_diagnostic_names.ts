@@ -22,10 +22,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Report builds without a diagnostic under options and sources that import
  *    silently, and under the nearest ones that do not: only the former ask. A
- *    member at another entry of the package answers nothing (samchon/ttsc#2517),
- *    and a comment can suppress the report (samchon/ttsc#2541). A source written
- *    right after a report starts a build as any edit does, and is read as it is
- *    then, since the report waits for no reading.
+ *    member at another entry of the package answers nothing
+ *    (samchon/ttsc#2517), and a comment can suppress the report
+ *    (samchon/ttsc#2541). A source written right after a report starts a build
+ *    as any edit does, and is read as it is then, since the report waits for no
+ *    reading.
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
  *    silent import asks once, and so does each that moves the set of them.
  * 3. Install the declarations: their event starts one build.

@@ -32,8 +32,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    exclusion, and `paths` targets are all spelled under the link.
  * 3. Assert the walk under the link admits the source and not the emitted file.
  * 4. Assert an input below the project needs no resolution for the project's link,
- *    also in a folder whose name begins with two dots, and one beside the project
- *    does (samchon/ttsc#2708).
+ *    also in a folder whose name begins with two dots, and one beside the
+ *    project does (samchon/ttsc#2708).
  *
  * @evidence contracts/testing.md#behavioral-verification Authored config/policy/paths readers preserve the named project link in roots, exclusions and aliases, and the actual walk admits source while excluding dist output.
  * @evidence contracts/testing.md#independent-expectations Literal base outDir/paths values and expected linked path arrays define lexical anchoring; the independent source/output fixture distinguishes a lost output exclusion.

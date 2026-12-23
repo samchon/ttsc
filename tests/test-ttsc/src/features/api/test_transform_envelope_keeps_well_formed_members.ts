@@ -140,7 +140,11 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
     ) as [string, string, string];
     const { hostInputProofFailures, ...decoded } = decode({
       typescript: {},
-      delta: { base: "held", removed: { typescript: ["b.ts"] }, same: ["a.ts"] },
+      delta: {
+        base: "held",
+        removed: { typescript: ["b.ts"] },
+        same: ["a.ts"],
+      },
       hostInputHashes: {
         [first]: digest,
         [second]: "short",
@@ -158,7 +162,11 @@ export function test_transform_envelope_keeps_well_formed_members(): void {
       observationsComplete: false,
     });
     assert.deepEqual(decoded, {
-      delta: { base: "held", removed: { typescript: ["b.ts"] }, same: ["a.ts"] },
+      delta: {
+        base: "held",
+        removed: { typescript: ["b.ts"] },
+        same: ["a.ts"],
+      },
       diagnostics: [],
       hostInputHashes: { [first]: digest, [third]: null },
       hostInputRealpaths: { [first]: second, [third]: null },

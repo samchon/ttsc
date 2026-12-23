@@ -23,13 +23,13 @@ import { withRuntimeDirectoryLock } from "./withRuntimeDirectoryLock";
  * so its cache would stay for good (samchon/ttsc#2862).
  *
  * Every run takes the cache's lock, which renews the lock directory, so the
- * cache of the current run is never idle. A cache whose lock nobody took for the entry age is retired by one rename into the
- * trash of `cacheDir`, under that lock, unless a run in it may be alive or a
- * project lies in it. Its lock directory stays as the coordination point and
- * goes by a later pass, once it has been idle for the entry age without its
- * cache. A pass killed at any step leaves the rest to the next one. A project
- * that returns while its cache is retired fails that run at most and starts
- * from an empty cache.
+ * cache of the current run is never idle. A cache whose lock nobody took for
+ * the entry age is retired by one rename into the trash of `cacheDir`, under
+ * that lock, unless a run in it may be alive or a project lies in it. Its lock
+ * directory stays as the coordination point and goes by a later pass, once it
+ * has been idle for the entry age without its cache. A pass killed at any step
+ * leaves the rest to the next one. A project that returns while its cache is
+ * retired fails that run at most and starts from an empty cache.
  *
  * Failures are swallowed, since a collection must never fail the launch that
  * triggered it. A cache of another user refuses the rename and stays.

@@ -22,9 +22,9 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * Callers supply file-backed output and no stdin input or shell mode. A command
  * read through pipes belongs to `spawnSyncPiped`, which keeps them from the
  * hosts of other threads. The broker does not reconstruct arbitrary spawn stdio
- * contracts. Opt-in private tracing
- * observes this actual attempt and any broker/target separately; it adds
- * metadata/output-byte sink work without changing results.
+ * contracts. Opt-in private tracing observes this actual attempt and any
+ * broker/target separately; it adds metadata/output-byte sink work without
+ * changing results.
  *
  * @param command The program.
  * @param args Its arguments.
@@ -32,7 +32,6 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * @param output Files of the output, which `options.stdio` has open and a retry
  *   opens again.
  * @param platform Running system; Windows has no descriptor retry.
- *
  * @evidence contracts/common.md#principled-implementation Ordinary spawning is retained; only POSIX EBADF with explicit capture paths selects one isolated broker retry. That error class permits the retry but does not prove descriptor height was the original cause or guarantee retry success.
  * @evidence contracts/common.md#clear-and-simple-design This operation selects between the ordinary path and one broker owner; file capture and output reconstruction remain the callers' responsibility.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The retry targets the supported descriptor-limit failure class without converting an ordinary command failure into fabricated success; it neither patches spawn nor substitutes target output.

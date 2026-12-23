@@ -18,10 +18,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    directory is. The source directories hold no packages, and none of those
  *    missing places was resolved.
  * 3. Create a virtual store in the nearer `node_modules`, and a `node_modules`
- *    below a folder inside the package: events without a name move nothing. Then
- *    create a `node_modules` that holds another package beside a source, and one
- *    that holds the same package in the package's own folder: only the second is
- *    told. The topology hears what the first holds.
+ *    below a folder inside the package: events without a name move nothing.
+ *    Then create a `node_modules` that holds another package beside a source,
+ *    and one that holds the same package in the package's own folder: only the
+ *    second is told. The topology hears what the first holds.
  * 4. Create the package's directory in the nearer one, then put another in its
  *    place: each is told once as an arrival, not as a move (samchon/ttsc#2515).
  *    Then move the link, and replace the whole directory that holds it
@@ -39,10 +39,10 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    dependency is told once, and one of the third tells nothing
  *    (samchon/ttsc#2603).
  * 8. Follow a member of a package that is itself linked, as a workspace does. Once
- *    its manifest names a linked package that is not built, that one is given to
- *    be heard (samchon/ttsc#2626).
- * 9. Rewrite only the manifest of that package while a build runs: it is told as an
- *    arrival, and it is not when nothing changed.
+ *    its manifest names a linked package that is not built, that one is given
+ *    to be heard (samchon/ttsc#2626).
+ * 9. Rewrite only the manifest of that package while a build runs: it is told as
+ *    an arrival, and it is not when nothing changed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production owner reads real directories and links; the listing is counted at its own parameter.
  * @evidence contracts/testing.md#independent-expectations Node's resolution fixes which directories can supply the package; the counts follow from which directories moved.

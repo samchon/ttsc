@@ -8,8 +8,8 @@ import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies an input's row comes from one regular file that held still, or from a
- * record that is exactly this subject's.
+ * Verifies an input's row comes from one regular file that held still, or from
+ * a record that is exactly this subject's.
  *
  * A row is later compared with the disk to decide whether a build may be
  * reused. A torn read, a link taken for its target, an error taken for absence

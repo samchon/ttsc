@@ -58,8 +58,8 @@ export interface RuntimeManifest {
   readonly emittedSourceProofFailures?: Readonly<Record<string, string>>;
 
   /**
-   * The entry tsconfig's `module`, deciding emit CJS/ESM per file. An absent one
-   * makes ES modules, whatever the `target`.
+   * The entry tsconfig's `module`, deciding emit CJS/ESM per file. An absent
+   * one makes ES modules, whatever the `target`.
    */
   readonly moduleOptions?: Readonly<OwningModuleOptions>;
 

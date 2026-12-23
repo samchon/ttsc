@@ -88,9 +88,9 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
           },
         }),
       );
-      return fs.readdirSync(kept).filter((name) =>
-        name.includes(".tsconfig.json"),
-      );
+      return fs
+        .readdirSync(kept)
+        .filter((name) => name.includes(".tsconfig.json"));
     };
     const [own, ...others] = keep(script);
     assert.deepEqual(others, []);

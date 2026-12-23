@@ -16,9 +16,9 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * still builds in it breaks the worker.
  *
  * 1. Ask for runs whose names are no plain directory name.
- * 2. Prepare with the store, and with each way to go without it. Prepare an
- *    entry outside its project, also while the compiler's manifest goes, one of
- *    a project without output, one without output of its own, and a watch.
+ * 2. Prepare with the store, and with each way to go without it. Prepare an entry
+ *    outside its project, also while the compiler's manifest goes, one of a
+ *    project without output, one without output of its own, and a watch.
  *    Collect the default cache alone.
  * 3. Fail a build while another process owns its run, then fail it alone.
  * 4. Let the compiler write outputs without reporting them.

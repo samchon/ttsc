@@ -408,9 +408,9 @@ function resolveLspExecutionContext(
  * without plugins, which has to hear when it can (samchon/ttsc#2834): the
  * session is handed the files the failed reading asked for.
  *
- * Their state is recorded after one failed reading and proven after the next.
- * A config corrected in between is read, instead of being recorded as the
- * state that was unreadable.
+ * Their state is recorded after one failed reading and proven after the next. A
+ * config corrected in between is read, instead of being recorded as the state
+ * that was unreadable.
  */
 function readImplicitProject(
   cwd: string,
@@ -418,7 +418,11 @@ function readImplicitProject(
   edges: LSPLaunchEdges,
 ): { project: ITtscParsedProjectConfig } | { unreadable: LSPExecutionContext } {
   let recorded: ReturnType<typeof recordHostInputs> | undefined;
-  for (let reading = 0; reading <= LSP_SELECTION_STABILITY_ATTEMPTS; reading++) {
+  for (
+    let reading = 0;
+    reading <= LSP_SELECTION_STABILITY_ATTEMPTS;
+    reading++
+  ) {
     const asked = new Set<string>();
     try {
       return {

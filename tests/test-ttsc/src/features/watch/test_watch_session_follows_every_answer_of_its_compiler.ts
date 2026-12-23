@@ -19,8 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Emit first, edit, break, mend: one identical request each, the private state
  *    of the first run still there, and the Program's files reported whether or
- *    not the compiler found errors. A list beside a failing status counts with a
- *    count, or with the end of the last whole list; two equal cuts prove nothing.
+ *    not the compiler found errors. A list beside a failing status counts with
+ *    a count, or with the end of the last whole list; two equal cuts prove
+ *    nothing.
  * 2. Change a delegated project only: nothing runs after a current emit, and the
  *    emit runs again after a failed one.
  * 3. Reload: the changed configuration is read and the private state stays.
@@ -191,7 +192,10 @@ export async function test_watch_session_follows_every_answer_of_its_compiler():
     }
     const counting = await cycle(
       { changed: [a] },
-      { status: 1, stdout: `${broken}${library}\n${a}\nFiles:   2\nLines:  9\n` },
+      {
+        status: 1,
+        stdout: `${broken}${library}\n${a}\nFiles:   2\nLines:  9\n`,
+      },
     );
     assert.deepEqual(counting.programFiles, [library, a]);
 

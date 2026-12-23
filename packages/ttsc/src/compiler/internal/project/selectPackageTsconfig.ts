@@ -99,8 +99,7 @@ function selectBelow(
   // A file beside the packages can take the name of one, and a manifest below
   // the package can redirect its directory.
   const manifest = path.join(root, "package.json");
-  let candidates =
-    rest === undefined ? ["tsconfig.json"] : fileForms(rest);
+  let candidates = rest === undefined ? ["tsconfig.json"] : fileForms(rest);
   if (
     ask(
       rest === undefined

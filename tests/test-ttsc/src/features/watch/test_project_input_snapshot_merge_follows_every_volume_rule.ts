@@ -17,9 +17,9 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  *    and by each alias, in both orders: one physical entry per input, and every
  *    spelling declared.
  * 2. For each platform, merge names that differ only in case on a volume that
- *    keeps them apart, on one that folds them, and on one whose rule is unknown:
- *    entries that stand follow the volume, missing ones fold only under a known
- *    rule.
+ *    keeps them apart, on one that folds them, and on one whose rule is
+ *    unknown: entries that stand follow the volume, missing ones fold only
+ *    under a known rule.
  * 3. On the same volumes, take a root that differs only in case: refused where the
  *    case tells two directories apart, accepted where it does not.
  *

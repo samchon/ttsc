@@ -50,9 +50,9 @@ const AFTER = "Coupon layering across issuers";
  *    anchor the citation names in place.
  * 4. Take another graph from the same session and require the node to carry the
  *    new heading.
- * 5. Restore the heading while the source declares no type, which leaves the
- *    claim without a host and withholds the section, then restore the source
- *    alone and require the section again.
+ * 5. Restore the heading while the source declares no type, which leaves the claim
+ *    without a host and withholds the section, then restore the source alone
+ *    and require the section again.
  *
  * @evidence contracts/testing.md#behavioral-verification Reads a real resident graph node at a fixed coupon-stacking anchor, changes only its heading and requires the same node to carry the new name. A source without a type then withholds the node, and restoring the source alone returns it.
  * @evidence contracts/testing.md#independent-expectations The authored BEFORE/AFTER headings and fixed ADDRESS independently distinguish stale projection from refreshed document content.

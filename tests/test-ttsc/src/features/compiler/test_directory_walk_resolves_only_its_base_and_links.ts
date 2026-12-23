@@ -14,7 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * for each of them asked the system for what the listing had told already.
  *
  * 1. Lay out nested directories, one link to a directory outside with a child of
- *    its own, and one link back to the base, and start from a link to the base.
+ *    its own, and one link back to the base, and start from a link to the
+ *    base.
  * 2. Walk them: each directory has the path the system resolves it to, and the
  *    link back ends its branch.
  * 3. Only the base and the two links were resolved, each once.

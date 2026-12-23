@@ -12,8 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the names a watch keeps of its sources and of installed declarations
  * do not keep the texts they were read from.
  *
- * What a match takes from a text refers into it, so one kept name held its whole
- * file in memory for as long as the watch ran.
+ * What a match takes from a text refers into it, so one kept name held its
+ * whole file in memory for as long as the watch ran.
  *
  * 1. Write one large text for each form of name that is kept.
  * 2. Read all of them, keep the names and collect garbage: the heap grew by less

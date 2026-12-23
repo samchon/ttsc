@@ -77,8 +77,8 @@ import { restoreStrippedNodeBuiltinScheme } from "./restoreStrippedNodeBuiltinSc
  * through the CommonJS loader (`commonJsImportFacade`): handed to the ESM
  * loader with source, the module's own `require()` bypasses the hooks on some
  * releases, so a nested `require("./x.js")` backed only by `x.ts` failed there.
- * The facade of the process entry loads it as the main module. One reach the API
- * lacks on some releases is `require.resolve`, which is probed before
+ * The facade of the process entry loads it as the main module. One reach the
+ * API lacks on some releases is `require.resolve`, which is probed before
  * installation. On those releases a CommonJS body that can reach it receives an
  * owned require function whose resolve member applies the same source policy.
  * Its shared extension registry preserves live registrations. Installation also
@@ -2827,11 +2827,11 @@ function typescriptSourcesForJavaScriptSpecifier(file: string): string[] {
  * Handles three shapes:
  *
  * - A relative specifier (`./x`) resolved against a `file:` parent — a normal
- *   `import`/`require` inside a served module. An `import` names it as a URL, as
- *   it does an absolute path, so `%20` is a space there and `#` ends the path.
- *   In a `require` both are plain text;
- * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()` and
- *   to a `Worker` (samchon/ttsc#2547);
+ *   `import`/`require` inside a served module. An `import` names it as a URL,
+ *   as it does an absolute path, so `%20` is a space there and `#` ends the
+ *   path. In a `require` both are plain text;
+ * - A `file:` URL, as `new URL("./x.js", import.meta.url)` gives to `import()`
+ *   and to a `Worker` (samchon/ttsc#2547);
  * - An already-absolute specifier with no parent — the main entry of a
  *   `child_process.fork(__dirname + "/servant.js")`. fork's main module reaches
  *   the resolve hook as an absolute `.js` path with `parentURL` undefined, and

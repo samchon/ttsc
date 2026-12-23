@@ -18,8 +18,8 @@ import { CommonJsRuntimeSource } from "../../../../packages/ttsc/src/launcher/in
  *
  * 1. Inline served maps given as base64, charset base64 and percent-encoded data
  *    URIs, prepare them, and require the original sources content, a file URL
- *    source and the shifted mapped positions. Comments behind the map, and a map
- *    in a block comment, change nothing.
+ *    source and the shifted mapped positions. Comments behind the map, and a
+ *    map in a block comment, change nothing.
  * 2. Repeat with a hashbang line and with an indexed section map.
  * 3. Feed malformed and unsupported map payloads and require the program to still
  *    execute and return its value.

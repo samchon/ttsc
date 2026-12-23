@@ -7,11 +7,11 @@ import {
  * Verifies the installed project-input snapshot merge against native filesystem
  * identities.
  *
- * The unit `test_project_input_snapshot_merge_follows_every_volume_rule` decides
- * the merge for every rule of a volume, on each system. Only a real volume can
- * show that its links, Windows short and case aliases, and case-sensitive
- * directories answer as that unit assumes, and `fsutil` must prepare the last
- * of these.
+ * The unit `test_project_input_snapshot_merge_follows_every_volume_rule`
+ * decides the merge for every rule of a volume, on each system. Only a real
+ * volume can show that its links, Windows short and case aliases, and
+ * case-sensitive directories answer as that unit assumes, and `fsutil` must
+ * prepare the last of these.
  *
  * 1. Merge snapshots that name one project through its physical path, a link and
  *    the available Windows aliases, in both orders.

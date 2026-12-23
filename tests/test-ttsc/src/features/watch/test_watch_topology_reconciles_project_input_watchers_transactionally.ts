@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Reject descendant creation and assert the ancestor stays open.
  * 2. Retry successfully and assert creation precedes ancestor closure.
  * 3. Refuse the second of three creations for lack of watches and assert one
- *    report that names the system's limit under the refusal's own code, no third
- *    attempt and no lost watcher.
+ *    report that names the system's limit under the refusal's own code, no
+ *    third attempt and no lost watcher.
  * 4. Reject the descendant root and assert retry selection falls back upward.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls syncWatchers with a fake watcher map and a creator that first throws then succeeds, asserting the ancestor stays open and in the map after the failure, "create descendant" precedes "close ancestor" after success, and the result flags; then calls projectInputAvailableWatchDirectory with a rejected descendant and asserts it returns the existing parent.

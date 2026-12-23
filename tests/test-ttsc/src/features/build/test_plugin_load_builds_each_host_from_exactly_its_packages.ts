@@ -17,8 +17,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  * Verifies a plugin load builds each native host from exactly the packages it
  * must contain, and names for each plugin the binary that holds it.
  *
- * A package missing from a host loses its transform or its findings, one that is
- * in two reports them twice, and one in another order runs under a foreign
+ * A package missing from a host loses its transform or its findings, one that
+ * is in two reports them twice, and one in another order runs under a foreign
  * manifest entry, because the driver pairs both by position.
  *
  * 1. Load a check with each kind of transform. Compare every build's entry and

@@ -190,12 +190,13 @@ export namespace RuntimeLoaderCapabilities {
    * What decides how a Node process loads modules: its executable, its version
    * and the flags it runs under.
    *
-   * WARNING (samchon/ttsc#2724): a preload can register loader hooks, and a flag
-   * names its path but not its content. So a process with a preload that is not
-   * ttsx's own has no identity.
+   * WARNING (samchon/ttsc#2724): a preload can register loader hooks, and a
+   * flag names its path but not its content. So a process with a preload that
+   * is not ttsx's own has no identity.
    *
    * @param node The process to identify.
-   * @throws When the executable cannot be observed or foreign code is preloaded.
+   * @throws When the executable cannot be observed or foreign code is
+   *   preloaded.
    * @evidence contracts/common.md#principled-implementation The executable's path, size and time, every component version and both sources of flags are named, and flags that load foreign code are refused because nothing here covers that code.
    * @evidence contracts/common.md#clear-and-simple-design One list of facts after one check of the flags.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What cannot be observed throws, so its answer is not kept.

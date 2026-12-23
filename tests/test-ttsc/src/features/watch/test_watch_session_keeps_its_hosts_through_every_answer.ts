@@ -46,9 +46,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 9. Fail the plugin setup: the compiler still checks, and the next cycle sets the
  *    plugins up again, whatever changed.
  * 10. Report a file a transform plugin read: every lane has it watched.
- * 11. Offer a pool: the check host that serves several projects is asked for
- *     there, with its identity and project, and no other host is. The pool
- *     starts every dedicated host too.
+ * 11. Offer a pool: the check host that serves several projects is asked for there,
+ *     with its identity and project, and no other host is. The pool starts
+ *     every dedicated host too.
  * 12. Use a cached plugin: every cycle records the use, and a removed binary loads
  *     the plugins again.
  * 13. Let a one-shot check name a workspace project: the watch checks it, for a
@@ -795,7 +795,11 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
         log.at(-1),
         `lint runs check${workspaceProjectChecks ? " observed" : ""}`,
       );
-      assert.deepEqual(checked, workspaceProjectChecks ? [[sibling]] : [], name);
+      assert.deepEqual(
+        checked,
+        workspaceProjectChecks ? [[sibling]] : [],
+        name,
+      );
       assert.equal(status, workspaceProjectChecks ? 1 : 0, name);
     } finally {
       await lane.session.close();

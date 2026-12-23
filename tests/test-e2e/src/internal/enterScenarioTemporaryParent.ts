@@ -6,9 +6,9 @@ import { standaloneParent } from "./standaloneParent";
  * standalone scenarios.
  *
  * The scenarios were written for a standalone project in the system temporary
- * directory. While they run, `TEMP`, `TMP` and `TMPDIR` name a private directory
- * under the standalone parent, so every directory they allocate is outside the
- * checkout too.
+ * directory. While they run, `TEMP`, `TMP` and `TMPDIR` name a private
+ * directory under the standalone parent, so every directory they allocate is
+ * outside the checkout too.
  *
  * 1. Allocate a private directory below the standalone parent.
  * 2. Name it through the three variables.

@@ -20,17 +20,17 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Look up through a config without references: nothing is asked, and the kept
  *    config is read again only after an edit.
- * 2. Look up through a solution: require the exact command, the owner, that a
- *    kept reference is followed once its target exists, that a config the
- *    caller parsed is not read (samchon/ttsc#2456), and that a kept expansion
- *    answers for every spelling until a file appears after it.
+ * 2. Look up through a solution: require the exact command, the owner, that a kept
+ *    reference is followed once its target exists, that a config the caller
+ *    parsed is not read (samchon/ttsc#2456), and that a kept expansion answers
+ *    for every spelling until a file appears after it.
  * 3. Answer the compiler's command with every failure and malformed text: the
  *    discovered config stays, and the compiler's error is not taken for an
  *    empty project. Then edit a referenced config between two lookups that keep
  *    their answers: the next file without an owner finds it.
- * 4. Look up a later module of the same process under a narrow and a wide
- *    solution whose found configs are gone, and count its filesystem requests:
- *    they do not depend on the width (samchon/ttsc#2499).
+ * 4. Look up a later module of the same process under a narrow and a wide solution
+ *    whose found configs are gone, and count its filesystem requests: they do
+ *    not depend on the width (samchon/ttsc#2499).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual lookup runs over real configs and files; the launch owner answers the compiler's `--showConfig` and records it.
  * @evidence contracts/testing.md#independent-expectations The authored configs and listed roots fix the owner, and the command is a literal.
@@ -58,7 +58,9 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
       stdout: JSON.stringify({
         files:
           config === library
-            ? fs.readdirSync(path.join(root, "src")).map((name) => `./src/${name}`)
+            ? fs
+                .readdirSync(path.join(root, "src"))
+                .map((name) => `./src/${name}`)
             : ["./other.ts"],
       }),
     }),
@@ -126,7 +128,11 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   ]);
 
   // 2. A solution asks in declaration order, and a kept answer is not asked.
-  const everything = ["tsconfig.json", "tsconfig.other.json", "tsconfig.lib.json"];
+  const everything = [
+    "tsconfig.json",
+    "tsconfig.other.json",
+    "tsconfig.lib.json",
+  ];
   assert.deepEqual(edited.asked, everything);
   // The owner itself is not read for references of its own.
   assert.deepEqual(edited.observed, everything.slice(0, 2));
@@ -202,7 +208,10 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
   const ledger = new TestFailureLedger();
   const listed = JSON.stringify({ files: ["./src/module.ts"] });
   for (const [name, reply] of [
-    ["a refusal", { status: 1, stdout: "error TS5058: The path does not exist." }],
+    [
+      "a refusal",
+      { status: 1, stdout: "error TS5058: The path does not exist." },
+    ],
     ["a refusal with a list", { status: 1, stdout: listed }],
     ["a signal", { signal: "SIGKILL", stdout: listed }],
     ["a failed start", { error: new Error("spawnSync tsc ENOENT") }],
@@ -259,7 +268,10 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
         return { path: other };
       });
       fs.writeFileSync(library, "{}");
-      fs.writeFileSync(middle, JSON.stringify({ references: [{ path: library }] }));
+      fs.writeFileSync(
+        middle,
+        JSON.stringify({ references: [{ path: library }] }),
+      );
       fs.writeFileSync(
         nearest,
         JSON.stringify({ references: [...others, { path: middle }] }),
@@ -274,7 +286,11 @@ export async function test_owning_project_lookup_asks_the_compiler_only_what_mov
       assert.equal(first.owner, library);
       assert.equal(first.asked.length, width + 3);
       // Nothing that was found is asked for again, so nothing misses it.
-      for (const file of [middle, library, ...others.map((other) => other.path)])
+      for (const file of [
+        middle,
+        library,
+        ...others.map((other) => other.path),
+      ])
         fs.rmSync(file);
       await session.post("Profiler.takePreciseCoverage");
       const later = lookup({ ...run, file: created });

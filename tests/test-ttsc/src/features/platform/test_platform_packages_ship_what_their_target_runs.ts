@@ -9,8 +9,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies what each published native package carries, on every target, and that
- * the build refuses an input it cannot trust.
+ * Verifies what each published native package carries, on every target, and
+ * that the build refuses an input it cannot trust.
  *
  * A wrong Go target, a lost executable or a wrong SDK ships a package that
  * cannot start on a platform where nobody built it (samchon/ttsc#2380).

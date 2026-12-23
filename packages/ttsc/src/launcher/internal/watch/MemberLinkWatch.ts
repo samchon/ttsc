@@ -11,13 +11,13 @@ import type { watchDirectory } from "./watchDirectory";
  * Watch the links through which the Program's members were found, so that one
  * pointed elsewhere starts a build (samchon/ttsc#2403).
  *
- * A package manager installs another version by moving a link. The Program names
- * a member behind a package link by its physical path, whose directories stay as
- * they were, and the link itself often stands where no member does. Two kinds
- * of links lead to a member:
+ * A package manager installs another version by moving a link. The Program
+ * names a member behind a package link by its physical path, whose directories
+ * stay as they were, and the link itself often stands where no member does. Two
+ * kinds of links lead to a member:
  *
- * - A `node_modules` directory at or above a member, a scope or an entry of either
- *   that leads to a directory at or above a member.
+ * - A `node_modules` directory at or above a member, a scope or an entry of
+ *   either that leads to a directory at or above a member.
  * - A directory at or above a member that is a link by its own name, as one
  *   reached by a relative import is.
  *
@@ -46,10 +46,10 @@ import type { watchDirectory } from "./watchDirectory";
  *
  * Of those that stand already, the manifests of the installed members name the
  * ones their declarations can look for (samchon/ttsc#2603). An install replaces
- * such a package as a whole, which its place shows. Only one linked from outside
- * the installed packages gets its files in place, so it alone is heard inside.
- * A member behind a package link belongs to an installed package too, though
- * its own path names none, as in a workspace (samchon/ttsc#2626).
+ * such a package as a whole, which its place shows. Only one linked from
+ * outside the installed packages gets its files in place, so it alone is heard
+ * inside. A member behind a package link belongs to an installed package too,
+ * though its own path names none, as in a workspace (samchon/ttsc#2626).
  *
  * @evidence contracts/common.md#principled-implementation Where a link leads is asked of the filesystem and compared with where it led; one that moved while the build read is told by its own change time.
  * @evidence contracts/common.md#clear-and-simple-design This owner knows which links matter; `PlaceWatch` hears them, and the topology only hands over its members.
@@ -255,9 +255,7 @@ export class MemberLinkWatch {
       ),
     );
     const hears = this.topology.hears();
-    const unheard = [...this.holders.keys()].filter(
-      (holder) => !hears(holder),
-    );
+    const unheard = [...this.holders.keys()].filter((holder) => !hears(holder));
     this.places.expect([
       ...[...links].map(([link, target]) => ({ path: link, target })),
       ...nearer.map((place) => {
@@ -347,11 +345,10 @@ export class MemberLinkWatch {
   }
 
   /**
-   * Those of the given directories that lie in a package this watch waits at
-   * no place of, by the innermost package around each. No member was found
-   * through it, none could be found there instead, and no installed member's
-   * manifest names it. A directory of packages belongs to the package that
-   * holds it.
+   * Those of the given directories that lie in a package this watch waits at no
+   * place of, by the innermost package around each. No member was found through
+   * it, none could be found there instead, and no installed member's manifest
+   * names it. A directory of packages belongs to the package that holds it.
    *
    * @param directories The keys and paths of the directories.
    * @returns Each package, as an import names it, with the keys in it.

@@ -41,8 +41,8 @@ import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
  * host rather than reusing a process built for the previous selection.
  *
  * @param context Project/plugin selection, environment and executable anchors.
- * @param edges Stand-ins for the plugin load and the start of the host; the real
- *   ones by default.
+ * @param edges Stand-ins for the plugin load and the start of the host; the
+ *   real ones by default.
  * @returns A resident client and the project root passed to its native host.
  * @throws On synchronous setup failures or an unsupported plugin population.
  *   Asynchronous spawn, compilation and transport failures reach the client.
@@ -98,23 +98,26 @@ export function startResidentTransform(
     cwd: project.root,
     env,
   }).binary;
-  const resident = new ResidentTransformProcess({
-    args: [
-      "serve",
-      `--tsconfig=${project.path}`,
-      `--plugins-json=${manifest.argv}`,
-      `--cwd=${project.root}`,
-    ],
-    binary: host.binary,
-    cwd: project.root,
-    env: residentEnv(
-      context,
-      project.root,
-      tsgoBinary,
-      manifest.linked,
-      loaded.identities,
-    ),
-  }, edges.start);
+  const resident = new ResidentTransformProcess(
+    {
+      args: [
+        "serve",
+        `--tsconfig=${project.path}`,
+        `--plugins-json=${manifest.argv}`,
+        `--cwd=${project.root}`,
+      ],
+      binary: host.binary,
+      cwd: project.root,
+      env: residentEnv(
+        context,
+        project.root,
+        tsgoBinary,
+        manifest.linked,
+        loaded.identities,
+      ),
+    },
+    edges.start,
+  );
   return { process: resident, projectRoot: project.root };
 }
 

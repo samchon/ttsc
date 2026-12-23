@@ -29,8 +29,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. End the host in each way: a failing exit, a signal, a failed start and a
  *    receipt of its own, another process and a broken one.
  * 4. Make every system temp a project: the report lies in the project's private
- *    directory. In every row it is gone afterwards, with the directory that names
- *    this process as its owner.
+ *    directory. In every row it is gone afterwards, with the directory that
+ *    names this process as its owner.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual BuildExecution.runNativePluginCommand; the launch owner answers its command, writes the report where the request names it and records the request.
  * @evidence contracts/testing.md#independent-expectations Requests, memberships, texts and statuses are literals, and the receipt's key is hashed here from the arguments and variables the driver hashes.
@@ -82,7 +82,11 @@ export function test_native_plugin_command_reports_the_hosts_program_files(): vo
     answer: (command: answerCommands.ICommand) => answerCommands.IReply & {
       files?: readonly string[];
     },
-    selected: { args?: readonly string[]; label?: string; report?: boolean } = {},
+    selected: {
+      args?: readonly string[];
+      label?: string;
+      report?: boolean;
+    } = {},
   ) => {
     const commands: answerCommands.ICommand[] = [];
     const settle = () => {

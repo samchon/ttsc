@@ -12,8 +12,8 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  * Verifies managed dependency admission and usage recording against linked
  * storage.
  *
- * 1. Qualify an ordinary generation, and refuse one whose copied project marker
- *    is not its compiler's own and one whose completion marker is linked.
+ * 1. Qualify an ordinary generation, and refuse one whose copied project marker is
+ *    not its compiler's own and one whose completion marker is linked.
  * 2. Redirect the dependency directory and verify that admission takes its
  *    fallback without touching the redirected lock namespace.
  * 3. Refuse a shared hint and then persist successfully appended ordinary hints.

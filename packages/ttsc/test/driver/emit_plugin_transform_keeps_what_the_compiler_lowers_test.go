@@ -254,9 +254,9 @@ func TestEmitPluginTransformKeepsWhatTheCompilerLowers(t *testing.T) {
           want:     []string{"exports.a = {0}.echo(123);"},
         },
         {
-          name:     "reexport",
-          source:   "export { foo } from \"./dep\";\nexport const a = 0;\n",
-          replace:  literal("0", "1"),
+          name:    "reexport",
+          source:  "export { foo } from \"./dep\";\nexport const a = 0;\n",
+          replace: literal("0", "1"),
           // A re-export is read by a getter hoisted above it, so it binds by var.
           bindings: []string{`var (\w+) = require\("\./dep"\)`},
           want: []string{

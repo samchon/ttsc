@@ -9,8 +9,8 @@ import type { IPluginModuleReplaceDirectory } from "./IPluginModuleReplaceDirect
  * that would become too long is split.
  *
  * @param replacements The replacements, applied in this order.
- * @param limit Characters of replacements in one command. A Go launcher can be a
- *   Windows batch file, whose whole command line holds 8191.
+ * @param limit Characters of replacements in one command. A Go launcher can be
+ *   a Windows batch file, whose whole command line holds 8191.
  * @returns The arguments of each command, none without a replacement.
  * @evidence contracts/common.md#principled-implementation Go documents that the flag can be repeated and is applied in order, so one run equals the runs it replaces.
  * @evidence contracts/common.md#clear-and-simple-design One pass appends to the last command or begins the next.

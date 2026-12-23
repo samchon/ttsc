@@ -18,8 +18,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Check projects that explain, list, build incrementally or do none of it:
  *    require the exact command, the membership and the displayed text.
  * 2. Answer an ordinary check with diagnostics, with an empty list, with a signal
- *    and with a failed start: a diagnostic stays displayed and is no member, and
- *    a killed compiler reports no membership.
+ *    and with a failed start: a diagnostic stays displayed and is no member,
+ *    and a killed compiler reports no membership.
  * 3. List for a workspace emit under the same option: the plain list is asked for,
  *    and a list that may be a part is an error, with a status or without
  *    (#2461, #2468).

@@ -22,8 +22,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 2. Witness one of them, changed, in a partial session.
  * 3. Record a smaller population with a complete session.
  * 4. Capture two projects that select from one shared library directory: require
- *    the second to read only files neither project read (samchon/ttsc#2205), and
- *    an edited library file to be read again.
+ *    the second to read only files neither project read (samchon/ttsc#2205),
+ *    and an edited library file to be read again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session writes its record into a real content store; the record file's rows are read back directly.
  * @evidence contracts/testing.md#independent-expectations The authored files decide which rows must exist after each session: three, still three after the partial one with the changed file's new hash, then two.

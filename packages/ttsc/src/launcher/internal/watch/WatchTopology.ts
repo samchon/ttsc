@@ -519,9 +519,9 @@ export class WatchTopology {
    * @param backend Whose rules the opened watches follow: what a recursive one
    *   hears, which names arrive and what is lost without notice. It says
    *   nothing about paths, which follow the filesystem of this process.
-   * @param scheduleMetadataPoll Run the next reading of workspace metadata once,
-   *   later, and return its cancellation; a timer that keeps no process alive
-   *   by default.
+   * @param scheduleMetadataPoll Run the next reading of workspace metadata
+   *   once, later, and return its cancellation; a timer that keeps no process
+   *   alive by default.
    */
   public constructor(
     private readonly options: WatchTopologyOptions,
@@ -2648,9 +2648,9 @@ export class WatchTopology {
    * Whether a watch the system ended after it was open is opened again.
    *
    * Nothing else opens it before the next build, and every edit below it until
-   * then would start none. One that ends again without an event in between waits
-   * for that build: a backend that ends every watch it opens would otherwise
-   * keep this thread busy.
+   * then would start none. One that ends again without an event in between
+   * waits for that build: a backend that ends every watch it opens would
+   * otherwise keep this thread busy.
    */
   private reopensEnded(
     lane: "file" | "plugin" | PendingNotification["lane"],
@@ -4019,14 +4019,14 @@ export class WatchTopology {
    * a refresh that follows a changed input or a watch that failed. A file
    * written into it in between reaches no watcher on a platform whose watcher
    * reports a directory's direct entries alone, and a build may have read the
-   * directory before the file landed. So
-   * once its watcher is registered, each entry it holds is noted as a plugin
-   * notification, as `@ttsc/unplugin`'s observer announces a directory it
-   * starts watching, and reported when it moved what a build reads. The
-   * directories of an input new to this sync are not reported: the load reports
-   * its inputs before any build reads them. A POSIX symlink can name bytes that
-   * cannot be represented as a string. Scoped native subscriptions keep those
-   * paths as buffers and feed the same batched plugin decision.
+   * directory before the file landed. So once its watcher is registered, each
+   * entry it holds is noted as a plugin notification, as `@ttsc/unplugin`'s
+   * observer announces a directory it starts watching, and reported when it
+   * moved what a build reads. The directories of an input new to this sync are
+   * not reported: the load reports its inputs before any build reads them. A
+   * POSIX symlink can name bytes that cannot be represented as a string. Scoped
+   * native subscriptions keep those paths as buffers and feed the same batched
+   * plugin decision.
    */
   private syncExtraWatchers(retryRacedAlias = true): void {
     const directories = new Map<string, string>();
@@ -7642,9 +7642,9 @@ function pluginInputState(
  * while callers keep resolving events against what they declared.
  *
  * A location that does not resolve keeps its declared spelling. A vanished
- * target makes `fs.watch` throw anyway, which `syncWatchers` routes to the error
- * path; one below an unreadable ancestor is better watched under its declared
- * spelling than not watched at all.
+ * target makes `fs.watch` throw anyway, which `syncWatchers` routes to the
+ * error path; one below an unreadable ancestor is better watched under its
+ * declared spelling than not watched at all.
  */
 function watcherRegistrationPath(location: string): string {
   return realPath(location);

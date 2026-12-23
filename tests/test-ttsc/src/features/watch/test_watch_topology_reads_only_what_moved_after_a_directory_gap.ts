@@ -22,9 +22,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * One overflowed watch buffer read every tracked file's bytes and listed the
  * Program, while the thread that empties the buffer waited.
  *
- * 1. With 10 and with 40 members, deliver an event without a name after no
- *    change, after one edit, and after a same-size edit that restored the
- *    modification time: only the edited file is read, and nothing is listed.
+ * 1. With 10 and with 40 members, deliver an event without a name after no change,
+ *    after one edit, and after a same-size edit that restored the modification
+ *    time: only the edited file is read, and nothing is listed.
  * 2. Replace a member by a rename and delete another one: both are reported.
  * 3. Hold the scan, lose names twice more and edit a member with a named event:
  *    the named edit is reported meanwhile, and one more scan follows.

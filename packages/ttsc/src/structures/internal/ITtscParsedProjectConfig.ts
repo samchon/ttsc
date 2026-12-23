@@ -35,8 +35,8 @@ export interface ITtscParsedProjectConfig {
 
   /**
    * The {@link configInputs} that only the search for this config asked, such as
-   * a missing nearer `tsconfig.json`. They decide which config was selected, not
-   * what it says.
+   * a missing nearer `tsconfig.json`. They decide which config was selected,
+   * not what it says.
    */
   configSelectionInputs?: ReadonlySet<string>;
 

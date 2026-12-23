@@ -17,7 +17,8 @@ import { openWatchTopology } from "../../../../../packages/ttsc/src/launcher/int
  * edit, and an end nobody hears leaves the watch waiting forever.
  *
  * 1. Open with every option: the worker gets all of them and no callback. Post
- *    each event: the launcher receives it, an error with its message and cause.
+ *    each event: the launcher receives it, an error with its message and
+ *    cause.
  * 2. Report a build: its start, mode and revision travel with it. Report one list
  *    repeatedly: it is sent once, and again only after a refused message or
  *    another list (samchon/ttsc#2840). Tell of a file restored just after the

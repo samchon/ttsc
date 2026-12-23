@@ -104,15 +104,11 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     const retired = path.join(lock, "retired");
     fs.mkdirSync(project);
     fs.mkdirSync(outside);
-    const kept = withRuntimeDirectoryLock(
-      runtime,
-      () => {
-        fs.rmSync(retired, { force: true, recursive: true });
-        fs.symlinkSync(outside, retired, "junction");
-        return held();
-      },
-      [project],
-    );
+    const kept = withRuntimeDirectoryLock(runtime, () => {
+      fs.rmSync(retired, { force: true, recursive: true });
+      fs.symlinkSync(outside, retired, "junction");
+      return held();
+    }, [project]);
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(warnings.length, 2);
     assert.match(warnings[1]!, /unsafe system runtime lock/);

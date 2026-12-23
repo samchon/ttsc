@@ -23,8 +23,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Take the name of a request, then move each thing the name was read from.
  * 3. Judge results that lack or falsify one part of their report.
  * 4. Give a parked build back the observations it carried, and no others.
- * 5. Read the trace of a run after it, or before the next one where no clock
- *    can order the inputs.
+ * 5. Read the trace of a run after it, or before the next one where no clock can
+ *    order the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory, its names and its admission run over a real project; no answer of theirs is replaced.
  * @evidence contracts/testing.md#independent-expectations Each row states its verdict as a literal beside the one thing it changes, and the unchanged request and result are accepted first.

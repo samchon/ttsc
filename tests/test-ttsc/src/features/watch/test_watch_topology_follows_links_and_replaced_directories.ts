@@ -36,11 +36,11 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * 6. Deliver the same events again with nothing replaced. No watcher opens or
  *    closes and nothing is reported.
  * 7. Put a link in a directory's place while the watch above it ends instead of
- *    naming it. The next report asks for the case policies again and watches the
- *    link's target.
+ *    naming it. The next report asks for the case policies again and watches
+ *    the link's target.
  * 8. End the watch of a plugin source twice without an event in between, with a
- *    listing after the first end. The next report opens it again, and so does its
- *    next end.
+ *    listing after the first end. The next report opens it again, and so does
+ *    its next end.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watchers over real links and renamed directories, and authored events reach it only through a watcher it holds at that moment.
  * @evidence contracts/testing.md#independent-expectations The created layout fixes which physical directories need a watcher and which declared path each edit belongs to; a stub listing supplies the authored members.
@@ -152,7 +152,10 @@ async function end(): Promise<void> {
     await topology.whenIdle();
     assert.equal(await reopens(), false);
     await report();
-    assert.ok(listens() !== undefined, "a build opens the plugin's watch again");
+    assert.ok(
+      listens() !== undefined,
+      "a build opens the plugin's watch again",
+    );
     assert.equal(await reopens(), true, "a build ends the wait");
   } finally {
     topology.close();

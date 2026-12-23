@@ -60,7 +60,6 @@ export namespace OwnedNativeProcess {
    * @param signal Cancels the command and its descendants.
    * @param observeRetirement Receives how the native boundary ended.
    * @param start Starts the platform helper.
-   *
    * @evidence contracts/common.md#principled-implementation A private request carries exact command/options and a structurally checked native receipt is required after helper close; cancellation returns only after joined and empty-boundary proof.
    * @evidence contracts/common.md#clear-and-simple-design Control stdin is separate from target input, target output streams remain unchanged, and one finally owns listeners and private protocol storage.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unsupported modes and incompatible helper overrides reject explicitly rather than falling back to an uncontained child or asserting cleanup from helper exit alone.

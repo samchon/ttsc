@@ -98,9 +98,9 @@ export function resolveOwningProjectConfig(props: {
    * read, kept across lookups by a caller that asks once per served module.
    * Only an edit of a config can change its declaration, so an unchanged one is
    * not read and parsed again (samchon/ttsc#1852, samchon/ttsc#2458). A
-   * declared path is asked for until it names a config file. While
-   * `expansions` keeps the roots of a referenced config, its metadata is asked
-   * only when no project was found to own the file (samchon/ttsc#2499).
+   * declared path is asked for until it names a config file. While `expansions`
+   * keeps the roots of a referenced config, its metadata is asked only when no
+   * project was found to own the file (samchon/ttsc#2499).
    */
   configs?: Map<string, ConfigReading>;
 
@@ -120,9 +120,7 @@ export function resolveOwningProjectConfig(props: {
     throwOnRealpathError: false,
   });
   const file = path.resolve(props.file);
-  let records:
-    | { store: PluginContentIdentities.Store | undefined }
-    | undefined;
+  let records: { store: PluginContentIdentities.Store | undefined } | undefined;
   /**
    * Compare a compiler root observation with this lookup's target identity.
    *

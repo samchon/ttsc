@@ -11,10 +11,10 @@ import (
 // TestRequestPreservesNativeCommandInputs verifies independent control and
 // payload interpretation without starting a native command.
 //
-// 1. Decode argv, environment and binary stdin containing shell-shaped text.
-// 2. Require exact values and a deterministic environment vector.
-// 3. Reject unknown fields, invalid payloads, trailing JSON and timeout overflow,
-//    beside a literal request with every member the SDK writes.
+//  1. Decode argv, environment and binary stdin containing shell-shaped text.
+//  2. Require exact values and a deterministic environment vector.
+//  3. Reject unknown fields, invalid payloads, trailing JSON and timeout overflow,
+//     beside a literal request with every member the SDK writes.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual protocol decoder and stdin/environment adapters preserve explicit arguments, empty values and binary input while refusing malformed or unsupported protocol records.
 // @evidence contracts/testing.md#independent-expectations Literal argument/environment vectors and byte sequences follow the version-one JSON contract; malformed records are independently enumerated rather than generated from decoder decisions.

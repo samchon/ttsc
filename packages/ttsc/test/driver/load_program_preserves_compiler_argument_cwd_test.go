@@ -17,11 +17,11 @@ import (
 // a host with a frozen command line would refuse a new flag. The arguments of
 // an embedder win over that variable, which an ancestor may have left behind.
 //
-// 1. Author A/B configs, inherited B options and an A-relative response.
-// 2. Load B through actual upstream parsing with separate and ordinary bases.
-// 3. Assert native resolved paths, B membership and Program root for each case,
-//    and that a forwarded --strict decides both the option and the findings.
-// 4. Load B without a payload, named relative to the process directory.
+//  1. Author A/B configs, inherited B options and an A-relative response.
+//  2. Load B through actual upstream parsing with separate and ordinary bases.
+//  3. Assert native resolved paths, B membership and Program root for each case,
+//     and that a forwarded --strict decides both the option and the findings.
+//  4. Load B without a payload, named relative to the process directory.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct LoadProgram asserts native OutDir/RootDir/ConfigFilePath, Strict and the TS18047 it turns on, selected B source membership and Program cwd after actual response and inherited config parsing.
 // @evidence contracts/testing.md#independent-expectations Authored A-relative products and ../B operands require A/products and B root, while the inherited B config requires B/configured and no strictness when no overlay applies; the source reads a nullable parameter.

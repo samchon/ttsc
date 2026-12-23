@@ -7,14 +7,14 @@ import { pathToFileURL } from "node:url";
  * Verifies the Go units name every skipped test with its reason and fail on a
  * skip the plan does not hold.
  *
- * Go counts a skipped test as passed, so without this a green run hides what did
- * not run.
+ * Go counts a skipped test as passed, so without this a green run hides what
+ * did not run.
  *
  * 1. Report a planned skip, one without a word and two unplanned ones, one of them
  *    a subtest whose parent passed.
  * 2. Let a planned skip run, and repeat the same events on a system without plan.
- * 3. Keep the console as plain `go test` writes it: a failed test's output, that of
- *    a test that never ended, and lines that are no events.
+ * 3. Keep the console as plain `go test` writes it: a failed test's output, that
+ *    of a test that never ended, and lines that are no events.
  *
  * @evidence contracts/testing.md#behavioral-verification The report that `config/test-go.mjs` prints and fails by reads event lines in the form of `go test -json`.
  * @evidence contracts/testing.md#independent-expectations The events, the whole console text and the verdicts are literals.
@@ -36,7 +36,10 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
       open: () => { end: () => void; line: (line: string) => void };
     };
   };
-  const report = (platform: NodeJS.Platform, streams: (object | string)[][]) => {
+  const report = (
+    platform: NodeJS.Platform,
+    streams: (object | string)[][],
+  ) => {
     let printed = "";
     const { finish, open } = createGoTestReport({
       platform,
@@ -59,8 +62,11 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
     Package = "one",
   ): object[] => [
     { Action: "run", Package, Test },
-    ...[`=== RUN   ${Test}\n`, ...said, `--- ${Action.toUpperCase()}: ${Test}\n`]
-      .map((Output) => ({ Action: "output", Output, Package, Test })),
+    ...[
+      `=== RUN   ${Test}\n`,
+      ...said,
+      `--- ${Action.toUpperCase()}: ${Test}\n`,
+    ].map((Output) => ({ Action: "output", Output, Package, Test })),
     { Action, Elapsed: 0.5, Package, Test },
   ];
 
@@ -68,7 +74,10 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
     [
       ...ended("TestPlanned", "skip", ["    a_test.go:9: no junction\n"]),
       ...ended("TestSilent", "skip"),
-      ...ended("TestParent/child", "skip", ["    b_test.go:7: refused:\n", "        why\n"]),
+      ...ended("TestParent/child", "skip", [
+        "    b_test.go:7: refused:\n",
+        "        why\n",
+      ]),
       ...ended("TestParent", "pass", ["    b_test.go:5: unseen\n"]),
       { Action: "output", Output: "ok  \tone\t0.1s\n", Package: "one" },
       { Action: "pass", Elapsed: 1, Package: "one" },
@@ -107,7 +116,9 @@ export async function test_go_report_requires_a_plan_for_every_skip(): Promise<v
   });
 
   // A planned skip that ran is a stale plan; one that failed has failed already.
-  const ran = [[...ended("TestPlanned", "pass"), ...ended("TestSilent", "fail")]];
+  const ran = [
+    [...ended("TestPlanned", "pass"), ...ended("TestSilent", "fail")],
+  ];
   assert.deepEqual(report("linux", ran).failures, [
     "TestPlanned ran on linux, where unitPopulation expects it to skip",
   ]);

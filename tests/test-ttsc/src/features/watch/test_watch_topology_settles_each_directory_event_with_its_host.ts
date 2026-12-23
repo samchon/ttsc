@@ -20,8 +20,8 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  * the answer comes late or not at all.
  *
  * 1. A directory that arrives with files at two depths: one question names them,
- *    and one build is asked for without a path. A file created below it later is
- *    heard. One with too many entries is listed instead of asked about.
+ *    and one build is asked for without a path. A file created below it later
+ *    is heard. One with too many entries is listed instead of asked about.
  * 2. A file written into an arrived directory before its watch opened is asked
  *    about too, where the backend watches single directories.
  * 3. A deleted directory with members asks nothing: each of them is a move.

@@ -8,7 +8,8 @@
  *
  * TypeScript shares `compilerOptions.plugins` with its language service, which
  * selects plugins by `name`. An entry there with a `name` and no `transform`,
- * such as `{ "name": "next" }`, belongs to the editor, and ttsc passes it over.
+ * such as `{ "name": "next" }`, belongs to the editor, and ttsc passes it
+ * over.
  *
  * Two properties select whether and where ttsc loads the plugin:
  *

@@ -14,8 +14,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Ask without a directory and with an empty one, which gives no options.
  * 2. Ask for a project whose platform package holds the executable.
- * 3. Ask for one whose platform package lacks it, and for one without
- *    TypeScript.
+ * 3. Ask for one whose platform package lacks it, and for one without TypeScript.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the real serverProcessOptions over package trees on the disk and asserts the directory it keeps and the environment it returns.
  * @evidence contracts/testing.md#independent-expectations The expected binary is the path the test wrote. Without one the expected environment is the very process.env object, so a copied environment or an added TTSC_TSGO_BINARY fails.

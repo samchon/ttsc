@@ -16,8 +16,8 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * again after that writes into a foreign cache, stores a build no run finds or
  * removes a run of the same name (samchon/ttsc#2350).
  *
- * 1. Name the cache and its run index through links, and move both just before
- *    a compile that fails, and require the cleanup of that run alone.
+ * 1. Name the cache and its run index through links, and move both just before a
+ *    compile that fails, and require the cleanup of that run alone.
  * 2. Move both before a compile that succeeds.
  * 3. Finish that build, keep it for the next run and remove the run.
  * 4. Restore the links and require the kept build without a compile.
@@ -104,10 +104,7 @@ export function test_runtime_builds_stay_in_the_cache_they_began_in(): void {
   assert.equal(execution.runtimeCacheDir, at("caches/own"));
   assert.equal(execution.runtimeRunsDir, at("caches/own/index"));
   assert.equal(execution.cleanupDir, run);
-  assert.equal(
-    execution.runtimeBuildCacheDir,
-    at("caches/own/runtime-builds"),
-  );
+  assert.equal(execution.runtimeBuildCacheDir, at("caches/own/runtime-builds"));
   assert.equal(execution.orphanCacheDir, at("caches/own/ttsx-orphan"));
   assert.ok(execution.entryFile.startsWith(run + path.sep));
   assert.match(fs.readFileSync(execution.entryFile, "utf8"), /main = 1/);

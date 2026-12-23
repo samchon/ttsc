@@ -56,7 +56,10 @@ function become(root: string): void {
   // The runtime asks Node about the shape of a module it ships as JavaScript.
   const shipped = registerHooks({
     resolve: (specifier, context, next) =>
-      next(specifier.replace(/\/interopProbe\.js$/, "/interopProbe.ts"), context),
+      next(
+        specifier.replace(/\/interopProbe\.js$/, "/interopProbe.ts"),
+        context,
+      ),
   });
   for (const extension of [".ts", ".tsx", ".cts", ".mts"])
     delete runtime.extensions[extension];

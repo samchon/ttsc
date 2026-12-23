@@ -18,13 +18,14 @@ import { guardUnitWrites } from "../../../../utils/src/internal/guardUnitWrites"
  * A file left there changes later cases and the user's work, and a registry
  * that is down fails a correct product.
  *
- * 1. Guard a copy of fs with a protected folder and an open one inside it, and call
- *    every function that changes a name, in each of its forms.
+ * 1. Guard a copy of fs with a protected folder and an open one inside it, and
+ *    call every function that changes a name, in each of its forms.
  * 2. Name the protected folder by a relative path, a URL, bytes and another case,
  *    and stay beside it, in the open folder and at reads.
  * 3. Guard a socket class and give it each form of address.
  * 4. Write into the checkout and the shared folders from a thread whose
- *    environment names no temporary folder, and write into the case's own there.
+ *    environment names no temporary folder, and write into the case's own
+ *    there.
  *
  * @evidence contracts/testing.md#behavioral-verification The guards wrap an object and a class the case supplies, whose originals record the calls that reach them. The installed guard is asked in a thread, where a refusal belongs to no case.
  * @evidence contracts/testing.md#independent-expectations Node's documentation gives the functions, their forms, the argument that names the target and the flags that open for writing; literal calls list them.
@@ -82,7 +83,9 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
 
   // 1.
   let refusals = enter("test_writes");
-  const error = { message: `A unit case must not write ${inside}: test_writes` };
+  const error = {
+    message: `A unit case must not write ${inside}: test_writes`,
+  };
   const ledger = new TestFailureLedger();
   for (const [name, args] of names)
     await ledger.rowAsync(name, async () => {

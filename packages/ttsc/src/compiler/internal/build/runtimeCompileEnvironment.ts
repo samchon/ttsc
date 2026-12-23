@@ -12,8 +12,8 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * what the user passed, and the key and the processes of the build read this
  * same overlay, so equal keys still mean equal processes.
  *
- * A value the program set itself is not ttsx's any more ({@link TtsxNodeOptions})
- * and stays as it is.
+ * A value the program set itself is not ttsx's any more
+ * ({@link TtsxNodeOptions}) and stays as it is.
  *
  * @param overlay The caller's overrides over `inherited`.
  * @param inherited The environment the overlay applies to.

@@ -29,8 +29,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the sum passes the limit or its record is damaged, and the binary just
  *    published stays, though it is the oldest (samchon/ttsc#2794).
  * 8. Cut, empty or link the record, move the marker as another ttsc version does,
- *    or name an entry that is gone: the size is unknown and the entries are read.
- *    Nothing is written through the link.
+ *    or name an entry that is gone: the size is unknown and the entries are
+ *    read. Nothing is written through the link.
  * 9. Let another build publish and pass while a pass runs: the next sum holds its
  *    binary, and no binary twice.
  *

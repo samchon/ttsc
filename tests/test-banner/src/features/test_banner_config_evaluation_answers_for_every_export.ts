@@ -229,7 +229,11 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
   const thrown = (error: unknown) => async (): Promise<unknown> => {
     throw error;
   };
-  await refused(thrown(new TypeError("no import")), "no import", "TypeError: no import");
+  await refused(
+    thrown(new TypeError("no import")),
+    "no import",
+    "TypeError: no import",
+  );
   await refused(thrown("plain text"), "plain text", "plain text");
   await refused(thrown(undefined), "undefined", "undefined");
   await refused(
@@ -244,17 +248,27 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
     new Error("no recorder"),
   );
 
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-banner-evaluation-"));
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), "ttsc-banner-evaluation-"),
+  );
   try {
     const file = path.join(root, "banner.config.mjs");
     fs.writeFileSync(
       file,
       'export default { text: import.meta.url.length > 0 ? "imported" : "" };',
     );
-    assert.deepEqual(await evaluate(program.runBannerScriptConfigLoader, file), {
-      code: undefined,
-      steps: [`record ${file}`, "observe", "finish", answer({ text: "imported" })],
-    });
+    assert.deepEqual(
+      await evaluate(program.runBannerScriptConfigLoader, file),
+      {
+        code: undefined,
+        steps: [
+          `record ${file}`,
+          "observe",
+          "finish",
+          answer({ text: "imported" }),
+        ],
+      },
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

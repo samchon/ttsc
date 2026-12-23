@@ -95,7 +95,8 @@ export class TtscCompiler {
    * payload. Non-JSON-serializable plugin input fails during construction.
    *
    * @param context The project and how to compile it.
-   * @param lanes Stand-ins for the operations below this class, for ttsc itself.
+   * @param lanes Stand-ins for the operations below this class, for ttsc
+   *   itself.
    */
   public constructor(
     context: ITtscCompilerContext = {},

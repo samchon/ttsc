@@ -13,8 +13,8 @@ import { threadId } from "node:worker_threads";
  * instead of sleeping for a fixed time.
  *
  * The probe stays in its directory and is written again by the next call. A
- * probe removed here would move the directory's own stamps in the new tick,
- * and a store proves from those that the device stamps directories.
+ * probe removed here would move the directory's own stamps in the new tick, and
+ * a store proves from those that the device stamps directories.
  *
  * @param directory An existing directory on the inputs' device that outlives
  *   the case.

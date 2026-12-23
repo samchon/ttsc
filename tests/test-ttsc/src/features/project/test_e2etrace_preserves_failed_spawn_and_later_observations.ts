@@ -91,7 +91,12 @@ export function test_e2etrace_preserves_failed_spawn_and_later_observations(): v
 
   // 1. Every kind of result, each after a failed start.
   const trace = folder("trace");
-  const ended = { error: null, exitObserved: true, signal: null, started: true };
+  const ended = {
+    error: null,
+    exitObserved: true,
+    signal: null,
+    started: true,
+  };
   const rows: [
     name: string,
     result: ReturnType<typeof returned>,

@@ -12,17 +12,17 @@ import { answerCommands } from "../../internal/answerCommands";
 /**
  * Verifies no resident host starts while a command is read through pipes.
  *
- * On Windows such a host would receive the pipes, and the command's thread would
- * wait for the end of the host (samchon/ttsc#2880).
+ * On Windows such a host would receive the pipes, and the command's thread
+ * would wait for the end of the host (samchon/ttsc#2880).
  *
  * 1. Run a command: the lock of the host starts is taken during the whole command
  *    and free afterwards, and the command's own result comes back.
- * 2. Run one that hangs: it has a deadline and a signal it cannot ignore. When Node
- *    gives it up, the lock is free and the error names the command and its time;
- *    any other failure is a result.
+ * 2. Run one that hangs: it has a deadline and a signal it cannot ignore. When
+ *    Node gives it up, the lock is free and the error names the command and its
+ *    time; any other failure is a result.
  * 3. Run the compiler, which has no deadline: its output goes through pipes only
- *    while no other thread can start a host and the system creates one, and into
- *    files otherwise.
+ *    while no other thread can start a host and the system creates one, and
+ *    into files otherwise.
  * 4. Run one that throws: the lock is free again.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped functions run a recorded start in place of Node's.
@@ -70,8 +70,12 @@ export function test_piped_command_excludes_the_start_of_a_host(): void {
   }
   const missing = failed("ENOENT");
   assert.equal(
-    spawnSyncPiped("probe", [], options, (() =>
-      missing) as unknown as typeof spawnSync),
+    spawnSyncPiped(
+      "probe",
+      [],
+      options,
+      (() => missing) as unknown as typeof spawnSync,
+    ),
     missing,
   );
 

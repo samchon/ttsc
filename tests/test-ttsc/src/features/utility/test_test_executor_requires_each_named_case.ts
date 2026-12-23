@@ -137,7 +137,10 @@ export async function test_test_executor_requires_each_named_case(): Promise<voi
 
   for (const [args, names] of [
     [["--include=plain, deep"], ["test_deep", "test_plain"]],
-    [["--include=plain", "--include=skip"], ["test_plain", "test_skip"]],
+    [
+      ["--include=plain", "--include=skip"],
+      ["test_plain", "test_skip"],
+    ],
     [["--exclude=plain,deep"], ["test_inside", "test_skip"]],
     [["--include=test_", "--exclude=i"], ["test_deep"]],
     [["--include="], every],
@@ -195,11 +198,7 @@ export async function test_test_executor_requires_each_named_case(): Promise<voi
   for (const [location, args, failures] of [
     [none, [], [`No tests were discovered under ${none}`]],
     [one, ["--include=absent"], ["No tests matched --include=absent"]],
-    [
-      [missing, two],
-      [],
-      [`Test discovery failed under ${missing}`],
-    ],
+    [[missing, two], [], [`Test discovery failed under ${missing}`]],
   ] as const) {
     const empty = await run(
       { location: [location].flat() as string[] },

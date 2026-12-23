@@ -20,9 +20,9 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * removals can leave actual storage above its thresholds without a hard bound.
  *
  * A caller that just added objects asks between two daily passes with `grown`.
- * The size is then measured from the buckets that changed, and only a cache over
- * its limit is collected. A measure takes no maintenance intent, because it
- * removes nothing.
+ * The size is then measured from the buckets that changed, and only a cache
+ * over its limit is collected. A measure takes no maintenance intent, because
+ * it removes nothing.
  *
  * Pending, unknown or malformed native guards skip eviction regardless of lease
  * heartbeat age. Shared-cache admission remains independent of this deletion
@@ -212,11 +212,11 @@ function pruneGoBuildCacheEntries(
  * The bytes of all objects, read again only in the buckets that changed.
  *
  * Go adds an object by creating a file in its bucket, and that dates the
- * directory. The bytes of a bucket whose date still stands are those of the last
- * measure (samchon/ttsc#2794). Go writes an object in place, so nothing is
- * remembered while another build may be writing one. A bucket changed within the
- * last seconds is not remembered either: a coarse file system gives the next
- * object the same date.
+ * directory. The bytes of a bucket whose date still stands are those of the
+ * last measure (samchon/ttsc#2794). Go writes an object in place, so nothing is
+ * remembered while another build may be writing one. A bucket changed within
+ * the last seconds is not remembered either: a coarse file system gives the
+ * next object the same date.
  *
  * A record holds only beside the marker it was made under, so every bucket is
  * read again after a pass, also one of another ttsc version. Until then an

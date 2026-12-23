@@ -27,8 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    its refresh with the check's `programFiles` after it.
  * 2. Replay an unchanged cycle with zero session runs.
  * 3. Emit a compiler source change on A and require A's session to receive the
- *    exact `changed` path and pass its `programFiles` to topology refresh. After
- *    a watcher's error, the same change is no longer told as complete.
+ *    exact `changed` path and pass its `programFiles` to topology refresh.
+ *    After a watcher's error, the same change is no longer told as complete.
  * 4. Emit a topology change on A, drop B from A's delegations, and require `{
  *    reload: true }` on A plus closure of both B's topology and session; then
  *    close the watch and verify aggregated shutdown rejection.

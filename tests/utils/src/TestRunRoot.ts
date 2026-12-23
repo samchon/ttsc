@@ -42,8 +42,7 @@ export namespace TestRunRoot {
   const THIS_PROCESS = {
     pid: process.pid,
     isRunning: isProcessRunning,
-    onExit: (release: () => void): void =>
-      void process.once("exit", release),
+    onExit: (release: () => void): void => void process.once("exit", release),
   };
 
   /**

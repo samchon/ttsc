@@ -29,10 +29,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require the successor. An id that stays invalid is refused. Then let the
  *    generation, or the whole root, vanish while an observer writes its record:
  *    the lock is released, and no candidate stays.
- * 6. In both protocols, let a blocked holder's signs be renewed by one thread, then
- *    require a holder whose pid runs again as another process to be abandoned
- *    (samchon/ttsc#2245), and its file not to stay open. A holder without a
- *    thread withdraws the promise of signs.
+ * 6. In both protocols, let a blocked holder's signs be renewed by one thread,
+ *    then require a holder whose pid runs again as another process to be
+ *    abandoned (samchon/ttsc#2245), and its file not to stay open. A holder
+ *    without a thread withdraws the promise of signs.
  * 7. In both protocols, empty the records of a held generation as a power loss
  *    does. Two observers must agree on its fence, the key must be free after
  *    one reclamation, and the other must not touch the successor

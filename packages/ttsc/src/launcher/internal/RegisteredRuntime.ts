@@ -102,10 +102,7 @@ export class RegisteredRuntime {
         onCompile: () => prebuild?.compile(),
         onRuntimeDirectory: (run) => {
           const store = run.runtimeBuildCacheDir;
-          if (
-            store === undefined ||
-            run.canChangeRuntimeRun?.(store) === false
-          )
+          if (store === undefined || run.canChangeRuntimeRun?.(store) === false)
             return;
           selection = JSON.stringify([
             store,

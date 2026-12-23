@@ -16,8 +16,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * Verifies a built project hears the first source of every directory its
  * `include` reaches, whether or not a member was ever there.
  *
- * The watched directories came from the members alone, so a source created in an
- * empty directory, or in an included directory outside the project, started
+ * The watched directories came from the members alone, so a source created in
+ * an empty directory, or in an included directory outside the project, started
  * nothing (samchon/ttsc#2615).
  *
  * 1. Report the members of a project whose config includes `src`, an empty
@@ -26,11 +26,11 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    their own.
  * 2. Create a source in an empty directory of `src`, in one behind a link there,
  *    and in the empty directory outside: each is asked about.
- * 3. Create the missing file and the missing directory with a source: each is asked
- *    about. A further source in that directory is, too.
- * 4. Remove the directory outside: its watcher closes, since a new directory can get
- *    the identity of the old one. Create it again: the source it returns with is
- *    asked about, and so is the next one.
+ * 3. Create the missing file and the missing directory with a source: each is
+ *    asked about. A further source in that directory is, too.
+ * 4. Remove the directory outside: its watcher closes, since a new directory can
+ *    get the identity of the old one. Create it again: the source it returns
+ *    with is asked about, and so is the next one.
  * 5. Report the same members again: no watcher opens or closes. Report one more
  *    under the same config: the patterns' directories are not walked again.
  * 6. Remove `src/empty` from the patterns: its watcher closes with the report that

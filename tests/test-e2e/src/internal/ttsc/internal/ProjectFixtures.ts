@@ -6,9 +6,9 @@ import { standaloneParent } from "../../standaloneParent";
 /**
  * Places a project in a fresh temporary directory outside the checkout.
  *
- * Inside the checkout a project takes the repository's default ttsc cache, which
- * an earlier run may have filled. A case that states something about its first
- * build, its reuse or its cache takes its project from here, so it cannot
+ * Inside the checkout a project takes the repository's default ttsc cache,
+ * which an earlier run may have filled. A case that states something about its
+ * first build, its reuse or its cache takes its project from here, so it cannot
  * observe the repository's.
  *
  * Authored ttsc E2E projects live under `fixtures/ttsc/projects`. The Go source

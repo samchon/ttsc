@@ -11,8 +11,8 @@ import type { LauncherSystem } from "./LauncherSystem";
  * ends the process with that signal.
  *
  * WARNING (samchon/ttsc#2723): Windows forwards none. Closing the console
- * (`SIGHUP`) and Ctrl+Break (`SIGBREAK`) reach every process of the console, and
- * Node throws when it is asked to send either there.
+ * (`SIGHUP`) and Ctrl+Break (`SIGBREAK`) reach every process of the console,
+ * and Node throws when it is asked to send either there.
  *
  * @evidence contracts/common.md#principled-implementation A terminal delivers SIGINT to the whole process group, while a supervisor sends the other signals to one pid, so only those are forwarded.
  * @evidence contracts/common.md#clear-and-simple-design One object owns the listeners, the first signal and the child it forwards to.

@@ -49,7 +49,8 @@ const GT_PAREN =
  * 1. Print the pair `a < b` and `c > (d)` as a call argument list, an array, a
  *    comma list, a bitwise operand and a binary operand, and parse each text.
  * 2. Print the neighbors where no later `>` is followed by `(`: a plain right
- *    operand, a call with plain arguments, a logical chain, `in` and `instanceof`.
+ *    operand, a call with plain arguments, a logical chain, `in` and
+ *    `instanceof`.
  * 3. Print a `<` or `<<` whose right operand holds the closing `>`, and the arrow
  *    consequent.
  * 4. Compare each text with an authored literal and the legacy parse of that

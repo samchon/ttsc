@@ -10,8 +10,8 @@ import { HeldTerminationSignals } from "./HeldTerminationSignals";
  * its end, and a reader keeps a held generation from being renamed on Windows
  * for one file read. With a constant pause of 50 milliseconds, each of these
  * cost the second of two runs all 50 (samchon/ttsc#2423). A pause as long as
- * all pauses before it wastes at most as much time as the lock was really
- * held, and a long build is still polled at the longest pause.
+ * all pauses before it wastes at most as much time as the lock was really held,
+ * and a long build is still polled at the longest pause.
  *
  * @param sleep Blocks this thread for the given milliseconds. The default sets
  *   held termination listeners aside meanwhile, as every blocked wait must.

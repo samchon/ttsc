@@ -21,12 +21,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 2. Witness it against a later reference, an earlier one, and none for its
  *    device.
  * 3. Order the listing of its directory against the same three.
- * 4. Reach old files through links older and newer than the reference: pointing
- *    a link elsewhere leaves its target's stamps old, so only the link's own
- *    show that the compile read another file (samchon/ttsc#2807).
- * 5. Rename an old folder into place above an input (samchon/ttsc#2818), alone
- *    and with an entry added to it afterwards, which hides its own unmoved
- *    modification time. Add an entry to another folder, which stays recordable.
+ * 4. Reach old files through links older and newer than the reference: pointing a
+ *    link elsewhere leaves its target's stamps old, so only the link's own show
+ *    that the compile read another file (samchon/ttsc#2807).
+ * 5. Rename an old folder into place above an input (samchon/ttsc#2818), alone and
+ *    with an entry added to it afterwards, which hides its own unmoved
+ *    modification time. Add an entry to another folder, which stays
+ *    recordable.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session stats and reads a real file; the returned hash and the thrown refusal and its reason are observed directly.
  * @evidence contracts/testing.md#independent-expectations The references are derived from the file's own device and modification stamp, so each expectation follows from ordering alone.

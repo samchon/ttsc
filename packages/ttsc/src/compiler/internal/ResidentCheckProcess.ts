@@ -25,10 +25,10 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  * cleanup.
  *
  * One worker serves one child across requests. It can be opened ahead of its
- * child, since the child's options are the first message to it. Messages copy serialized request
- * and reply bytes; pending request count and reply size have no fixed cap.
- * Retirement rejects pending callers immediately and joins its worker after the
- * terminal receipt. The client retains the Worker object.
+ * child, since the child's options are the first message to it. Messages copy
+ * serialized request and reply bytes; pending request count and reply size have
+ * no fixed cap. Retirement rejects pending callers immediately and joins its
+ * worker after the terminal receipt. The client retains the Worker object.
  *
  * The client keeps the last file list the host sent for each project and tells
  * the host so. A host whose Program still has those files then answers with one

@@ -50,8 +50,8 @@ type Build = (
  * 5. An edited, a deleted and a recreated config each select everything again.
  * 6. A delegated project's change alone is told as such.
  * 7. A watcher the system ends is reported and opened again: what was written
- *    meanwhile and what follows start a build, which is not told its changes are
- *    complete. One that ends again at once is opened with the next build.
+ *    meanwhile and what follows start a build, which is not told its changes
+ *    are complete. One that ends again at once is opened with the next build.
  * 8. Every way to stop closes each owner once, waits for the running build, prints
  *    no marker for it, hears no more events, and reports the status of the last
  *    completed build. Until then only another interrupt could end the process.

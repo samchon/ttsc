@@ -39,8 +39,8 @@ export namespace RuntimeModuleFormat {
    * `GetImpliedNodeFormatForFile`, then its emit worker consumes that metadata
    * or preserves the explicit extension for non-node module kinds.
    *
-   * After that the decision belongs to the project that emitted the file, so
-   * an absent `module` is NOT "ask Node", it is "derive the kind from `target`"
+   * After that the decision belongs to the project that emitted the file, so an
+   * absent `module` is NOT "ask Node", it is "derive the kind from `target`"
    * (tsgo's `getEmitModuleKind`), and every target TypeScript 7 has derives ES
    * modules. A source-shipping dependency under `node_modules` can override
    * this with an explicit package `type` for every module kind. Otherwise only

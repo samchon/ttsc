@@ -15,17 +15,17 @@ import type { answerCommands } from "../../internal/answerCommands";
  * Verifies that a runtime build with plugins is reused exactly while everything
  * its native hosts said they read stands, and never when they did not say it.
  *
- * ttsc cannot see what a rule or a transform reads. It has only the report of
- * the host, so a missed input or a believed broken report serves output that
- * the current rules refuse (samchon/ttsc#2350).
+ * Only the host's report tells what a rule or a transform reads, so a missed
+ * input or a believed broken report serves output that the current rules refuse
+ * (samchon/ttsc#2350).
  *
  * 1. Build with a check host and a transform host, then again: nothing starts.
  * 2. Change each kind of input alone, those read and those not read.
  * 3. Fail the check, and require no compile, no stored result and its state in the
  *    next check.
  * 4. Withhold or break each part of a report, and require every later run to build
- *    without another compiler process (samchon/ttsc#2858), or an error where the
- *    check host broke its protocol.
+ *    without another compiler process (samchon/ttsc#2858), or an error where
+ *    the check host broke its protocol.
  *
  * @evidence contracts/testing.md#behavioral-verification The production build finds, proves, runs, stores and restores over real files; the two hosts and the plugin load alone are answered.
  * @evidence contracts/testing.md#independent-expectations The authored output names the source, the rule and the variable it was built from, so a stale build shows as another text and a needless one as a started host.
@@ -40,7 +40,8 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
   const at = (name: string): string => path.join(root, ...name.split("/"));
   TestProject.writeFiles(root, {
     "package.json": '{"name":"app"}',
-    "tsconfig.json": '{"compilerOptions":{"target":"es2022"},"include":["src"]}',
+    "tsconfig.json":
+      '{"compilerOptions":{"target":"es2022"},"include":["src"]}',
     "src/main.ts": "export const main = 0;\n",
     "rules.json": "first",
     "descriptor.cjs": "one",
@@ -306,7 +307,14 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
     },
     "a check without a graph": { lint: without("graph") },
     "a check of an older source": {
-      lint: withValue({ graph: { configs: [], edges: {}, globals: [at("a.d.ts")], inputObservations: older } }),
+      lint: withValue({
+        graph: {
+          configs: [],
+          edges: {},
+          globals: [at("a.d.ts")],
+          inputObservations: older,
+        },
+      }),
     },
     "a check of an older rule": {
       lint: withValue({
@@ -336,7 +344,10 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
         plugin.stage === "check"
           ? {
               ...plugin,
-              capabilities: { ...plugin.capabilities, checkObservations: undefined },
+              capabilities: {
+                ...plugin.capabilities,
+                checkObservations: undefined,
+              },
             }
           : plugin,
       ),
@@ -346,7 +357,10 @@ export function test_runtime_builds_reuse_only_what_their_native_hosts_observed(
         plugin.stage === "transform"
           ? {
               ...plugin,
-              capabilities: { ...plugin.capabilities, emitObservations: undefined },
+              capabilities: {
+                ...plugin.capabilities,
+                emitObservations: undefined,
+              },
             }
           : plugin,
       ),

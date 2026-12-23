@@ -23,8 +23,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *    own value is kept, and an environment without a record is unchanged.
  * 2. Probe Node with a preload given by a ttsx-like record over an empty received
  *    value: the probe must not receive it.
- * 3. Probe with that preload as the user's own received value: every probe gets it,
- *    so the cache stays refused for a user preload.
+ * 3. Probe with that preload as the user's own received value: every probe gets
+ *    it, so the cache stays refused for a user preload.
  *
  * @evidence contracts/testing.md#behavioral-verification The production projections and capability probe run, and the environment of each probe command is read.
  * @evidence contracts/testing.md#independent-expectations Literal option strings and the number of probes set every expectation.

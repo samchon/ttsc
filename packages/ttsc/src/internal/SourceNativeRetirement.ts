@@ -1072,14 +1072,14 @@ class GuardPublicationError extends AggregateError {
  * cooperative JSON protocol. A single directory map serves admission,
  * collectors and clean. Unexpected entries or parse failures do not become
  * empty ownership. A listed guard removed before its read is absent: its owner
- * can finish certified settlement concurrently with observation ({@link
- * readGuard}). Other read
- * failures remain invalid protection. Native prose identifies parsing and
- * missing-directory behavior. Native directory validation rejects aliased
- * metadata roots; entry types and actual JSON bytes are observed. Reading costs
- * guard count and total metadata bytes, including validation hashing. Mutable
- * guards are reread for each ownership decision. Only transient entry/JSON/path
- * data are retained; this reader grants no recovery capability.
+ * can finish certified settlement concurrently with observation
+ * ({@link readGuard}). Other read failures remain invalid protection. Native
+ * prose identifies parsing and missing-directory behavior. Native directory
+ * validation rejects aliased metadata roots; entry types and actual JSON bytes
+ * are observed. Reading costs guard count and total metadata bytes, including
+ * validation hashing. Mutable guards are reread for each ownership decision.
+ * Only transient entry/JSON/path data are retained; this reader grants no
+ * recovery capability.
  */
 function readGuards(
   root: string,

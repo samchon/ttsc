@@ -60,8 +60,8 @@ type Row = {
  * 5. Plugin sources alone, external inputs alone and descriptors alone are each
  *    handed to the session of a project without plugins.
  * 6. So are the installed files of the compiler and the places without one, but
- *    not the manifests that declare it. A compiler replaced during its selection
- *    is selected again.
+ *    not the manifests that declare it. A compiler replaced during its
+ *    selection is selected again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real launcher, witness and capture run over real files; the number of loads, the exit code and the manifest are observed.
  * @evidence contracts/testing.md#independent-expectations The loads of each row follow from the acceptance rule: one when all stood, two when the second repeats the first, four when the second attempt has to confirm too.

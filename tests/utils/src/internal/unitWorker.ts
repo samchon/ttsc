@@ -31,9 +31,7 @@ const finished = await serveUnitCases({
   grace: () => new Promise((resolve) => setTimeout(resolve, GRACE_MS)),
   state: process,
   pid: process.pid,
-  trace: process.env.TTSC_UNIT_TRACE
-    ? traceRuntime.unitReceipts
-    : traceRuntime,
+  trace: process.env.TTSC_UNIT_TRACE ? traceRuntime.unitReceipts : traceRuntime,
 });
 // The pool starts another worker for the files that are left.
 if (!finished) process.exit(1);

@@ -14,8 +14,8 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * same bytes back out (samchon/ttsc#1852).
  *
  * 1. Archive outputs with an owner annex and inspect the document.
- * 2. Restore it by copy and read through the run bundle, whose index is read
- *    again only for another file; extract it as files.
+ * 2. Restore it by copy and read through the run bundle, whose index is read again
+ *    only for another file; extract it as files.
  * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
  *    occupied destination, and a map reference needing file lookup.
  * 4. Replace a verified document before restoration and reject both forms.

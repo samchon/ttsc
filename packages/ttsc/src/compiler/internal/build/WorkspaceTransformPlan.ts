@@ -147,8 +147,8 @@ export namespace WorkspaceTransformPlan {
    *
    * @param members The files the compile reported, or undefined when it
    *   reported none; the next plan then lists.
-   * @returns True when a source joined that the plan did not know. It may belong
-   *   to another package, so the caller plans again over `members`.
+   * @returns True when a source joined that the plan did not know. It may
+   *   belong to another package, so the caller plans again over `members`.
    * @evidence contracts/common.md#principled-implementation The compiler's own report judges the plan that let it emit.
    * @evidence contracts/common.md#clear-and-simple-design The plan's one memory is read and replaced in one step.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a report nothing is remembered, and no joined source is taken for the project's own.
@@ -176,7 +176,8 @@ export namespace WorkspaceTransformPlan {
 
   /**
    * Name the files of a project that reaches no other package. Its answer needs
-   * none, so only the compile's report tells later which edits are its sources.
+   * none, so only the compile's report tells later which edits are its
+   * sources.
    */
   function nameFiles(
     execution: Execution,

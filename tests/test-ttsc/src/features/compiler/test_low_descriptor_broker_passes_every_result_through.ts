@@ -20,8 +20,8 @@ interface ITargetResult {
  * Verifies a launch that ran out of low descriptors reports exactly what its
  * program did, through one broker and only where that can help.
  *
- * The broker stands between ttsc and Go or a descriptor evaluator, so a class of
- * failure it changes becomes a wrong diagnosis: a crash read as a compiler
+ * The broker stands between ttsc and Go or a descriptor evaluator, so a class
+ * of failure it changes becomes a wrong diagnosis: a crash read as a compiler
  * error, or a missing program read as a broken broker.
  *
  * 1. Compare the broker's request, then run its program against a supplied spawn
@@ -170,7 +170,10 @@ export function test_low_descriptor_broker_passes_every_result_through(): void {
     ["success", succeeded()],
     ["a status", { pid: 7, signal: null, status: 23 }],
     ["a signal", { pid: 7, signal: "SIGTERM", status: null }],
-    ["a missing program", { error: missing, pid: 0, signal: null, status: null }],
+    [
+      "a missing program",
+      { error: missing, pid: 0, signal: null, status: null },
+    ],
     ["a timeout", { error: timeout, pid: 7, signal: "SIGKILL", status: null }],
     [
       "a refused launch",

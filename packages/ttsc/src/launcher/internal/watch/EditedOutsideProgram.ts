@@ -5,9 +5,9 @@
  * the build's report asks for each member it adds. The topology is not told
  * when a build starts, and a tool can write files under new names for as long
  * as the watch is idle, so the names are kept only up to a limit
- * (samchon/ttsc#2850). Past it, every file counts as edited. That loses no edit:
- * the report then decides each added member by the time the file changed, or
- * rebuilds when it does not know when the build started.
+ * (samchon/ttsc#2850). Past it, every file counts as edited. That loses no
+ * edit: the report then decides each added member by the time the file changed,
+ * or rebuilds when it does not know when the build started.
  *
  * @evidence contracts/common.md#principled-implementation An unknown set is answered as the whole set, which can cost a comparison of times or one build but never hides an edit.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds the names, the limit and the answer past it.

@@ -15,8 +15,8 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  * per output. Only a name starting with a dot can fold to the artifact's own,
  * and only one with a tilde can be its short name, so those alone are asked.
  *
- * 1. Restore an ordinary name longer than a filesystem accepts: it becomes the
- *    run bundle, since nothing asks about it.
+ * 1. Restore an ordinary name longer than a filesystem accepts: it becomes the run
+ *    bundle, since nothing asks about it.
  * 2. Restore an output of the artifact's exact name, which every host refuses.
  * 3. Restore its name in other letter case, which is refused exactly where the
  *    host folds case.

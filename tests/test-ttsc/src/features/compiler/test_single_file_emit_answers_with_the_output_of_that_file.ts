@@ -28,7 +28,8 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-one-file-"));
   const at = (name: string): string => path.join(root, ...name.split("/"));
   const config = '{"compilerOptions":{"target":"es2022"},"include":["src"]}';
-  const first = 'import { second } from "../b/index";\nexport const first = 1;\n';
+  const first =
+    'import { second } from "../b/index";\nexport const first = 1;\n';
   TestProject.writeFiles(root, {
     "package.json": '{"name":"app"}',
     "tsconfig.json": config,
@@ -98,7 +99,11 @@ export function test_single_file_emit_answers_with_the_output_of_that_file(): vo
   released("the other file");
   for (const files of programs)
     for (const file of ["src/a/index.ts", "src/b/index.ts"])
-      assert.equal(files.includes(at(file)), true, "the watch learns the files");
+      assert.equal(
+        files.includes(at(file)),
+        true,
+        "the watch learns the files",
+      );
 
   // 2. The result goes where the caller asked, relative to its own directory.
   const text = emit({

@@ -44,8 +44,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    build starts without an event.
  * 8. Name a place that exists already, twice: one build starts, not one for every
  *    report.
- * 9. Remove the imports, which the edit's event tells: every watcher of the
- *    places closes.
+ * 9. Remove the imports, which the edit's event tells: every watcher of the places
+ *    closes.
  *
  * @evidence contracts/testing.md#behavioral-verification The production trace reader, places and topology act on real files; the compiler's trace and the watch events are authored, and the events reach the topology through a watcher it holds.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the nearest existing directory of each import and the file that resolves it, and the trace's sentences are the compiler's own diagnostic texts. The diagnostics carry a localized text with no path in it.

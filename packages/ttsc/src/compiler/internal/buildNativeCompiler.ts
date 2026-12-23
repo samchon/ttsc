@@ -18,9 +18,9 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * `TTSC_TSGO_SOURCE` selects the project's compiler module for those bridges.
  * The cache key incorporates the build label of the running ttsc, which a patch
  * of its JavaScript moves (#2707), and the full `go.mod` contents as
- * supplemental cache tokens. Actual source and selected toolchain
- * identity are established by the owning builder; metadata labels alone do not
- * certify every toolchain upgrade.
+ * supplemental cache tokens. Actual source and selected toolchain identity are
+ * established by the owning builder; metadata labels alone do not certify every
+ * toolchain upgrade.
  *
  * @param options The project, its environment and the installed package.
  * @param build Builds the host from the request this function composes.

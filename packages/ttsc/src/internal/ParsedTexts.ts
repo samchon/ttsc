@@ -24,8 +24,8 @@ export class ParsedTexts {
   private readonly values = new Map<unknown, Map<string, unknown>>();
 
   /**
-   * The bytes of `file`, read on the first request, or `undefined` when it is no
-   * regular file. Native read failures propagate.
+   * The bytes of `file`, read on the first request, or `undefined` when it is
+   * no regular file. Native read failures propagate.
    *
    * @param file The spelling to read.
    * @param noFollow Whether a final link is refused

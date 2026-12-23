@@ -1,8 +1,8 @@
 /**
  * The compiler option that decides the emit format of a file, as declared by
  * the project that emitted it. An absent `module` is a declaration of its own:
- * the compiler then derives the kind from `target`, and every target
- * TypeScript 7 has derives ES modules.
+ * the compiler then derives the kind from `target`, and every target TypeScript
+ * 7 has derives ES modules.
  *
  * @evidence contracts/common.md#principled-implementation The optional module preserves declaration absence, which is a checked project's ES module and not an unowned file; a default here would lose that.
  * @evidence contracts/common.md#clear-and-simple-design The one emit-format input travels through checked-build metadata without unrelated compiler configuration.

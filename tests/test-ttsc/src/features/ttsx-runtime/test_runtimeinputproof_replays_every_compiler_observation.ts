@@ -228,11 +228,7 @@ export function test_runtimeinputproof_replays_every_compiler_observation(): voi
           { realpath: { ok: true, path: path.join(root, "other") } },
           [],
         ],
-      ] as [
-        string,
-        ITtscCompilerTransformation.IInputObservation,
-        string[],
-      ][])
+      ] as [string, ITtscCompilerTransformation.IInputObservation, string[]][])
         try {
           assert.equal(
             replay({ [place]: answer }),

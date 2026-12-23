@@ -20,8 +20,8 @@ import { isCacheCollectionDue } from "./isCacheCollectionDue";
  * like one over the size limit; refusing it would exempt the largest roots from
  * both limits. Removal unlinks an entry that is a link and never follows it.
  *
- * A root is counted once a day, and after each build that could add to it, which
- * asks with `force` (samchon/ttsc#2794).
+ * A root is counted once a day, and after each build that could add to it,
+ * which asks with `force` (samchon/ttsc#2794).
  *
  * @param options.force Count whenever the last count was.
  * @param options.inspect Metadata of one entry, replaceable by tests.

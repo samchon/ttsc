@@ -81,9 +81,11 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
     "incomplete changes": func(request *transformServeRequest, _ *transformGeneration) { request.Complete = false },
     "unknown changes":    func(request *transformServeRequest, _ *transformGeneration) { request.Invalidate = true },
     "an external change": func(request *transformServeRequest, _ *transformGeneration) { request.External = []string{source} },
-    "other arguments":    func(request *transformServeRequest, _ *transformGeneration) { request.Args = append(args[:4:4], "--quiet") },
-    "another directory":  func(_ *transformServeRequest, kept *transformGeneration) { kept.cwd = filepath.Join(root, "src") },
-    "a drifted Program":  func(_ *transformServeRequest, kept *transformGeneration) { kept.drifted = true },
+    "other arguments": func(request *transformServeRequest, _ *transformGeneration) {
+      request.Args = append(args[:4:4], "--quiet")
+    },
+    "another directory": func(_ *transformServeRequest, kept *transformGeneration) { kept.cwd = filepath.Join(root, "src") },
+    "a drifted Program": func(_ *transformServeRequest, kept *transformGeneration) { kept.drifted = true },
     "a file not in the Program": func(request *transformServeRequest, _ *transformGeneration) {
       request.Changed = []string{filepath.Join(root, "src", "late.ts")}
     },

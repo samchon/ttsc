@@ -14,8 +14,8 @@ import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
  * physical config it leads to stands for the whole lookup (samchon/ttsc#2602).
  *
  * The places a search looked in before it found `config` are left out: the
- * options are those of the config, whichever way a run came to it, and each
- * run searches anew (samchon/ttsc#2618).
+ * options are those of the config, whichever way a run came to it, and each run
+ * searches anew (samchon/ttsc#2618).
  *
  * WARNING: `project` names the files and this reads their text later. Only two
  * equal answers, the second from a config read again, prove that the listed
@@ -69,5 +69,8 @@ function inputText(file: string): string | null | undefined {
   if (stats.isDirectory()) return "directory";
   if (resolvePhysicalProjectPath(file, "extended config") !== file)
     return undefined;
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  return crypto
+    .createHash("sha256")
+    .update(fs.readFileSync(file))
+    .digest("hex");
 }

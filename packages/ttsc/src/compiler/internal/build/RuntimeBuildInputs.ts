@@ -27,8 +27,8 @@ import { runtimeBuildEnvironment } from "./runtimeBuildEnvironment";
 
 /**
  * Name a runtime build by its request and prove it by the questions its own
- * compiler asked. The identity holds the executables, arguments, environment and
- * plugins of a request. The replay asks the disk again what the producer
+ * compiler asked. The identity holds the executables, arguments, environment
+ * and plugins of a request. The replay asks the disk again what the producer
  * recorded, so added roots and changed resolution candidates refuse the build
  * without a guessed project boundary. Neither starts a compiler
  * (samchon/ttsc#2858).
@@ -37,8 +37,8 @@ import { runtimeBuildEnvironment } from "./runtimeBuildEnvironment";
  * input closure. Descriptor discovery can take different cold and warm paths;
  * its recorded reads belong to result admission, while the resolved native
  * execution belongs to the identity. Custom compiler overrides require the
- * physical identity of the installed package compiler; wrappers with undisclosed
- * external inputs stay fresh.
+ * physical identity of the installed package compiler; wrappers with
+ * undisclosed external inputs stay fresh.
  *
  * @evidence contracts/common.md#principled-implementation The actual producer records its own reads, listings and misses; replaying them covers source membership and package scopes, with separate native producer proof for checks.
  * @evidence contracts/common.md#clear-and-simple-design One factory supplies the identity, the replay, generation-owned descriptor proof and result admission to the runtime document store without changing normal build dispatch.

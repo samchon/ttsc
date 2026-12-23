@@ -211,9 +211,21 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
     const scope = path.join(root, "package.json");
     for (const [proven, specifier, selected, ...before] of [
       // The compiler's rule, by files alone.
-      [true, "stem", "stem/configs/base.json", "stem.json", "stem/package.json"],
+      [
+        true,
+        "stem",
+        "stem/configs/base.json",
+        "stem.json",
+        "stem/package.json",
+      ],
       // A name without `.json` never means the file without it.
-      [true, "exact", "exact/settings.json", "exact.json", "exact/package.json"],
+      [
+        true,
+        "exact",
+        "exact/settings.json",
+        "exact.json",
+        "exact/package.json",
+      ],
       [
         true,
         "@scope/preset",
@@ -254,7 +266,13 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
         "@tsconfig/node20/package.json",
       ],
       // An entry point is no config while a `tsconfig.json` lies there.
-      [true, "index", "index/tsconfig.json", "index.json", "index/package.json"],
+      [
+        true,
+        "index",
+        "index/tsconfig.json",
+        "index.json",
+        "index/package.json",
+      ],
       [
         true,
         "open/folder",
@@ -264,7 +282,13 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
         "open/folder.json",
       ],
       // `exports` hides the field, and the longest pattern wins.
-      [true, "sealed", "sealed/root.json", "sealed.json", "sealed/package.json"],
+      [
+        true,
+        "sealed",
+        "sealed/root.json",
+        "sealed.json",
+        "sealed/package.json",
+      ],
       [
         true,
         "mapped/strict",
@@ -287,7 +311,13 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
         "mapped/package.json",
       ],
       // Without a value, `exports` hides nothing.
-      [true, "nulled", "nulled/base.json", "nulled.json", "nulled/package.json"],
+      [
+        true,
+        "nulled",
+        "nulled/base.json",
+        "nulled.json",
+        "nulled/package.json",
+      ],
       // What only Node can decide, reported as unproven.
       [false, "typed", "typed/conf.json", "typed/package.json", "typed/conf"],
       [
@@ -366,7 +396,10 @@ export const test_tsconfig_entry_reads_configs_by_typescript_gos_rules =
       "exact",
       (file, kind) => kinds.push([file, kind]),
     );
-    assert.equal(kinds.at(-1)![0], path.join(modules, "exact", "settings.json"));
+    assert.equal(
+      kinds.at(-1)![0],
+      path.join(modules, "exact", "settings.json"),
+    );
     assert.deepEqual(
       kinds.filter(([file]) =>
         file.startsWith(path.join(modules, "node_modules")),

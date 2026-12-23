@@ -13,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Ask with no readers, with each kind of reader record, and with a reader
  *    directory that is a file or a link. Only the ended reader's record goes,
  *    and one a machine crash emptied. No reader registers through the link.
- * 2. Register readers that differ in one part of their identity: each gets its
- *    own record, and the one of an ended reader goes.
+ * 2. Register readers that differ in one part of their identity: each gets its own
+ *    record, and the one of an ended reader goes.
  * 3. Put another process's record into this process's own reservation: the next
  *    registration refuses it.
  *

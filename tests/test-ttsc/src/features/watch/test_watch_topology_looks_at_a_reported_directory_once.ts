@@ -19,8 +19,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * bases each asked for the same directories again.
  *
  * 1. Report the members of a project with nested, linked and empty directories:
- *    each directory is listed once, and the whole refresh keeps the observations
- *    it began with.
+ *    each directory is listed once, and the whole refresh keeps the
+ *    observations it began with.
  * 2. Walk the patterns over a listing that is older than a directory in it: the
  *    next question finds that directory.
  *
@@ -126,13 +126,7 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
     found.map(({ directory }) => name(directory)).sort(),
   );
   assert.deepEqual(answers, [
-    [
-      "app/src",
-      "app/src/a",
-      "app/src/a/b",
-      "app/src/empty",
-      "app/src/linked",
-    ],
+    ["app/src", "app/src/a", "app/src/a/b", "app/src/empty", "app/src/linked"],
     ["app/src/late"],
     [],
   ]);

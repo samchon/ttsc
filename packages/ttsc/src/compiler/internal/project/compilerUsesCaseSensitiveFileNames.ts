@@ -48,7 +48,10 @@ import { resolveSourceBuildCachePaths } from "../../../plugin/internal/source/re
  */
 export function compilerUsesCaseSensitiveFileNames(
   props: {
-    /** Explicit cache root; absence uses environment or workspace-local selection. */
+    /**
+     * Explicit cache root; absence uses environment or workspace-local
+     * selection.
+     */
     cacheDir?: string;
 
     /** Compile environment; absence uses the current process environment. */

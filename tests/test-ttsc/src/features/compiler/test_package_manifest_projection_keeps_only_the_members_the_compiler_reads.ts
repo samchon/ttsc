@@ -15,7 +15,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * compiler read, so editing `scripts` rebuilt a whole project.
  *
  * 1. Project a manifest, then the same manifest with members the compiler never
- *    reads edited, added, reordered or reformatted, and with a byte-order mark.
+ *    reads edited, added, reordered or reformatted, and with a byte-order
+ *    mark.
  * 2. Edit each member the compiler reads, and duplicate, re-case or escape-spell
  *    one; the projection names its compiler line.
  * 3. Project text that is not a JSON object, not valid UTF-8, UTF-16, escapes a

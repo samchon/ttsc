@@ -10,10 +10,10 @@ import { projectModules } from "../../../../internal/unplugin/internal/transform
  * sessions.
  *
  * Rollup's watcher repeats a build phase, and disposing on that repeat is
- * samchon/ttsc#1301. A config array runs one build after another in one process,
- * and disposing between them compiled the program once per entry
- * (samchon/ttsc#2568). `this.meta.watchMode` separates the two sessions, so both
- * ends are fired with the value Rollup hands them.
+ * samchon/ttsc#1301. A config array runs one build after another in one
+ * process, and disposing between them compiled the program once per entry
+ * (samchon/ttsc#2568). `this.meta.watchMode` separates the two sessions, so
+ * both ends are fired with the value Rollup hands them.
  *
  * 1. Deliver a module in a watching build, rebuild, and assert one compile.
  * 2. Close the watcher, run one-shot builds of this plugin and of a second

@@ -110,16 +110,13 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     [Date.now() + 5_000, [at("types")]],
     [0, [at("types"), at("shared", "entered")]],
   ] as const)
-    assert.deepEqual(
-      unresolvedImportPlaces(directive, at("project"), since),
-      [
-        ...directories.map((location) => ({
-          kind: "directory",
-          path: location,
-        })),
-        { kind: "file", path: at("shared", "entered.d.ts") },
-      ],
-    );
+    assert.deepEqual(unresolvedImportPlaces(directive, at("project"), since), [
+      ...directories.map((location) => ({
+        kind: "directory",
+        path: location,
+      })),
+      { kind: "file", path: at("shared", "entered.d.ts") },
+    ]);
   assert.deepEqual(
     unresolvedImportPlaces(
       ["error TS6053: File '../base/tsconfig.json' not found."],

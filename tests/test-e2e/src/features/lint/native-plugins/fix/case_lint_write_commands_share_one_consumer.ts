@@ -37,8 +37,8 @@ const FORMAT_NEVER_FILE = "format-never/semi.ts";
  * cascade reloads; sharing the project does not mean sharing a live Program
  * between commands. Canonical formatter controls execute in
  * TestFormatFixtureCorpus, and TestFormatPrettierConformance compares each rule
- * with the recorded output of Prettier; LSP transport retains
- * its separately named real sidecar connection.
+ * with the recorded output of Prettier; LSP transport retains its separately
+ * named real sidecar connection.
  *
  * @evidence contracts/testing.md#behavioral-verification Real auto-discovered fix publishes six exact builtin, contributor and generic grammar outputs with an unfixed warning and no compiler error; real format then publishes exact semicolons without changing any fixed file. The same format result removes the independently authored semicolon in format-never, admits the typed format-only export the descriptor evaluated without a native evaluation, and leaves all six fixed files unchanged. Both commands succeed, and original fixture bytes remain immutable.
  * @evidence contracts/testing.md#independent-expectations Copied original authored output files independently specify const cascades, safe and unsafe equality, contributor capitalization and TS/TSX/MTS/CTS generic grammar. The checked-in missing-semicolon source and canonical expected file specify format publication; pre-format observations independently pin format noninterference. Separate checked-in format-never input/output specify removal, and literal format/semi false establishes the admitted value; TestFormatBlockPropagatesPrettierOptionsToRule owns nonempty prefer-never normalization without evaluating another module.

@@ -30,16 +30,16 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    Go cache. Remove a binary before a load and one during it: each is built
  *    once more. Then load one and all of them unchanged, each time as a process
  *    that holds no binary yet.
- * 2. Compare V8's call counts of the shared preparations, the use times a
- *    repeated load writes, and what one edited source costs (samchon/ttsc#2770,
- *    #2772, #2776, #2779, #2787).
+ * 2. Compare V8's call counts of the shared preparations, the use times a repeated
+ *    load writes, and what one edited source costs (samchon/ttsc#2770, #2772,
+ *    #2776, #2779, #2787).
  * 3. Prepare a cache root directly: a Go command, `forget` and a build that waits
  *    for another builder end the sharing, a cache removed during that wait is
- *    created again, a refused root is not shared, and a root the caller named is
- *    left alone.
+ *    created again, a refused root is not shared, and a root the caller named
+ *    is left alone.
  * 4. Move the toolchain while Go selects one plugin: the recorded selection of
- *    another, checked before that, is asked again. Write a source at that moment:
- *    the load refuses it.
+ *    another, checked before that, is asked again. Write a source at that
+ *    moment: the load refuses it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole over real descriptors, sources and the default cache; V8 counts the calls without replacing a function.
  * @evidence contracts/testing.md#independent-expectations One preparation and two evaluator observations, one at each end, follow from the contract; the other counts must not depend on the number of plugins.
@@ -112,8 +112,9 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       query.env.GOCACHE,
       fs
         .readdirSync(binaries)
-        .filter((entry) => fs.existsSync(path.join(binaries, entry, binaryName)))
-        .length,
+        .filter((entry) =>
+          fs.existsSync(path.join(binaries, entry, binaryName)),
+        ).length,
     ]);
     fs.writeFileSync(
       path.join(query.cwd, query.args[query.args.indexOf("-o") + 1]!),

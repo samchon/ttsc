@@ -22,8 +22,8 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
  *    host: the first answer arrives unchanged, and the others are `unknown`.
  * 2. Let a barrier wait until the question is answered: both complete.
  * 3. Report builds without, with and again without an unresolved import: each
- *    crosses to the worker, which also looks for the imports no diagnostic names
- *    (#2231, #2449).
+ *    crosses to the worker, which also looks for the imports no diagnostic
+ *    names (#2231, #2449).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
  * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.

@@ -40,7 +40,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go unit runs the proxy over in-memory pipes with an authored source and a clock of its own; no editor, server or plugin process starts.
 func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
   const (
-    zero    = `"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}`
+    zero     = `"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}}`
     commands = `"documentFormattingProvider":true,"executeCommandProvider":{"commands":["ttsc.lint.fixAll","ttsc.custom","ttsc.none","ttsc.refuse","ttsc.fail","ttsc.format.document"]}`
     added    = `{"title":"Add import","kind":"quickfix"}`
     fixA     = `{"title":"fix file:///a.ts","kind":"source.fixAll.ttsc"}`
@@ -105,7 +105,7 @@ func TestLSPProxyAnswersWhatPluginsOwn(t *testing.T) {
     none, null   = "=" + `{"jsonrpc":"2.0","id":7,"result":[]}`, "=" + `{"jsonrpc":"2.0","id":7,"result":null}`
     kinds        = `{"codeActionKinds":["source.custom"]}`
   )
-  root := driver.ProxyOptions{SuppressedExecuteCommandIDs: []string{"ttsc.lint.fixAll", "ttsc.none"},ExecuteCommandIDPrefix: "ttsc.root."}
+  root := driver.ProxyOptions{SuppressedExecuteCommandIDs: []string{"ttsc.lint.fixAll", "ttsc.none"}, ExecuteCommandIDPrefix: "ttsc.root."}
   type row struct {
     name         string
     options      driver.ProxyOptions

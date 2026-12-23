@@ -20,14 +20,14 @@ import { guardUnitProcesses } from "../../../../utils/src/internal/guardUnitProc
  *
  * 1. Guard a module object of its own, call each start with and without arguments,
  *    and require a refusal that names the case and the command.
- * 2. Require the refusals of the open case only, and nothing of an earlier one. The
- *    runner hears of a refusal as it happens.
+ * 2. Require the refusals of the open case only, and nothing of an earlier one.
+ *    The runner hears of a refusal as it happens.
  * 3. Start a program through both module systems in a thread that evaluates its
  *    source, which skips `--import`, in one that loads a file, and in one with
  *    flags of its own.
- * 4. Let the product's own observation ask about an empty Windows directory in this
- *    guarded thread, and require the policy of a new directory. Change each word
- *    of the query and require the refusal.
+ * 4. Let the product's own observation ask about an empty Windows directory in
+ *    this guarded thread, and require the policy of a new directory. Change
+ *    each word of the query and require the refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification The guard replaces the functions of an object the case supplies, and the case calls them as a product would.
  * @evidence contracts/testing.md#independent-expectations Node's documentation names the seven functions; its asynchronous ones build a ChildProcess and call its spawn method with the file and argv, whose first entry is the program itself.

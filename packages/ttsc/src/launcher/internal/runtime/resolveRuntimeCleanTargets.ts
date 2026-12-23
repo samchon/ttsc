@@ -15,8 +15,8 @@ import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
  * entry whose owners are all provably gone goes, and so does the trash of
  * retired runs (`RuntimeTrash`), which no process owns. A run without an owner
  * record may still belong to an older executable that does not use the lock, so
- * for a month it is kept alongside live and unreadable owners. When nothing is kept, the
- * whole runtime directory goes.
+ * for a month it is kept alongside live and unreadable owners. When nothing is
+ * kept, the whole runtime directory goes.
  *
  * Call while holding `withRuntimeDirectoryLock` for this runtime root, so a new
  * cooperating run cannot appear between inspection and removal. Physical

@@ -1,13 +1,13 @@
 package driver_test
 
 import (
-	"encoding/json"
-	"os"
-	"path/filepath"
-	"slices"
-	"testing"
+  "encoding/json"
+  "os"
+  "path/filepath"
+  "slices"
+  "testing"
 
-	"github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
 // TestIncludePatternsSelectTheRecordedFiles holds the pinned compiler to the
@@ -26,51 +26,51 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Hidden, package, excluded and same-named nested directories, literals behind a wildcard, and a preset whose members a null resets.
 // @evidence contracts/testing.md#execution-ownership One in-process Go unit over an owned temporary project.
 func TestIncludePatternsSelectTheRecordedFiles(t *testing.T) {
-	t.Setenv(driver.LinkedPluginsEnv, "")
-	text, err := os.ReadFile(filepath.Join("..", "fixtures", "unit", "include-expansion.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recorded struct {
-		Files    []string
-		Projects []struct {
-			Name     string
-			Preset   json.RawMessage
-			Config   json.RawMessage
-			Selected []string
-		}
-	}
-	if err := json.Unmarshal(text, &recorded); err != nil {
-		t.Fatal(err)
-	}
-	if len(recorded.Projects) == 0 {
-		t.Fatal("no recorded project")
-	}
-	root := t.TempDir()
-	for _, file := range recorded.Files {
-		writeProjectFile(t, root, file, "export {};\n")
-	}
-	for _, project := range recorded.Projects {
-		if project.Preset != nil {
-			writeProjectFile(t, root, "presets/base.json", string(project.Preset))
-		}
-		writeProjectFile(t, root, "tsconfig.json", string(project.Config))
-		prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{TsgoArgs: []string{"--noLib", "true"}})
-		if err != nil || prog == nil || len(diags) != 0 {
-			t.Fatalf("%s: %v %#v", project.Name, err, diags)
-		}
-		selected := []string{}
-		for _, file := range prog.ParsedConfig.FileNames() {
-			name, err := filepath.Rel(root, filepath.FromSlash(string(file)))
-			if err != nil {
-				t.Fatal(err)
-			}
-			selected = append(selected, filepath.ToSlash(name))
-		}
-		prog.Close()
-		slices.Sort(selected)
-		if !slices.Equal(selected, project.Selected) {
-			t.Errorf("%s: selected %v, want %v", project.Name, selected, project.Selected)
-		}
-	}
+  t.Setenv(driver.LinkedPluginsEnv, "")
+  text, err := os.ReadFile(filepath.Join("..", "fixtures", "unit", "include-expansion.json"))
+  if err != nil {
+    t.Fatal(err)
+  }
+  var recorded struct {
+    Files    []string
+    Projects []struct {
+      Name     string
+      Preset   json.RawMessage
+      Config   json.RawMessage
+      Selected []string
+    }
+  }
+  if err := json.Unmarshal(text, &recorded); err != nil {
+    t.Fatal(err)
+  }
+  if len(recorded.Projects) == 0 {
+    t.Fatal("no recorded project")
+  }
+  root := t.TempDir()
+  for _, file := range recorded.Files {
+    writeProjectFile(t, root, file, "export {};\n")
+  }
+  for _, project := range recorded.Projects {
+    if project.Preset != nil {
+      writeProjectFile(t, root, "presets/base.json", string(project.Preset))
+    }
+    writeProjectFile(t, root, "tsconfig.json", string(project.Config))
+    prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{TsgoArgs: []string{"--noLib", "true"}})
+    if err != nil || prog == nil || len(diags) != 0 {
+      t.Fatalf("%s: %v %#v", project.Name, err, diags)
+    }
+    selected := []string{}
+    for _, file := range prog.ParsedConfig.FileNames() {
+      name, err := filepath.Rel(root, filepath.FromSlash(string(file)))
+      if err != nil {
+        t.Fatal(err)
+      }
+      selected = append(selected, filepath.ToSlash(name))
+    }
+    prog.Close()
+    slices.Sort(selected)
+    if !slices.Equal(selected, project.Selected) {
+      t.Errorf("%s: selected %v, want %v", project.Name, selected, project.Selected)
+    }
+  }
 }

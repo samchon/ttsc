@@ -13,8 +13,8 @@ type Answer = { files: string[]; places: UnresolvedImportPlace[] };
  * Verifies the compiler's late answer is applied to the imports it was asked
  * about and to no others.
  *
- * 1. Fail the question: it is reported once and not repeated before the next
- *    build reports the same imports, which asks again.
+ * 1. Fail the question: it is reported once and not repeated before the next build
+ *    reports the same imports, which asks again.
  * 2. Report other imports while a question is open: neither its answer nor its
  *    failure counts, and the new imports are asked for.
  * 3. Close while a question is open: neither an answer nor a failure does

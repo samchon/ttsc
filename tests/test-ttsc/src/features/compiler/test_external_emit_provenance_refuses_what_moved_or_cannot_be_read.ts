@@ -8,8 +8,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies an emit proves nothing when its premises moved or could not be read.
  *
- * A stored build is served by the owners this adapter names. If the compiler,
- * a response file or a source link changes while the build runs, or the command
+ * A stored build is served by the owners this adapter names. If the compiler, a
+ * response file or a source link changes while the build runs, or the command
  * has a layout the prediction does not know, a wrong owner would let ttsx run a
  * stale output. The build itself must still run once and keep its status.
  *
@@ -149,8 +149,7 @@ export function test_external_emit_provenance_refuses_what_moved_or_cannot_be_re
     },
     {
       name: "response-after",
-      proof:
-        /^Compiler response file changed during post-emission inspection/,
+      proof: /^Compiler response file changed during post-emission inspection/,
       asked: true,
       args: response,
       answer: (answer, { emitted, root }) => {

@@ -5,7 +5,8 @@ import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/com
 import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEnvelopeFixture";
 
 /**
- * Verifies the transform envelope decoder fails on the fields it may not repair.
+ * Verifies the transform envelope decoder fails on the fields it may not
+ * repair.
  *
  * Output without source text would publish garbage. A garbled completeness
  * marker, host failure report or resident difference would claim more than the
@@ -38,7 +39,9 @@ export function test_transform_envelope_refuses_unusable_fields(): void {
   const entry = "ttsc: invalid native host-observation failure entry";
   const difference = "ttsc: invalid resident transform difference";
   const field = (name: string, message: string, values: readonly unknown[]) =>
-    values.map((value) => [{ typescript: {}, [name]: value }, message] as const);
+    values.map(
+      (value) => [{ typescript: {}, [name]: value }, message] as const,
+    );
   for (const [envelope, message] of [
     [NativeTransformEnvelopeFixture.missingSource, source],
     [NativeTransformEnvelopeFixture.arraySource, source],
@@ -89,5 +92,8 @@ export function test_transform_envelope_refuses_unusable_fields(): void {
       );
     });
   if (failures.length !== 0)
-    throw new AggregateError(failures, "Unusable envelope fields were accepted");
+    throw new AggregateError(
+      failures,
+      "Unusable envelope fields were accepted",
+    );
 }

@@ -19,8 +19,8 @@ import path from "node:path";
 export namespace LspCompletionPublication {
   /**
    * Wait for generation one's terminal producer result, rejecting actual native
-   * failure, trace corruption or child close without that observation. A pending
-   * wait reads the trace again every `rescan` milliseconds.
+   * failure, trace corruption or child close without that observation. A
+   * pending wait reads the trace again every `rescan` milliseconds.
    *
    * @evidence contracts/common.md#principled-implementation Registering the watcher before replaying complete newline-delimited records covers publication both before and after admission. Only schema-one matching producer/cwd/generation events end the wait; publication errors and actual close stay distinct from absence.
    * @evidence contracts/common.md#clear-and-simple-design One scan and one terminal settle operation share watcher and timer cleanup. The timer only requests a scan.

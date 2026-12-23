@@ -13,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * unrelated Go root must use its own content identity.
  *
  * 1. Describe two installs of one platform package with the same SDK version.
- * 2. Compare their identities, also through a directory link, and verify the reader
- *    only touches two files.
+ * 2. Compare their identities, also through a directory link, and verify the
+ *    reader only touches two files.
  * 3. Change the version inputs and offer a foreign or unreadable root.
  * 4. Take away each part of the identity, one at a time, and require a witness of
  *    the refusal.

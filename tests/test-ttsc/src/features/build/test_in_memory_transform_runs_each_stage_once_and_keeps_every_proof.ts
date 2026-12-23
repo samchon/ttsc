@@ -15,9 +15,9 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * Verifies which programs an in-memory transform runs, what each is told, and
  * what the answer still proves about its inputs.
  *
- * Bundlers reuse an answer while its inputs stand. An input that is lost between
- * two stages serves stale code forever, and a stage that runs after a failed
- * check serves code the user's rules refused.
+ * Bundlers reuse an answer while its inputs stand. An input that is lost
+ * between two stages serves stale code forever, and a stage that runs after a
+ * failed check serves code the user's rules refused.
  *
  * 1. Transform with each population of checks and hosts.
  * 2. Fail each stage by its status, by a signal and by a refused start.
@@ -176,7 +176,13 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       ["banner", "lint"],
       ["banner", "lint"],
     ],
-    ["nothing but such a check", [inside], ["lint transform"], ["lint"], ["lint"]],
+    [
+      "nothing but such a check",
+      [inside],
+      ["lint transform"],
+      ["lint"],
+      ["lint"],
+    ],
     [
       "an executable host leaves the check to its own binary",
       [inside, banner, compile],
@@ -303,7 +309,12 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
       );
     });
   for (const [program, plugins, answer, message] of [
-    ["lint check", [lint], { error: new Error("ENOENT") }, /check: failed to spawn .*lint: ENOENT/],
+    [
+      "lint check",
+      [lint],
+      { error: new Error("ENOENT") },
+      /check: failed to spawn .*lint: ENOENT/,
+    ],
     [
       "compile transform",
       [compile],
@@ -390,7 +401,9 @@ export function test_in_memory_transform_runs_each_stage_once_and_keeps_every_pr
   );
 
   // One plugin that does not declare its reads may have read any variable.
-  const declares = (host: ITtscLoadedNativePlugin): ITtscLoadedNativePlugin => ({
+  const declares = (
+    host: ITtscLoadedNativePlugin,
+  ): ITtscLoadedNativePlugin => ({
     ...host,
     capabilities: { environmentInputs: true },
   });

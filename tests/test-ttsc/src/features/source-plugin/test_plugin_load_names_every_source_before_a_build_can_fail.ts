@@ -19,8 +19,8 @@ import type { answerCommands } from "../../internal/answerCommands";
  *
  * 1. Load a host with a replaced module, a contributor and a linked package, and
  *    collect what each handoff names and what Go had done by then.
- * 2. Load again unchanged, then edit each source; only an edit builds, and the load
- *    after the last one starts nothing.
+ * 2. Load again unchanged, then edit each source; only an edit builds, and the
+ *    load after the last one starts nothing.
  * 3. Lose Go, let Go refuse the metadata, and fail the build over one edit; the
  *    named folders stay the same, and the next good load recovers.
  *

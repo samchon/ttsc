@@ -209,10 +209,10 @@ export class ResidentTransformProcess {
    * Fail with the host's own cause after one of its pipes ended or broke.
    *
    * A dying host closes its pipes before Node learns its exit code, and stdout
-   * can end before the panic text is read from stderr. The child's `close` comes
-   * after all of them, so the waiting requests settle there. A host that lives
-   * on, or a descendant that holds its stderr, never lets `close` come; the
-   * grace period bounds the wait for those.
+   * can end before the panic text is read from stderr. The child's `close`
+   * comes after all of them, so the waiting requests settle there. A host that
+   * lives on, or a descendant that holds its stderr, never lets `close` come;
+   * the grace period bounds the wait for those.
    *
    * @param broken The pipe's error, which stays the cause unless the host turns
    *   out to have died of something else.

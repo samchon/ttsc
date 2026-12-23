@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Tell a refused place from a failed write, and fail a write.
  * 5. Read the timestamps a cache entry can carry.
  * 6. Mark a cache as chosen, twice and over a folder in the marker's place. Offer
- *    linked folders to each owner that writes, and require the target untouched.
+ *    linked folders to each owner that writes, and require the target
+ *    untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production placement, layout check and metadata writer act on real folders, links and files.
  * @evidence contracts/testing.md#independent-expectations The owner of each layout, the refusal of each location and each timestamp are literals.

@@ -14,8 +14,8 @@ import { javascriptRuntimeCapabilities } from "./javascriptRuntimeCapabilities";
  *   runtime be answered across processes (#1723).
  * @param additionalProjectRoots Consumer roots excluded from probe scratch.
  * @param host The runtime of this process, asked when no environment names one.
- * @throws {CommandDeadlineError} A candidate did not answer in time. The next one
- *   would be another runtime than the one asked for.
+ * @throws {CommandDeadlineError} A candidate did not answer in time. The next
+ *   one would be another runtime than the one asked for.
  * @evidence contracts/common.md#principled-implementation Ordered candidates are accepted only after an actual runtime probe reports non-Bun registerHooks support and its absolute executable; names alone do not establish the loader capability.
  * @evidence contracts/common.md#clear-and-simple-design Candidate precedence and duplicate suppression remain here, while the shared probe owns launch, capability parsing and freshness policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The node spelling is a supported final discovery candidate, not an assumed successful runtime; incompatible candidates are skipped without patching modules or globals.

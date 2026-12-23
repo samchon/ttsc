@@ -17,7 +17,8 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next.
- * 4. Let a refused case wait without end, and require its failure and no later run.
+ * 4. Let a refused case wait without end, and require its failure and no later
+ *    run.
  * 5. End the pipe as POSIX and as Windows do, and fail it in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state, the guard and the trace, and reads what arrives there.
@@ -57,7 +58,8 @@ export const test_throws_then_returns = () => { host.ran.push("then_returns"); }
   return new Promise(() => {});
 };
 export const test_waits_then_returns = () => host.ran.push("after_wait");`,
-    test_exit_code: "export const test_exit_code = () => { host.state.exitCode = 3; };",
+    test_exit_code:
+      "export const test_exit_code = () => { host.state.exitCode = 3; };",
     test_changes: `export const test_changes = async () => {
   const { env } = host.state;
   env.ADDED = "1";

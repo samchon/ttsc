@@ -35,8 +35,8 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  *
  * A build names the binary it published in `added`. Its bytes are added to what
  * the last pass left, and the entries are read again only when the sum passes
- * the limit (samchon/ttsc#2794). A build killed between its publication and this
- * call leaves its binary uncounted until the daily pass.
+ * the limit (samchon/ttsc#2794). A build killed between its publication and
+ * this call leaves its binary uncounted until the daily pass.
  *
  * Payload deletion acquires the same v3 per-key lease as a builder. A task
  * retired while it was still running remains protected until its exact
@@ -149,8 +149,8 @@ const PLUGIN_CACHE_SIZE_FILE = ".gc-size";
  * The size is unknown, and so `Infinity`, when the entry or the file cannot be
  * read, and when no line belongs to the marker: another version of ttsc then
  * made the last pass and counted no binary. Two passes that overlap both leave
- * a line. The larger one is taken, since the pass that emptied the file last saw
- * every binary without a line.
+ * a line. The larger one is taken, since the pass that emptied the file last
+ * saw every binary without a line.
  */
 function addPluginCacheSize(root: string, added: string): number {
   try {
@@ -599,8 +599,8 @@ function removeUnusedLockRoot(
 
 /**
  * Acquire a key to delete what it protects. One generation whose qualified
- * holder ended may be retired before one acquisition retry, and so may a lock of
- * the oldest protocol, as a build does. A deadline or missing owner never
+ * holder ended may be retired before one acquisition retry, and so may a lock
+ * of the oldest protocol, as a build does. A deadline or missing owner never
  * authorizes GC stealing.
  */
 function acquireForRemoval(lockDir: string): PluginBuildLockLease | null {

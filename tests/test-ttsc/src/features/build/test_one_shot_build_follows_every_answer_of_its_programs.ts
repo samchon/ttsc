@@ -21,8 +21,8 @@ import { signDiagnosticsReceipt } from "../../internal/signDiagnosticsReceipt";
  *
  * 1. Run each population of plugins with and without emit; every program passes.
  * 2. End each program in failure, with and without the receipt that says it
- *    reported the whole Program, by a signal, and by a refused start.
- *    Ask for the files the rules read, and run a flag that needs no project.
+ *    reported the whole Program, by a signal, and by a refused start. Ask for
+ *    the files the rules read, and run a flag that needs no project.
  * 3. Read the compiler's report: diagnostics, and the emitted files a verbose
  *    build lists but a quiet one hides.
  *
@@ -114,7 +114,11 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
         const receipt =
           answer.receipt === undefined
             ? ""
-            : signDiagnosticsReceipt(args, env, answer.receipt === "own" ? 7 : 8);
+            : signDiagnosticsReceipt(
+                args,
+                env,
+                answer.receipt === "own" ? 7 : 8,
+              );
         const ended = answer.error === undefined && answer.signal === undefined;
         return {
           ...(answer.error === undefined ? {} : { error: answer.error }),
@@ -212,14 +216,7 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       ["lint check", "audit check", "compile build"],
       0,
     ],
-    [
-      "format writes and ends",
-      [lint, compile],
-      format,
-      {},
-      ["lint format"],
-      0,
-    ],
+    ["format writes and ends", [lint, compile], format, {}, ["lint format"], 0],
     [
       "fix edits, then builds",
       [lint],
@@ -269,7 +266,14 @@ export function test_one_shot_build_follows_every_answer_of_its_programs(): void
       2,
     ],
     // 2. One program fails. Nothing is written after it.
-    ["the compiler's errors", [], emit, { "tsc emit guarded": broken }, ["tsc emit guarded"], 2],
+    [
+      "the compiler's errors",
+      [],
+      emit,
+      { "tsc emit guarded": broken },
+      ["tsc emit guarded"],
+      2,
+    ],
     [
       "a whole failed check",
       [lint, audit, compile],

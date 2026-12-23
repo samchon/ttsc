@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Capture three sources twice, each time under a newly opened store.
  * 2. Edit one source, add a fourth, then stop selecting one.
- * 3. Write a source after the store's reference, give it an old modification
- *    time, and capture it twice.
+ * 3. Write a source after the store's reference, give it an old modification time,
+ *    and capture it twice.
  * 4. Capture a shared directory's file, and one beside that directory, for two
  *    projects.
  *

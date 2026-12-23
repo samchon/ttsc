@@ -4,17 +4,18 @@
  * Polling schedules inspection without defining a completion deadline. The
  * first inspections are one turn of the event loop apart, since most conditions
  * are met by work this process has queued already, and later ones at most 100
- * ms, so such a condition costs no polling interval. The predicate
- * must accept only a qualified publication. The caller supplies a terminal
- * check for an unmet condition and a cancellation signal, and still owns
- * original process/native joins before releasing observed inputs. Failure keeps
- * its original cause under the named observation. Cancellation stops this
+ * ms, so such a condition costs no polling interval. The predicate must accept
+ * only a qualified publication. The caller supplies a terminal check for an
+ * unmet condition and a cancellation signal, and still owns original
+ * process/native joins before releasing observed inputs. Failure keeps its
+ * original cause under the named observation. Cancellation stops this
  * observation; it does not certify that an in-flight predicate's underlying
  * operation or its descendants have retired.
  *
  * An owner without a terminal condition limits the unmet inspections by
  * `turns`. Each inspection follows a turn of this process, so a stalled runner
- * uses none of them up, as it would a time limit. 300 turns wait half a minute.
+ * uses none of them up, as it would a time limit. 300 turns wait half a
+ * minute.
  *
  * `delay` replaces the timer of the later inspections and returns how to cancel
  * one, so the unit of this operation decides when time passes.

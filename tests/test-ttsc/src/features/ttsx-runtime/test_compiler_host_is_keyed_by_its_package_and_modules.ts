@@ -42,7 +42,12 @@ export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
   const requested = (change: Partial<Options> = {}): Request => {
     const requests: Request[] = [];
     const binary = buildNativeCompiler(
-      { cacheBaseDir: root, env: { GOFLAGS: "-mod=mod" }, packageRoot, ...change },
+      {
+        cacheBaseDir: root,
+        env: { GOFLAGS: "-mod=mod" },
+        packageRoot,
+        ...change,
+      },
       (request) => {
         requests.push(request);
         return at("host");
@@ -54,28 +59,32 @@ export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
   };
 
   // 1. The whole module text is the token, so any dependency moves it.
-  const modules = "module example.com/ttsc\n\nrequire example.com/other v1.0.0\n";
+  const modules =
+    "module example.com/ttsc\n\nrequire example.com/other v1.0.0\n";
   write("installed/ttsc/package.json", '{"version":"1.2.3"}');
   write("installed/ttsc/go.mod", modules);
   const { overlayDirs, ...request } = requested({ cacheDir: at("cache") });
-  assert.deepEqual({ ...request, env: { ...request.env } }, {
-    baseDir: root,
-    // The code that composes the build is this checkout's, not the package's.
-    buildLabel: JSON.parse(
-      fs.readFileSync(
-        path.join(TestProject.WORKSPACE_ROOT, "packages/ttsc/package.json"),
-        "utf8",
-      ),
-    ).version,
-    cacheDir: at("cache"),
-    env: { GOFLAGS: "-mod=mod" },
-    label: "compiler host",
-    pluginName: "ttsc",
-    quiet: true,
-    source: path.join(packageRoot, "cmd", "ttsc"),
-    ttscVersion: "1.2.3",
-    tsgoVersion: modules,
-  });
+  assert.deepEqual(
+    { ...request, env: { ...request.env } },
+    {
+      baseDir: root,
+      // The code that composes the build is this checkout's, not the package's.
+      buildLabel: JSON.parse(
+        fs.readFileSync(
+          path.join(TestProject.WORKSPACE_ROOT, "packages/ttsc/package.json"),
+          "utf8",
+        ),
+      ).version,
+      cacheDir: at("cache"),
+      env: { GOFLAGS: "-mod=mod" },
+      label: "compiler host",
+      pluginName: "ttsc",
+      quiet: true,
+      source: path.join(packageRoot, "cmd", "ttsc"),
+      ttscVersion: "1.2.3",
+      tsgoVersion: modules,
+    },
+  );
   assert.notEqual(overlayDirs!.length, 0, "the host links ttsc's own modules");
 
   // 2. Metadata that cannot be read gets a label, never another build.
@@ -113,7 +122,10 @@ export function test_compiler_host_is_keyed_by_its_package_and_modules(): void {
   }
 
   // 4. The project's compiler decides, unless the caller already asked it.
-  write("node_modules/typescript/package.json", '{"name":"typescript","version":"7.0.2"}');
+  write(
+    "node_modules/typescript/package.json",
+    '{"name":"typescript","version":"7.0.2"}',
+  );
   assert.throws(() => requested(), /requires TypeScript 7\.1 or later/);
   assert.equal(requested({ line: "7.1" }).baseDir, root);
 }

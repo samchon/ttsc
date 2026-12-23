@@ -33,7 +33,8 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param root The project's directory.
  * @param since When the traced run began.
  * @param files The resolved paths of the Program the traced run loaded.
- * @param cwd The directory the run started in, from which its errors name files.
+ * @param cwd The directory the run started in, from which its errors name
+ *   files.
  * @evidence contracts/common.md#principled-implementation Every place comes from the compiler's own lookup of an import or a reference it did not find; a manifest changed since the run began is stamped as moved, because the run may have read either state.
  * @evidence contracts/common.md#clear-and-simple-design One pass collects each unresolved import's section and turns its lines into places; running the compiler belongs to the caller.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No resolution rule is reproduced; the two error sentences read are pinned against the compiler by a Go unit, as the trace is.

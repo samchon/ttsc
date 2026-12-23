@@ -11,8 +11,8 @@ import { predictCompiledOutputs } from "../../../../../packages/ttsc/src/compile
  * source, and then ttsx runs the wrong file.
  *
  * 1. Predict sources of every extension under a relocated layout.
- * 2. Predict sources beside, above and in another case than the root, and under
- *    a root whose name takes more bytes than characters.
+ * 2. Predict sources beside, above and in another case than the root, and under a
+ *    root whose name takes more bytes than characters.
  * 3. Predict under options that write elsewhere or write no JavaScript.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production predictor with literal options and paths of the running platform and compares every predicted name.
@@ -71,9 +71,10 @@ export function test_compiled_outputs_are_named_as_typescript_names_them(): void
   ];
   assert.deepEqual(
     rows.map(([compilerOptions, source]) =>
-      predictCompiledOutputs({ compilerOptions }, base)(
-        path.join(base, source),
-      ),
+      predictCompiledOutputs(
+        { compilerOptions },
+        base,
+      )(path.join(base, source)),
     ),
     rows.map(([, , outputs]) => outputs.map((file) => path.join(base, file))),
   );

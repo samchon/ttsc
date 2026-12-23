@@ -91,7 +91,11 @@ export async function test_place_watch_asks_its_places_whatever_its_watches_say(
       [root, true],
       [path.join(base, "other"), false],
     ] as const) {
-      assert.equal(watch.hear(location), false, "a directory above is no place");
+      assert.equal(
+        watch.hear(location),
+        false,
+        "a directory above is no place",
+      );
       assert.equal(watch.pending, asks, location);
       await turn();
     }

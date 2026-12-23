@@ -14,8 +14,8 @@ import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/
  *    satisfy the reading any more.
  * 3. Observe without a witness and check a record that holds nothing.
  * 4. Check two records that expect different values in one batch: one observation,
- *    two verdicts. Change the variable: the batch keeps its observation, while a
- *    fresh one, and a check without any, reverse the verdicts.
+ *    two verdicts. Change the variable: the batch keeps its observation, while
+ *    a fresh one, and a check without any, reverse the verdicts.
  *
  * @evidence contracts/testing.md#behavioral-verification addEnvironment and holds keep the observed value through a later change and permanently refuse conflicting repeated observations. A batch lends its observation to a second record, never its verdict.
  * @evidence contracts/testing.md#independent-expectations The table states each verdict from the variable naming rule of the system and the authored values; none is calculated from witness internals.

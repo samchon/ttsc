@@ -36,8 +36,8 @@ export interface IGoBuildCachePruneOptions {
   now?: number;
 
   /**
-   * Told each time the collector resolves its root, measures one bucket or takes
-   * a snapshot of all objects, for a caller that measures its work.
+   * Told each time the collector resolves its root, measures one bucket or
+   * takes a snapshot of all objects, for a caller that measures its work.
    *
    * @evidence contracts/common.md#principled-implementation Resolving the root is the first work a pass that is not due must avoid, and reading a bucket the work an unchanged one must, so their counts are the measure.
    * @evidence contracts/common.md#clear-and-simple-design One callback names the step and carries nothing else.

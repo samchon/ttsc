@@ -671,10 +671,10 @@ export namespace TestProject {
   /**
    * Capture a real command while allowing the caller's event loop to serve
    * authenticated descendants. Launcher selection and environment precedence
-   * are shared with spawn. Each pipe is bounded to `options.maxBuffer`, 64MiB by
-   * default; overflow requests the original direct child's termination and still
-   * awaits its actual close.
-   * Arbitrary descendant lifetime remains the caller's responsibility.
+   * are shared with spawn. Each pipe is bounded to `options.maxBuffer`, 64MiB
+   * by default; overflow requests the original direct child's termination and
+   * still awaits its actual close. Arbitrary descendant lifetime remains the
+   * caller's responsibility.
    *
    * @evidence contracts/common.md#principled-implementation The original traced spawn runs exact argv and shared environment selection; byte-bounded pipes decode once after actual close and error/status/signal remain separate.
    * @evidence contracts/common.md#clear-and-simple-design One asynchronous sibling reuses the original process-input owner rather than copying tool defaults into consumers.

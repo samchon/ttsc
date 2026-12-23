@@ -20,7 +20,8 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  *    remains.
  * 3. Remember a completed empty run, then start again: no worker starts.
  * 4. Remember a project for another entry of the config: each entry and each
- *    plugin policy keeps its own answer, and a project that is gone is skipped.
+ *    plugin policy keeps its own answer, and a project that is gone is
+ *    skipped.
  * 5. Remember an equal list: its record keeps its file and gets a new use time.
  *    Any other record is replaced (samchon/ttsc#2459).
  *
@@ -161,11 +162,11 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
     );
 
     // 5. Only a list that differs from its record is written.
-    const inode = (file: string): bigint => fs.statSync(file, { bigint: true }).ino;
-    const listed = JSON.stringify([
-      path.join(root, "gone.json"),
-      dependency,
-    ].sort());
+    const inode = (file: string): bigint =>
+      fs.statSync(file, { bigint: true }).ino;
+    const listed = JSON.stringify(
+      [path.join(root, "gone.json"), dependency].sort(),
+    );
     const record = fs
       .readdirSync(store)
       .map((name) => path.join(store, name))
@@ -182,7 +183,12 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
       return moved;
     };
     assert.equal(replaced(listed), false, "an equal list stays in place");
-    for (const text of ["", "[]", '{"0":"gone"}', JSON.stringify([dependency])]) {
+    for (const text of [
+      "",
+      "[]",
+      '{"0":"gone"}',
+      JSON.stringify([dependency]),
+    ]) {
       assert.equal(replaced(text), true, `a record of ${text}`);
       assert.equal(fs.readFileSync(record, "utf8"), listed);
     }

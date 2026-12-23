@@ -18,13 +18,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    lives or its generation cannot be read, and not after its owner ended. The
  *    same holds for a lock of the oldest protocol, which goes a month after it
  *    was moved aside. A lock without an owner record keeps it, and so does a
- *    held one, which stays with its holder. A build whose lock was taken from it
- *    keeps the binary until it reports its end. A lock whose holder ended, or
- *    whose living holder released it, keeps nothing.
- * 2. A retired generation whose record names another generation, or that is a link,
- *    proves nothing: it stays, and so does the binary. The entry the caller is
- *    about to use stays. A reader of another process table keeps a binary for a
- *    month, and one that left no record keeps none (samchon/ttsc#2245).
+ *    held one, which stays with its holder. A build whose lock was taken from
+ *    it keeps the binary until it reports its end. A lock whose holder ended,
+ *    or whose living holder released it, keeps nothing.
+ * 2. A retired generation whose record names another generation, or that is a
+ *    link, proves nothing: it stays, and so does the binary. The entry the
+ *    caller is about to use stays. A reader of another process table keeps a
+ *    binary for a month, and one that left no record keeps none
+ *    (samchon/ttsc#2245).
  * 3. A retired generation of an ended holder goes with its holder file, unless one
  *    of its observers lives, left a malformed record, or cannot be listed in
  *    the generation itself. That of a living holder stays, that of a holder of

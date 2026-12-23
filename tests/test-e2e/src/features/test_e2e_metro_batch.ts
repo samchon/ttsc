@@ -104,10 +104,10 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * `test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources`,
  * and with a real Go to the source-publication preparation. The scripted tool
  * reports a private local SDK so the fixture can verify that its source-side
- * key names the actually published managed entry before exercising path and lock
- * refusal. Copied overlay selection follows the actual Go workspace's module
- * identity, independently of compact directory names. The same official Go
- * parser also contrasts quoted and bare original comment-prefix paths at the
+ * key names the actually published managed entry before exercising path and
+ * lock refusal. Copied overlay selection follows the actual Go workspace's
+ * module identity, independently of compact directory names. The same official
+ * Go parser also contrasts quoted and bare original comment-prefix paths at the
  * serializer boundary; these read-only commands do not compile another native
  * artifact. They add three official Go parser processes: copied-overlay
  * selection and the quoted/bare serializer contrast. The existing

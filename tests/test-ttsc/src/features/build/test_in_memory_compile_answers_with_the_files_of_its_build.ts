@@ -10,8 +10,8 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies an in-memory compile returns what its programs wrote or answered, and
- * leaves no file behind, however the build ends.
+ * Verifies an in-memory compile returns what its programs wrote or answered,
+ * and leaves no file behind, however the build ends.
  *
  * Plugins write their outputs themselves, so the compile hands them a private
  * directory. An output that lands in the project overwrites the user's own

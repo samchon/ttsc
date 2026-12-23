@@ -20,9 +20,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without a heartbeat and beside a native owner, and require nothing
  *    removed; then require the oldest object alone removed.
  * 4. Add objects within a day of a pass: only the changed buckets are read, again
- *    while another build may write there, in the seconds after a change, and when
- *    the record is damaged or older than the last pass. A pass starts once the
- *    sum passes the limit (samchon/ttsc#2794).
+ *    while another build may write there, in the seconds after a change, and
+ *    when the record is damaged or older than the last pass. A pass starts once
+ *    the sum passes the limit (samchon/ttsc#2794).
  * 5. Prune a cache that links to objects outside it, and require those kept.
  * 6. Prune after a future marker and verify the external hard-link target.
  * 7. Resolve caller-owned caches and verify the entries remain untouched.

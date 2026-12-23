@@ -45,8 +45,8 @@ import { runWatch } from "./watch/runWatch";
  * transaction against concurrent path replacement.
  *
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
- * @param output - Streams of the reports, those of the process by default.
- *   A watch always reports its cycles to the process.
+ * @param output - Streams of the reports, those of the process by default. A
+ *   watch always reports its cycles to the process.
  * @returns The selected lane's status, or `2` for an error caught by this
  *   entry.
  * @evidence contracts/common.md#principled-implementation Command and schema identities select the declared build, check, edit and cache lanes; emit tri-state and ordered passthrough values preserve compiler authority. Cleanup prevalidates the complete target population and protected physical identities before removals, without atomic replacement or rollback guarantees.

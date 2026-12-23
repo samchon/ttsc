@@ -19,8 +19,8 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  * 1. Adopt a parked build completely, then put the renames after each stop back.
  * 2. Clean the stopped run up as its launcher does, and request the build again
  *    with compilation forbidden.
- * 3. Do the same for a system cache, whose next claim recovers the run, and
- *    refuse a receipt with one part that is another build's.
+ * 3. Do the same for a system cache, whose next claim recovers the run, and refuse
+ *    a receipt with one part that is another build's.
  *
  * @evidence contracts/testing.md#behavioral-verification The production adoption makes the receipt and the moves, and the production cleanup, claim and request recover them. A fresh request reads the original output with compilation forbidden.
  * @evidence contracts/testing.md#independent-expectations An authored JavaScript string is the expected output, and the two renames alone order the states a stopped process can leave.

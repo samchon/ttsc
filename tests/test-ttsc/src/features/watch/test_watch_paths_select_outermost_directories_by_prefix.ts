@@ -25,8 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require exactly the first directory behind each link.
  * 5. Repeat the selection, name entries, retarget a link and require that the link
  *    index lists each parent once and asks again only about what was named.
- * 6. Doubt a directory above a listed one, then release both: each time the
- *    listed one is listed again.
+ * 6. Doubt a directory above a listed one, then release both: each time the listed
+ *    one is listed again.
  * 7. Ask about a non-ASCII name and about two names that differ only in case.
  *
  * @evidence contracts/testing.md#behavioral-verification The case calls outermostDirectories and the link index on real native directories and links and asserts the exact selected key sets and filesystem questions.

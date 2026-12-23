@@ -45,7 +45,9 @@ export function readProjectHostInputSnapshot(
   },
   observe: (
     files: readonly string[],
-  ) => Record<string, string> | undefined = HostInputMetadataSignatures.observeAll,
+  ) =>
+    | Record<string, string>
+    | undefined = HostInputMetadataSignatures.observeAll,
 ): {
   discovery?: ProjectPluginEntries.DiscoveryReadings;
   /** Discovery projections of the manifests discovery alone read. */

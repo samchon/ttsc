@@ -26,8 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    differs only in its files refreshes the watch alone.
  * 5. A part that may have missed a change withdraws the completeness of every
  *    later batch.
- * 6. Closing, waiting, a membership question and a terminal failure reach the
- *    part or the owner they are for.
+ * 6. Closing, waiting, a membership question and a terminal failure reach the part
+ *    or the owner they are for.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
@@ -351,8 +351,7 @@ function certainty(root: string): Rows {
       [
         "an input nobody can watch",
         [],
-        (watch) =>
-          watch.hearing("a").onProjectInputWatchUnavailable!(["docs"]),
+        (watch) => watch.hearing("a").onProjectInputWatchUnavailable!(["docs"]),
         ['unavailable ["docs"]'],
         false,
       ],

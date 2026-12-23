@@ -11,9 +11,9 @@ import { TestProject } from "../../../utils/src/TestProject";
  * The suite's own temporary parent lies inside the checkout, where the
  * repository's `pnpm-workspace.yaml` becomes every fixture's workspace. The
  * default ttsc cache then resolves to the repository's own `node_modules`,
- * which an earlier run may have filled, and `pnpm install` in a fixture installs
- * the repository instead. A project below the returned directory is a workspace
- * of its own.
+ * which an earlier run may have filled, and `pnpm install` in a fixture
+ * installs the repository instead. A project below the returned directory is a
+ * workspace of its own.
  *
  * @evidence contracts/common.md#principled-implementation The inherited directory is the one the suite saved before it bound its own, and its physical path decides whether it lies in the checkout.
  * @evidence contracts/common.md#clear-and-simple-design Projects, scenario parents and the session store take the place from this one rule.

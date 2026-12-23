@@ -26,10 +26,10 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * replaying those observations, so a hit observes no input to find it and keeps
  * one document per build configuration. The name is further split by the
  * environment variables the build's plugins recorded reading: a build is stored
- * and parked under the values of exactly the variables it read, and the variable
- * sets builds of a name read are registered beside its documents, so every value
- * keeps its own build. A request that cannot be named builds at once and stores
- * nothing (samchon/ttsc#2858).
+ * and parked under the values of exactly the variables it read, and the
+ * variable sets builds of a name read are registered beside its documents, so
+ * every value keeps its own build. A request that cannot be named builds at
+ * once and stores nothing (samchon/ttsc#2858).
  *
  * Storing a fresh build reads every output back and replays its proof, which
  * cost more than the build when it ran before the program started
@@ -171,14 +171,14 @@ export namespace RuntimeBuildCache {
    * proves the stored result, and only a result carrying replayable
    * observations is published. A name holds one document per value of the
    * environment variables a build recorded reading, read through
-   * `environmentValue`. Admission must
-   * validate the producer's extra input observations; the second argument is
-   * the output root that producer actually used. Cache IO or cache-admission
-   * failure costs reuse only. Errors thrown by the original build retain their
-   * normal failure policy. With `defer`, a fresh or adopted build returns
-   * before it is stored and the caller owns its publication. With `parkIn`, the
-   * run owner receives the park request through the private run directory,
-   * before any adoption takes a build from the store.
+   * `environmentValue`. Admission must validate the producer's extra input
+   * observations; the second argument is the output root that producer actually
+   * used. Cache IO or cache-admission failure costs reuse only. Errors thrown
+   * by the original build retain their normal failure policy. With `defer`, a
+   * fresh or adopted build returns before it is stored and the caller owns its
+   * publication. With `parkIn`, the run owner receives the park request through
+   * the private run directory, before any adoption takes a build from the
+   * store.
    *
    * A miss is produced by one run at a time. The producer holds the request's
    * admission from the miss until its build is stored or parked: inline, when

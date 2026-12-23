@@ -60,7 +60,12 @@ export namespace LexicalResolverThread {
     startup: IStartup,
   ): string[] {
     if (conditions !== undefined) {
-      const defaults = new Set(["node", "require", "node-addons", "module-sync"]);
+      const defaults = new Set([
+        "node",
+        "require",
+        "node-addons",
+        "module-sync",
+      ]);
       const result = conditions
         .filter((condition) => !defaults.has(condition))
         .map((condition) => `--conditions=${condition}`);

@@ -129,8 +129,8 @@ export namespace NativeSourcePackages {
 
     /**
      * Packages this load selected from proven inputs, by {@link selectionKey}. A
-     * build of the same inputs admits its packages from here instead of
-     * running the same `go list` again (samchon/ttsc#2779).
+     * build of the same inputs admits its packages from here instead of running
+     * the same `go list` again (samchon/ttsc#2779).
      */
     selections?: Map<string, Package>;
 
@@ -148,10 +148,10 @@ export namespace NativeSourcePackages {
   /**
    * Name one selected package by the content it was selected from.
    *
-   * One load has one set of Go variables, so what Go reads for a package is
-   * its module, the linked source copied to the entry, if any, and the
-   * toolchain and settings of the workspace. Names, not paths, make the copy a
-   * selection read and the copy a build compiles the same input.
+   * One load has one set of Go variables, so what Go reads for a package is its
+   * module, the linked source copied to the entry, if any, and the toolchain
+   * and settings of the workspace. Names, not paths, make the copy a selection
+   * read and the copy a build compiles the same input.
    *
    * @param props.module Digest of the owning module.
    * @param props.entry Package path below the module.

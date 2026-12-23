@@ -13,9 +13,9 @@ import { AuthoredOwnerThread } from "../../internal/AuthoredOwnerThread";
  * Verifies that the first host of a watch runs on the owner thread that was
  * opened before the host was known, and that a thread nobody took ends.
  *
- * The thread once started only with its host, after the watch had registered its
- * inputs, and the first build waited for it although the launcher had been idle
- * all that time (samchon/ttsc#2601).
+ * The thread once started only with its host, after the watch had registered
+ * its inputs, and the first build waited for it although the launcher had been
+ * idle all that time (samchon/ttsc#2601).
  *
  * 1. Prepare a thread twice, start two processes, and require one thread, taken by
  *    the first process with its host's options as the first command.

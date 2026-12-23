@@ -7,7 +7,8 @@ import { TestProject } from "../../../utils/src/TestProject";
 
 /**
  * Verifies the emit ownership index refuses a record that does not name exactly
- * one output for the source asked about, and accepts what only looks like that.
+ * one output for the source asked about, and accepts what only looks like
+ * that.
  *
  * Faults planted in these checks survived every case (samchon/ttsc#2780).
  *

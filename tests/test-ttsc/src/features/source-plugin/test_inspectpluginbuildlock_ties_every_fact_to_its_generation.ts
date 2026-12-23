@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Release the lock during a look, once with a successor: the look reports it
  *    released. An id that is unreadable for a moment is read again, and a place
  *    that cannot be asked is not free.
- * 5. Look at a holder of another process table without signs of life: a fresh build
- *    output keeps it, an old one does not.
+ * 5. Look at a holder of another process table without signs of life: a fresh
+ *    build output keeps it, an old one does not.
  * 6. Look twice at a lock of the oldest protocol: both looks return one fence. A
  *    malformed fence refuses, and no candidate is left.
  *

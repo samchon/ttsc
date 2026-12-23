@@ -64,8 +64,8 @@ export class RuntimeEmitBundle {
    * layout is restored by one file copy.
    *
    * @param file Absolute path of the document to create.
-   * @param outputs Relative output coordinates, each named once, and their exact
-   *   bytes.
+   * @param outputs Relative output coordinates, each named once, and their
+   *   exact bytes.
    * @param annex Owner text stored beside the index under its own checksum,
    *   such as the checksum of the record these outputs belong to.
    * @evidence contracts/common.md#principled-implementation The document is the artifact itself: a checksummed range index, a checksummed annex and contiguous raw bodies whose hashes the index carries, so restoring it changes no byte.

@@ -6,10 +6,10 @@ import { parseCommonJsExports } from "../parseCommonJsExports";
  * The CommonJS export names of the JavaScript files that name scans reached,
  * each kept while its file does not change.
  *
- * WARNING (samchon/ttsc#2539): modules that re-export from one package share its
- * files, and each scan used to read and lex all of them again. The metadata is
- * taken before the text, so a file written in between is read once more by the
- * next scan.
+ * WARNING (samchon/ttsc#2539): modules that re-export from one package share
+ * its files, and each scan used to read and lex all of them again. The metadata
+ * is taken before the text, so a file written in between is read once more by
+ * the next scan.
  *
  * @evidence contracts/common.md#principled-implementation The file's identity, size and both stamps decide whether kept names still describe it, and they are observed on every question.
  * @evidence contracts/common.md#clear-and-simple-design One question per file; the scan owns the graph and the runtime owns TypeScript targets.

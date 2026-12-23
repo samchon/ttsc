@@ -85,7 +85,11 @@ export async function case_ttscgraph_resident_projection_matches_fresh_full(): P
     peer = undefined;
     return new TtscGraphSessionState({
       open(events) {
-        assert.equal(peer, undefined, "one native resident must span a session");
+        assert.equal(
+          peer,
+          undefined,
+          "one native resident must span a session",
+        );
         return (peer = TtscGraphLinePeer.open(
           target.binary,
           TtscGraphNativeArguments.serve(target.root, tsconfig, null),

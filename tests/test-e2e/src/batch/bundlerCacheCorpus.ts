@@ -38,8 +38,8 @@ const webpack = createRequire(import.meta.url)(
  * without another compiler API call or a replacement generation.
  *
  * Rspack runs with its own defaults and a persistent cache: a watch session
- * hears a changed type, a watching and a one-shot restart each hear an edit made
- * while no session ran, and an unchanged restart restores the entry.
+ * hears a changed type, a watching and a one-shot restart each hear an edit
+ * made while no session ran, and an unchanged restart restores the entry.
  *
  * @evidence contracts/testing.md#behavioral-verification Each Rspack session publishes the type text written before or during it, and builtModules tells a restored entry from one that ran. Public native delivery retains its exact generation and Promise across actual empty-entry webpack opening deletion and config restoration, recovers a matching readable record/digest, repeats callbacks and remains cacheable without an additional compiler API request after the first accepted cold generation. Cold stabilization calls are reported separately; the original refused attempt is not claimed as an accepted generation. Actual webpack polling rebuild proves loader redelivery through builtModules while same bytes keep the observed TtscCompiler.transformAsync call count stable; content change publishes AGE:NUMBER. Fresh closed webpack compilers preserve filesystem cache across a changed compiler-only input, with a graph-free stale control. Rollup's retained cache skips unchanged transform and refreshes changed helper bytes.
  * @evidence contracts/testing.md#independent-expectations Authored interface bytes prescribe ID:STRING versus AGE:NUMBER. The retained Promise/object and snapshot identities distinguish persistence recovery from recapture; independent SHA-256 of returned record bytes checks its published digest. Actual webpack builtModules distinguishes no delivery from cached native work; existing private bridge-lookup receipts count observed API calls, never Programs or fixture-defined compile ticks. Rollup's real public transform hook counts adapter host delivery.

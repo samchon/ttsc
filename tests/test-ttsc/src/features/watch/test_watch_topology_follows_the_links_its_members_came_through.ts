@@ -16,24 +16,25 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * Verifies the watch hears a link move through which the Program found a
  * member, wherever the link stands.
  *
- * An install of another version moves a link and leaves the old files where they
- * were. The Program names those files by their physical path, so no directory of
- * a member changed and the watch went on with the old version
+ * An install of another version moves a link and leaves the old files where
+ * they were. The Program names those files by their physical path, so no
+ * directory of a member changed and the watch went on with the old version
  * (samchon/ttsc#2403).
  *
- * 1. Watch a project whose members came through a package link inside it, one under
- *    a scope, one beside the project, one that leads through a second link, a
- *    `node_modules` that is a link itself and a linked directory a relative
- *    import named. Each directory of links that the topology does not hear has
- *    one watcher, none is recursive, and another link in it starts nothing.
+ * 1. Watch a project whose members came through a package link inside it, one
+ *    under a scope, one beside the project, one that leads through a second
+ *    link, a `node_modules` that is a link itself and a linked directory a
+ *    relative import named. Each directory of links that the topology does not
+ *    hear has one watcher, none is recursive, and another link in it starts
+ *    nothing.
  * 2. Remove each link and create it anew with another target, as an install does:
- *    each step starts one build, though a build without the package came between
- *    them. Once the build reported the new members, moving one link back in a
- *    single step starts one again.
+ *    each step starts one build, though a build without the package came
+ *    between them. Once the build reported the new members, moving one link
+ *    back in a single step starts one again.
  * 3. Edit the file behind the moved directory link: its new target is watched.
  * 4. Remove every such member: the links are released. The directories of packages
- *    above the last source stay watched, since a declaration may still miss what
- *    appears there (samchon/ttsc#2542).
+ *    above the last source stay watched, since a declaration may still miss
+ *    what appears there (samchon/ttsc#2542).
  * 5. Move a link between the start of the first build and its report. The members
  *    it reports came through the old target, and one more build starts.
  * 6. Move it again and let a later build report other members before the event
@@ -91,9 +92,9 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
       : fs.unlinkSync(location);
 
   // Any platform moves any link, so each takes another one.
-  const moving = (
-    { darwin: "extra", linux: "hop", win32: "whole" } as const
-  )[platform];
+  const moving = ({ darwin: "extra", linux: "hop", win32: "whole" } as const)[
+    platform
+  ];
   const move = (version: number): void => {
     unlink(links[moving]);
     link(target(moving, version), links[moving]);
@@ -127,9 +128,7 @@ async function follow(platform: "darwin" | "linux" | "win32"): Promise<void> {
       .filter((name) => fs.existsSync(links[name]))
       .map((name) =>
         path.join(
-          name === "extra"
-            ? links[name]
-            : fs.realpathSync.native(links[name]),
+          name === "extra" ? links[name] : fs.realpathSync.native(links[name]),
           name === "whole" ? name : "",
           "index.d.ts",
         ),

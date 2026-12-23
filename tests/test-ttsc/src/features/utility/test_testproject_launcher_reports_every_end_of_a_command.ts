@@ -4,8 +4,8 @@ import type childProcess from "node:child_process";
 import { EventEmitter } from "node:events";
 
 /**
- * Verifies the asynchronous launcher of the E2E cases starts exactly the command
- * it was given and reports how it ended.
+ * Verifies the asynchronous launcher of the E2E cases starts exactly the
+ * command it was given and reports how it ended.
  *
  * 1. Start a launcher script and another program with input and an environment,
  *    and compare the whole request.
@@ -57,8 +57,10 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
       options: requests[0]![2] as childProcess.SpawnOptions,
     };
   };
-  const close = (code: number | null, signal: string | null = null) =>
-    (child: Child): void => void child.emit("close", code, signal);
+  const close =
+    (code: number | null, signal: string | null = null) =>
+    (child: Child): void =>
+      void child.emit("close", code, signal);
 
   const bytes = Buffer.from("prefix:λ-input:suffix");
   const launched = await run(
@@ -82,10 +84,11 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
     GOCACHE: "cache",
     OWN: "1",
   });
-  assert.deepEqual(
-    (await run(close(0), {}, TestProject.TTSX_BIN)).args,
-    [TestProject.TTSX_BIN, "one", "a b"],
-  );
+  assert.deepEqual((await run(close(0), {}, TestProject.TTSX_BIN)).args, [
+    TestProject.TTSX_BIN,
+    "one",
+    "a b",
+  ]);
 
   const other = await run(
     (child) => {
@@ -152,10 +155,7 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
   );
   assert.deepEqual(flooded.child.signals, ["SIGKILL"]);
   assert.equal(flooded.result.stdout.length, limit);
-  assert.equal(
-    (flooded.result.error as NodeJS.ErrnoException).code,
-    "ENOBUFS",
-  );
+  assert.equal((flooded.result.error as NodeJS.ErrnoException).code, "ENOBUFS");
   assert.equal(flooded.result.signal, "SIGKILL");
   const denied = new Error("kill EPERM");
   const stubborn = await run(
@@ -174,7 +174,9 @@ export async function test_testproject_launcher_reports_every_end_of_a_command()
 
   await assert.rejects(
     TestProject.spawnAsync("program", [], { input: 1 }, (() =>
-      assert.fail("nothing may start")) as unknown as typeof childProcess.spawn),
+      assert.fail(
+        "nothing may start",
+      )) as unknown as typeof childProcess.spawn),
     TypeError,
   );
 }

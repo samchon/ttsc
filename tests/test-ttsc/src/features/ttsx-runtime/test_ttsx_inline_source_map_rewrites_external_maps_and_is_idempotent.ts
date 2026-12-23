@@ -126,7 +126,10 @@ export const test_ttsx_inline_source_map_rewrites_external_maps_and_is_idempoten
     const url = JSON.stringify(pathToFileURL(sourceFile).href);
     const tail = '"names":[ "a" ],"mappings":"AAAA"}';
     for (const [head, expected] of [
-      ['"version":3,"file":"lib.js","sourceRoot":"","sources":["../src/lib.ts"],', tail],
+      [
+        '"version":3,"file":"lib.js","sourceRoot":"","sources":["../src/lib.ts"],',
+        tail,
+      ],
       ['"version":3,"file":"l\\"b.js","sources":["../src/l\\"b.ts"],', tail],
       // Any other form is parsed as a whole.
       ['"version":3,"sourceRoot":"","sources":["../src/lib.ts"],', undefined],

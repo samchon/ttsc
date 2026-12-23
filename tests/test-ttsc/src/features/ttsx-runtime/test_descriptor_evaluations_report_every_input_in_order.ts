@@ -9,17 +9,18 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
 
 /**
  * Verifies that a descriptor evaluation reports each module it loaded, in one
- * order on both of its channels, and calls itself incomplete when it could not.
+ * order on both of its channels, and calls itself incomplete when it could
+ * not.
  *
  * The plugin loader reuses a descriptor's answer while its reported inputs
  * stand. A lost line, or a report that claims to be whole without its file,
  * keeps an answer whose module has changed (samchon/ttsc#2350).
  *
- * 1. Load several modules and a TypeScript one, which imports a built-in module and
- *    a type, under the real hooks and one that selects a file that is not there.
- *    Compare the report file with the snapshot the evaluator returns: the
- *    report is complete, names the configs that chose the emit, and only the
- *    absent file is unstable in it.
+ * 1. Load several modules and a TypeScript one, which imports a built-in module
+ *    and a type, under the real hooks and one that selects a file that is not
+ *    there. Compare the report file with the snapshot the evaluator returns:
+ *    the report is complete, names the configs that chose the emit, and only
+ *    the absent file is unstable in it.
  * 2. Edit the TypeScript module, and give a directory as the report file, then
  *    none: the modules still run, and the edited one is new.
  * 3. Run a source whose emit holds what the compiler read from another file: the

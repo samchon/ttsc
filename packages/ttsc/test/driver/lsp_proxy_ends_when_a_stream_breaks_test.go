@@ -21,15 +21,21 @@ import (
 // Each row is a list of steps, and every step starts with what happens:
 //
 //   - `>` the editor sends a message;
+//
 //   - `<` the server sends a message;
+//
 //   - `^` the server reads one;
+//
 //   - `=` the editor reads one;
+//
 //   - `#` the server stops reading;
+//
 //   - `!` the editor stops reading;
+//
 //   - `~` the plugin, which was held until then, gives its answer.
 //
-//  1. Play the steps and leave every other stream open.
-//  2. Require that Run returns, with io.ErrClosedPipe.
+//     1. Play the steps and leave every other stream open.
+//     2. Require that Run returns, with io.ErrClosedPipe.
 //
 // @evidence contracts/testing.md#behavioral-verification The real Proxy.Run returns the error of the write that failed.
 // @evidence contracts/testing.md#independent-expectations A closed io.Pipe reader fails each write with io.ErrClosedPipe, whatever the proxy does.

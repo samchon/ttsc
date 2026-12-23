@@ -17,7 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Exercise every pinned compiler spelling and alias at the forwarding boundary.
  * 4. Vary the command, compiler options and incremental state.
  * 5. Plan an executable host alone and beside a linked transform, without each
- *    capability that delegated projects need, and with a check it does not link.
+ *    capability that delegated projects need, and with a check it does not
+ *    link.
  *
  * @evidence contracts/testing.md#behavioral-verification The CLI planner chooses the host and builds the command, linked registrations and compiler arguments. The output getter counts destination projections.
  * @evidence contracts/testing.md#independent-expectations The native protocol puts transforms before the check. Authored argv and file paths specify forwarding order and the separate lint options.

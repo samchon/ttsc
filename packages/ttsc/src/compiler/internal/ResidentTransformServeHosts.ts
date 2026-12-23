@@ -130,7 +130,6 @@ export namespace ResidentTransformServeHosts {
    * @param call The generation.
    * @param platform The system whose spawn rules apply.
    * @param spawner Environment of the process that would spawn the command.
-   *
    * @evidence contracts/common.md#principled-implementation Every process input except the explicit request fields participates in the invocation key.
    * @evidence contracts/common.md#clear-and-simple-design The same preparation returns the key and both environment layers to the dispatcher.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only generated utility commands omit the duplicated manifest. An unidentifiable executable falls back to one-shot dispatch.
@@ -185,7 +184,6 @@ export namespace ResidentTransformServeHosts {
    * @param start Starts a host this process owns.
    * @param pool Address of the session that owns the hosts, when it is another
    *   process. One that cannot answer leaves the generation to this process.
-   *
    * @evidence contracts/common.md#principled-implementation A host is selected only by the invocation key; a busy, dead or unstartable host yields to the one-shot command.
    * @evidence contracts/common.md#clear-and-simple-design Selection, the run and retirement scheduling follow in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.

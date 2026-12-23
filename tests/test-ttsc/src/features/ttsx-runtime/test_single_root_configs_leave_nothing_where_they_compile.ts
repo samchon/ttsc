@@ -16,9 +16,9 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  * that stays is found by the next search. Only a real run reached the choice
  * between the four places (samchon/ttsc#2350).
  *
- * 1. Build a checked script and an unchecked package file, with and without a
- *    type error, and read each config while the compiler runs. Forward a root and
- *    an output place, and name a plugin relative to the project.
+ * 1. Build a checked script and an unchecked package file, with and without a type
+ *    error, and read each config while the compiler runs. Forward a root and an
+ *    output place, and name a plugin relative to the project.
  * 2. Give the cache dependencies of its own, so the config has to go elsewhere:
  *    into memory for the installed compiler, and into a mirror for another one
  *    and for a request to print.
@@ -73,8 +73,9 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
     const config = JSON.parse(fs.readFileSync(file, "utf8")) as {
       compilerOptions: { typeRoots: string[] };
     };
-    config.compilerOptions.typeRoots =
-      config.compilerOptions.typeRoots.map(path.normalize);
+    config.compilerOptions.typeRoots = config.compilerOptions.typeRoots.map(
+      path.normalize,
+    );
     return { file, config };
   };
   const expected = (checked: boolean) => ({
@@ -133,10 +134,7 @@ export function test_single_root_configs_leave_nothing_where_they_compile(): voi
     assert.deepEqual(
       observed,
       {
-        file: path.join(
-          checked ? cache : run,
-          `.ttsx-${role}.1.tsconfig.json`,
-        ),
+        file: path.join(checked ? cache : run, `.ttsx-${role}.1.tsconfig.json`),
         config: expected(checked),
       },
       name,

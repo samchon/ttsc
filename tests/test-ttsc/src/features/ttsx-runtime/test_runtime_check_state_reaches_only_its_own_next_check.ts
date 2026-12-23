@@ -19,8 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the build info was written in: nothing.
  * 3. Open two check sessions at once: separate directories, and the next session
  *    of the identity starts with the persisted state.
- * 4. Publish under another key and read it as a candidate, and refuse a store
- *    that may not change.
+ * 4. Publish under another key and read it as a candidate, and refuse a store that
+ *    may not change.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store writes, reads and relocates real files, and the test reads the seeded documents.
  * @evidence contracts/testing.md#independent-expectations The relocated paths are resolved from the new directory and compared with the authored files; library names are bare by upstream's grammar.

@@ -158,7 +158,11 @@ export async function test_rollup_typescript_releases_queued_program_updates(): 
     twice.host.setTimeout!(never, 250);
     const second = twice.start();
     assert.notEqual(second, twice.host);
-    assert.equal(twice.queued.size, 0, "the next build closes the previous one");
+    assert.equal(
+      twice.queued.size,
+      0,
+      "the next build closes the previous one",
+    );
     second.setTimeout!(never, 250);
     twice.end();
     assert.equal(twice.queued.size, 0);

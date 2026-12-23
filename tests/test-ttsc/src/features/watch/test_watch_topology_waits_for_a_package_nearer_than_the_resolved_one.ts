@@ -23,12 +23,13 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * it afterwards, which the watch then missed (samchon/ttsc#2515).
  *
  * 1. Watch a project whose two packages, one of them scoped, lie in the
- *    `node_modules` of the workspace. A package that appears beside them is asked
- *    about, since an installed declaration may have looked for it. A build that
- *    began after it stood ends the watch inside it, one that began before does
- *    not, and its removal and return are asked about again. One that an installed
- *    declaration names stays watched (samchon/ttsc#2595), and a further build
- *    over the same members asks the disk nothing about it (samchon/ttsc#2702).
+ *    `node_modules` of the workspace. A package that appears beside them is
+ *    asked about, since an installed declaration may have looked for it. A
+ *    build that began after it stood ends the watch inside it, one that began
+ *    before does not, and its removal and return are asked about again. One
+ *    that an installed declaration names stays watched (samchon/ttsc#2595), and
+ *    a further build over the same members asks the disk nothing about it
+ *    (samchon/ttsc#2702).
  * 2. Create a nearer `node_modules` with a cache and an unrelated package: nothing
  *    starts.
  * 3. Create the first package empty, put another empty directory in its place,
@@ -40,12 +41,12 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 5. While a build runs, create one package whole and the other empty in a nearer
  *    `node_modules` that exists already: the build's report starts one more.
  * 6. Write the declarations of the empty one: one build starts.
- * 7. Start again over both packages standing without declarations. One gets them in
- *    a folder deep inside while the first build runs, the other afterwards: each
- *    starts a build (samchon/ttsc#2578).
- * 8. Start again and create the first `node_modules` in the own folder of a package
- *    whose members all lie deeper: an unrelated package in it is asked about,
- *    and a member's package starts a build.
+ * 7. Start again over both packages standing without declarations. One gets them
+ *    in a folder deep inside while the first build runs, the other afterwards:
+ *    each starts a build (samchon/ttsc#2578).
+ * 8. Start again and create the first `node_modules` in the own folder of a
+ *    package whose members all lie deeper: an unrelated package in it is asked
+ *    about, and a member's package starts a build.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology looks at real directories and hears authored events only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Node's resolution order, written out over the same tree, fixes which copy each source receives.
