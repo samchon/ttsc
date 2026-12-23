@@ -1,0 +1,659 @@
+# Temporary. A later commit deletes this file.
+#
+# nestia runs 51324182158 and 51327881608 failed because the second of two equal
+# ttsx launches compiled again. Their logs do not print why. This compares two
+# revisions of ttsc, each launched in three surroundings:
+#
+#   quiet  the cold and warm launches of nestia's emit reuse test, alone
+#   busy   the same while another process creates and deletes entries in the
+#          directory that holds nestia's fixtures
+#   suite  nestia's own SDK integration until that test has launched twice
+name: emit-reuse-experiment
+
+on:
+  push:
+    branches: [perf/cache-and-test-campaign]
+    paths: [.github/workflows/emit-reuse-experiment.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: emit-reuse-experiment
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    name: ${{ matrix.revision }} ${{ matrix.neighbour }} ${{ matrix.shard }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 26
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: [before, after]
+        neighbour: [quiet, busy, suite]
+        shard: [1, 2]
+    env:
+      TTSC_GO_BINARY: go
+      TTSC_CACHE_DIR: ${{ github.workspace }}/node_modules/.cache/ttsc-native-artifacts
+      EMIT_REUSE_REVISION: ${{ matrix.revision }}
+      EMIT_REUSE_NEIGHBOUR: ${{ matrix.neighbour }}
+      EMIT_REUSE_SHARD: ${{ matrix.shard }}
+      EMIT_REUSE_RESULT: ${{ github.workspace }}/emit-reuse-result/${{ matrix.revision }}-${{ matrix.neighbour }}-${{ matrix.shard }}.txt
+    steps:
+      # The rounds stop before the job's own limit, so the counts are printed.
+      - run: echo "EMIT_REUSE_DEADLINE=$(( $(date +%s) + 1260 ))" >> "$GITHUB_ENV"
+
+      # Preparation, as in nestia.yml. Its caches belong to the pull request and
+      # cannot be restored by a push, so Go builds from nothing here.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.revision == 'before' && 'ea1787e6b092318673b3b7cdb0866289a2220d6b' || '7cd3f24febf8c3a824e24f9b56047bd6a6e51e26' }}
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: printf 'GOCACHE=%s\nTTSC_GO_CACHE_DIR=%s\n' "$(go env GOCACHE)" "$(go env GOCACHE)" >> "$GITHUB_ENV"
+      - run: git log -1 --oneline
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
+      - uses: actions/checkout@v7
+        with:
+          repository: samchon/nestia
+          # The revision both failed runs used.
+          ref: fa44d417aa2fd723e01c09c4eb40f451f6606dd8
+          path: experimental/nestia
+      - run: >-
+          node .github/workflows/scripts/consumer.cjs experimental/nestia
+          --go=experimental/nestia/packages/core/native --go=experimental/nestia/packages/core/test
+          --go=experimental/nestia/packages/sdk/native --go=experimental/nestia/packages/sdk/test
+      - run: pnpm install --no-frozen-lockfile
+        working-directory: experimental/nestia
+      - run: pnpm build
+        working-directory: experimental/nestia
+        env:
+          NODE_OPTIONS: --no-experimental-strip-types --no-experimental-detect-module
+
+      # Only this job's checkout of nestia is written.
+      - name: Write the report helper
+        working-directory: experimental/nestia/tests/test-sdk/src/integration
+        run: |
+          cat > emit-reuse-report.ts <<'END_OF_REPORT'
+          // @ts-nocheck
+          import fs from "node:fs";
+          import path from "node:path";
+
+          const STORES = ["runtime-builds", "descriptors", "capabilities", "identities", "answers"];
+
+          const times = (file) => {
+            try {
+              const stat = fs.lstatSync(file, { bigint: true });
+              return `${file} dev=${stat.dev} ino=${stat.ino} mode=${stat.mode.toString(8)} size=${stat.size} mtime=${stat.mtimeNs} ctime=${stat.ctimeNs}`;
+            } catch (error) {
+              return `${file} ${error.code}`;
+            }
+          };
+
+          /**
+           * Prints what one launch said about its cache, every line under its label,
+           * with the state of each path a decision names and of the fixture's parents.
+           */
+          export function report(label, stderr, rows, fixture) {
+            const lines = stderr.split(/\r?\n/).filter(Boolean);
+            const starts = rows.map((row) => row.startLowerBound ?? row.at).sort();
+            lines.push(`span ${starts[0]} .. ${rows.map((row) => row.at).sort().at(-1)}`);
+            const named = new Set();
+            for (const line of [...lines]) {
+              const detail = /^ttsx cache: .*"detail":"(?:[^"\/]*: )?(\/[^"]+)"/.exec(line);
+              if (detail !== null) named.add(detail[1]);
+            }
+            for (const file of named) {
+              lines.push(`named ${times(file)}`);
+              let parent = path.dirname(file);
+              while (!fs.existsSync(parent)) parent = path.dirname(parent);
+              lines.push(`named parent ${times(parent)}`);
+            }
+            const projects = path.dirname(fixture);
+            lines.push(`parent ${times(projects)} holds ${fs.readdirSync(projects).join(" ")}`);
+            lines.push(`parent ${times(path.dirname(projects))}`);
+            for (const row of rows)
+              if (row.event === "capability-resolution")
+                lines.push(`trace ${row.at} ${JSON.stringify(row.data).slice(0, 1500)}`);
+            console.log(lines.map((line) => `[${label}] ${line}`).join("\n"));
+          }
+
+          /** Prints the store's records and the times of every input and parent. */
+          export function inspect(fixture, cache) {
+            const lines = [];
+            const show = (file) => lines.push(`[times] ${times(file)}`);
+            lines.push(`[times] now ${Date.now()}`);
+            for (const file of [
+              "main.ts",
+              "shape.ts",
+              "tsconfig.json",
+              "package.json",
+              "lint.config.json",
+              "node_modules",
+              "node_modules/@ttsc/lint/package.json",
+              "node_modules/nestia-emit-linked/index.ts",
+              "node_modules/nestia-emit-linked/package.json",
+              "node_modules/nestia-emit-linked/tsconfig.json",
+            ])
+              show(path.join(fixture, file));
+            for (let current = fixture; ; current = path.dirname(current)) {
+              show(current);
+              if (path.dirname(current) === current) break;
+            }
+            for (const store of STORES) {
+              const root = path.join(cache, store);
+              let entries = [];
+              try {
+                entries = fs.readdirSync(root).map((name) => {
+                  const file = path.join(root, name);
+                  return { name, file, stat: fs.lstatSync(file) };
+                });
+              } catch (error) {
+                lines.push(`[store] ${store} ${error.code}`);
+                continue;
+              }
+              entries.sort((x, y) => y.stat.mtimeMs - x.stat.mtimeMs);
+              lines.push(`[store] ${store} ${entries.length} entries`);
+              for (const { name, file, stat } of entries.slice(0, 30)) {
+                lines.push(
+                  `[store] ${store}/${name} size=${stat.size} modified=${stat.mtime.toISOString()}`,
+                );
+                if (store === "runtime-builds" && name.endsWith(".json") && stat.isFile())
+                  try {
+                    lines.push(
+                      "[store]   " + fs.readFileSync(file, "utf8").split("\n", 1)[0].slice(0, 600),
+                    );
+                  } catch (error) {
+                    lines.push(`[store]   ${error.code}`);
+                  }
+              }
+            }
+            console.log(lines.join("\n"));
+          }
+          END_OF_REPORT
+      - name: Write the rounds
+        working-directory: experimental/nestia/tests/test-sdk/src/integration
+        run: |
+          cat > emit-reuse-probe.ts <<'END_OF_PROBE'
+          // @ts-nocheck
+          import { execFileSync, spawn } from "node:child_process";
+          import crypto from "node:crypto";
+          import fs from "node:fs";
+          import { createRequire } from "node:module";
+          import os from "node:os";
+          import path from "node:path";
+
+          const SDK = path.resolve(__dirname, "../..");
+          const ROOT = path.resolve(SDK, "../..");
+          const REVISION = process.env.EMIT_REUSE_REVISION;
+          const NEIGHBOUR = process.env.EMIT_REUSE_NEIGHBOUR;
+          const DEADLINE = Number(process.env.EMIT_REUSE_DEADLINE) * 1000;
+          const CACHE = process.env.TTSC_CACHE_DIR;
+
+          const total = { rounds: 0, misses: 0, errors: 0 };
+          const reasons = new Map();
+
+          /** Counts the cache decisions of reported launches. */
+          const tally = (text) => {
+            for (const line of text.split("\n")) {
+              const match = /^\[(?:nestia-only )?(cold|warm)\] ttsx cache: (\{.*\})\s*$/.exec(line);
+              if (match === null) continue;
+              let decision;
+              try {
+                decision = JSON.parse(match[2]);
+              } catch {
+                // Another process wrote into this line.
+                continue;
+              }
+              const project = String(decision.project ?? "")
+                .split("/")
+                .slice(-2)
+                .join("/")
+                .replace(/probe-\d+/, "probe");
+              const key = `${match[1]} ${decision.outcome}/${decision.reason ?? ""} ${project}`;
+              reasons.set(key, (reasons.get(key) ?? 0) + 1);
+            }
+          };
+
+          /** Repeats a round while the longest one so far still fits. */
+          const repeat = async (estimate, round) => {
+            let longest = estimate;
+            for (let index = 1; Date.now() + longest < DEADLINE; index++) {
+              const started = Date.now();
+              const proceed = await round(index);
+              longest = Math.max(index === 1 ? 0 : longest, Date.now() - started);
+              if (!proceed) return;
+            }
+          };
+
+          const execute = (args, options) =>
+            new Promise((resolve, reject) => {
+              const child = spawn(process.execPath, args, {
+                ...options,
+                stdio: ["ignore", "pipe", "pipe"],
+              });
+              const output = { stdout: "", stderr: "" };
+              for (const name of ["stdout", "stderr"]) {
+                child[name].setEncoding("utf8");
+                child[name].on("data", (chunk) => (output[name] += chunk));
+              }
+              child.on("error", reject);
+              child.on("close", (status, signal) => resolve({ status, signal, ...output }));
+            });
+
+          /** The inputs which nestia's test_public_emit_reuse writes. */
+          const author = (fixture) => {
+            const lintRoot = path.join(fixture, "node_modules/@ttsc/lint");
+            fs.rmSync(fixture, { recursive: true, force: true });
+            fs.mkdirSync(fixture, { recursive: true });
+            fs.cpSync(
+              path.dirname(
+                require.resolve("@ttsc/lint/package.json", { paths: [path.join(ROOT, "config")] }),
+              ),
+              lintRoot,
+              { recursive: true, force: false, errorOnExist: true },
+            );
+            const lint = require.resolve("@ttsc/lint", { paths: [fixture] });
+            const linked = path.join(fixture, "node_modules/nestia-emit-linked");
+            const lintConfig = path.join(fixture, "lint.config.json");
+            const generation = crypto.randomUUID();
+            const config = {
+              compilerOptions: {
+                target: "ES2022",
+                module: "NodeNext",
+                moduleResolution: "NodeNext",
+                strict: true,
+                noUnusedLocals: false,
+                skipLibCheck: true,
+                experimentalDecorators: true,
+                types: ["node"],
+                ignoreDeprecations: "6.0",
+                outDir: "out",
+                noEmit: true,
+                plugins: [
+                  { transform: lint, configFile: lintConfig },
+                  { transform: "@nestia/core/native/transform.cjs" },
+                ],
+              },
+              files: ["main.ts", "shape.ts"],
+            };
+            fs.writeFileSync(
+              path.join(fixture, "main.ts"),
+              `import "@nestjs/core";
+          import { TypedRoute } from "@nestia/core";
+          import typia from "typia";
+          import type { Shape } from "./shape";
+          import { linked, linkedFile, linkedValid } from "nestia-emit-linked";
+          export class Controller { @TypedRoute.Get() get(): Shape { throw new Error("unused"); } }
+          console.log(JSON.stringify({valid: typia.is<Shape>({value: "ok"}), file: __filename, marker: 1, sdk: Reflect.hasMetadata("nestia/OperationMetadata", Controller.prototype, "get"), linked, linkedFile, linkedValid}));
+          // Authored generation ${generation}
+          `,
+            );
+            fs.writeFileSync(path.join(fixture, "shape.ts"), "export interface Shape { value: string }");
+            fs.writeFileSync(
+              path.join(fixture, "package.json"),
+              JSON.stringify({
+                private: true,
+                dependencies: { "@nestia/core": "*", "nestia-emit-linked": "0.0.0" },
+              }),
+            );
+            fs.writeFileSync(lintConfig, JSON.stringify({ rules: {} }));
+            fs.writeFileSync(path.join(fixture, "tsconfig.json"), JSON.stringify(config));
+            fs.mkdirSync(linked, { recursive: true });
+            fs.writeFileSync(
+              path.join(linked, "package.json"),
+              JSON.stringify({
+                name: "nestia-emit-linked",
+                version: "0.0.0",
+                type: "commonjs",
+                exports: "./index.ts",
+              }),
+            );
+            fs.writeFileSync(
+              path.join(linked, "index.ts"),
+              `import typia from "typia"; import type { Shape } from "../../shape"; export const linked = 17; export const linkedFile = __filename; export const linkedValid = typia.is<Shape>({value: "ok"}); // ${generation}`,
+            );
+            fs.writeFileSync(
+              path.join(linked, "tsconfig.json"),
+              JSON.stringify({ ...config, files: ["index.ts"] }),
+            );
+            return linked;
+          };
+
+          /** The cold and the warm launch of one new fixture on an emptied store. */
+          const launchTwice = async (consumer, index) => {
+            const { report, inspect } = require("./emit-reuse-report");
+            const manifest = consumer.requirePublic("ttsc/package.json");
+            const launcher = path.resolve(
+              path.dirname(consumer.requirePublic.resolve("ttsc/package.json")),
+              manifest.bin.ttsx,
+            );
+            const fixture = path.join(consumer.root, "projects", `emit-reuse-probe-${index}`);
+            const cache = `${CACHE}-probe`;
+            // Built plugins stay, so that a round takes seconds. Every record goes.
+            for (const name of [
+              "runtime-builds",
+              "descriptors",
+              "capabilities",
+              "identities",
+              "answers",
+              "ttsx",
+              "ttsx-orphan",
+              "ttsx-configs",
+            ])
+              fs.rmSync(path.join(cache, name), { recursive: true, force: true });
+            const linked = author(fixture);
+            const trace = fs.mkdtempSync(path.join(os.tmpdir(), "nestia-emit-trace-"));
+            const events = () =>
+              fs
+                .readdirSync(trace)
+                .filter((name) => name.endsWith(".jsonl"))
+                .flatMap((name) =>
+                  fs
+                    .readFileSync(path.join(trace, name), "utf8")
+                    .split("\n")
+                    .filter(Boolean)
+                    .map((row) => ({ ...JSON.parse(row), file: name })),
+                );
+            const seen = new Set();
+            const launch = async (label) => {
+              const result = await execute(
+                [
+                  launcher,
+                  "--cache-dir",
+                  cache,
+                  "--tsconfig",
+                  path.join(fixture, "tsconfig.json"),
+                  path.join(fixture, "main.ts"),
+                ],
+                {
+                  cwd: fixture,
+                  env: {
+                    ...process.env,
+                    NODE_PATH: "",
+                    NODE_OPTIONS: "",
+                    TTSC_TSGO_BINARY: undefined,
+                    TTSC_E2E_TRACE: trace,
+                    TTSC_EXPLAIN_CACHE: "1",
+                    NESTIA_SDK_TRANSFORM: "1",
+                  },
+                },
+              );
+              const rows = events().filter((row) => !seen.has(`${row.file}:${row.sequence}`));
+              for (const row of rows) seen.add(`${row.file}:${row.sequence}`);
+              report(label, result.stderr, rows, fixture);
+              tally(
+                result.stderr
+                  .split("\n")
+                  .map((line) => `[${label}] ${line}`)
+                  .join("\n"),
+              );
+              const producers = rows.filter(
+                (row) =>
+                  row.event === "process-attempt" &&
+                  (row.cwd === fixture || row.cwd === linked) &&
+                  row.argv.some((arg) => /^--(?:emit|check)-observations-json=/.test(arg)),
+              ).length;
+              console.log(
+                `round ${index} ${label}: status ${result.status} signal ${result.signal}; ${producers} producers`,
+              );
+              if (result.status !== 0) console.log(result.stdout);
+              return { ok: result.status === 0, producers };
+            };
+            const cold = await launch("cold");
+            const warm = cold.ok ? await launch("warm") : { ok: false, producers: 0 };
+            total.rounds++;
+            const failed = !cold.ok || !warm.ok || cold.producers === 0;
+            const missed = !failed && warm.producers !== 0;
+            if (failed) total.errors++;
+            if (missed) total.misses++;
+            if (failed || missed) inspect(fixture, cache);
+            fs.rmSync(trace, { recursive: true, force: true });
+            fs.rmSync(fixture, { recursive: true, force: true });
+            return !failed && !missed;
+          };
+
+          /** nestia's own SDK integration until its emit reuse test launched twice. */
+          const runSuite = (consumer, index) => {
+            // Each run starts from the store that preparation left behind.
+            const cache = `${CACHE}-suite-${index}`;
+            execFileSync("cp", ["-a", CACHE, cache]);
+            fs.rmSync(path.join(consumer.root, "projects"), { recursive: true, force: true });
+            const ttsc = require.resolve("ttsc/package.json");
+            return new Promise((resolve, reject) => {
+              const child = spawn(
+                process.execPath,
+                [
+                  path.resolve(path.dirname(ttsc), require(ttsc).bin.ttsx),
+                  "--no-plugins",
+                  "--tsconfig",
+                  path.join(SDK, "tsconfig.json"),
+                  __filename,
+                ],
+                {
+                  cwd: SDK,
+                  detached: true,
+                  stdio: ["ignore", "pipe", "pipe"],
+                  env: {
+                    ...process.env,
+                    NODE_PATH: "",
+                    NODE_OPTIONS: "--no-experimental-strip-types --no-experimental-detect-module",
+                    TTSX_RUNTIME_MANIFEST: undefined,
+                    TTSC_CACHE_DIR: cache,
+                    TTSC_EXPLAIN_CACHE: "1",
+                    EMIT_REUSE_CONSUMER: consumer.root,
+                  },
+                },
+              );
+              let text = "";
+              let settled = false;
+              const settle = (result) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                try {
+                  process.kill(-child.pid, "SIGKILL");
+                } catch {
+                  // The whole group has already ended.
+                }
+                child.stdout.destroy();
+                child.stderr.destroy();
+                tally(text);
+                total.rounds++;
+                if (result === "miss") total.misses++;
+                else if (result !== "reused") total.errors++;
+                console.log(`round ${index} suite: ${result}`);
+                setTimeout(() => {
+                  try {
+                    fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5 });
+                  } catch (error) {
+                    console.error(error);
+                  }
+                  resolve(result !== "miss");
+                }, 1000);
+              };
+              const timer = setTimeout(() => settle("no launch within 240 s"), 240000);
+              const outcome = () => {
+                if (text.includes("Public emit reuse: nestia-only warm;")) return "reused";
+                if (
+                  text.includes("nestia-only warm: incorrect entry producer starts") ||
+                  text.includes("nestia-only warm: linked program was not reused")
+                )
+                  return "miss";
+                if (text.includes("Public emit reuse case failed: nestia-only"))
+                  return "a launch failed";
+                return undefined;
+              };
+              // The report and the verdict come through two pipes. The verdict may
+              // arrive first, so both are read for a while before the run is stopped.
+              let ending = false;
+              for (const stream of [child.stdout, child.stderr]) {
+                stream.setEncoding("utf8");
+                stream.on("data", (chunk) => {
+                  if (settled) return;
+                  process.stdout.write(chunk);
+                  text += chunk;
+                  if (ending || outcome() === undefined) return;
+                  ending = true;
+                  setTimeout(() => settle(outcome()), 3000);
+                });
+              }
+              child.on("error", reject);
+              child.on("close", (status, signal) =>
+                settle(
+                  outcome() ?? `ended before the warm launch: status ${status} signal ${signal}`,
+                ),
+              );
+            });
+          };
+
+          const measure = async () => {
+            const { preparePublicConsumer } = require("../../../../config/testing/PublicConsumer.ts");
+            const consumer = await preparePublicConsumer(["tests/test-sdk", "tests/test-migrate"]);
+            const projects = path.join(consumer.root, "projects");
+            fs.mkdirSync(projects, { recursive: true });
+            if (NEIGHBOUR === "suite") {
+              await repeat(120000, (index) => runSuite(consumer, index));
+              return;
+            }
+            const neighbour =
+              NEIGHBOUR === "busy"
+                ? spawn(
+                    process.execPath,
+                    [
+                      "-e",
+                      `const fs = require("node:fs");
+                      const path = require("node:path");
+                      let count = 0;
+                      setInterval(() => {
+                        const entry = path.join(process.argv[1], "neighbour-" + (count++ % 4));
+                        fs.mkdirSync(entry, { recursive: true });
+                        fs.writeFileSync(path.join(entry, "index.ts"), "export {};");
+                        setTimeout(() => fs.rmSync(entry, { recursive: true, force: true }), 25);
+                      }, 50);`,
+                      projects,
+                    ],
+                    {
+                      stdio: "inherit",
+                      env: { ...process.env, NODE_OPTIONS: "", NODE_PATH: "" },
+                    },
+                  )
+                : undefined;
+            try {
+              await repeat(90000, (index) => launchTwice(consumer, index));
+            } finally {
+              if (neighbour !== undefined) {
+                if (neighbour.exitCode !== null) {
+                  console.log("The neighbour process ended early.");
+                  total.errors++;
+                }
+                neighbour.kill("SIGKILL");
+              }
+            }
+          };
+
+          const conclude = () => {
+            const unexpected =
+              total.rounds === 0 ||
+              total.errors !== 0 ||
+              (REVISION === "after" && total.misses !== 0);
+            const text = [
+              `cell revision=${REVISION} neighbour=${NEIGHBOUR} shard=${process.env.EMIT_REUSE_SHARD} rounds=${total.rounds} misses=${total.misses} errors=${total.errors} verdict=${unexpected ? "unexpected" : "expected"}`,
+              ...[...reasons].sort().map(([key, count]) => `  ${count} x ${key}`),
+              "",
+            ].join("\n");
+            fs.mkdirSync(path.dirname(process.env.EMIT_REUSE_RESULT), { recursive: true });
+            fs.writeFileSync(process.env.EMIT_REUSE_RESULT, text);
+            console.log(text);
+          };
+
+          if (process.env.EMIT_REUSE_CONSUMER) {
+            const root = process.env.EMIT_REUSE_CONSUMER;
+            require("./SdkRunner")
+              .main({ root, requirePublic: createRequire(path.join(root, "package.json")) })
+              .then(
+                () => process.exit(0),
+                (error) => {
+                  console.error(error);
+                  process.exit(1);
+                },
+              );
+          } else
+            measure()
+              .catch((error) => {
+                console.error(error);
+                total.errors++;
+              })
+              .then(() => {
+                conclude();
+                process.exit(0);
+              });
+          END_OF_PROBE
+      - name: Connect them to nestia's integration command
+        working-directory: experimental/nestia/tests/test-sdk
+        run: |
+          node - <<'END_OF_CONNECTION'
+          const fs = require("node:fs");
+          const replace = (file, before, after) => {
+            const text = fs.readFileSync(file, "utf8");
+            if (text.split(before).length !== 2)
+              throw new Error(`${file} does not hold the expected text once.`);
+            fs.writeFileSync(file, text.replace(before, () => after));
+          };
+          // The test keeps its launches and assertions, and prints what they said.
+          const anchor = "        const events = traceEvents();\n";
+          replace(
+            "src/integration/features/test_public_emit_reuse.ts",
+            anchor,
+            anchor +
+              `        if (label.startsWith("nestia-only")) {
+                    const printer = require("../emit-reuse-report");
+                    printer.report(label, result.stderr, events, fixture);
+                    if (!fresh) printer.inspect(fixture, cache);
+                  }\n`,
+          );
+          replace("package.json", "src/integration/index.ts", "src/integration/emit-reuse-probe.ts");
+          END_OF_CONNECTION
+
+      # The command nestia.yml runs. consumer-npm.cjs also fails when npm fetched
+      # no compiler, which these rounds need not do; the result file decides.
+      - name: Launch
+        working-directory: experimental/nestia
+        run: node ../../.github/workflows/scripts/consumer-npm.cjs pnpm test:e2e || true
+        env:
+          npm_config_cache: ${{ runner.temp }}/nestia-distribution-npm
+          NODE_OPTIONS: --no-experimental-strip-types --no-experimental-detect-module
+      - name: Result
+        run: |
+          cat "$EMIT_REUSE_RESULT"
+          grep -q 'verdict=expected' "$EMIT_REUSE_RESULT"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: emit-reuse-${{ matrix.revision }}-${{ matrix.neighbour }}-${{ matrix.shard }}
+          path: emit-reuse-result/*.txt
+          if-no-files-found: warn
+          retention-days: 3
+
+  summary:
+    needs: measure
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: emit-reuse-*
+          path: results
+          merge-multiple: true
+      - run: cat results/*.txt | tee -a "$GITHUB_STEP_SUMMARY"
