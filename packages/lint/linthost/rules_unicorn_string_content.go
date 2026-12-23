@@ -586,8 +586,9 @@ func unicornStringContentLiteralEdits(source string, node *shimast.Node, fixed s
     if quote == '"' {
       entity = "&quot;"
     }
-    text := string(quote) + strings.ReplaceAll(fixed, string(quote), entity) + string(quote)
-    return []TextEdit{{Pos: start, End: end, Text: text}}
+    // An ampersand of the value would start an entity of its own.
+    text := strings.NewReplacer("&", "&amp;", string(quote), entity).Replace(fixed)
+    return []TextEdit{{Pos: start, End: end, Text: string(quote) + text + string(quote)}}
   }
   return []TextEdit{{Pos: start, End: end, Text: escapeString(fixed, quote)}}
 }

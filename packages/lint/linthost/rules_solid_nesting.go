@@ -7,6 +7,11 @@
 // about each pair of tags; the tables below hold its answers. A pair that only the
 // content model of HTML forbids, as `<button><input /></button>`, stays as written
 // and is no finding.
+//
+// Upstream asks the parser only about the pairs that its table of the content model
+// rejects. That table has no entry for a stray child of `<html>` or for `<big>`,
+// `<center>`, `<listing>`, `<nobr>`, `<strike>` and `<tt>` in `<svg>`, so it misses
+// them. The parser moves them too, and they are reported here.
 package linthost
 
 import (
@@ -68,8 +73,6 @@ var solidMovedChildren = map[string]map[string]bool{
   "h5":     solidTagSet(solidHeadings),
   "h6":     solidTagSet(solidHeadings),
   "option": solidTagSet("option optgroup"),
-  "svg":    solidForeignExits,
-  "math":   solidForeignExits,
 }
 
 // solidForeignExits holds the HTML tags that make the parser leave SVG and MathML.
@@ -86,6 +89,11 @@ var solidForeignHTML = map[string]map[string]bool{
 // solidMovesInHTML reports whether the parser moves or drops child when it stands
 // right inside parent in HTML.
 func solidMovesInHTML(parent, child string) bool {
+  // These two start SVG and MathML, where the parts of a table are elements like
+  // any other.
+  if parent == "svg" || parent == "math" {
+    return solidForeignExits[child]
+  }
   if only, listed := solidOnlyChildren[parent]; listed {
     return !only[child]
   }
@@ -200,7 +208,9 @@ func solidDOMParent(element *shimast.Node) *shimast.Node {
 func solidParsingNamespace(element *shimast.Node) string {
   var around []*shimast.Node
   for node := element; node != nil; node = node.Parent {
-    if (node.Kind == shimast.KindJsxElement || node == element) && solidOwnTag(solidOpeningOf(node)) != "" {
+    // A self-closing element can hold others in its `children` attribute.
+    if (node.Kind == shimast.KindJsxElement || node.Kind == shimast.KindJsxSelfClosingElement) &&
+      solidOwnTag(solidOpeningOf(node)) != "" {
       around = append(around, node)
     }
   }

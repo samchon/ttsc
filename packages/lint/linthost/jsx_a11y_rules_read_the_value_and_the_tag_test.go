@@ -441,6 +441,7 @@ func TestJsxA11yRulesReadTheValueAndTheTag(t *testing.T) {
       accepted: []string{
         `<html lang="en-US" />`,
         `<html lang="zh-Hant-HK" />`,
+        `<html lang="en&#45;US" />`,
         `<html lang={locale} />`,
         `<html />`,
         `<div lang="foo" />`,

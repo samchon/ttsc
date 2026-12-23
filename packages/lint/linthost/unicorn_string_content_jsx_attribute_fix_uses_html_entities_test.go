@@ -39,6 +39,12 @@ func TestUnicornStringContentJsxAttributeFixUsesHtmlEntities(t *testing.T) {
       source:   "const foo = <div className=\"quote\" />;\n",
       expected: "const foo = <div className=\"'&quot;\" />;\n",
     },
+    {
+      // The value is `&lt; quote`, whose ampersand must stay one.
+      name:     "entity beside the match",
+      source:   "const foo = <div className='&amp;lt; quote' />;\n",
+      expected: "const foo = <div className='&amp;lt; &#39;\"' />;\n",
+    },
   }
   for _, test := range cases {
     t.Run(test.name, func(t *testing.T) {

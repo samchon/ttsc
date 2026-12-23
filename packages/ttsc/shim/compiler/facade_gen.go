@@ -39,6 +39,10 @@ func CombineEmitResults(p0 []*tsccompiler.EmitResult) *tsccompiler.EmitResult {
 
 type CompilerHost = tsccompiler.CompilerHost
 
+func DecodeJsxEntities(p0 string) string {
+  return tsccompiler.DecodeJsxEntities(p0)
+}
+
 type DuplicateSourceFile = tsccompiler.DuplicateSourceFile
 
 const EmitAll = tsccompiler.EmitAll

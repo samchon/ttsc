@@ -10,10 +10,15 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  *
  * The rules judge only a file that imports from `solid-js`, `@solidjs/web` or
  * `@solidjs/signals`, because other JSX frameworks read the same props in
- * another way. They take no options and behave as upstream's defaults. Where a
- * rule reads a value, it looks through parentheses, type assertions and the
- * variables that nothing writes to again, but evaluates no call and no
- * arithmetic. Only `imports` and `no-react-specific-props` offer a fix.
+ * another way. They read neither the options of upstream nor its
+ * `settings.solid`, and behave as upstream does without them, but for the
+ * differences each rule states.
+ *
+ * Where a rule reads a value, it looks through parentheses, type assertions and
+ * the variables that nothing writes to again, and joins strings. Unlike
+ * upstream, it evaluates no call, member, condition or other arithmetic, so
+ * such a value is unknown. Only `imports` and `no-react-specific-props` offer a
+ * fix.
  *
  * @reference https://github.com/solidjs-community/eslint-plugin-solid
  *
@@ -74,7 +79,8 @@ export interface ITtscLintSolidRules {
    *
    * The names of events match in any casing, and `on:click` is `onClick`. An
    * element that takes its content in two ways (JSX children, `children`,
-   * `innerHTML`, `textContent`) is reported too.
+   * `innerHTML`, `textContent`) is reported too. In a spread object, the key
+   * `[a]` is unknown, where upstream takes it for `a`.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-duplicate-props.md
    */
@@ -94,7 +100,9 @@ export interface ITtscLintSolidRules {
    * directive of `use:name` when nothing in scope declares them.
    *
    * A name that stands only for a type is undefined here, unlike upstream,
-   * because rendering it throws at run time.
+   * because rendering it throws at run time. So is a name that another function
+   * declares, where upstream takes the names of the first scope in the file for
+   * visible everywhere.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-undef.md
    */
@@ -125,8 +133,10 @@ export interface ITtscLintSolidRules {
    * without a tag should be `innerText`, and one beside JSX children overwrites
    * them.
    *
-   * Any tag makes a string HTML. Upstream knows the tags by name and so rejects
-   * a string of custom elements.
+   * Any tag makes a string HTML. Upstream knows the tags by name, and custom
+   * elements only by the prefix `x-`, so it rejects a string of other ones. It
+   * also rejects a name for a constant string, which is as safe as the string
+   * itself and is accepted here.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-innerhtml.md
    */
@@ -140,7 +150,8 @@ export interface ITtscLintSolidRules {
    * without `Proxy` support; off by default.
    *
    * Unlike upstream, it also reads `globalThis.Proxy` and the `mergeProps` of a
-   * namespace import, which are the same functions.
+   * namespace import, which are the same functions, and leaves alone a `Proxy`
+   * that the file declares itself.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-proxy-apis.md
    */
@@ -169,7 +180,8 @@ export interface ITtscLintSolidRules {
    *
    * Upstream reports them on components too. This rule leaves components alone,
    * because a component may declare a `className` of its own, which the rename
-   * would break.
+   * would break. Where an element repeats such a prop, each one is reported, and
+   * upstream reports the first.
    *
    * The two renames are autofixed by rewriting the name token alone, so the
    * value survives untouched. An element that already has the new name gets no
@@ -228,12 +240,28 @@ export interface ITtscLintSolidRules {
   "solid/prefer-show"?: TtscLintRuleSetting;
 
   /**
-   * Report async tracked callbacks, destructuring a binding named `props`, and
-   * signal accessors rendered without being called in JSX. A name that shadows
-   * the accessor is not reported.
+   * Report three ways to lose an update.
    *
-   * This is a small part of the upstream rule, whose analysis of tracked scopes
-   * is not ported.
+   * - An async function where Solid tracks a synchronous one, as in
+   *   `createEffect(async () => ...)` or a function that is a child of an
+   *   element. `createMemo` may take one, because Solid 2 allows it.
+   * - A signal or memo that JSX renders without calling it, as a child or as an
+   *   attribute of a DOM element. An event handler and the prop of a component
+   *   may take the function itself.
+   * - `const { a } = props`, or the same with a store, in the function that
+   *   declares it. In JSX or in another function, such as an effect, something
+   *   else tracks the read.
+   *
+   * Props are the only parameter of a function, called `props` or belonging to a
+   * component, and the results of `mergeProps` and `splitProps`. Only what a
+   * Solid module exports counts, so `createEffect` of another library is left
+   * alone. Unlike upstream, the members of a namespace import count too.
+   *
+   * These are the parts of the upstream rule that one place decides. It also
+   * follows each read of a signal, a store and props through derived functions
+   * to a tracked scope, and reports untracked reads, writes, results that are
+   * not captured, an async function in the prop of a component and in
+   * `runWithOwner`. None of that is reported here.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */
@@ -253,9 +281,16 @@ export interface ITtscLintSolidRules {
    * `style={{...}}`, and a nonzero number for a property that needs a unit.
    *
    * Upstream also rejects names that CSS does not know. The type of Solid's
-   * `style` prop lists the known ones, so the compiler does that here. Upstream
-   * asks for a unit on `line-height`, `stroke-width`, `border-image-width` and
-   * `mask-border-width` as well, which take a bare number.
+   * `style` prop lists the known ones, so the compiler does that here.
+   *
+   * Both rules tell a property that needs a unit by its name. Upstream so asks
+   * for one on `line-height`, `font-size-adjust`, `stroke-width`,
+   * `border-image-width` and `mask-border-width` too, whose syntax in CSS has a
+   * bare number, and which are left alone here.
+   *
+   * A number behind a name is reported as one written there, which upstream
+   * does not look for. A number under a computed key that cannot be read is not
+   * reported, while upstream asks for a unit there whatever the key is.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/style-prop.md
    */
@@ -268,6 +303,11 @@ export interface ITtscLintSolidRules {
    *
    * A pair that the parser keeps is no finding even where HTML forbids it, as
    * `<input>` in `<button>`.
+   *
+   * A stray child of `<html>`, and `<big>`, `<center>`, `<listing>`, `<nobr>`,
+   * `<strike>` and `<tt>` in `<svg>`, are reported although upstream misses them:
+   * it asks the parser only about pairs that its table of HTML's content model
+   * rejects, and the table has no entry for these.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/validate-jsx-nesting.md
    */

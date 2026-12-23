@@ -5,6 +5,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   "github.com/samchon/ttsc/packages/lint/rule/astutil"
 )
@@ -549,16 +550,19 @@ func numericLiteralText(node *shimast.Node) string {
 }
 
 // stringLiteralText returns the value of a string-shaped literal:
-// StringLiteral or NoSubstitutionTemplateLiteral.
+// StringLiteral or NoSubstitutionTemplateLiteral. The parser leaves the entities
+// in the string of a JSX attribute, which are decoded here as the compiler does.
 func stringLiteralText(node *shimast.Node) string {
   if node == nil {
     return ""
   }
   switch node.Kind {
   case shimast.KindStringLiteral:
-    if lit := node.AsStringLiteral(); lit != nil {
-      return lit.Text
+    text := node.AsStringLiteral().Text
+    if node.Parent != nil && node.Parent.Kind == shimast.KindJsxAttribute {
+      return shimcompiler.DecodeJsxEntities(text)
     }
+    return text
   case shimast.KindNoSubstitutionTemplateLiteral:
     if lit := node.AsNoSubstitutionTemplateLiteral(); lit != nil {
       return lit.Text

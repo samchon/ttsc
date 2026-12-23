@@ -100,8 +100,6 @@ type solidState struct {
   // namespaces holds the names of the namespaces at the top of the file, with
   // the ambient ones that the scopes leave out.
   namespaces map[string]bool
-  // signals holds the declared name of each signal accessor.
-  signals map[*shimast.Node]bool
 }
 
 // solidStateKey keeps the state of the typed rule apart from the one of the
@@ -126,7 +124,6 @@ func collectSolidState(ctx *Context) *solidState {
     solidImport:  map[string]string{},
     solidSymbols: map[string]*shimast.Symbol{},
     namespaces:   map[string]bool{},
-    signals:      map[*shimast.Node]bool{},
   }
   if ctx == nil || ctx.File == nil {
     return state
@@ -172,9 +169,6 @@ func collectSolidState(ctx *Context) *solidState {
   slices.SortFunc(state.components, func(left, right *shimast.Node) int {
     return cmp.Compare(left.Pos(), right.Pos())
   })
-  for _, variable := range state.variables {
-    state.collectSignal(variable)
-  }
   return state
 }
 
@@ -243,42 +237,6 @@ func (s *solidState) collectImport(ctx *Context, node *shimast.Node) {
       s.solidImport[local] = imported
       s.solidSymbols[local] = canonicalValueSymbol(ctx, spec.Name())
     }
-  }
-}
-
-// collectSignal records the accessor that `const [accessor] = createSignal()`
-// binds.
-func (s *solidState) collectSignal(node *shimast.Node) {
-  decl := node.AsVariableDeclaration()
-  if decl == nil {
-    return
-  }
-  init := stripParens(decl.Initializer)
-  if init == nil || init.Kind != shimast.KindCallExpression {
-    return
-  }
-  initCall := init.AsCallExpression()
-  if initCall == nil || s.callName(initCall) != "createSignal" {
-    return
-  }
-  name := decl.Name()
-  if name == nil || name.Kind != shimast.KindArrayBindingPattern {
-    return
-  }
-  binding := name.AsBindingPattern()
-  if binding == nil || binding.Elements == nil || len(binding.Elements.Nodes) == 0 {
-    return
-  }
-  firstNode := binding.Elements.Nodes[0]
-  if firstNode == nil || firstNode.Kind != shimast.KindBindingElement {
-    return
-  }
-  first := firstNode.AsBindingElement()
-  if first == nil {
-    return
-  }
-  if identifierText(first.Name()) != "" {
-    s.signals[first.Name()] = true
   }
 }
 
@@ -745,8 +703,8 @@ func (s *solidState) reportEventHandlers(ctx *Context) {
 
 func (s *solidState) reportArrayHandlers(ctx *Context) {
   for _, attr := range s.jsxAttrs {
-    if name := solidJSXAttrName(attr); !solidAttrOnDOM(attr) ||
-      !solidHandlerName.MatchString(name) && !strings.HasPrefix(name, "on:") {
+    if !solidAttrOnDOM(attr) || !solidHandlerName.MatchString(identifierText(attr.Name())) &&
+      !strings.HasPrefix(solidJSXAttrName(attr), "on:") {
       continue
     }
     if handler := tracedValue(ctx, solidJSXAttrExpression(attr)); handler != nil &&
@@ -990,8 +948,8 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
     if readsGlobalMember(ctx, call.Expression, "Proxy", "revocable") {
       ctx.Report(node, "Avoid Proxy-based Solid APIs.")
     }
-    if s.callsSolid(call, "mergeProps") && call.Arguments != nil {
-      for _, argument := range call.Arguments.Nodes {
+    if s.calledExport(ctx, node) == "mergeProps" {
+      for _, argument := range node.Arguments() {
         if solidMergesThroughProxy(ctx, argument) {
           ctx.Report(argument, "`mergeProps` makes a Proxy of a function or an unknown object.")
         }
@@ -1009,15 +967,30 @@ func (s *solidState) reportProxyAPIs(ctx *Context) {
   }
 }
 
-// callsSolid reports whether call calls the export name of a Solid module.
-func (s *solidState) callsSolid(call *shimast.CallExpression, name string) bool {
-  callee := stripParens(call.Expression)
-  if local := identifierText(callee); local != "" {
-    return s.solidImport[local] == name
+// calledExport returns the name of the Solid export that call calls, by the name
+// it is imported under or as a member of a namespace import, or "" for any other
+// function.
+func (s *solidState) calledExport(ctx *Context, call *shimast.Node) string {
+  callee := stripParens(call.Expression())
+  if exported := s.solidImport[identifierText(callee)]; exported != "" {
+    if binding := lexicalScopesOf(ctx, callee).bindingOf(callee); binding == nil ||
+      binding.declaration.Kind != shimast.KindImportSpecifier {
+      return ""
+    }
+    return exported
   }
-  return callee.Kind == shimast.KindPropertyAccessExpression &&
-    identifierText(callee.Name()) == name &&
-    isSolidModuleSource(s.importedFrom[identifierText(callee.Expression())])
+  if callee.Kind != shimast.KindPropertyAccessExpression {
+    return ""
+  }
+  namespace := stripParens(callee.Expression())
+  if !isSolidModuleSource(s.importedFrom[identifierText(namespace)]) {
+    return ""
+  }
+  if binding := lexicalScopesOf(ctx, namespace).bindingOf(namespace); binding == nil ||
+    binding.declaration.Kind != shimast.KindNamespaceImport {
+    return ""
+  }
+  return identifierText(callee.Name())
 }
 
 // solidMergesThroughProxy reports whether `mergeProps` needs a Proxy for an
@@ -1124,38 +1097,6 @@ func solidIsChildExpression(container *shimast.Node) bool {
   return container.Parent.Kind == shimast.KindJsxElement || container.Parent.Kind == shimast.KindJsxFragment
 }
 
-func (s *solidState) reportReactivity(ctx *Context) {
-  for _, node := range s.calls {
-    call := node.AsCallExpression()
-    if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
-      continue
-    }
-    name := s.callName(call)
-    if (name == "createEffect" || name == "createMemo" || name == "createComputed") && solidIsAsyncFunction(stripParens(call.Arguments.Nodes[0])) {
-      ctx.Report(call.Arguments.Nodes[0], "Solid tracked scopes should not be async.")
-    }
-  }
-  for _, node := range s.variables {
-    decl := node.AsVariableDeclaration()
-    if decl != nil && decl.Name() != nil && decl.Name().Kind == shimast.KindObjectBindingPattern && identifierText(stripParens(decl.Initializer)) == "props" {
-      ctx.Report(decl.Name(), "Destructuring props breaks Solid reactivity.")
-    }
-  }
-  for _, jsxExpr := range s.jsxExprs {
-    expr := jsxExpr.AsJsxExpression()
-    if expr == nil || expr.Expression == nil {
-      continue
-    }
-    accessor := stripParens(expr.Expression)
-    if len(s.signals) == 0 || identifierText(accessor) == "" {
-      continue
-    }
-    if binding := lexicalScopesOf(ctx, accessor).bindingOf(accessor); binding != nil && s.signals[binding.name] {
-      ctx.Report(expr.Expression, "Call Solid signal accessors inside JSX so updates are tracked.")
-    }
-  }
-}
-
 func (s *solidState) reportSelfClosing(ctx *Context) {
   for _, node := range s.jsxElements {
     elem := node.AsJsxElement()
@@ -1215,27 +1156,6 @@ func (s *solidState) reportStyleProp(ctx *Context) {
   }
 }
 
-func (s *solidState) callName(call *shimast.CallExpression) string {
-  if call == nil {
-    return ""
-  }
-  expr := stripParens(call.Expression)
-  if expr == nil {
-    return ""
-  }
-  if name := identifierText(expr); name != "" {
-    if imported := s.solidImport[name]; imported != "" {
-      return imported
-    }
-    return name
-  }
-  if expr.Kind == shimast.KindPropertyAccessExpression {
-    access := expr.AsPropertyAccessExpression()
-    return identifierText(access.Name())
-  }
-  return ""
-}
-
 func solidImportName(node *shimast.Node) string {
   if node == nil {
     return ""
@@ -1252,17 +1172,10 @@ func solidImportName(node *shimast.Node) string {
 // call wraps a component as `Hoc(() => <a />)` does. A function without a name
 // can be a component.
 func solidMayBeComponent(fn *shimast.Node) bool {
-  child, parent := outsideWrappers(fn)
-  name := ""
-  if solidIsFunction(fn) {
-    name = identifierText(fn.Name())
-  }
-  if name == "" && parent.Kind == shimast.KindVariableDeclaration {
-    name = identifierText(parent.Name())
-  }
-  if solidIsDOMTag(name) {
+  if solidIsDOMTag(solidFunctionName(fn)) {
     return false
   }
+  child, parent := outsideWrappers(fn)
   switch parent.Kind {
   case shimast.KindJsxExpression:
     return false
@@ -1275,6 +1188,21 @@ func solidMayBeComponent(fn *shimast.Node) bool {
     return wrapper != "" && wrapper[0] >= 'A' && wrapper[0] <= 'Z'
   }
   return true
+}
+
+// solidFunctionName returns the name of a function, or else of the variable that
+// holds it. The name of a method does not tell what it is.
+func solidFunctionName(fn *shimast.Node) string {
+  if !solidIsFunction(fn) {
+    return ""
+  }
+  if name := identifierText(fn.Name()); name != "" {
+    return name
+  }
+  if _, parent := outsideWrappers(fn); parent.Kind == shimast.KindVariableDeclaration {
+    return identifierText(parent.Name())
+  }
+  return ""
 }
 
 func solidIsFunction(node *shimast.Node) bool {
@@ -1398,11 +1326,13 @@ func solidJSXChildrenEmpty(file *shimast.SourceFile, children []*shimast.Node) b
 
 var solidLengthName = regexp.MustCompile(`\b(?:width|height|margin|padding|border-width|font-size)\b`)
 
-// solidTakesLength reports whether a CSS property needs a unit on a number.
+// solidTakesLength reports whether a CSS property needs a unit on a number. Its
+// name tells, but for the properties whose syntax in CSS has a bare number, which
+// is a factor or a user unit there. Upstream knows no such property.
 func solidTakesLength(name string) bool {
   switch name {
-  case "line-height", "stroke-width", "border-image-width", "mask-border-width":
-    // A bare number is a factor or a user unit here.
+  case "line-height", "font-size-adjust", "stroke-width", "border-image-width", "-webkit-border-image-width",
+    "mask-border-width", "-webkit-mask-box-image-width":
     return false
   }
   return solidLengthName.MatchString(name)

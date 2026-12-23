@@ -44,8 +44,22 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
 
     {"solid/reactivity", "const [a, setA] = createSignal(0); const [b] = useState(0); <c d={a}>{a}</c>; <c>{(a)}{a()}{b}{setA}</c>; function F(a) { return <c>{a}</c>; } function G() { const a = 1; return <c>{a}</c>; } xs.map((a) => <c>{a}</c>);", []string{"a", "a", "(a)"}},
     {"solid/reactivity", "const [, set] = createSignal(0); const a = createSignal(0); const { b } = createSignal(0); <c>{set}{a}{b}</c>;", nil},
-    {"solid/reactivity", "createEffect(async () => {}); createMemo((async () => a)); createComputed(async function () {}); createRenderEffect(async () => {}); createEffect(() => {}); createEffect(f); createMemo();", []string{"async () => {}", "(async () => a)", "async function () {}"}},
-    {"solid/reactivity", "const { a } = props; const { b } = (props); const { c } = other; const d = props;", []string{"{ a }", "{ b }"}},
+    {"solid/reactivity", "const [a] = createSignal(0); <A b={a} onC={a} />; <c onClick={a} on:d={a} />; <c ref={a} use:e={a} />; <A>{a}</A>;", []string{"a", "a", "a"}},
+    {"solid/reactivity", "import { createMemo, useTransition } from 'solid-js'; const a = createMemo(f), [b] = useTransition(), [...c] = useTransition(); <d>{a}{b}{c}</d>;", []string{"a", "b"}},
+    {"solid/reactivity", "import { createComputed, createEffect as e, mapArray, mergeProps, on } from 'solid-js'; import * as S from 'solid-js'; e((async () => 1)); createComputed(async function () {}); S.createRenderEffect(async () => 2); mapArray(async () => 3, f); mergeProps(a, async () => 4); on(async () => 5, f); on([a, async () => 6], f); <b>{async () => 7}</b>;", []string{"(async () => 1)", "async function () {}", "async () => 2", "async () => 3", "async () => 4", "async () => 5", "async () => 6", "async () => 7"}},
+    // Solid 2 takes an async function in `createMemo`, the source of a resource is
+    // the first of two functions, and the rest is called without being tracked.
+    {"solid/reactivity", "import { createEffect, createMemo, createResource, on, onMount, untrack } from 'solid-js'; import * as S from 'solid-js'; createMemo(async () => {}); createResource(async () => {}); createResource(async () => {}, { a: 1 }); on(b, async () => {}); onMount(async () => {}); untrack(async () => {}); createEffect(() => {}, async () => {}); createEffect(b); createEffect(); S.createMemo(async () => {}); x.createEffect(async () => {}); (createEffect) => createEffect(async () => {}); (S) => S.createEffect(async () => {}); <a onClick={async () => {}} />;", nil},
+    {"solid/reactivity", "import { createResource } from 'solid-js'; const f = async () => {}; createResource(async () => 1, f);", []string{"async () => 1"}},
+    {"solid/reactivity", "import { createEffect } from 'effector'; createEffect(async () => {});", nil},
+    {"solid/reactivity", "import { createSignal } from 'solid-js'; import { createEffect } from 'effector'; createEffect(async () => {});", nil},
+    {"solid/reactivity", "function A(props) { const { b } = props; const { c } = (props); const d = props; return () => { const { e } = props; }; } const B = (p) => { const { f } = p; return <a />; }; function useC(ownProps) { const { g } = ownProps; }", []string{"{ b }", "{ c }", "{ f }", "{ g }"}},
+    // Nothing here is known to be props: a global, an ordinary parameter, one of
+    // several, one with a default, a render prop and a parameter that shadows.
+    {"solid/reactivity", "const { a } = props; const b = (p) => { const { c } = p; return <a />; }; const D = (p) => { const { e } = p; return 1; }; function F(props, ref) { const { g } = props; } function H(props = {}) { const { i } = props; } <a>{(props) => { const { j } = props; return j; }}</a>; css`${(props) => { const { k } = props; return k; }}`; xs.map((props) => { const { l } = props; });", nil},
+    // A function that runs in place reads for the one around it, and JSX tracks.
+    {"solid/reactivity", "function A(props) { xs.forEach(() => { const { b } = props; }); (() => { const { c } = props; })(); Array.from(xs, () => { const { d } = props; }); f(() => { const { e } = props; }); xs.forEach(async () => { const { g } = props; }); xs.reduce(() => { const { h } = props; }, 0); return <a>{xs.map(() => { const { i } = props; return i; })}</a>; }", []string{"{ b }", "{ c }", "{ d }"}},
+    {"solid/reactivity", "import { batch, createMutable, createStore, mergeProps, splitProps } from 'solid-js'; const [a, setA] = createStore({}); const { b } = a; const c = mergeProps(d); const { e } = c; const [f, g] = splitProps(c, []); const { h } = f, { i } = g; batch(() => { const { j } = a; }); setA(() => { const { k } = a; }); const { l } = setA; { const a = {}; const { m } = a; }", []string{"{ b }", "{ e }", "{ h }", "{ i }", "{ j }", "{ k }"}},
 
     {"solid/components-return-once", "function A() { if (b) return <c />; return <d />; } const B = () => { if (b) { return <c />; } return (d ? <e /> : <f />); }; const C = function () { if (b) return null; return d && <e />; }; const D = function E() { if (b) return 1; return d || <e />; };", []string{"return <c />;", "return <c />;", "d ? <e /> : <f />", "return null;", "d && <e />", "return 1;", "d || <e />"}},
     {"solid/components-return-once", "function B() { return b ? <c /> : <d />; } const D = Hoc(() => { if (b) return 1; return <c />; }); f(() => { if (b) return 1; return <c />; }); function E() { return b ?? <c />; interface I {} }", []string{"b ? <c /> : <d />", "return 1;", "b ?? <c />"}},
@@ -55,17 +69,21 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/no-destructure", "const F = (p) => <b />; const G = ({ a }, b) => <c />; const H = ({ a }) => a; <a>{({ b }) => <c />}</a>; xs.map(({ a }) => <b />); const i = ({ a }) => <b />; const J = ({ a } = {}) => <b />; const K = (...{ a }) => <b />;", nil},
 
     {"solid/no-innerhtml", "<a innerHTML={b} />; <A innerHTML='b' />; <a dangerouslySetInnerHTML={{ __html: b }} />; <a innerText={b} />;", []string{"innerHTML={b}", "innerHTML='b'", "dangerouslySetInnerHTML={{ __html: b }}"}},
-    // Upstream knows the tags of HTML by name, and a custom element is HTML too.
-    {"solid/no-innerhtml", "const b = '<i>c</i>'; <a innerHTML='<b>c</b>' />; <a innerHTML={b} />; <a innerHTML='<x-y></x-y>' />; <a innerHTML='<b>c</b>'>d</a>;", []string{"<a innerHTML='<b>c</b>'>"}},
+    // Upstream reads no name here, and of the custom elements it knows those that
+    // start with `x-`.
+    {"solid/no-innerhtml", "const b = '<i>c</i>'; <a innerHTML='<b>c</b>' />; <a innerHTML={b} />; <a innerHTML='<my-tag></my-tag>' />; <a innerHTML='&lt;b&gt;c&lt;/b&gt;' />; <a innerHTML='<b>c</b>'>d</a>;", []string{"<a innerHTML='<b>c</b>'>"}},
+    // An expression holds no entities.
+    {"solid/no-innerhtml", "<a innerHTML={'&lt;b&gt;c&lt;/b&gt;'} />;", []string{"innerHTML={'&lt;b&gt;c&lt;/b&gt;'}"}},
     {"solid/event-handlers", "<a onClick='b' />; <a onClick={1} />; <a onClick />; <a ondoubleclick={b} />; <a onDoubleClick={b} />; <a onmouseMove={b} />; <a onfoo={b} />; <a onFoo={b} />; <A onClick='b' />;", []string{"onClick='b'", "onClick={1}", "onClick", "ondoubleclick={b}", "onDoubleClick={b}", "onmouseMove={b}", "onfoo={b}"}},
     {"solid/event-handlers", "<a onclick={b} />; <a onClick={b} />; <a on:click={b} />; <a on={b} />; <A onclick={b} />;", []string{"onclick={b}"}},
     {"solid/no-array-handlers", "<a onClick={[b, c]} />; <a on:click={([b])} />; <A onClick={[b]} />; <a onClick={b} />; <a class={[b]} />; <a onClick />;", []string{"onClick={[b, c]}", "on:click={([b])}"}},
-    {"solid/no-array-handlers", "const b = [c, d]; let e = [c]; e = f; <a onClick={b} />; <a oncapture:click={[c]} />; <a onClick={e} />;", []string{"onClick={b}", "oncapture:click={[c]}"}},
+    {"solid/no-array-handlers", "const b = [c, d]; let e = [c]; e = f; <a onClick={b} />; <a oncapture:click={[c]} />; <a onClick={e} />;", []string{"onClick={b}"}},
     {"solid/jsx-no-duplicate-props", "<a b='1' attr:b='2' prop:B='3' c='4' {...d} />; <a b /> ; <A b='1' b='2'></A>; <a onClick={e} on:click={f} />; <a g='5' {...{ g: 6 }} />;", []string{"b='2'", "on:click={f}", "g: 6"}},
     {"solid/jsx-no-duplicate-props", "<a innerHTML={b}>c</a>; <a children={b} textContent={c} />; <a innerHTML={b} />; <a>c</a>;", []string{"<a innerHTML={b}>", "<a children={b} textContent={c} />"}},
     {"solid/jsx-no-duplicate-props", "<a innerhtml={b}>c</a>; <a innerhtml={b} textcontent={c} />;", []string{"<a innerhtml={b}>", "<a innerhtml={b} textcontent={c} />"}},
     {"solid/jsx-no-script-url", "const b = 'java' + 'script:c', d = `${b}`; var f = f + 'g'; <a href={d} />; <a xlink:href='javascript:e' />; <a href={f} />;", []string{"href={d}"}},
     {"solid/jsx-no-script-url", "<a href='JavaScript:b' />; <a src=' java\tscr\nipt:c' />; <A to={'javascript:d'} />; <a href={(`javascript:e`)} />; <a href='/javascript:f' />; <a href={g} />; <a href />;", []string{"href='JavaScript:b'", "src=' java\tscr\nipt:c'", "to={'javascript:d'}", "href={(`javascript:e`)}"}},
+    {"solid/jsx-no-script-url", "<a href='java&#115;cript:a' />; <a href='javascript&#58;b' />; <a href={'java&#115;cript:c'} />; <a href='&amp;#106;avascript:d' />;", []string{"href='java&#115;cript:a'", "href='javascript&#58;b'"}},
     // A prop of a component is the component's own, so `className` can be right.
     {"solid/no-react-specific-props", "<a className='b' />; <a htmlFor='b' />; <a key='b' />; <A className='b' htmlFor='c' key='d' />; <a class='b' for='c' />;", []string{"className='b'", "htmlFor='b'", "key='b'"}},
     {"solid/no-unknown-namespaces", "<a custom:b />; <a style:b='1' />; <a class:b />; <A on:b={c} />; <a b />;", []string{"custom:b", "style:b='1'", "class:b", "on:b={c}"}},
@@ -78,8 +96,9 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/self-closing-comp", "<a></a>; <b> </b>; <C>\n  </C>; <d>\u00a0\n</d>; <e>{}</e>; <f>g</f>; <h />; <></>;", []string{"<a>", "<C>"}},
     {"solid/style-prop", "<a style='b: c' />; <a style={'b: d'} />; <a style={`b: ${c}`} />; <a style={{ fontSize: 1 }} />; <a style={b} />; <a style />; <a css='b: c' />;", []string{"style='b: c'", "style={'b: d'}", "style={`b: ${c}`}", "fontSize"}},
     {"solid/style-prop", "<a style={{ width: 1, height: 2, margin: 3, 'padding': 4, 'border-width': 5, 'font-size': 6 }} />; <a style={{ width: 0, height: '1px', opacity: 7, '--myWidth': 8, [b]: 9, ...c, padding }} />;", []string{"1", "2", "3", "4", "5", "6"}},
-    // Upstream asks for a unit on these two numbers, which CSS takes as they are.
-    {"solid/style-prop", "<a style={{ 'line-height': 1, 'stroke-width': 2 }} />;", nil},
+    // Upstream asks for a unit on these numbers, which CSS takes as they are.
+    {"solid/style-prop", "<a style={{ 'line-height': 1, 'stroke-width': 2, 'font-size-adjust': 0.5, 'border-image-width': 3, '-webkit-border-image-width': 4, 'mask-border-width': 5, '-webkit-mask-box-image-width': 6 }} />;", nil},
+    // Upstream reads a number only where it is written.
     {"solid/style-prop", "const width = 1, b = 'height', c = 'fontSize'; <a style='' />; <a style={{ width }} />; <a style={{ [b]: 2, [c]: 3, 'max-width': -4, 'max-height': 0 }} />;", []string{"style=''", "width", "2", "[c]", "-4"}},
 
     // Upstream compares an element with the one right around it.
@@ -87,6 +106,11 @@ func TestSolidRulesReadThePlaceOfAnExpression(t *testing.T) {
     {"solid/validate-jsx-nesting", "<table><tr /></table>; <table><tbody><tr><td /></tr></tbody></table>; <div><td /></div>; <template><td /></template>; <select><b /></select>; <ul><li><li /></li></ul>; <h1><h2 /></h1>; <script><b /></script>;", []string{"<tr />", "<td />", "<b />", "<li />", "<h2 />", "<b />"}},
     {"solid/validate-jsx-nesting", "<p children={<div />} />; <p children={[b ? <hr /> : 1]}></p>; <p>{(<div />) as b}</p>; <p title={<div />} />; <p>{f(<div />)}</p>; <p>{<div /> || b}</p>;", []string{"<div />", "<hr />", "<div />"}},
     {"solid/validate-jsx-nesting", "<svg><a><a /></a><title><b /></title><style><g /></style><foreignObject><div /><p><ul /></p></foreignObject></svg>; <svg><div /></svg>; <math><mi><b /></mi><b /></math>;", []string{"<ul />", "<div />", "<b />"}},
+    // The parts of a table are plain elements in SVG and MathML.
+    {"solid/validate-jsx-nesting", "<svg><tr /></svg>; <math><td /></math>; <svg><body /></svg>; <svg children={<g children={<tr />} />} />; <svg children={<g><td /></g>} />;", []string{"<body />"}},
+    // Upstream misses these two, because its table of the content model has no
+    // entry for them, though the parser moves the elements all the same.
+    {"solid/validate-jsx-nesting", "<html><div /></html>; <svg><center /></svg>;", []string{"<div />", "<center />"}},
     {"solid/validate-jsx-nesting", "<p>{() => <div />}</p>; <P><div /></P>; <p><Div /></p>; <A><a /></A>; <Button><button /></Button>; <a><b /></a>; <button><a /></button>; <button><input /></button>; <p><a /></p>; <p />; <div><p /></div>;", nil},
 
     {"solid/imports", "import { render } from 'solid-js-x'; import S, * as T from 'solid-js'; import 'solid-js'; import U from 'solid-js/web'; import { unknown } from 'solid-js';", nil},
