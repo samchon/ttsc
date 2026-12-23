@@ -21,6 +21,18 @@ export function identifierWords(text: string): string[] {
     .map((word) => word.toLowerCase());
 }
 
+/**
+ * The split of a name that is asked only when a part of it can match.
+ *
+ * @evidence contracts/common.md#principled-implementation A word is contained in the lowercased name, so a part that no name contains is in no word either.
+ * @evidence contracts/common.md#clear-and-simple-design Every ranking asks the one member, and each states only which parts its matches must have.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The parts are necessary for a match by the caller's own rule; no match is given up for speed.
+ * @evidence contracts/common.md#meaningful-documentation The headline states the condition, and the member why the other names have no words and what the caller owes.
+ * @evidence contracts/performance.md#efficient-algorithms A name without a part costs one search for each part instead of the split.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the words if it asks about a name again.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The words transfer to the caller and nothing is retained.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation compares texts in memory.
+ */
 export namespace identifierWords {
   /**
    * The words of a name that holds one of these parts, and none for any other
@@ -33,14 +45,6 @@ export namespace identifierWords {
    * @param name The name as it is written.
    * @param lowered The same name in lowercase, which every ranking has already.
    * @param parts Lowercase texts, one of which each matching word contains.
-   * @evidence contracts/common.md#principled-implementation A word is contained in the lowercased name, so a part that no name contains is in no word either.
-   * @evidence contracts/common.md#clear-and-simple-design Every ranking asks one function, and each states only which parts its matches must have.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The parts are necessary for a match by the caller's own rule; no match is given up for speed.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states why the other names have no words and what the caller owes.
-   * @evidence contracts/performance.md#efficient-algorithms A name without a part costs one search for each part instead of the split.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller keeps the words if it asks about a name again.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The words transfer to the caller and nothing is retained.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation compares texts in memory.
    */
   export function matching(
     name: string,

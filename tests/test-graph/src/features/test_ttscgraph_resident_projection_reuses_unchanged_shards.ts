@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { TtscGraphLayeredMap } from "../../../../packages/graph/src/model/TtscGraphLayeredMap";
 import { TtscGraphMemory } from "../../../../packages/graph/src/model/TtscGraphMemory";
 import { TtscGraphProjection } from "../../../../packages/graph/src/model/TtscGraphProjection";
+import type { TtscGraphReadonly } from "../../../../packages/graph/src/model/TtscGraphReadonly";
 import { TtscGraphRows } from "../../../../packages/graph/src/model/TtscGraphRows";
 import { TtscGraphShardStore } from "../../../../packages/graph/src/model/TtscGraphShardStore";
 import { assembleGraphDump } from "../../../../packages/graph/src/model/assembleGraphDump";
@@ -512,17 +513,23 @@ function leavesOtherShardsUnread(): void {
       [row],
     );
   const lazy = assembleGraphDump(delta, delta.universe, {
-    sources: unwritten(changed.source!),
-    diagnostics: unwritten({
+    sources: unwritten<TtscGraphReadonly<ITtscGraphDump.ISourceDigest>>(
+      changed.source!,
+    ),
+    diagnostics: unwritten<TtscGraphReadonly<ITtscGraphDump.IDiagnostic>>({
       file: changed.key,
       line: 1,
       column: 1,
       code: 2322,
-      category: "error" as const,
+      category: "error",
       message: "authored",
     }),
-    nodes: unwritten(changed.nodes[0]!),
-    edges: unwritten(changed.edges[0]!),
+    nodes: unwritten<TtscGraphReadonly<ITtscGraphDump.INode>>(
+      changed.nodes[0]!,
+    ),
+    edges: unwritten<TtscGraphReadonly<ITtscGraphDump.IEdge>>(
+      changed.edges[0]!,
+    ),
   });
   for (const read of [
     () => lazy.nodes,

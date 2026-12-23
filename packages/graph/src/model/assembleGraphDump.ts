@@ -54,19 +54,20 @@ export function assembleGraphDump(
   });
 }
 
+/**
+ * The input of the function, which its caller keeps between generations.
+ *
+ * @evidence contracts/common.md#principled-implementation Each member of the rows is one row array of the dump, held as a list that can advance.
+ * @evidence contracts/common.md#clear-and-simple-design The namespace holds the type of the function's own parameter and nothing else.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The order is the caller's to prove, and the member's headline says so.
+ * @evidence contracts/common.md#meaningful-documentation The headline names who keeps the input, and the member states completeness and order.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation In-memory records only.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The type describes data; the lists own their work.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type describes data; the lists decide what they share.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type describes data; the store owns its lifetime.
+ */
 export namespace assembleGraphDump {
-  /**
-   * Every row of one generation, in the order its dump promises.
-   *
-   * @evidence contracts/common.md#principled-implementation Each member is one row array of the dump, held as a list that can advance.
-   * @evidence contracts/common.md#clear-and-simple-design Four lists are all a generation has of rows.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The order is the owner's to prove, and the headline says so.
-   * @evidence contracts/common.md#meaningful-documentation The headline states completeness and order.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation In-memory records only.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms The type describes data; the lists own their work.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type describes data; the lists decide what they share.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type describes data; the store owns its lifetime.
-   */
+  /** Every row of one generation, in the order its dump promises. */
   export interface IRows {
     readonly sources: TtscGraphRows<
       TtscGraphReadonly<ITtscGraphDump.ISourceDigest>
