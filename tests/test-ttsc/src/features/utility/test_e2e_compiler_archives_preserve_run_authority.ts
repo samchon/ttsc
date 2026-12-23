@@ -15,6 +15,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * runner retains those independent installation and generated-backend
  * boundaries.
  *
+ * 1. Link, move, replace and escape the allocation, and require the owner to
+ *    refuse reuse and removal of one that is no longer its own.
+ * 2. Borrow twice from one production, then change each input and each archive,
+ *    and require a new production or a named refusal.
+ * 3. Fail the producer, the retention and the release, and require the original
+ *    error and no later removal.
+ * 4. Prepare artifacts from no, whole, borrowed and invalid archives, and compare
+ *    what each request packs.
+ *
  * @evidence contracts/testing.md#behavioral-verification Actual filesystem inputs and archive bytes exercise the owner, producer, borrowers and release callback; fresh generations run their normal producers after source/config/manifest changes, exact immutable generations remain explicit, and missing/corrupt/replaced archives or failed release cannot grant reuse or cleanup.
  * @evidence contracts/testing.md#independent-expectations Literal distinct payloads, independent SHA-256, explicit producer/release counts and authored failure objects define expected outcomes without deriving them from the owner's verdict. Actual corrupt, equal-byte replaced and metadata-only archive mutations independently determine which finite refusal facts must appear in CI stderr and the error cause.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged two-consumer reuse differs from new-owner production, new production after same-size/restored-mtime source changes, configuration/package selection and environment changes, missing/corrupt/replaced archives, metadata-only refusal distinct from changed bytes, malformed or missing borrowed/remaining package manifests, retained readers and producer/release failures. A native link to a root archive contrasts its hardlink transition with an opaque archive directory. Child replacement and outer replacement with the original child both refuse reuse and cleanup; initial native aliases remain valid until retargeted, while escaped or non-directory allocations refuse before production.
