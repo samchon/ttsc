@@ -7,7 +7,7 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { hasProjectPluginEntries } from "../../../plugin/internal/load/hasProjectPluginEntries";
-import { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
+import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
@@ -16,7 +16,6 @@ import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResu
 import type { TtscCommonOptions } from "../../../structures/internal/TtscCommonOptions";
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { CompilationSnapshot } from "../CompilationSnapshot";
-import { compileProjectInMemory } from "../compileProjectInMemory";
 import { outputText } from "../outputText";
 import { packagedLauncherPath } from "../packagedLauncherPath";
 import { CompilerProjectSelection } from "../project/CompilerProjectSelection";
@@ -55,6 +54,7 @@ import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { WorkspaceTransformPlan } from "./WorkspaceTransformPlan";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
+import { loadNativeHostPath } from "./loadNativeHostPath";
 import { mergeProjectInputSnapshots } from "./mergeProjectInputSnapshots";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
@@ -1226,7 +1226,10 @@ export namespace BuildExecution {
               SidecarEnvironment.read(options.env, "TTSC_CACHE_DIR"),
           };
         }
-        return (options.edges?.plugins ?? loadProjectPlugins.steps)({
+        return (
+          options.edges?.plugins ??
+          loadNativeHostPath().loadProjectPlugins.steps
+        )({
           ...loader,
           onWatchInputs,
           workspaceOwner: true,
@@ -1869,7 +1872,7 @@ export namespace BuildExecution {
           [TSGO_ARGS_CWD_ENV]: execution.compilerSelection.compilerArgsCwd,
         }),
       );
-      const compiled = compileProjectInMemory({
+      const compiled = loadNativeHostPath().compileProjectInMemory({
         cwd: execution.projectRoot,
         projectRoot: execution.projectRoot,
         tsconfig: execution.tsconfig,
@@ -2802,7 +2805,8 @@ export namespace BuildExecution {
           env,
         });
         pluginLoad = yield* (
-          options.edges?.plugins ?? loadProjectPlugins.steps
+          options.edges?.plugins ??
+          loadNativeHostPath().loadProjectPlugins.steps
         )({
           // A format ends after the check plugins (samchon/ttsc#2493).
           checksOnly: options.format === true,

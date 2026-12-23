@@ -7,7 +7,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
-import { CompilerTarget } from "./CompilerTarget";
+import { CompilerLine } from "./CompilerLine";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
@@ -201,7 +201,7 @@ export namespace SourcePluginWorkspace {
         SourcePluginWorkspace.compilerSource(env) ?? compilerSource,
         goModReader.read(compilerSource).modulePath,
         compilerModule,
-        CompilerTarget.NEWEST,
+        CompilerLine.NEWEST,
       );
     const shimReplaceLines: string[] = [];
     const effectiveUseDirs = useDirs.filter((dir) => {

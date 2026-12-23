@@ -4,7 +4,8 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
 
 /**
  * Verifies that neither the runtime hooks nor the modules serving a checked
- * entry build load the runtime build chain.
+ * entry build load the runtime build chain, and that no start loads the modules
+ * of a native host.
  *
  * Every TypeScript module a warm run loads is served from its entry build, yet
  * the serving lane reached its modules through the build barrel, so each warm
@@ -14,16 +15,22 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  * plugin descriptor, needs only the hooks. One import of a compiler module in
  * the hooks makes every such process load it (samchon/ttsc#2350).
  *
+ * A project without plugins starts no native host, yet every `ttsx` and
+ * `ttsc/register` start loaded the plugin loader with the Go build chain behind
+ * it, which was the longest part of a start that had nothing to compile.
+ *
  * 1. Follow every import that remains at run time from the serving barrel.
  * 2. Require the barrel's own serving modules among them, and none of the build
  *    chain's modules.
  * 3. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
- * 4. Follow the preload of every process: it reaches the hooks, but no compiler
+ * 4. Follow each entry that can compile: it reaches the build and no module of a
+ *    native host, which the walk finds behind their own barrel.
+ * 5. Follow the preload of every process: it reaches the hooks, but no compiler
  *    module, neither barrel and nothing a barrel hands out.
  *
  * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
- * @evidence contracts/testing.md#independent-expectations The build chain and the serving modules are named literally from the source tree. The preload is judged by a folder and by what the deferred barrels hand out, not by a list of its own modules.
+ * @evidence contracts/testing.md#independent-expectations The build chain, the serving modules and the modules of a native host are named literally from the source tree. The preload is judged by a folder and by what the deferred barrels hand out, not by a list of its own modules.
  * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is seen to reach, so a walk that never sees them cannot pass. The compiler module both barrels hand out is seen in each and refused in the preload.
  * @evidence contracts/testing.md#execution-ownership The case only reads repository sources.
  */
@@ -68,7 +75,15 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
     "compiler/internal/build/runBuild.ts",
     "compiler/internal/spawnNative.ts",
     "launcher/internal/buildSingleRootProject.ts",
+  ];
+  const nativeHost = [
+    "compiler/internal/compileProjectInMemory.ts",
     "plugin/internal/load/loadProjectPlugins.ts",
+    "plugin/internal/source/CompilerTarget.ts",
+    "plugin/internal/source/GoEnvironmentReading.ts",
+    "plugin/internal/source/SourcePluginWorkspace.ts",
+    "plugin/internal/source/buildSourcePlugin.ts",
+    "plugin/internal/source/pluginSourceStateHolds.ts",
   ];
   const environment = "compiler/internal/sharedHost/SidecarEnvironment.ts";
   const servePath = "launcher/internal/runtime/RuntimeServePath.ts";
@@ -88,6 +103,18 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
   const build = loaded(buildPath);
   for (const module of [environment, ...buildChain])
     assert.ok(build.has(module), module);
+
+  const host = loaded("compiler/internal/build/NativeHostPath.ts");
+  for (const module of nativeHost) assert.ok(host.has(module), module);
+  for (const entry of ["launcher/ttsx.ts", "register.ts", buildPath]) {
+    const started = loaded(entry);
+    assert.ok(started.has("compiler/internal/build/runBuild.ts"), entry);
+    assert.deepEqual(
+      nativeHost.filter((module) => started.has(module)),
+      [],
+      entry,
+    );
+  }
 
   const deferred = new Set([
     servePath,

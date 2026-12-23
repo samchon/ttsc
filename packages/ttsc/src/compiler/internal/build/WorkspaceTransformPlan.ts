@@ -6,7 +6,6 @@ import { createProjectTempDirectory } from "../../../internal/createProjectTempD
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
 import type { loadProjectPlugins } from "../../../plugin/internal/load/loadProjectPlugins";
-import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
@@ -18,6 +17,7 @@ import type { RunBuildOptions } from "./RunBuildOptions";
 import type { WatchInputPublication } from "./WatchInputPublication";
 import { createPhysicalPathReader } from "./createPhysicalPathReader";
 import { joinWorkspaceInput } from "./joinWorkspaceInput";
+import { loadNativeHostPath } from "./loadNativeHostPath";
 import { observeWorkspaceInput } from "./observeWorkspaceInput";
 import { recordHostInputs } from "./recordHostInputs";
 import { workspaceInputsChanged } from "./workspaceInputsChanged";
@@ -657,7 +657,7 @@ export namespace WorkspaceTransformPlan {
         owner.observationsComplete !== false &&
         !owner.workspaceReplayRequired;
       if (owner.compilerTarget !== undefined)
-        target ??= CompilerTarget.resolve(
+        target ??= loadNativeHostPath().CompilerTarget.resolve(
           execution.projectRoot,
           options.env ?? process.env,
           execution.identities,

@@ -4,9 +4,9 @@ import path from "node:path";
 
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
-import { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
+import { CompilerLine } from "../../../plugin/internal/source/CompilerLine";
+import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
-import { pluginSourceStateHolds } from "../../../plugin/internal/source/pluginSourceStateHolds";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
@@ -22,6 +22,7 @@ import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeInputContents } from "./RuntimeInputContents";
 import { RuntimeInputProof } from "./RuntimeInputProof";
 import { TsgoArguments } from "./TsgoArguments";
+import { loadNativeHostPath } from "./loadNativeHostPath";
 import { runtimeBuildEnvironment } from "./runtimeBuildEnvironment";
 
 /**
@@ -414,7 +415,7 @@ export namespace RuntimeBuildInputs {
           loaded?.pluginSources ?? {},
         ))
           if (
-            !pluginSourceStateHolds(directory, state, {
+            !loadNativeHostPath().pluginSourceStateHolds(directory, state, {
               projectRoot: execution.projectRoot,
             })
           )
@@ -772,7 +773,7 @@ export namespace RuntimeBuildInputs {
   function pinnedCompilerLine(
     version: string,
   ): CompilerTarget.Line | undefined {
-    const { line, newer } = CompilerTarget.lineOf(version);
+    const { line, newer } = CompilerLine.of(version);
     return !newer &&
       version
         .trim()

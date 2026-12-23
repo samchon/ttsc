@@ -24,6 +24,7 @@ import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITts
 import type { TtscPluginSourceInputsHandler } from "../../../structures/internal/TtscSingleFileEmitOptions";
 import { pluginDescriptorFailureReason } from "../pluginDescriptorFailureReason";
 import { pluginDescriptorProcessFailure } from "../pluginDescriptorProcessFailure";
+import { CompilerLine } from "../source/CompilerLine";
 import { CompilerTarget } from "../source/CompilerTarget";
 import { GoEnvironmentReading } from "../source/GoEnvironmentReading";
 import { GoToolRuns } from "../source/GoToolRuns";
@@ -1349,7 +1350,7 @@ export namespace loadProjectPlugins {
       discoveryInputsComplete: project.configInputsComplete === true,
       ...(identities === undefined ? {} : { identities }),
       nativePlugins,
-      compilerTarget: CompilerTarget.NEWEST,
+      compilerTarget: CompilerLine.NEWEST,
       ...(options.workspaceOwner && transformHosts.length === 0
         ? {
             workspace: {

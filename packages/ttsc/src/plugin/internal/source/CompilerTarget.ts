@@ -6,6 +6,7 @@ import { resolveTsgo } from "../../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
+import { CompilerLine } from "./CompilerLine";
 import { GoEnvironmentReading } from "./GoEnvironmentReading";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { GoToolResolution } from "./GoToolResolution";
@@ -23,7 +24,7 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * compiler while the launcher handles missing binaries.
  *
  * @evidence contracts/common.md#principled-implementation The target follows the installed compiler's major.minor line, the unit at which the shim API is audited; a prerelease of a line such as 7.1.0-dev belongs to that line. A newer line falls back to the newest audited target rather than to an unaudited commit.
- * @evidence contracts/common.md#clear-and-simple-design One namespace owns line parsing, version reading and the optional batch tag, leaving overlay discovery to SourcePluginWorkspace and builds to buildSourcePlugin.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace owns version reading and the optional batch tag, leaving line parsing to CompilerLine, overlay discovery to SourcePluginWorkspace and builds to buildSourcePlugin.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No project, plugin or fixture name selects a target; only the compiler version does.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the supported lines, the newer-line fallback and the unreadable-version default.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The namespace declaration itself performs no native operation; its members state their own boundaries.
@@ -47,9 +48,6 @@ export namespace CompilerTarget {
    */
   export type Line = "7.1";
 
-  /** The newest supported line, which a newer installed line falls back to. */
-  export const NEWEST: Line = "7.1";
-
   /**
    * The build tag a build compiles with when the compiler source declared in
    * `TTSC_TSGO_SOURCE` contains an `internal/batch` directory; builds without
@@ -57,32 +55,6 @@ export namespace CompilerTarget {
    * no-op side.
    */
   export const COMPILER_BATCH_TAG = "ttsc_compiler_batch";
-
-  /**
-   * The line a compiler version belongs to, and whether that version is newer
-   * than every supported line. A version without a readable major.minor maps to
-   * 7.1.
-   *
-   * @evidence contracts/common.md#principled-implementation Reads the leading major.minor of a semver-shaped version, so a prerelease such as 7.1.0-dev.20261019.1 maps to its own line; versions before 7.1 fail, and any later line is newer than the newest target.
-   * @evidence contracts/common.md#clear-and-simple-design One pure mapping serves both the manifest and the custom-binary version source.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable text maps to the shipped 7.1 target instead of being guessed.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the prerelease, newer-line and unreadable cases.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The mapping reads its argument only.
-   * @evidence contracts/performance.md#efficient-algorithms One anchored regular-expression match over the version text.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The pure mapping coordinates no shared work.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The mapping retains nothing.
-   */
-  export function lineOf(version: string): { line: Line; newer: boolean } {
-    const match = /^\s*(?:Version\s+)?(\d+)\.(\d+)/.exec(version);
-    if (match === null) return { line: NEWEST, newer: false };
-    const major = Number(match[1]);
-    const minor = Number(match[2]);
-    if (major < 7 || (major === 7 && minor < 1))
-      throw new Error(
-        `ttsc requires TypeScript 7.1 or later. Found ${version}.`,
-      );
-    return { line: NEWEST, newer: major > 7 || minor > 1 };
-  }
 
   /**
    * The target for a project: the line of the TypeScript compiler it installs,
@@ -100,7 +72,7 @@ export namespace CompilerTarget {
    * @param identities Optional record store of the project's plugin cache.
    * @param additionalProjectRoots Consumer roots excluded from version scratch.
    * @evidence contracts/common.md#principled-implementation resolveTsgo locates the same compiler the project's build runs; its manifest version is used, and a custom binary is asked for --version since it has no manifest. An unresolvable compiler maps to the 7.1 default, leaving the build's own resolution to report it.
-   * @evidence contracts/common.md#clear-and-simple-design Version reading stays here and line mapping in lineOf; callers receive only the line.
+   * @evidence contracts/common.md#clear-and-simple-design Version reading stays here and line mapping in CompilerLine; callers receive only the line.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The project's real compiler decides the target; no fixture name or path pattern does.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the two version sources and the warning.
    * @evidence contracts/portability.md#os-neutral-implementation resolveTsgo and spawnNative own the native lookup and process launch; the version text is read without shell interpretation.
@@ -121,7 +93,7 @@ export namespace CompilerTarget {
       identities,
       additionalProjectRoots,
     );
-    const { line, newer } = lineOf(version);
+    const { line, newer } = CompilerLine.of(version);
     if (newer && !warned.has(version)) {
       warned.add(version);
       warn(

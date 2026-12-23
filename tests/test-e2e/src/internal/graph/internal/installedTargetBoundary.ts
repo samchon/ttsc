@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { CompilerLine } from "../../../../../../packages/ttsc/lib/plugin/internal/source/CompilerLine.js";
 import { CompilerTarget } from "../../../../../../packages/ttsc/lib/plugin/internal/source/CompilerTarget.js";
 import { FixtureFiles } from "../../FixtureFiles";
 import { resolveGraphLauncher, resolveTtscgraphBinary } from "./ttsgraph";
@@ -83,7 +84,7 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
   // batch's, uses the workspace compiler catalog.
   const line = packed
     ? CompilerTarget.resolve(root, {})
-    : CompilerTarget.lineOf(
+    : CompilerLine.of(
         (
           require_(
             path.join(

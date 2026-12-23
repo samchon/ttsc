@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CompilerLine } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerLine";
 import { CompilerTarget } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -28,10 +29,7 @@ import { answerCommands } from "../../internal/answerCommands";
 export function test_compilertarget_selects_the_line_of_the_installed_compiler(): void {
   // 1. The line of a version text.
   for (const version of ["6.0.3", "7.0.0", "7.0.2", "7.0.1-rc"])
-    assert.throws(
-      () => CompilerTarget.lineOf(version),
-      /requires TypeScript 7\.1/,
-    );
+    assert.throws(() => CompilerLine.of(version), /requires TypeScript 7\.1/);
   for (const [version, line, newer] of [
     ["7.1.0", "7.1", false],
     ["7.1.0-dev.20261019.1", "7.1", false],
@@ -42,9 +40,9 @@ export function test_compilertarget_selects_the_line_of_the_installed_compiler()
     ["", "7.1", false],
   ] as const)
     assert.deepEqual(
-      CompilerTarget.lineOf(version),
+      CompilerLine.of(version),
       { line, newer },
-      `lineOf(${JSON.stringify(version)})`,
+      JSON.stringify(version),
     );
 
   // 2. The installed package, which needs no command.
