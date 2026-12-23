@@ -24,6 +24,14 @@ runs:
       id: paths
       shell: pwsh
       run: |
+        # The snapshot is tens of thousands of files. The work drive of the
+        # Windows runner takes them faster than its system drive, where Go keeps
+        # its caches by default.
+        if ($IsWindows) {
+          $drive = Split-Path -Qualifier $env:RUNNER_TEMP
+          $env:GOMODCACHE = "$drive\go\modules"
+          $env:GOCACHE = "$drive\go\objects"
+        }
         $modules = go env GOMODCACHE
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $objects = go env GOCACHE
@@ -33,6 +41,7 @@ runs:
         "objects=$objects" >> $env:GITHUB_OUTPUT
         "image=$image" >> $env:GITHUB_OUTPUT
         "epoch=$([Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 604800))" >> $env:GITHUB_OUTPUT
+        "GOMODCACHE=$modules" >> $env:GITHUB_ENV
         "GOCACHE=$objects" >> $env:GITHUB_ENV
     - name: Restore Go modules and objects
       id: restore
