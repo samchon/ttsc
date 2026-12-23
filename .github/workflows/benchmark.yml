@@ -1,8 +1,6 @@
 name: benchmark
 
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+on: pull_request
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -10,9 +8,6 @@ concurrency:
 
 jobs:
   benchmark:
-    # A draft leaves its runners to the test suite, and marking it ready starts
-    # this. For the cache and test campaign; goes away with experiment.yml.
-    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

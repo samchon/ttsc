@@ -8,9 +8,7 @@ defaults:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Finish a running suite and replace only the queued one. For the cache and test
-  # campaign; goes away with experiment.yml.
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   # Whatever does not compile or lacks its Evidence fails here within minutes, and
@@ -233,9 +231,7 @@ jobs:
 
   boundaries:
     name: boundaries (${{ matrix.cell }})
-    # Red units leave these three runners to other work. For the cache and test
-    # campaign; goes away with experiment.yml.
-    needs: [test, programs]
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -306,8 +302,8 @@ jobs:
 
   boundary-receipts:
     name: verify boundary receipts
-    needs: [test, programs, boundaries]
-    if: ${{ !cancelled() && needs.test.result == 'success' }}
+    needs: [compile, test, programs, boundaries]
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

@@ -4,9 +4,7 @@ on: pull_request
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Finish a running suite and replace only the queued one. For the cache and test
-  # campaign; goes away with experiment.yml.
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   build:
