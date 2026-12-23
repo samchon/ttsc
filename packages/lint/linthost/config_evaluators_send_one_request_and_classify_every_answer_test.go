@@ -27,7 +27,8 @@ import (
 //  1. Capture the command of each evaluator and require its executable, its
 //     arguments, its input bytes, its environment and the files it names.
 //  2. Give each evaluator every class of answer, from a complete result to a
-//     killed process that left one, and require the value or the exact failure.
+//     killed process that left one, and require the value, its options in their
+//     authored order, or the exact failure.
 //  3. Require that the private directory is gone after each.
 //  4. Refuse the symbolic link and the junction to the modules of a project on
 //     each platform, and compare the calls and the failure.
@@ -169,6 +170,8 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     sum := sha256.Sum256(body)
     return hex.EncodeToString(sum[:])
   }
+  // The first matching pattern wins, and a sorted object puts "foo" first.
+  const ordered = `{"patterns":{"foo$":"first","foo":"second"}}`
   envelope := func(location string, edit func(map[string]any)) string {
     dependency := map[string]any{
       "digest":         digest(location),
@@ -192,7 +195,10 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
     }
     body, err := json.Marshal(map[string]any{
       "dependencies": []any{dependency, directory},
-      "value":        map[string]any{"rules": map[string]any{"no-var": "error"}},
+      "value": map[string]any{"rules": map[string]any{
+        "no-var":                 "error",
+        "unicorn/string-content": []any{"error", json.RawMessage(ordered)},
+      }},
     })
     if err != nil {
       t.Fatal(err)
@@ -319,6 +325,9 @@ func TestConfigEvaluatorsSendOneRequestAndClassifyEveryAnswer(t *testing.T) {
       rules, _ := value["rules"].(map[string]any)
       if rules["no-var"] != "error" || !evaluated.dependenciesTracked {
         t.Errorf("%s: value %v", name, evaluated.value)
+      }
+      if _, options, err := parseRuleEntry(rules["unicorn/string-content"]); err != nil || string(options) != ordered {
+        t.Errorf("%s: options %s (%v), want %s", name, options, err, ordered)
       }
       if !slices.Equal(evaluated.dependencies, []string{evaluator.location}) ||
         !slices.Equal(evaluated.dependencyDirectories, []string{project}) ||
