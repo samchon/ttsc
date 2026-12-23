@@ -18,6 +18,7 @@ import (
 //  3. Put a redundant cast at the start of a statement, an arrow body and a
 //     default export, where its operand would read as something else, and a
 //     concatenation after an unterminated line, which a template would tag.
+//     Remove an `await` there, and one that a line break parts from its operand.
 //  4. Put a comment inside each replaced range, and beside it.
 //
 // @evidence contracts/testing.md#behavioral-verification Each rule runs through the engine, and the fix or the suggestion is applied to the source and compared whole.
@@ -125,6 +126,16 @@ func TestFixSpliceKeepsNeighboringTokensApart(t *testing.T) {
 
     {await, "async function f() { return +await+1; }", "async function f() { return + +1; }", "Remove unnecessary `await`."},
     {await, "async function f() { return -await+1; }", "async function f() { return -+1; }", "Remove unnecessary `await`."},
+    {await, "async function f() { const a = b\nawait (0) }", "", ""},
+    {await, "async function f() { const a = b;\nawait (0) }", "async function f() { const a = b;\n (0) }", "Remove unnecessary `await`."},
+    {await, "async function f() { b\nawait /* why */ [1] }", "", ""},
+    {await, "async function f() { await /* why */ {a: 1} }", "", ""},
+    {await, "async function f() { const v = await {a: 1} }", "async function f() { const v =  {a: 1} }", "Remove unnecessary `await`."},
+    {await, "async function f() { await function () {} }", "", ""},
+    {await, "async function f() { return await\n1 }", "", ""},
+    {await, "async function f() { const v = await\n1 }", "async function f() { const v = \n1 }", "Remove unnecessary `await`."},
+    {await, "async function* f() { yield await\n1 }", "", ""},
+    {await, "async function* f() { yield* await\n[1] }", "async function* f() { yield* \n[1] }", "Remove unnecessary `await`."},
 
     {constraint, "type F = <A extends /* why */ unknown>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},
     {constraint, "type F = <A /* why */ extends any>(a: A) => A;", "type F = <A>(a: A) => A;", "Remove the constraint, discarding the comment inside it."},

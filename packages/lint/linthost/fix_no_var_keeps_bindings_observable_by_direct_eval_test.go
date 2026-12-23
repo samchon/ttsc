@@ -7,7 +7,8 @@ import "testing"
 // A direct eval can read the function binding outside the proposed let block,
 // including through a nested closure. Identifier-reference census cannot see it.
 //
-// 1. Check direct, parenthesized, nested and loop eval observations.
+// 1. Check direct, parenthesized, nested and loop eval observations, and one
+// through a parameter, which can hold the intrinsic.
 // 2. Require reported var declarations to stay byte-for-byte intact.
 // 3. Retain safe ordinary and indirect-eval transformations.
 //
@@ -24,6 +25,7 @@ func TestFixNoVarKeepsBindingsObservableByDirectEval(t *testing.T) {
     "function f(){if(true){var x=42;}return (eval satisfies typeof eval)('x');}",
     "function f(){if(true){var x=42;}return (<typeof eval>eval)('x');}",
     "function f(){if(true){var x=42;}return ()=>eval('x');}",
+    "function f(eval){if(true){var x=42;}return eval('x');}",
     "function f(){var x=eval('typeof x');}",
     "function f(){for(var x=0;x<1;x++){eval('x');}}",
     "var x=42; eval('x');",

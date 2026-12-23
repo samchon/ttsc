@@ -89,21 +89,21 @@ func checkAwaitThenableExpression(ctx *Context, node *shimast.Node) {
     return
   }
   message := "Unexpected `await` of a non-Promise (non-\"Thenable\") value."
-  // Match upstream's suggestion exactly: delete the keyword token while
-  // preserving all trivia between it and the operand. Only `+await+x` needs
-  // a space in its place.
+  // Delete the keyword as upstream does, and preserve all trivia between it and
+  // the operand. `+await+x` needs a space in its place. Upstream also deletes it
+  // where the operand alone reads as something else, as in `await {a: 1}`.
   startPos, _ := tokenRange(ctx.File, node)
   awaitEnd := startPos + len("await")
   if startPos < 0 || awaitEnd > expr.Expression.Pos() {
     ctx.Report(node, message)
     return
   }
-  ctx.ReportSuggestion(
-    node,
-    message,
-    "Remove unnecessary `await`.",
-    TextEdit{Pos: startPos, End: awaitEnd, Text: spliceText(ctx.File.Text(), startPos, awaitEnd, "")},
-  )
+  edit, ok := replaceExpression(ctx.File.Text(), node, startPos, awaitEnd, "")
+  if !ok {
+    ctx.Report(node, message)
+    return
+  }
+  ctx.ReportSuggestion(node, message, "Remove unnecessary `await`.", edit)
 }
 
 // checkAwaitThenablePromiseAggregator handles the native Promise collection

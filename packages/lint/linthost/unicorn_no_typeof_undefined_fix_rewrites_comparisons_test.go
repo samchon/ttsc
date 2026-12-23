@@ -16,7 +16,8 @@ import "testing"
 // port's own emission.
 //
 //  1. Lint a source stacking `===`, `!==`, `==`, and `!=` over identifier and
-//     member-access operands bound in the same file.
+//     member-access operands bound in the same file, an array operand after a
+//     terminated line, and an operand on the next line of an initializer.
 //  2. Apply the collected fixes through the real disk-backed fix applier.
 //  3. Assert the rewritten file byte for byte.
 //
@@ -31,6 +32,9 @@ typeof value === "undefined";
 typeof value !== "undefined";
 typeof value.deep == "undefined";
 typeof value.deep != "undefined";
+typeof [value] === "undefined";
+const split = typeof // kept
+value.deep === "undefined";
 `
   expected := `const value: { deep: unknown } = { deep: 1 };
 
@@ -38,6 +42,9 @@ value === undefined;
 value !== undefined;
 value.deep === undefined;
 value.deep !== undefined;
+[value] === undefined;
+const split = // kept
+value.deep === undefined;
 `
   assertFixSnapshot(t, "unicorn/no-typeof-undefined", source, expected)
 }

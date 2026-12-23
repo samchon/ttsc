@@ -1717,12 +1717,16 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
     return
   }
   editPos := shimscanner.SkipTrivia(src, node.Pos())
-  // After an unterminated line, a template literal would tag that line.
-  if editPos < 0 || editPos >= node.End() || spliceChangesStatementStart(src, node, editPos, template) {
+  if editPos < 0 || editPos >= node.End() {
     ctx.Report(node, message)
     return
   }
-  edit := TextEdit{Pos: editPos, End: node.End(), Text: template}
+  // After an unterminated line, a template literal would tag that line.
+  edit, ok := replaceExpression(src, node, editPos, node.End(), template)
+  if !ok {
+    ctx.Report(node, message)
+    return
+  }
   // A comment in an operator seam (`"a" + /* c */ b`) is dropped by the
   // template rebuild, so the autofix declines and the rendered literal is
   // offered as an opt-in suggestion that names the loss. The native guard

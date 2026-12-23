@@ -214,8 +214,8 @@ func (securityDetectNewBuffer) Check(ctx *Context, node *shimast.Node) {
 // Each edit removes `new` and replaces the callee while leaving the argument
 // list untouched. It consumes only whitespace immediately after `new`, so a
 // comment between `new` and `Buffer` stays in the source. Returns nil when
-// those token ranges cannot be bounded, which downgrades the caller to a plain
-// diagnostic.
+// those token ranges cannot be bounded or the callee cannot stand where `new`
+// stood, which downgrades the caller to a plain diagnostic.
 func securityNewBufferReplacements(
   file *shimast.SourceFile,
   node *shimast.Node,
@@ -236,14 +236,18 @@ func securityNewBufferReplacements(
     (src[removeEnd] == ' ' || src[removeEnd] == '\t' || src[removeEnd] == '\r' || src[removeEnd] == '\n') {
     removeEnd++
   }
-  successors := []string{".from", ".alloc", ".allocUnsafe"}
+  removal, ok := replaceExpression(src, node, pos, removeEnd, "")
+  if !ok {
+    return nil
+  }
+  successors :=[]string{".from", ".alloc", ".allocUnsafe"}
   suggestions := make([]Suggestion, 0, len(successors))
   for _, method := range successors {
     successor := src[calleePos:calleeEnd] + method
     suggestions = append(suggestions, Suggestion{
       Title: "Replace with `" + successor + "`.",
       Edits: []TextEdit{
-        {Pos: pos, End: removeEnd, Text: ""},
+        removal,
         {Pos: calleePos, End: calleeEnd, Text: successor},
       },
     })

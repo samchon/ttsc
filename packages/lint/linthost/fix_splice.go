@@ -48,15 +48,46 @@ func tokensJoin(left, right rune) bool {
   return shimscanner.IsIdentifierPart(left) && (shimscanner.IsIdentifierPart(right) || right == '\\')
 }
 
-// spliceChangesStatementStart reports whether putting `text` over the token at
-// `pos`, where `node` begins, changes how the parser reads the statement that
-// starts there. An operator such as `!` holds that place apart: without it a
-// `(` continues the unterminated line before, and a `{` or `function` opens a
-// block or a declaration.
-func spliceChangesStatementStart(src string, node *shimast.Node, pos int, text string) bool {
+// replaceExpression returns the edit that puts `text` over src[pos:end], from
+// the first token of the expression `node` on. An empty text removes the
+// operator there and leaves its operand. The answer is false where the parser
+// would read the result as something else, and the rule then reports alone.
+//
+// WARNING (samchon/ttsc#2372): build every fix here that lets source text of
+// the user begin an expression. Rules that had to ask for the check themselves
+// forgot it. The report methods cannot ask it for them: a `{` in an edit can
+// just as well be a block that the rule wants. A format rule that opens a
+// parenthesis uses `leadingParenthesis`, which can also write the `;`.
+func replaceExpression(src string, node *shimast.Node, pos, end int, text string) (TextEdit, bool) {
+  read := text
+  if read == "" {
+    read = src[end:node.End()]
+  }
+  if changesStatementStart(src, node, pos, read) {
+    return TextEdit{}, false
+  }
+  return TextEdit{Pos: pos, End: end, Text: spliceText(src, pos, end, text)}, true
+}
+
+// changesStatementStart reports whether the parser reads something else than
+// an expression in the same place once `node`, which begins at `pos`, begins
+// with `text`. An operator such as `!` holds that place apart: without it a `(`
+// continues the unterminated line before, and a `{` or `function` opens a block
+// or a declaration. A line break at the front ends a `return` before its value.
+func changesStatementStart(src string, node *shimast.Node, pos int, text string) bool {
+  token := shimscanner.SkipTrivia(text, 0)
+  if token >= len(text) {
+    return false
+  }
+  breaks := hasLineBreak(text[:token])
+  text = text[token:]
   for current := node; current.Parent != nil; current = current.Parent {
     parent := current.Parent
     switch parent.Kind {
+    case shimast.KindReturnStatement, shimast.KindThrowStatement:
+      return breaks
+    case shimast.KindYieldExpression:
+      return breaks && parent.AsYieldExpression().AsteriskToken == nil
     case shimast.KindArrowFunction:
       return parent.AsArrowFunction().Body == current && text[0] == '{'
     case shimast.KindExportAssignment:

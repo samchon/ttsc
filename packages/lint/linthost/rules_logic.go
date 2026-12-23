@@ -116,11 +116,11 @@ func reportBooleanCastFix(ctx *Context, node, inner *shimast.Node, message strin
     shimast.GetExpressionPrecedence(inner) <= floor {
     text = "(" + text + ")"
   }
-  if spliceChangesStatementStart(src, node, editPos, text) {
+  edit, ok := replaceExpression(src, node, editPos, node.End(), text)
+  if !ok {
     ctx.Report(node, message)
     return
   }
-  edit := TextEdit{Pos: editPos, End: node.End(), Text: spliceText(src, editPos, node.End(), text)}
   if hasCommentBetween(src, editPos, keepStart) ||
     hasCommentBetween(src, keepEnd, node.End()) {
     ctx.ReportSuggestion(
