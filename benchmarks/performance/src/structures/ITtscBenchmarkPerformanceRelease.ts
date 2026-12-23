@@ -1,0 +1,96 @@
+/** One comparison of the published ttsc with the checkout, as it is reported. */
+export interface ITtscBenchmarkPerformanceRelease {
+  /** Lane whose measures the comparison holds. */
+  lane: ITtscBenchmarkPerformanceRelease.Lane;
+
+  /** Operating system and processor, such as `linux-x64`. */
+  platform: string;
+
+  /** Number of logical processors of the machine. */
+  processors: number;
+
+  /** Installed ttsc version of the published variant. */
+  release: string;
+
+  /** Commit of the measured checkout. */
+  candidate: string;
+
+  /** Measures in the order in which they were first recorded. */
+  measures: ITtscBenchmarkPerformanceRelease.IMeasure[];
+}
+
+/** Types shared by the modules of the release comparison. */
+export namespace ITtscBenchmarkPerformanceRelease {
+  /** Independent part of the comparison that one CI job runs. */
+  export type Lane =
+    | "launch"
+    | "lint"
+    | "watch"
+    | "bundler"
+    | "metro"
+    | "plugin-strip"
+    | "plugin-lint";
+
+  /** Installation under test: the published packages, or those of the checkout. */
+  export type Variant = "release" | "candidate";
+
+  /** Project that a command compiles; the kinds differ only in their plugin. */
+  export type Kind = "plain" | "strip" | "lint";
+
+  /** Unit of a measure. Smaller is better for both. */
+  export type Unit = "ms" | "MiB";
+
+  /** Whether the candidate differs from the release beyond the spread. */
+  export type Verdict = "better" | "equal" | "worse";
+
+  /** Samples of one quantity for both variants. */
+  export interface IMeasure {
+    /** What was measured, unique within its lane. */
+    name: string;
+
+    /** Unit of every sample. */
+    unit: Unit;
+
+    /** Samples of each variant, in the order in which they were taken. */
+    samples: Record<Variant, number[]>;
+  }
+
+  /** Middle half of a sample list. */
+  export interface ISpread {
+    /** First quartile, in the unit of the samples. */
+    low: number;
+
+    /** Median, in the unit of the samples. */
+    median: number;
+
+    /** Third quartile, in the unit of the samples. */
+    high: number;
+  }
+
+  /** Answer of one finished command. */
+  export interface IRun {
+    /** Time from the start of the process to its end, in milliseconds. */
+    wall: number;
+
+    /**
+     * Largest resident memory of the process and its descendants, in MiB. It is
+     * zero for a command that ran without observation.
+     */
+    peak: number;
+
+    /**
+     * Resident memory of the same processes when the command said it was idle,
+     * in MiB. It is undefined for a command that never says so.
+     */
+    idle?: number;
+
+    /** Standard output. */
+    stdout: string;
+  }
+
+  /** Times and marks that a bundler or Metro child process reports. */
+  export interface IHostResult {
+    /** Durations by measure, in milliseconds. */
+    times: Record<string, number[]>;
+  }
+}
