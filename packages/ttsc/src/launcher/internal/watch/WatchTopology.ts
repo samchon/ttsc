@@ -180,11 +180,20 @@ export class WatchTopology {
    * links, by key. `linkHolders` is the population the index was last trimmed
    * to.
    */
-  private readonly links = new WatchLinkIndex((location) =>
-    this.pathKey(location),
+  private readonly links = new WatchLinkIndex(
+    (location) => this.pathKey(location),
+    ((directory: string) =>
+      this.listDirectory(directory)) as typeof fs.readdirSync,
   );
   private readonly linkedFiles = new Map<string, string>();
   private linkHolders: ReadonlyMap<string, string> | undefined;
+
+  /**
+   * What the refresh in progress read of each directory since `at`, until its
+   * watches are open. The links and the walk of the `include` patterns ask for
+   * the entries of the same directories.
+   */
+  private listed: { at: number; entries: Map<string, fs.Dirent[]> } | undefined;
   private extraInputs: readonly string[] = [];
   private workspaceEntries: {
     anchor: string;
@@ -492,9 +501,9 @@ export class WatchTopology {
    * @param openFileWatch The watches of single files, and of plugin directories
    *   whose names are read as bytes, use this owned observer; `watchFilesystem`
    *   by default.
-   * @param readDirectory Plugin-source enumeration, declared-glob walks and
-   *   immediate reload-directory fingerprints use this reader; native
-   *   readdirSync by default.
+   * @param readDirectory Plugin-source enumeration, declared-glob walks,
+   *   immediate reload-directory fingerprints and what a refresh lists while it
+   *   registers use this reader; native readdirSync by default.
    * @param getCompilerInputs Read each resolved project's absolute compiler
    *   membership; the default invokes the native compiler. Readers throw
    *   listing failures and retain ownership of their returned array, which this
@@ -556,10 +565,9 @@ export class WatchTopology {
       openDirectoryWatch: this.openDirectoryWatch,
     });
     this.pendingRoots = new PlaceWatch({
-      hears: () => {
-        this.beginLexicalTransaction();
-        return this.heardBy(this.directoryWatchers);
-      },
+      hears: () => this.heardBy(this.directoryWatchers),
+      // Asked otherwise only within a refresh, whose observations stand.
+      onDue: () => this.beginLexicalTransaction(),
       moved: ({ path: location, state }) => this.rootState(location) !== state,
       onError: (error) =>
         this.callbacks.onError(
@@ -950,6 +958,10 @@ export class WatchTopology {
         ownWrites.some((owned) =>
           WatchPaths.isPathWithin(owned, directory, this.lexicalIdentities),
         ),
+      {
+        readdir: (directory) => this.listDirectory(directory),
+        since: this.listed?.at ?? Date.now(),
+      },
     );
     // A recursive watch hears what lies physically below its directory, so what
     // a link leads out of the project needs a watch of its own.
@@ -1460,6 +1472,7 @@ export class WatchTopology {
     const previousFiles = this.files;
     this.analysisOnly = next.analysisOnly;
     this.files = next.files;
+    this.listed = { at: Date.now(), entries: new Map() };
     if (previousFiles !== next.files) this.reviseMemberIndexes(previousFiles);
     // Stamp the tracked set as it is resolved, so the first event that cannot
     // name what changed compares against the state the compiler just saw rather
@@ -1514,6 +1527,8 @@ export class WatchTopology {
     const included = rootPending
       ? new Map<string, string>()
       : this.watchIncludedDirectories();
+    // The watches are open. What is read from here on stands beside their events.
+    this.listed = undefined;
     const directoryWatcherRegistered =
       memberWatcherRegistered || included.size !== 0;
     // The Program's members decide nothing about the plugins' sources.
@@ -2093,6 +2108,7 @@ export class WatchTopology {
 
   /** Start fresh native case observations for one synchronous watch decision. */
   private beginLexicalTransaction(): void {
+    this.listed = undefined;
     const observe = this.observeCaseSensitivity();
     this.caseObservations = (directory) => {
       const held = this.heldCases.get(directory);
@@ -2107,6 +2123,18 @@ export class WatchTopology {
       throwOnRealpathError: false,
     });
     this.physicalIdentities = undefined;
+  }
+
+  /** The entries of a directory, read once while a refresh registers. */
+  private listDirectory(directory: string): fs.Dirent[] {
+    if (this.listed === undefined)
+      return fs.readdirSync(directory, { withFileTypes: true });
+    let entries = this.listed.entries.get(directory);
+    if (entries === undefined) {
+      entries = this.readDirectory(directory, { withFileTypes: true });
+      this.listed.entries.set(directory, entries);
+    }
+    return entries;
   }
 
   /** Whether `directory` is spelled as a current member's ancestor. */

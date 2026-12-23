@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
 import { listCompilerEntries } from "../../../compiler/internal/input/listCompilerEntries";
+import { nativeCompilerInputFilesystem } from "../../../compiler/internal/input/nativeCompilerInputFilesystem";
 import { walkCompilerDirectories } from "../../../compiler/internal/input/walkCompilerDirectories";
 import { readJsoncFile } from "../../../compiler/internal/project/readJsoncFile";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
@@ -25,8 +26,8 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No pattern is matched against a file name; a listing or the host decides about files.
  * @evidence contracts/common.md#meaningful-documentation The prose states why members do not tell these directories and why the caller asks again.
  * @evidence contracts/portability.md#os-neutral-implementation Node's path functions and native physical paths serve every platform.
- * @evidence contracts/performance.md#efficient-algorithms Each directory is listed once, and once more only when it changed since the walk began.
- * @evidence contracts/performance.md#reuse-equivalent-work One instance serves a config as long as it stands; patterns of a project with one base share its walk.
+ * @evidence contracts/performance.md#efficient-algorithms Each directory is listed once, and once more only when it changed since the first listing.
+ * @evidence contracts/performance.md#reuse-equivalent-work One instance serves a config as long as it stands; patterns of a project with one base share its walk, and the caller can supply the listings it has already.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Path strings alone are kept, until the caller drops the instance.
  */
 export class IncludedDirectories {
@@ -42,7 +43,7 @@ export class IncludedDirectories {
   /** Whether `found` was returned already. */
   private answered = false;
   private found: Found[] = [];
-  private startedAt = Date.now();
+  private startedAt: number;
   private readonly walked = new Set<string>();
 
   /**
@@ -51,11 +52,18 @@ export class IncludedDirectories {
    * @param projects The projects of the watch.
    * @param passesOver Whether nothing below a directory can be a source, as for
    *   an output. It is not asked where the base itself is such a directory.
+   * @param listings Lists the directories of this walk, by default from the
+   *   filesystem. The entries it gives were read at `since` or later.
    */
   public constructor(
     projects: readonly ITtscParsedProjectConfig[],
     passesOver: (directory: string) => boolean,
+    listings: Listings = {
+      readdir: nativeCompilerInputFilesystem.readdir,
+      since: Date.now(),
+    },
   ) {
+    this.startedAt = listings.since;
     const bases = new Set<string>();
     const named = new Set<string>();
     const typeRoots = new Set<string>();
@@ -83,6 +91,7 @@ export class IncludedDirectories {
                 declared.descends(directory, name) &&
                 !(outside && passesOver(path.join(directory, name)))
             : undefined,
+          listings.readdir,
         );
         (present ? bases : named).add(base);
       }
@@ -131,11 +140,20 @@ export class IncludedDirectories {
   }
 
   /** @returns Whether the base is a directory. */
-  private walk(base: string, descends: Found["descends"]): boolean {
+  private walk(
+    base: string,
+    descends: Found["descends"],
+    readdir: Listings["readdir"] = nativeCompilerInputFilesystem.readdir,
+  ): boolean {
     for (let attempt = 1; ; ++attempt)
       try {
         let present = false;
-        for (const step of walkCompilerDirectories(base, descends)) {
+        for (const step of walkCompilerDirectories(base, descends, {
+          ...nativeCompilerInputFilesystem,
+          // A repeated walk asks the filesystem what is left.
+          readdir:
+            attempt === 1 ? readdir : nativeCompilerInputFilesystem.readdir,
+        })) {
           const { directory, entries, physical, returns } = step;
           if (entries === undefined || physical === undefined) continue;
           present ||= directory === base;
@@ -157,6 +175,13 @@ type Found = {
   descends: ((directory: string, name: string) => boolean) | undefined;
   directory: string;
   physical: string;
+};
+
+/** Where the entries of the walked directories come from. */
+type Listings = {
+  readdir: (typeof nativeCompilerInputFilesystem)["readdir"];
+  /** Nothing was read before. */
+  since: number;
 };
 
 /** How often a walk starts again after a directory vanished under it. */

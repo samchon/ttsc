@@ -297,6 +297,7 @@ export class PlaceWatch<
     if (this.closed) return;
     this.scheduled ??= setImmediate(() => {
       this.scheduled = undefined;
+      this.owner.onDue?.();
       this.settle();
     });
   }
@@ -308,6 +309,8 @@ type Owner<Place> = {
   hears: () => (directory: string) => boolean;
   /** Whether a place no longer answers as it did when it was given. */
   moved: (place: Place) => boolean;
+  /** Events are decided now, apart from any call of the owner. */
+  onDue?: () => void;
   /** A watch failed. */
   onError: (error: unknown) => void;
   /** Places moved; those returned are waited at further. */
