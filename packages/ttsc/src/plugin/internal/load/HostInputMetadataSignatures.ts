@@ -6,7 +6,10 @@ import path from "node:path";
  * while exposing A-B-A replacement.
  *
  * Missing paths are tied to the nearest existing ancestor whose directory
- * metadata changes when the missing branch appears or disappears. Within one
+ * metadata changes when the missing branch appears or disappears. That suits a
+ * bracket of milliseconds that is taken again when it moved. An evaluation runs
+ * for seconds beside programs that write to the same directories, so its proof
+ * uses `witness`, in which a directory is told by its identity alone. Within one
  * synchronous observation batch (`createBatch` / `observeAll`), per-path
  * `lstatSync` and symlink-target `statSync` inspections are shared so sibling
  * missing candidates do not repeatedly stat every shared ancestor. Nothing is
@@ -46,10 +49,35 @@ export namespace HostInputMetadataSignatures {
   }
 
   /**
+   * What tells one filesystem entry from another. A file or a link is told by its
+   * identity, size and both times. A directory is told by its identity alone: a
+   * host input records that a directory is there and never what it holds, so an
+   * entry another program adds or removes changes nothing that was observed.
+   *
+   * `driver/resolutioninputs/recorder.cjs` writes the same text, since a Go
+   * plugin embeds that file without this one.
+   *
+   * @evidence contracts/common.md#principled-implementation The compared members are those of the recorded fact: a directory input records presence, whose witness is device, inode and mode, while content needs size and times as well.
+   * @evidence contracts/common.md#clear-and-simple-design One rule serves the descriptor observer, the closing comparison of the loader and the runtime input proof.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory's times are left out for every directory, not for a recognized path.
+   * @evidence contracts/common.md#meaningful-documentation The prose gives the reason for the difference and names the embedded copy.
+   * @evidence contracts/portability.md#os-neutral-implementation Bigint device, inode and nanosecond times come unchanged from the platform's stat.
+   * @evidence contracts/performance.md#efficient-algorithms At most six numbers are joined, without a system call.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The function formats a reading its caller already took.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the returned text remains.
+   */
+  export function identity(stats: fs.BigIntStats): string {
+    const members = [stats.dev, stats.ino, stats.mode];
+    if (!stats.isDirectory())
+      members.push(stats.size, stats.mtimeNs, stats.ctimeNs);
+    return members.join(":");
+  }
+
+  /**
    * One synchronous metadata-signature observation batch.
    *
    * @evidence contracts/common.md#principled-implementation Batch-local inspections serve one synchronous observation point and are discarded when the batch is dropped.
-   * @evidence contracts/common.md#clear-and-simple-design Exposes a single signature query backed by batch-local path inspection sharing.
+   * @evidence contracts/common.md#clear-and-simple-design Exposes the strict signature and the presence witness over one batch-local path inspection.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Batch state never crosses separate before/after observation points.
    * @evidence contracts/common.md#meaningful-documentation States single-batch scope.
    * @evidence contracts/portability.md#os-neutral-implementation Uses native resolved paths and platform ancestor traversal.
@@ -71,9 +99,26 @@ export namespace HostInputMetadataSignatures {
      * @evidence contracts/portability.md#os-neutral-implementation Native resolve, relative and dirname handle Windows and POSIX roots uniformly.
      * @evidence contracts/performance.md#efficient-algorithms Each distinct path or ancestor in the batch incurs at most one lstatSync (plus one statSync for a symlink) regardless of how many sibling missing candidates traverse that ancestor.
      * @evidence contracts/performance.md#reuse-equivalent-work Shares path inspections only across sibling queries in this Batch and drops them when the caller releases the batch.
-     * @evidence contracts/performance.md#bound-retention-and-release-resources The batch map retains only inspected paths and compact formatted metadata suffixes for the duration of this synchronous observation point.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources The batch map retains only inspected paths and their stat records for the duration of this synchronous observation point.
      */
     signature(file: string): string | undefined;
+
+    /**
+     * The witness a descriptor evaluation records for `file`
+     * (`PluginDescriptorInputObserver` and the resolution recorder), or
+     * `undefined` under the conditions of {@link signature}. It differs from the
+     * signature only in directories, which are told by {@link identity}.
+     *
+     * @evidence contracts/common.md#principled-implementation The loader compares an evaluation's records with the same facts they were recorded from, so an unrelated entry in a searched directory is not a moved input.
+     * @evidence contracts/common.md#clear-and-simple-design The ancestor walk and the inspections are those of the signature; only the formatting differs.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts Broken links and unreadable ancestors still have no witness.
+     * @evidence contracts/common.md#meaningful-documentation The prose names the producers of the compared text and the one difference.
+     * @evidence contracts/portability.md#os-neutral-implementation Native resolution and stat values are used as in the signature.
+     * @evidence contracts/performance.md#efficient-algorithms Each distinct path of the batch is inspected at most once.
+     * @evidence contracts/performance.md#reuse-equivalent-work Shares the batch's inspections with every other query.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The batch owns the inspections; this query retains nothing more.
+     */
+    witness(file: string): string | undefined;
   }
 
   const DEFAULT_FS: FilesystemOperations = {
@@ -82,7 +127,11 @@ export namespace HostInputMetadataSignatures {
   };
 
   type PathInspection =
-    | { readonly kind: "present"; readonly suffix: string }
+    | {
+        readonly kind: "present";
+        readonly link: fs.BigIntStats;
+        readonly target: fs.BigIntStats;
+      }
     | { readonly kind: "missing" }
     | { readonly kind: "invalid" };
 
@@ -110,7 +159,8 @@ export namespace HostInputMetadataSignatures {
           };
     const cache = new Map<string, PathInspection>();
     return {
-      signature: (file) => observeSignature(ops, cache, file),
+      signature: (file) => observeSignature(ops, cache, file, everyMember),
+      witness: (file) => observeSignature(ops, cache, file, identity),
     };
   }
 
@@ -152,10 +202,10 @@ export namespace HostInputMetadataSignatures {
     let inspection: PathInspection;
     try {
       const link = ops.lstatSync(target, { bigint: true });
-      let resolvedTarget = link;
+      let reached = link;
       if (link.isSymbolicLink()) {
         try {
-          resolvedTarget = ops.statSync(target, { bigint: true });
+          reached = ops.statSync(target, { bigint: true });
         } catch {
           // A broken link's own metadata cannot expose its target appearing
           // and disappearing during evaluation. Decline cache proof instead.
@@ -164,23 +214,7 @@ export namespace HostInputMetadataSignatures {
           return inspection;
         }
       }
-      inspection = {
-        kind: "present",
-        suffix: [
-          link.dev,
-          link.ino,
-          link.mode,
-          link.size,
-          link.mtimeNs,
-          link.ctimeNs,
-          resolvedTarget.dev,
-          resolvedTarget.ino,
-          resolvedTarget.mode,
-          resolvedTarget.size,
-          resolvedTarget.mtimeNs,
-          resolvedTarget.ctimeNs,
-        ].join(":"),
-      };
+      inspection = { kind: "present", link, target: reached };
     } catch (error) {
       inspection = isMissingPathError(error)
         ? { kind: "missing" }
@@ -190,17 +224,34 @@ export namespace HostInputMetadataSignatures {
     return inspection;
   }
 
+  /** Every member that moves with an entry or, in a directory, with its own. */
+  function everyMember(stats: fs.BigIntStats): string {
+    return [
+      stats.dev,
+      stats.ino,
+      stats.mode,
+      stats.size,
+      stats.mtimeNs,
+      stats.ctimeNs,
+    ].join(":");
+  }
+
   function observeSignature(
     ops: FilesystemOperations,
     cache: Map<string, PathInspection>,
     file: string,
+    format: (stats: fs.BigIntStats) => string,
   ): string | undefined {
     const requested = path.resolve(file);
     let current = requested;
     for (;;) {
       const inspection = inspectPath(ops, cache, current);
       if (inspection.kind === "present") {
-        return `${path.relative(current, requested)}:${inspection.suffix}`;
+        return [
+          path.relative(current, requested),
+          format(inspection.link),
+          format(inspection.target),
+        ].join(":");
       }
       if (inspection.kind === "invalid") return undefined;
       const parent = path.dirname(current);

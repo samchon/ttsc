@@ -827,7 +827,6 @@ function readPluginDescriptorProjectConfig(
           hash: after[input]!,
           realpath: afterRealpaths[input]!,
           resolved: input,
-          signature: afterSignatures[input]!,
         });
       }
       return candidate;

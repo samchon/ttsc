@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
@@ -133,10 +134,12 @@ export namespace RuntimeInputProof {
    * Observe a declared host input under its existing raw-file or directory-kind
    * codec. Descriptor resolution can declare directories as presence inputs;
    * those are distinct from compiler source reads and directory enumeration.
-   * Native identity and metadata bracket existing inputs. An absent lexical
-   * entry needs one lstat. A link still needs its target checked separately.
+   * Native identity and metadata bracket existing inputs; a directory is
+   * bracketed by its identity alone, since the entries it holds are not observed
+   * (`HostInputMetadataSignatures.identity`). An absent lexical entry needs one
+   * lstat. A link still needs its target checked separately.
    *
-   * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and full native metadata checked before and after.
+   * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and the metadata that witnesses the observed fact checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only ENOENT/ENOTDIR establish absence; unsupported entry kinds, read failures and changing witnesses refuse reuse instead of becoming empty content.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes directory presence from directory membership, states the producer codec and explains failure semantics.
@@ -178,10 +181,9 @@ export namespace RuntimeInputProof {
       hash = digest(content);
     }
     const after = fs.statSync(file, { bigint: true });
-    const signature = (stat: fs.BigIntStats): string =>
-      [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join(":");
     if (
-      signature(before) !== signature(after) ||
+      HostInputMetadataSignatures.identity(before) !==
+        HostInputMetadataSignatures.identity(after) ||
       beforePhysical !== physical(file)
     )
       throw new Error("Host input changed during observation.");

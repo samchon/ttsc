@@ -29,12 +29,13 @@ type Reply = answerCommands.IReply | void;
  *    directory, environment and streams.
  * 2. Answer with every failure and every unproven success of either evaluator;
  *    none is kept, each names its cause, and no scratch folder stays.
- * 3. Keep a proven answer, then move one thing it depends on at a time.
+ * 3. Keep a proven answer, then move one thing it depends on at a time. Let a
+ *    searched file and an unrelated one arrive during an evaluation.
  * 4. Load two descriptors and replace the runtime between their answers.
  *
  * @evidence contracts/testing.md#behavioral-verification The production loader runs whole, with its real recorder reading real files; each load ends at the declared source that does not exist, whose name comes from the answered descriptor.
  * @evidence contracts/testing.md#independent-expectations Requests are literals of the evaluator protocol. The number of evaluations per load follows from what each row withholds or edits.
- * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, absent, malformed and foreign reports, contradicting, malformed and unstable records, an input edited meanwhile, printed output, an unexplained preload, a wrapper, Bun and an older Node, and edits of a descriptor, its import, its configuration, its environment and its context.
+ * @evidence contracts/testing.md#distinguishing-cases Spawn errors, signals, statuses, absent, malformed and foreign reports, contradicting, malformed and unstable records, an input edited meanwhile, a searched against an unrelated file that arrives meanwhile, printed output, an unexplained preload, a wrapper, Bun and an older Node, and edits of a descriptor, its import, its configuration, its environment and its context.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project and cache; the launch owner of the task answers each command, so no process starts.
  */
 export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_while_proven(): void {
@@ -535,6 +536,21 @@ export function test_descriptor_evaluations_are_asked_exactly_and_kept_only_whil
   fs.appendFileSync(file("plugin/index.cjs"), "// moved\n");
   assert.equal(load("index.cjs", reported).count, 1);
   assert.equal(load("index.cjs").count, 0, "the report's own proof suffices");
+
+  // The search passed the absent `plugin/package.json`, and only its arrival is
+  // a moved input, not that of another entry in the same directory.
+  for (const [arrived, repeats] of [
+    ["plugin/unrelated.txt", 0],
+    ["plugin/package.json", 1],
+  ] as const) {
+    fs.appendFileSync(file("plugin/index.cjs"), `// ${arrived}\n`);
+    const meanwhile = load("index.cjs", () =>
+      fs.writeFileSync(file(arrived), "{}"),
+    );
+    assert.equal(meanwhile.count, 1, arrived);
+    fs.rmSync(file(arrived));
+    assert.equal(load("index.cjs").count, repeats, `${arrived} came and left`);
+  }
 
   // 4. One closing proof covers every recorded answer of a load.
   const names = ["first.cjs", "second.cjs"];

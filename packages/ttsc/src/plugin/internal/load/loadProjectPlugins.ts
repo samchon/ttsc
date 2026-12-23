@@ -2726,7 +2726,7 @@ function readTtsxDescriptorInputs(
     );
     if (
       currentRealpath === observed &&
-      signatures.get(resolved) === observedSignatures.signature(resolved)
+      signatures.get(resolved) === observedSignatures.witness(resolved)
     ) {
       continue;
     }

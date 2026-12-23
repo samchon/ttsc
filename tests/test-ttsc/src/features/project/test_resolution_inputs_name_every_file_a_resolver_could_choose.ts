@@ -71,7 +71,8 @@ interface Row {
  * 1. Settle one request per form of a map, a manifest, a path, an importer and a
  *    failure, and look for the files it names. Refuse the requests that name no
  *    file.
- * 2. Let a file appear beside a request whose resolver chose freely.
+ * 2. Let a file appear beside a request whose resolver chose freely, and an
+ *    unrelated one in the directories a search passed.
  * 3. Ask which base a selected file belongs to.
  * 4. Install the hooks on hosts that support, lack and refuse them.
  *
@@ -384,6 +385,32 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       assert.ok(inputs.includes(later));
       assert.equal(hashes[later], moves ? undefined : null);
     });
+
+  // What was read before the choice stands beside any other entry.
+  check("an unrelated entry", (directory) => {
+    TestProject.writeFiles(directory, {
+      "app/entry.cjs": "",
+      "node_modules/pkg/index.cjs": "",
+      "node_modules/pkg/package.json": "{}",
+    });
+    nextFilesystemTick();
+    const recorder = open();
+    const found = path.join(directory, "node_modules", "pkg");
+    const nearer = path.join(directory, "app", "node_modules", "pkg");
+    recorder.endResolution(
+      recorder.beginResolution("pkg", path.join(directory, "app", "entry.cjs")),
+      path.join(found, "index.cjs"),
+    );
+    TestProject.writeFiles(directory, {
+      "app/unrelated.txt": "",
+      "node_modules/pkg/unrelated.txt": "",
+    });
+    const beside = recorder.finish().hashes;
+    assert.equal(beside[nearer], null, "still absent");
+    assert.equal(typeof beside[found], "string", "still a directory");
+    fs.mkdirSync(nearer, { recursive: true });
+    assert.equal(recorder.finish().hashes[nearer], undefined, "it arrived");
+  });
 
   // 3. The base of a selected file.
   check("bases", (directory) => {

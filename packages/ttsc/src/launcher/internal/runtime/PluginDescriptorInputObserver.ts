@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostInputMetadataSignatures";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
 
 /**
@@ -12,10 +13,11 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * `PluginDescriptorInputRecorder`.
  *
  * An existing path is hashed and resolved between two readings of its metadata.
- * An absent one is proven by the metadata of its nearest existing ancestor and
- * read no further. Nothing is kept between calls.
+ * An absent one is proven by the identity of its nearest existing ancestor and
+ * read no further. What else a directory holds is no input
+ * (`HostInputMetadataSignatures.identity`). Nothing is kept between calls.
  *
- * @evidence contracts/common.md#principled-implementation Metadata signatures, content digests and physical targets are observed through native filesystem semantics; an absent path carries its nearest existing ancestor's metadata, and symbolic-link ancestors are recorded separately so retargeting invalidates cache reuse.
+ * @evidence contracts/common.md#principled-implementation Metadata signatures, content digests and physical targets are observed through native filesystem semantics; an absent path carries its nearest existing ancestor's identity, and symbolic-link ancestors are recorded separately so retargeting invalidates cache reuse.
  * @evidence contracts/common.md#clear-and-simple-design One internal namespace owns the observation of a named input while the recorder owns those of module resolutions.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unstable or unreadable observations record unstable=true rather than fabricating stability, and production uses node:fs directly without monkey-patching globals.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs separate the two owners and state how present and absent paths are proven.
@@ -184,7 +186,9 @@ export namespace PluginDescriptorInputObserver {
             ? "directory"
             : "other",
         link: reached !== link,
-        metadata: metadataOf(link, reached),
+        metadata: [link, reached]
+          .map(HostInputMetadataSignatures.identity)
+          .join(":"),
       };
     } catch (error) {
       return link === undefined && RuntimeFilesystem.isMissingPathError(error)
@@ -193,7 +197,7 @@ export namespace PluginDescriptorInputObserver {
     }
   }
 
-  /** The metadata that proves a path is absent: its nearest existing ancestor's. */
+  /** The proof that a path is absent: its nearest existing ancestor's identity. */
   function absenceSignature(
     ops: FilesystemOperations,
     file: string,
@@ -243,9 +247,8 @@ export namespace PluginDescriptorInputObserver {
         (record.hash !== undefined && record.hash !== hash) ||
         (record.realpath !== undefined && record.realpath !== realpath) ||
         (record.signature !== undefined && record.signature !== signature);
-      // A missing path's signature is its nearest existing ancestor's metadata,
-      // so a write anywhere in that ancestor refuses the proof; the trace names
-      // which observation moved.
+      // An input without proof withholds reuse of the whole evaluation; the
+      // trace names which observation moved.
       if (unstable)
         E2ETrace.capabilityResolution("plugin-descriptor-input-unstable", {
           resolved: record.resolved,
@@ -284,22 +287,5 @@ export namespace PluginDescriptorInputObserver {
     } catch {
       return null;
     }
-  }
-
-  function metadataOf(link: fs.BigIntStats, target: fs.BigIntStats): string {
-    return [
-      link.dev,
-      link.ino,
-      link.mode,
-      link.size,
-      link.mtimeNs,
-      link.ctimeNs,
-      target.dev,
-      target.ino,
-      target.mode,
-      target.size,
-      target.mtimeNs,
-      target.ctimeNs,
-    ].join(":");
   }
 }

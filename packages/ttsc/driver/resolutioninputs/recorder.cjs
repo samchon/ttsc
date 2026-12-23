@@ -29,8 +29,13 @@
  * resolver of the program's own chose it. Every spelling is an input then, read
  * after the fact, and one below a directory that moved meanwhile proves nothing.
  *
- * A missing path is proven absent by the metadata of its nearest existing
- * ancestor, which moves when the missing branch appears or disappears.
+ * A missing path is proven absent by both readings and by its nearest existing
+ * ancestor staying the same directory. What else that directory holds is no
+ * input: a search passes through directories other programs write to, such as
+ * the parent of the project or the user's home, and an unrelated entry there
+ * must not withdraw the proof. A candidate that came and left between the two
+ * readings is caught when the resolver chose it, because the chosen file needs
+ * a proof of its own.
  */
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -289,10 +294,22 @@ function typescriptSources(file) {
 }
 
 /**
+ * What tells one entry from another, as `HostInputMetadataSignatures.identity`
+ * does it. A directory is told by what it is, not by the times and size its
+ * entries move.
+ */
+function entryIdentity(stats) {
+  const identity = [stats.dev, stats.ino, stats.mode];
+  if (!stats.isDirectory())
+    identity.push(stats.size, stats.mtimeNs, stats.ctimeNs);
+  return identity.join(":");
+}
+
+/**
  * What a path names now, with the metadata of its entry and of its link target.
  * The metadata exposes a content-preserving replacement, and is `undefined`
  * where it cannot be taken: a broken link's own metadata would not move when
- * its target appears.
+ * its target appears. `stamps` move with the entries of a directory.
  */
 function inspect(file) {
   let link;
@@ -313,20 +330,8 @@ function inspect(file) {
         ? "directory"
         : "other",
     link: target !== link,
-    metadata: [
-      link.dev,
-      link.ino,
-      link.mode,
-      link.size,
-      link.mtimeNs,
-      link.ctimeNs,
-      target.dev,
-      target.ino,
-      target.mode,
-      target.size,
-      target.mtimeNs,
-      target.ctimeNs,
-    ].join(":"),
+    metadata: `${entryIdentity(link)}:${entryIdentity(target)}`,
+    stamps: `${target.mtimeNs}:${target.ctimeNs}`,
   };
 }
 
@@ -356,7 +361,7 @@ function inspectWithin(pass, file) {
   return seen;
 }
 
-/** The metadata of a missing path's nearest existing ancestor, as its proof. */
+/** The identity of a missing path's nearest existing ancestor, as its proof. */
 function absenceSignature(pass, file) {
   for (let directory = path.dirname(file); ; ) {
     const seen = inspectWithin(pass, directory);
@@ -801,8 +806,9 @@ function createResolutionInputRecorder(options = {}) {
 
   /**
    * Record what a settled resolution turned out to depend on beyond its
-   * searches. These paths are read only now, so one below a directory that
-   * moved since the resolution began proves nothing.
+   * searches. These paths are read only now, so nothing but the stamps of their
+   * directory tells what they were when the resolution began, and one below a
+   * directory whose entries moved since proves nothing.
    */
   const recordLater = (token, explore) => {
     const later = createPass();
@@ -814,8 +820,10 @@ function createResolutionInputRecorder(options = {}) {
     const moved = (target) => {
       for (let directory = path.dirname(target); ; ) {
         const seen = token.pass.inspected.get(directory);
-        if (seen !== undefined)
-          return seen.metadata !== inspectWithin(later, directory).metadata;
+        if (seen !== undefined) {
+          const now = inspectWithin(later, directory);
+          return seen.metadata !== now.metadata || seen.stamps !== now.stamps;
+        }
         const parent = path.dirname(directory);
         if (parent === directory) return false;
         directory = parent;

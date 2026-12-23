@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { HostInputMetadataSignatures } from "../../../../../packages/ttsc/src/plugin/internal/load/HostInputMetadataSignatures";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies `HostInputMetadataSignatures` shares ancestor metadata lookups
@@ -19,10 +20,12 @@ import { HostInputMetadataSignatures } from "../../../../../packages/ttsc/src/pl
  * 3. Point a symlink at a missing target and verify `observeAll` returns
  *    `undefined` rather than fabricating a cache proof. Answer other metadata
  *    errors and link targets from authored readings.
+ * 4. Add an unrelated entry to a directory; its signature moves and its witness
+ *    does not, until the searched file itself arrives.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls HostInputMetadataSignatures.observeAll and createBatch over real temporary directories, files and symlinks with counting stat callbacks, checking exact syscall deduplication, nearest-ancestor binding and broken-link refusal.
  * @evidence contracts/testing.md#independent-expectations Exact visited-path sets, relative missing-tail prefixes and real filesystem creation/link states define expected outputs independently of implementation internals.
- * @evidence contracts/testing.md#distinguishing-cases Shared missing ancestors and duplicate inputs inside one batch contrast with fresh post-mutation batches and broken symbolic links returning undefined; an absent path against a refused one, and one link before two targets.
+ * @evidence contracts/testing.md#distinguishing-cases Shared missing ancestors and duplicate inputs inside one batch contrast with fresh post-mutation batches and broken symbolic links returning undefined; an absent path against a refused one, and one link before two targets; an unrelated against the searched entry of one directory.
  * @evidence contracts/testing.md#execution-ownership Discovered unit calls the maintained helper directly over an owned temporary directory removed in finally; no compiler, Go process or host runs.
  */
 export function test_host_input_metadata_signatures_deduplicate_ancestors_within_batch(): void {
@@ -146,6 +149,32 @@ export function test_host_input_metadata_signatures_deduplicate_ancestors_within
     };
     assert.equal(linked({ ino: 7n }), ":1:2:3:4:5:6:1:7:3:4:5:6");
     assert.equal(linked({ ctimeNs: 8n }), ":1:2:3:4:5:6:1:2:3:4:5:8");
+
+    // A witness leaves out what a directory holds, and nothing else.
+    const held = path.join(root, "held");
+    const absent = path.join(held, "absent.json");
+    fs.mkdirSync(held);
+    const read = () => {
+      const batch = HostInputMetadataSignatures.createBatch();
+      const inputs = [held, absent, present];
+      return {
+        signatures: inputs.map((file) => batch.signature(file)),
+        witnesses: inputs.map((file) => batch.witness(file)),
+      };
+    };
+    const before = read();
+    nextFilesystemTick();
+    fs.writeFileSync(path.join(held, "unrelated.txt"), "");
+    const beside = read();
+    assert.notEqual(beside.signatures[0], before.signatures[0]);
+    assert.notEqual(beside.signatures[1], before.signatures[1]);
+    assert.deepEqual(beside.witnesses, before.witnesses);
+    fs.writeFileSync(absent, "");
+    fs.appendFileSync(present, "\n");
+    const moved = read();
+    assert.equal(moved.witnesses[0], before.witnesses[0]);
+    assert.notEqual(moved.witnesses[1], before.witnesses[1]);
+    assert.notEqual(moved.witnesses[2], before.witnesses[2]);
 
     // Broken symlinks must fail closed as undefined.
     const broken = path.join(root, "broken-link");

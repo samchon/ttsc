@@ -36,8 +36,9 @@ export function createResolutionInputRecorder(): createResolutionInputRecorder.R
 export namespace createResolutionInputRecorder {
   /**
    * One input as it was first read. `hash` and `realpath` are `null` for an
-   * absent path, and `signature` is the metadata both were read under. An
-   * `unstable` input is an input without proof.
+   * absent path, and `signature` is the witness both were read under, as
+   * `HostInputMetadataSignatures` takes it. An `unstable` input is an input
+   * without proof.
    */
   export type Input =
     | {
