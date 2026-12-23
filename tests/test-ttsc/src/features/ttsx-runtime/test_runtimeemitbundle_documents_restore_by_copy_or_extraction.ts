@@ -41,6 +41,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     RuntimeEmitBundle.archive(document, outputs, annex);
     assert.throws(
       () => RuntimeEmitBundle.archive(document, outputs, annex),
+      { code: "EEXIST" },
       "an existing document is never replaced",
     );
 
@@ -69,6 +70,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     assert.equal(fs.existsSync(path.join(bundled, "lib", "main.js")), false);
     assert.throws(
       () => RuntimeEmitBundle.restore(document, bundled, inspected),
+      { code: "EEXIST" },
       "an existing run artifact is never replaced",
     );
     // A restore verifies its link by the index it was given and reads no other
@@ -126,12 +128,14 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     const occupied: string[] = [];
     assert.throws(
       () => RuntimeEmitBundle.extract(document, extracted, occupied),
+      { code: "EEXIST" },
       "an existing output is never replaced",
     );
     assert.deepEqual(occupied, []);
 
-    assert.throws(() =>
-      RuntimeEmitBundle.inspect(path.join(root, "missing.emit")),
+    assert.throws(
+      () => RuntimeEmitBundle.inspect(path.join(root, "missing.emit")),
+      { code: "ENOENT" },
     );
 
     // A damaged body is never restored as an output.
@@ -141,7 +145,10 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     fs.writeFileSync(damaged, bytes);
     const partial = path.join(root, "partial");
     fs.mkdirSync(partial);
-    assert.throws(() => RuntimeEmitBundle.extract(damaged, partial, []));
+    assert.throws(
+      () => RuntimeEmitBundle.extract(damaged, partial, []),
+      /invalid runtime output bundle body/,
+    );
     assert.equal(fs.existsSync(path.join(partial, "data.bin")), false);
     const copied = path.join(root, "copied");
     fs.mkdirSync(copied);

@@ -170,6 +170,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
   for (const target of ["foreign", "foreign/copy", "foreign/..copy"])
     assert.throws(
       () => SourcePluginWorkspace.materialize(at("foreign"), at(target)),
+      /cannot copy plugin source into itself/,
       target,
     );
   SourcePluginWorkspace.materialize(at("foreign"), at("neighbor"));
