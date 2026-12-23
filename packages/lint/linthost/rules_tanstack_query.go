@@ -281,7 +281,7 @@ func isQueryResultType(t *shimchecker.Type) bool {
     return false
   }
   for _, symbol := range []*shimast.Symbol{shimchecker.Type_getTypeNameSymbol(t), t.Symbol()} {
-    if symbol != nil && slices.Contains(queryResultTypes, symbol.Name) {
+    if symbol != nil && slices.Contains(queryResultTypes, symbol.Name()) {
       return true
     }
   }
