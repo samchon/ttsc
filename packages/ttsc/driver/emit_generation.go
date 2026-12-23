@@ -10,6 +10,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimprinter "github.com/microsoft/typescript-go/shim/printer"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  shimvfs "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 // errReadOnlyProgram refuses a hook that would change a kept Program.
@@ -22,6 +23,8 @@ var errReadOnlyProgram = errors.New("driver: linked plugins cannot change a Prog
 //
 // The generation takes p's declaration files, which no plugin may change, and
 // parses the project's own sources again unless no linked plugin changes trees.
+// Both read each file as the text p was parsed from. So a file that changed
+// after p was checked is not written unchecked (samchon/ttsc#2882).
 //
 // A one-shot build checks the whole Program before its plugins run, and its
 // emit then reads what that check resolved: a rewritten specifier no longer
@@ -38,8 +41,8 @@ var errReadOnlyProgram = errors.New("driver: linked plugins cannot change a Prog
 // @evidence contracts/common.md#clear-and-simple-design One owner builds the disposable generation; the kept Program answers diagnostics and is never emitted.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Plugins qualify by the hooks they implement, not by name, and an unknown hook gets the whole check.
 // @evidence contracts/common.md#meaningful-documentation Native prose states ownership, what is shared, and why resolution precedes the plugins.
-// @evidence contracts/portability.md#os-neutral-implementation Files come through the kept Program's filesystem and compiler host; no path is interpreted here.
-// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once, and checked only where an emit cannot resolve what a check would.
+// @evidence contracts/portability.md#os-neutral-implementation Files come from the kept Program, or through its filesystem and compiler host; no path is interpreted here.
+// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once without another disk read, and checked only where an emit cannot resolve what a check would.
 // @evidence contracts/performance.md#reuse-equivalent-work Declaration files, options and content mappers of the kept Program serve the generation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Close releases the generation's checker; the kept Program still owns the shared files and mapper processes.
 func (p *Program) EmitGeneration() (*Program, error) {
@@ -58,7 +61,7 @@ func (p *Program) EmitGeneration() (*Program, error) {
   plugins.inputs.environment = maps.Clone(p.plugins.inputs.environment)
   p.plugins.inputs.mu.Unlock()
 
-  host := projectHost(p.hosts, p.plugins.cwd, p.compilerFS())
+  host := projectHost(p.hosts, p.plugins.cwd, parsedTexts{FS: p.compilerFS(), program: p.TSProgram})
   lent, endLending := shimcompiler.LendParsedFiles(p.TSProgram, host)
   if plugins.changesTrees() {
     lent = &declarationHost{CompilerHost: host, lent: lent, program: p.TSProgram}
@@ -225,6 +228,21 @@ func (state linkedPluginState) hasBuildHook(matches func(plugin any) bool) bool 
     }
   }
   return false
+}
+
+// parsedTexts reads each file of a kept Program as the text it was parsed from,
+// and every other file from the disk. The compiler can answer a path with the
+// file of another one, whose text is not that of the path.
+type parsedTexts struct {
+  shimvfs.FS
+  program *shimcompiler.Program
+}
+
+func (fs parsedTexts) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
+  if file := fs.program.GetSourceFile(path); file != nil && file.FileName() == path {
+    return shimast.SourceFileInputText(file), true
+  }
+  return fs.FS.ReadFile(path)
 }
 
 // declarationHost lends a kept Program's declaration files and parses every
