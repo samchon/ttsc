@@ -27,8 +27,8 @@ type Watch = ReturnType<typeof open>;
  *
  * The topology, the session, the workspace watch, the process pool's process
  * and the parent are supplied here, so each call and each refusal is visible.
- * The neighbour `test_watch_loop_builds_each_change_once_until_it_is_stopped`
- * runs the real topology and decides which changes start a build.
+ * The neighbour `test_watch_loop_builds_each_change_once` runs the real
+ * topology and decides which changes start a build.
  *
  * Every row has a watch of its own, and all rows run even if one fails.
  *
