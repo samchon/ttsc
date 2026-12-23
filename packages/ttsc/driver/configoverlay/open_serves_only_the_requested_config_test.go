@@ -20,7 +20,6 @@ import (
 //  1. Leave the filesystem alone without a channel or for another request.
 //  2. Refuse a malformed channel, an occupied place and an unreadable config.
 //  3. Serve the generated text at the owner's directory and delegate the rest.
-//  4. Pass the directory as the native string that released lint hosts pass.
 //
 // @evidence contracts/testing.md#behavioral-verification Opens the channel over real files and asserts the returned path, the served text, the untouched disk and each refusal.
 // @evidence contracts/testing.md#independent-expectations The authored paths and texts define the virtual location and content.
@@ -44,9 +43,6 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     return string(encoded)
   }
   valid := channel(generated, owner)
-  // The directory goes in as the native string a released lint host passes. The
-  // case stops compiling when Open asks for a path type instead.
-  var cwd string = store
   fs := osvfs.FS()
 
   for _, untouched := range []struct{ name, channel, request string }{
@@ -55,7 +51,7 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     {"another config of the store", valid, filepath.Join(store, "other.json")},
   } {
     t.Setenv(overlayEnv, untouched.channel)
-    opened, config, err := Open(fs, cwd, untouched.request)
+    opened, config, err := Open(fs, store, untouched.request)
     if err != nil || config != untouched.request || opened.FileExists(tspath.RootedFilePathFromAbsolute(virtual)) {
       t.Errorf("%s: config=%q err=%v", untouched.name, config, err)
     }
@@ -68,14 +64,14 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     {"an unreadable config", channel(filepath.Join(store, "gone.json"), owner), filepath.Join(store, "gone.json"), "cannot read"},
   } {
     t.Setenv(overlayEnv, refused.channel)
-    if _, _, err := Open(fs, cwd, refused.request); err == nil || !strings.Contains(err.Error(), refused.want) {
+    if _, _, err := Open(fs, store, refused.request); err == nil || !strings.Contains(err.Error(), refused.want) {
       t.Errorf("%s: %v, want %q", refused.name, err, refused.want)
     }
   }
 
   t.Setenv(overlayEnv, valid)
   for _, request := range []string{generated, "generated.json"} {
-    opened, config, err := Open(fs, cwd, request)
+    opened, config, err := Open(fs, store, request)
     if err != nil || filepath.Clean(config) != virtual {
       t.Fatalf("request %q: config=%q err=%v", request, config, err)
     }
@@ -101,7 +97,7 @@ func TestOpenServesOnlyTheRequestedConfig(t *testing.T) {
     if err := occupy(); err != nil {
       t.Fatal(err)
     }
-    if _, _, err := Open(fs, cwd, generated); err == nil || !strings.Contains(err.Error(), "occupied") {
+    if _, _, err := Open(fs, store, generated); err == nil || !strings.Contains(err.Error(), "occupied") {
       t.Errorf("a %s was hidden: %v", name, err)
     }
     if err := os.Remove(virtual); err != nil {
