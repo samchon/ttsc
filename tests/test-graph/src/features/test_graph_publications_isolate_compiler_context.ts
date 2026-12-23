@@ -21,8 +21,8 @@ import { suppliedGraphHost } from "./internal/suppliedGraphHost";
  *    killed process left there is gone.
  * 3. Sweep the directory and publish the first context again: the file has its
  *    first name and the new set, and each discovery proof is released.
- * 4. Publish that context for another session: the first file is untouched.
- * 5. Run what the process does when it exits: nothing is left.
+ * 4. Publish that context for another session: the first file is untouched. Run
+ *    what the process does when it exits: nothing is left.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the real resident publication owner with authored dependency ports and reads its actual exchange files. Both phases must share the captured environment, fallback must receive that same object, and a second context must not overwrite the first publication.
  * @evidence contracts/testing.md#independent-expectations Literal argv, cwd, node records and an environment edit during discovery define expected behavior independently of the implementation's hash or serialization helpers.

@@ -13,11 +13,11 @@ import (
 // wasm program: the installation, its signals and every call.
 //
 //  1. Expose an API and require the order of assignment, signal and wait.
-//  2. Read the metadata and the plugin names.
-//  3. Pass each kind of argument and property to a plugin, change the options
+//     Read the metadata and the plugin names.
+//  2. Pass each kind of argument and property to a plugin, change the options
 //     after the call, and require the envelope and the arguments.
-//  4. Let a plugin panic, and let one block while another call finishes.
-//  5. Expose again, expose a duplicate plugin name, and expose without a page
+//  3. Let a plugin panic, and let one block while another call finishes.
+//  4. Expose again, expose a duplicate plugin name, and expose without a page
 //     that listens.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls Binding.Expose with an engine that logs its effects, then calls the installed functions as a page does and compares events, envelopes, rejections and plugin arguments.
@@ -48,7 +48,7 @@ func TestBindingInstallsOneAPIAndSignalsItsPage(t *testing.T) {
     t.Fatalf("events = %q, want %q", js.events, want)
   }
 
-  // 2. Synchronous members.
+  // Synchronous members.
   if got, want := js.call(t, "demo", "version"), (map[string]any{
     "version": "0.0.0-dev", "commit": "dev", "date": "unknown",
     "go": runtime.Version(), "goos": runtime.GOOS, "goarch": runtime.GOARCH,
@@ -64,7 +64,7 @@ func TestBindingInstallsOneAPIAndSignalsItsPage(t *testing.T) {
     t.Fatalf("plugins without any = %#v, want an empty array", got)
   }
 
-  // 3. Options are read before the call returns.
+  // 2. Options are read before the call returns.
   request := object{
     {Name: "name", Value: "echo"},
     {Name: "text", Value: "x"},
@@ -101,7 +101,7 @@ func TestBindingInstallsOneAPIAndSignalsItsPage(t *testing.T) {
     }
   }
 
-  // 4. A panic ends one call; a blocked call holds no other.
+  // 3. A panic ends one call; a blocked call holds no other.
   if got, want := await(t, js.call(t, "demo", "plugin", object{{Name: "name", Value: "panic"}})), (settlement{
     rejected: failure("broken"),
   }); !reflect.DeepEqual(got, want) {
@@ -118,7 +118,7 @@ func TestBindingInstallsOneAPIAndSignalsItsPage(t *testing.T) {
     t.Fatalf("released plugin code = %v", got)
   }
 
-  // 5. A refusal installs nothing, reports, signals and returns.
+  // 4. A refusal installs nothing, reports, signals and returns.
   duplicate := host.Config{Plugins: []host.Plugin{plugins[0], plugins[0]}}
   for name, refused := range map[string]struct {
     binding *host.Binding

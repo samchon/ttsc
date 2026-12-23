@@ -19,14 +19,14 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  * two reads of the independent capture.
  *
  * 1. Keep a file and a missing input. Then edit the file, create the input, and
- *    make its metadata unreadable.
- * 2. Move the directory link above a missing input and above a hard link of the
- *    same inode, and move the target an input's own name resolves to.
- * 3. Set the clock reference back to the input's stamp, before a baseline is kept
+ *    make its metadata unreadable. Move the directory link above a missing
+ *    input and above a hard link of the same inode, and move the target an
+ *    input's own name resolves to.
+ * 2. Set the clock reference back to the input's stamp, before a baseline is kept
  *    and after.
- * 4. Move the metadata, the real path or the existence of an input while it is
+ * 3. Move the metadata, the real path or the existence of an input while it is
  *    read, and refuse its content.
- * 5. Ask one round for every set of facts, in both orders.
+ * 4. Ask one round for every set of facts, in both orders.
  *
  * @evidence contracts/testing.md#behavioral-verification Each scene asks the product object and compares its answer with an independent capture of the current input, after counting the content reads of that question.
  * @evidence contracts/testing.md#independent-expectations Read counts are written out by hand, and the current answer comes from the two-phase capture, which keeps nothing.

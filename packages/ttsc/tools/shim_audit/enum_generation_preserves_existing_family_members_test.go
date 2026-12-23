@@ -22,9 +22,9 @@ import (
 //
 //  1. Type-check a literal enum and scan real authored shim files.
 //  2. Generate missing members despite private and foreign-package references.
-//  3. Repeat generation and require identical bytes and complete public coverage.
-//  4. Remove authored constants and retain the existing public family on repeated runs.
-//  5. Add a sibling, then hand all constants to authored exports without duplicates.
+//     Repeat generation and require identical bytes and complete public coverage.
+//  3. Remove authored constants and retain the existing public family on repeated runs.
+//  4. Add a sibling, then hand all constants to authored exports without duplicates.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual scan, analyze and runFix operations write and reread an owned temporary shim; exported constant names and repeated output bytes detect destructive replacement rather than merely checking an exit status.
 // @evidence contracts/testing.md#independent-expectations Literal upstream declarations establish Alpha, Beta, Delta and the later Gamma; expected public names are authored independently of analyzer findings and generated text.

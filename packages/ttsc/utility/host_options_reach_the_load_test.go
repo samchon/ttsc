@@ -19,11 +19,11 @@ import (
 //
 //  1. Parse the private options of every command, its own and the others', and
 //     the common ones with a value of their own each.
-//  2. Parse the summary and thread options and load batch checks with the latter.
-//  3. Load a project that turns its emit off, with and without the override.
-//  4. Ask for verbatim sources with manifests that are not one check.
-//  5. Build with and without a summary.
-//  6. Check a clean and a failing project whose private result cannot be
+//     Parse the summary and thread options and load batch checks with the latter.
+//  2. Load a project that turns its emit off, with and without the override.
+//  3. Ask for verbatim sources with manifests that are not one check.
+//  4. Build with and without a summary.
+//     Check a clean and a failing project whose private result cannot be
 //     written: only the clean one changes its status.
 //
 // @evidence contracts/testing.md#behavioral-verification The production parser and loader answer each request.

@@ -36,12 +36,12 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    served.
  * 3. Count the resolutions of one quiet round: one for the linked directory, none
  *    for a directory without a link.
- * 4. Replace a linkless directory by a link after one member's drain, and expect
- *    the joined member that hears it to reject.
- * 5. Retarget the link and lose the host proof after one member read its
- *    directory, and expect the other to reject and not to restore the proof.
- * 6. Move the link between one round's reading of its directory and a replay, and
- *    expect a later move back to be rejected.
+ * 4. Move a link within a round, and expect what one member read to stand for no
+ *    other: replace a linkless directory by a link after one member's drain,
+ *    and the joined member that hears it rejects; retarget the link and lose
+ *    the host proof after one member read its directory, and the other rejects
+ *    and does not restore the proof; move the link between the round's reading
+ *    of its directory and a replay, and a later move back is rejected.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settling and validator decide each delivery over real directory links and hard links, through the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations The link's target is an input the compile recorded, so a moved one has to reject whatever the stamps say; the authored layout fixes which directories carry a link.
@@ -121,7 +121,7 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     heard.dispose();
   }
 
-  // 5. A directory read before a gap does not close it.
+  // A directory read before a gap does not close it.
   const lost = createScene("observed");
   try {
     for (let count = 0; count < 2; ++count)
@@ -139,7 +139,7 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     lost.dispose();
   }
 
-  // 6. A round's directory is not paired with a later resolution.
+  // A round's directory is not paired with a later resolution.
   const paired = createScene("graph");
   try {
     for (let count = 0; count < 2; ++count)

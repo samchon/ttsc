@@ -26,10 +26,10 @@ import (
 //
 //  1. Load every script and TypeScript extension, and compare the arguments, environment, input bytes and prepared files.
 //  2. Give both formats every class of answer, and compare the text, the reported inputs and the error.
-//  3. Fail each step of the preparation, and require its reason, no process and no leftover directory.
-//  4. Load through the driver's own edge up to the process, without and with a record store, and let that edge refuse an absent program.
-//  5. Load without a pinned Node, with an empty NODE_PATH and from outside every install, and compare the program and the variable.
-//  6. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
+//     Fail each step of the preparation, and require its reason, no process and no leftover directory.
+//  3. Load through the driver's own edge up to the process, without and with a record store, and let that edge refuse an absent program.
+//     Load without a pinned Node, with an empty NODE_PATH and from outside every install, and compare the program and the variable.
+//  4. Refuse the symbolic link and the junction on each platform, and compare the calls and the error.
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the text with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
 // @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.

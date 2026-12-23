@@ -31,8 +31,8 @@ import (
 //  2. Emit each through every entry, with and without build information.
 //  3. Require every output and no finding from the first, and from the others no
 //     output but build information and exactly the real finding.
-//  4. Require that the option still holds afterwards.
-//  5. Build the first project four times, each from the last build information,
+//     Require that the option still holds afterwards.
+//  4. Build the first project four times, each from the last build information,
 //     and require output only once: the record states the option as set and
 //     leaves nothing pending.
 //

@@ -22,13 +22,13 @@ import (
 //
 //  1. Use the invocation's identity directory for a cross-drive TEMP and for a
 //     TEMP that contains the config, without changing the project directory.
-//  2. Use an independent same-drive TEMP.
-//  3. With a blocked identity directory and a disqualified platform temp, use
+//     Use an independent same-drive TEMP.
+//  2. With a blocked identity directory and a disqualified platform temp, use
 //     the installation's node_modules/.cache/ttsc/temp; once the platform
 //     temp qualifies, use it.
-//  4. Refuse a blocked node_modules/.cache and a project without an
+//  3. Refuse a blocked node_modules/.cache and a project without an
 //     installation, leaving the config directory untouched.
-//  5. Use the private directory below a junction node_modules' physical
+//  4. Use the private directory below a junction node_modules' physical
 //     target, which the ESM runtime imports the loader from.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls CreateLoaderTempDir on authored projects, drives, record stores and profiles, then asserts the created directory's parent or the refusal.

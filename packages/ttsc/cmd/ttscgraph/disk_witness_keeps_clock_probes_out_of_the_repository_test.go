@@ -18,11 +18,11 @@ import (
 //  1. Author a repository with a package root and a tmp directory beside it.
 //  2. Begin one request of a session whose TEMP is that tmp directory, and
 //     require the directory to stay empty.
-//  3. Begin one of another session whose TEMP lies outside the repository, and
+//     Begin one of another session whose TEMP lies outside the repository, and
 //     require the clock directory there.
-//  4. Begin two requests with TEMP on the project's device and on another one,
+//  3. Begin two requests with TEMP on the project's device and on another one,
 //     the clock turned back between them. Only the second needs the installation.
-//  5. Offer a clock directory everybody can write to, and one that is a link.
+//  4. Offer a clock directory everybody can write to, and one that is a link.
 //
 // @evidence contracts/testing.md#behavioral-verification The real witness's begin mints its references through the filesystem, and the test reads the resulting directories.
 // @evidence contracts/testing.md#independent-expectations The repository marker and the two TEMP placements of the fixture decide each expected listing, without consulting the selector under test.

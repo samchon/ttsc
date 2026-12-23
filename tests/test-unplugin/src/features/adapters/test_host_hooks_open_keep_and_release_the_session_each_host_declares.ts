@@ -29,15 +29,15 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * boundary keeps every watcher open. Each host names the two differently. A
  * watch that does not hold its compiler loads the project again after a pause.
  *
- * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher.
- * 2. Run two passes of each watching build, and close its watcher.
- * 3. Serve with Vite, with and without a watcher, over an overlapping restart.
- * 4. Run a webpack, an Rspack and a Farm session, and count how often a Farm pass
- *    qualifies its fallback storage (samchon/ttsc#2444).
- * 5. Deliver a module whose output no cache may hold.
- * 6. Start webpack passes over records that cannot be proven, and then can.
- * 7. Build one project in two worker processes of a session, and without one.
- * 8. Start watching and one-shot sessions again on an unchanged project.
+ * 1. Build once and again with Rollup, Rolldown and Vite, without a watcher. Then
+ *    run two passes of each watching build, and close its watcher.
+ * 2. Serve with Vite, with and without a watcher, over an overlapping restart.
+ * 3. Run a webpack, an Rspack and a Farm session, and count how often a Farm pass
+ *    qualifies its fallback storage (samchon/ttsc#2444). Deliver a module whose
+ *    output no cache may hold, and start webpack passes over records that
+ *    cannot be proven, and then can.
+ * 4. Build one project in two worker processes of a session, and without one.
+ *    Start watching and one-shot sessions again on an unchanged project.
  *
  * @evidence contracts/testing.md#behavioral-verification The hooks of the plugin run whole over a real project and cache; the compile, the bridge and the serve observer are supplied and record each call.
  * @evidence contracts/testing.md#independent-expectations Every call list and compile count is written from the host's documented lifecycle, not read from the plugin.
@@ -191,7 +191,7 @@ async function assertBuilds(ledger: TestFailureLedger): Promise<void> {
     // Rollup alone asks before it serves a module from its cache.
     const answered = framework !== "rolldown";
 
-    // 1. One-shot builds: no bridge opens, and one signal is the only file.
+    // One-shot builds: no bridge opens, and one signal is the only file.
     const once = createSession(framework);
     try {
       const context = once.context({ ...meta, watchMode: false });
@@ -251,7 +251,7 @@ async function assertBuilds(ledger: TestFailureLedger): Promise<void> {
       once.project.release();
     }
 
-    // 2. A watching build: one bridge and one generation over its passes.
+    // A watching build: one bridge and one generation over its passes.
     const watching = createSession(
       framework,
       framework === "rolldown" ? { CHOKIDAR_USEPOLLING: "true" } : {},

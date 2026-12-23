@@ -20,11 +20,11 @@ const { spawn, spawnSync } = E2eProcessTrace;
  * 2. Reject forced termination of an idle child that ignores input EOF, also while
  *    the parent's callbacks stay busy, and accept it for a child that still
  *    owes a reply.
- * 3. Distinguish parent exit from inherited output pipe closure.
+ * 3. Distinguish parent exit from inherited output pipe closure. Let a separate
+ *    owner process exit while a pipe holder lives.
  * 4. Block the parent once while one owner has just been asked to close and three
  *    others are in their grace, forced-join and inherited-pipe phases, and
  *    require bounded retirement of all four.
- * 5. Let a separate owner process exit while a pipe holder lives.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual ResidentCheckProcess sends EOF and joins real child processes; literal success, exit-two, forced and unjoined assertions distinguish its retirement outcomes. A separate process importing that selected owner exits after unknown joining fails while its external pipe holder survives naturally. Actual owner-thread startup exit and exception must leave repeated close and wait rejected without a child-close receipt.
  * @evidence contracts/testing.md#independent-expectations Authored children use Node exit statuses and inherited OS pipes, not check results; a living pipe owner cannot establish completed close merely because its parent exited.

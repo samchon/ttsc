@@ -21,15 +21,15 @@ import (
 //  1. Refuse each malformed directory, file, digest, raw path, workspace entry
 //     and discovery manifest, beside the well-formed one it was made from.
 //  2. Add one entry to an unchanged source directory and require its verdict.
-//  3. Require a missing source directory to end the selection.
-//  4. Change the last of 513 workspace entries and require the second poll to
+//     Require a missing source directory to end the selection.
+//     Change the last of 513 workspace entries and require the second poll to
 //     see it, since one poll checks 512.
-//  5. Install another compiler step by step: the session outlives the time
+//  3. Install another compiler step by step: the session outlives the time
 //     without one and ends when two polls see the same finished files. A
 //     compiler that appears in a nearer, once absent place ends it as well.
-//  6. Install another version where each has a folder of its own: the removed
+//     Install another version where each has a folder of its own: the removed
 //     folder of the former one is not waited for, a standing one is.
-//  7. Remove a plugin binary: the session ends when two polls in a row miss it
+//  4. Remove a plugin binary: the session ends when two polls in a row miss it
 //     while the compiler stands, and never for a command without a file.
 //
 // @evidence contracts/testing.md#behavioral-verification The real constructor, currentness check and poll decide over wire values and real entries.

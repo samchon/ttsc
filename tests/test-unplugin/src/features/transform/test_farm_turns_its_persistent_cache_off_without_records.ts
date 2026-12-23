@@ -29,13 +29,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without writing into the project.
  * 2. Block a root's fallback with a file and verify its own record directory still
  *    keeps the cache; block that too, with a file at `node_modules`, and verify
- *    the cache turns off, stays off and warns once.
- * 3. Block the record directory of a root whose fallback is usable, and verify the
- *    fallback keeps the cache.
- * 4. Put a directory link at the root's `node_modules/.cache`, and one in the
+ *    the cache turns off, stays off and warns once. Block the record directory
+ *    of a root whose fallback is usable, and verify the fallback keeps the
+ *    cache.
+ * 3. Put a directory link at the root's `node_modules/.cache`, and one in the
  *    fallback ancestry. The probe and the record writer must refuse each
  *    without changing its destination.
- * 5. Verify a writable POSIX fallback directory without search or read permission
+ * 4. Verify a writable POSIX fallback directory without search or read permission
  *    is refused by both owners when the current user cannot use it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls farmPersistentCacheWithoutRecords, prepareProjectRecordDirectory and fallbackToolDirectory on real roots; asserts the root's record directory or the fallback each preserves caching without touching the project, a root where both refuse disables caching, an already disabled cache stays disabled, and one warning names the root.
@@ -111,11 +111,11 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
     assert.equal(warnings.length, 1, "warned once");
     assert.ok(warnings[0]!.message.includes(nowhere), warnings[0]!.message);
 
-    // 3. The root's record directory refuses; the fallback serves.
+    // The root's record directory refuses; the fallback serves.
     blockRecordDirectory(withFallback);
     kept(withFallback);
 
-    // 4. A link at `.cache` is refused, not followed.
+    // 3. A link at `.cache` is refused, not followed.
     const linkedRoot = TestProject.tmpdir("ttsc-unplugin-farm-linked-");
     const elsewhere = TestProject.tmpdir("ttsc-unplugin-farm-elsewhere-");
     fs.mkdirSync(path.join(linkedRoot, "node_modules"));
@@ -168,7 +168,7 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       fs.renameSync(parked, hosts);
     }
 
-    // 5. POSIX permissions the current user lacks refuse the fallback.
+    // 4. POSIX permissions the current user lacks refuse the fallback.
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
       const records = path.join(usable, PROJECT_RECORD_DIRECTORY);
       fs.mkdirSync(records, { recursive: true, mode: 0o700 });

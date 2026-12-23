@@ -23,9 +23,9 @@ import (
 //  3. Move an import, batch two edits, edit a global declaration, introduce a
 //     type error and repair it, each certified from the last good answer. Undo
 //     a second type error and certify only another file.
-//  4. Add, then remove, a source without a certificate, and certify a file the
+//     Add, then remove, a source without a certificate, and certify a file the
 //     Program does not hold.
-//  5. Name an answer the host does not hold and require a full envelope.
+//  4. Name an answer the host does not hold and require a full envelope.
 //
 // @evidence contracts/testing.md#behavioral-verification The public RunTransformServe loop answers real requests over pipes, and the client's folded envelope is compared entry by entry.
 // @evidence contracts/testing.md#independent-expectations A one-shot RunTransformWithIO over the same files is the oracle for every envelope, the folding is written in the test from the protocol, and the counts follow from which files the edit touches.

@@ -18,10 +18,10 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * instead of adopting output lowered for the publisher's value.
  *
  * 1. Publish a compile whose envelope recorded the variable as `production`.
- * 2. Claim it under `test` and assert the worker gets the lock to compile.
- * 3. Claim it under `production` and assert it adopts the publication.
- * 4. Publish a compile that read nothing and assert any environment adopts it.
- * 5. Admit the adopted envelope as a generation, the proof capture applies to
+ * 2. Claim it under `test` and assert the worker gets the lock to compile. Claim it
+ *    under `production` and assert it adopts the publication.
+ * 3. Publish a compile that read nothing and assert any environment adopts it.
+ * 4. Admit the adopted envelope as a generation, the proof capture applies to
  *    every adoption, under both values and assert only the recorded one
  *    passes.
  *
@@ -84,7 +84,7 @@ export async function test_shared_compile_adopts_only_under_the_recorded_environ
     refused.release();
   }
 
-  // 3. The recorded value adopts the exact publication.
+  // The recorded value adopts the exact publication.
   const adopted = await claimSharedCompile(store, identity, state, {
     adopt: true,
     environment: { TTSC_TEST_LOWERING_MODE: "production", OTHER: "any" },
@@ -92,7 +92,7 @@ export async function test_shared_compile_adopts_only_under_the_recorded_environ
   assert.ok(adopted?.kind === "adopt");
   assert.deepEqual(adopted.publication, lowered);
 
-  // 4. A compile that read no variable is adoptable under any environment.
+  // 3. A compile that read no variable is adoptable under any environment.
   const plainState = "0".repeat(32);
   const plain: TtscSharedCompilePublication = {
     ...lowered,
@@ -106,7 +106,7 @@ export async function test_shared_compile_adopts_only_under_the_recorded_environ
   assert.ok(unrelated?.kind === "adopt");
   assert.deepEqual(unrelated.publication, plain);
 
-  // 5. Capture admission refuses the adopted envelope under the other value.
+  // 4. Capture admission refuses the adopted envelope under the other value.
   const fixture = createCachedDeliveryUnitFixture();
   try {
     const cached = { ...fixture.good, result: lowered.result };

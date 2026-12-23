@@ -17,8 +17,8 @@ import (
 //  1. Declare duplicate exact files, portable globs, and one reload directory.
 //  2. Build and index the deduplicated relative-pattern registrations.
 //  3. Assert literals are escaped while portable wildcard segments survive.
-//  4. Assert reload-directory identity and immediate-child patterns both exist.
-//  5. Assert drive and UNC file URIs preserve their authority and escaping.
+//     Assert reload-directory identity and immediate-child patterns both exist.
+//  4. Assert drive and UNC file URIs preserve their authority and escaping.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual watcher descriptors contain eight deduplicated pattern strings with literal metacharacters escaped, wildcard segments preserved, and reload-directory identity plus child patterns. Two independent URI literals check drive escaping and UNC authority. Iteration order, complete base URIs and actual client matching are not asserted.
 // @evidence contracts/testing.md#independent-expectations Eight pattern strings, their count, the split of a root glob and two complete URI strings are authored literals. Watcher kind is compared with the declared all-events constant; base URI checks require nonempty values for the exact and JSON-glob lanes rather than independent full URI equality.

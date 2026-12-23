@@ -23,12 +23,12 @@ import { observerWaves } from "../../internal/observerWaves";
  * 1. Register a project input, change it on disk without its own event, and emit
  *    events for a clock probe in the cache and a record move: neither rechecks,
  *    so the change stays unreported.
- * 2. Emit the input's own event: its owner reloads.
- * 3. Register an input that lies inside the cache, change it, and emit its event:
- *    a directory holding an input is still heard.
- * 4. Open over a cache that cannot be named, remove what blocks it, and emit a
+ * 2. Emit the input's own event: its owner reloads. Register an input that lies
+ *    inside the cache, change it, and emit its event: a directory holding an
+ *    input is still heard.
+ * 3. Open over a cache that cannot be named, remove what blocks it, and emit a
  *    write there before and after: only the later one is passed over.
- * 5. Ask the filter itself for each place an input's two spellings can lie, and
+ * 4. Ask the filter itself for each place an input's two spellings can lie, and
  *    count its visits of the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the actual createInputObserver through its watch seam over real temporary files, and reads the owners it reports.
@@ -84,7 +84,7 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     emit("change", input);
     assert.deepEqual(await settled(), [[path.join(root, "owner")]]);
 
-    // 3. A directory holding an input is still heard.
+    // A directory holding an input is still heard.
     const inside = path.join(cache, "answers", "input.json");
     fs.mkdirSync(path.dirname(inside), { recursive: true });
     fs.writeFileSync(inside, "1\n");

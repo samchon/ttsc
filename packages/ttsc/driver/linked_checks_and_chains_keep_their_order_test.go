@@ -47,13 +47,13 @@ func (hook refusingFactory) EmitTransform(PluginContext) (PluginTransform, error
 //  1. Check with two contributors, a transform and a check entry without a
 //     diagnostic hook: the contributors answer in manifest order and the empty
 //     entry is an error at its position.
-//  2. Check a Program with a source preamble: refused, and no hook runs.
-//  3. Build the chains of two projects behind one, two and three host transforms:
+//     Check a Program with a source preamble: refused, and no hook runs.
+//  2. Build the chains of two projects behind one, two and three host transforms:
 //     each chain runs the host's, the common and only its own transforms.
-//  4. Prepare the chains of a plugin that refuses, one that has no transform and
+//  3. Prepare the chains of a plugin that refuses, one that has no transform and
 //     one that no host registered: an error, an inactive chain, and an error from
 //     every hook.
-//  5. Ask each check setting about an emitting and a checking project.
+//  4. Ask each check setting about an emitting and a checking project.
 //
 // @evidence contracts/testing.md#behavioral-verification The production state runs its hooks over a loaded Program and prepares its chains; the returned findings and the transforms each chain calls are observed.
 // @evidence contracts/testing.md#independent-expectations The authored manifest order and plan state every message and chain.

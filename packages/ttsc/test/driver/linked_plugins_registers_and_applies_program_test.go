@@ -48,8 +48,8 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
 //     reset its projection, which it does not have, and apply again.
 //  3. Require both preambles behind the host's own, one application each, and
 //     in every hook the Program's cwd, the tsconfig name and its own entry.
-//  4. Require the first text in the output and the second one on disk.
-//  5. Load and emit again without a manifest and require no further hook call.
+//     Require the first text in the output and the second one on disk.
+//  4. Load and emit again without a manifest and require no further hook call.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram returns both preambles and EmitAllRaw applies each probe once; every captured context holds cwd, tsconfig and its entry, and the output holds the text the load read.
 // @evidence contracts/testing.md#independent-expectations The literal manifest, its answers and the two authored source texts establish the expected context fields and output.

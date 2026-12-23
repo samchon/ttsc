@@ -29,11 +29,11 @@ import { observerWaves } from "../../internal/observerWaves";
  * 1. Observe the project through a view that reports it on its own device, mint,
  *    and expect an old input to be separable.
  * 2. Report the project on the temporary directory's device, and expect no probe
- *    in the installation.
- * 3. Withhold the installation, and expect no reference of the project's device.
- * 4. Ask for many projects' directories, and repeatedly for one that cannot be
+ *    in the installation. Withhold the installation, and expect no reference of
+ *    the project's device.
+ * 3. Ask for many projects' directories, and repeatedly for one that cannot be
  *    created, and expect at most one exit listener.
- * 5. Deliver the probe's events to a tracker sink and an input observer, and
+ * 4. Deliver the probe's events to a tracker sink and an input observer, and
  *    expect neither to act on them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reference writer mints real probes in a real installation, observed through a view that only renumbers devices; the production sink and observer receive the probe's events.
@@ -101,13 +101,13 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   assert.equal(inputMetadataEvidence(input, together)?.separable, true);
   assert.equal(fs.existsSync(clocks), false);
 
-  // 3. An installation that cannot hold the probe leaves content comparison.
+  // An installation that cannot hold the probe leaves content comparison.
   fs.writeFileSync(path.join(modules, ".cache"), "");
   refreshFilesystemClockReference(temporary, elsewhere, root);
   assert.equal(inputMetadataEvidence(input, elsewhere)?.separable, false);
   fs.rmSync(path.join(modules, ".cache"));
 
-  // 4. Neither more projects nor repeated failures register more listeners.
+  // 3. Neither more projects nor repeated failures register more listeners.
   const listeners = process.listenerCount("exit");
   for (let index = 0; index < 12; ++index) {
     const project = fs.realpathSync.native(
@@ -126,7 +126,7 @@ export async function test_clock_reference_covers_a_project_on_another_device():
     assert.equal(projectClockDirectory(blocked), undefined);
   assert.ok(process.listenerCount("exit") <= listeners + 1);
 
-  // 5. Neither a tracker nor an observer acts on the probe.
+  // 4. Neither a tracker nor an observer acts on the probe.
   const probe = path.join(directory, "clock-reference-0");
   const earlier = path.join(clocks, "ttsc-clock-41", "clock-reference-0");
   for (const file of [directory, probe, earlier])

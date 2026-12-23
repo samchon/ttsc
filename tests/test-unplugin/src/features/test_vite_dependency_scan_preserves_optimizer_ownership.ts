@@ -27,8 +27,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    receive no additional scanner.
  * 4. Set up both esbuild plugins on a supplied scan build. Assert each request
  *    handed to the host, each result it keeps or moves to a transformed node, a
- *    request repeated inside itself, and the edge back to the original.
- * 5. Set them up on a dependency bundle and assert ordinary transformed text, its
+ *    request repeated inside itself, and the edge back to the original. Set
+ *    them up on a dependency bundle and assert ordinary transformed text, its
  *    inline map, and the modules left to the host.
  *
  * @evidence contracts/testing.md#behavioral-verification Invokes registered Rolldown and esbuild callbacks and original hooks, checking transformed code, exact host requests, returned nodes and loaders, failure identity, deduplication and preservation of optimizer settings.

@@ -21,19 +21,19 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *
  * 1. With a Farm 2 compiler and dev server, and with a Farm 1 pair, each handed
  *    over the way that major hands them, assert one HMR request each, in that
- *    major's shape, and no direct compiler update.
- * 2. Without a dev server, assert each major's compiler update with the arguments
- *    its own `farm watch` loop passes, then the resource write.
- * 3. Assert nothing is requested before Farm hands over a compiler, from a dev
- *    server without HMR, or for a record the compiler holds no module for.
- * 4. Fail an update in each way and assert Farm's logger reports it, as Farm's
+ *    major's shape, and no direct compiler update. Without a dev server, assert
+ *    each major's compiler update with the arguments its own `farm watch` loop
+ *    passes, then the resource write. Assert nothing is requested before Farm
+ *    hands over a compiler, from a dev server without HMR, or for a record the
+ *    compiler holds no module for.
+ * 2. Fail an update in each way and assert Farm's logger reports it, as Farm's
  *    loop does, and that the next move is requested again. Replace the compiler
  *    while a request waits, and assert only the new one is asked.
- * 5. Request three files while the compiler compiles, one of them twice, and
+ * 3. Request three files while the compiler compiles, one of them twice, and
  *    assert nothing reaches Farm until it is idle, and then one request without
  *    the file that compile answered, for Farm 1's recheck and Farm 2's
  *    readiness promise alike.
- * 6. Assert the factory's Farm plugin carries no `configureDevServer` before a
+ * 4. Assert the factory's Farm plugin carries no `configureDevServer` before a
  *    compiler arrives, gains it from a Farm 1 compiler, and never from a Farm 2
  *    one.
  *
@@ -114,7 +114,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     assert.equal(host.calls.length, 1, "a file already answered asks nothing");
   };
 
-  // 2. `farm watch` updates through the compiler, as its own loop does.
+  // `farm watch` updates through the compiler, as its own loop does.
   const assertWatch = async (
     major: 1 | 2,
     update: readonly unknown[],
@@ -131,7 +131,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     );
   };
 
-  // 3. Nothing to ask: no compiler yet, no HMR, or no module watches it.
+  // Nothing to ask: no compiler yet, no HMR, or no module watches it.
   const assertEarly = async (): Promise<void> => {
     const host = farm(2);
     const updates = createFarmRecordUpdates();
@@ -159,7 +159,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     assert.deepEqual(host.calls, [["hasModule", record]]);
   };
 
-  // 4. A failed update is reported through Farm's logger.
+  // 2. A failed update is reported through Farm's logger.
   const assertReported = async (): Promise<void> => {
     const host = farm(2, { fail: true });
     const updates = createFarmRecordUpdates();
@@ -208,7 +208,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     assert.equal(current.calls.length, 3, "the current compiler is asked");
   };
 
-  // 5. A request waits for an idle compiler, and moves made meanwhile are one.
+  // 3. A request waits for an idle compiler, and moves made meanwhile are one.
   const assertBusy = async (major: 1 | 2): Promise<void> => {
     const host = farm(major);
     let finish: () => void = () => undefined;
@@ -257,7 +257,7 @@ export async function test_farm_record_updates_request_what_farm_watcher_would()
     );
   };
 
-  // 6. Farm 1's server hook joins the plugin only from a Farm 1 compiler.
+  // 4. Farm 1's server hook joins the plugin only from a Farm 1 compiler.
   const assertServerHook = (major: 1 | 2): void => {
     const plugin = {
       ...(unplugin.raw(undefined, { framework: "farm" }).farm as Record<

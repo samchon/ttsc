@@ -29,10 +29,10 @@ import (
 //     script.
 //  2. Require the direct edges without one from a file to itself, an empty entry
 //     for a file without any, the files of the global scope and the config chain.
-//  3. Require the candidates before each winner and none after it.
-//  4. Require the hash and the real path of what was read, null for what was
+//     Require the candidates before each winner and none after it.
+//  3. Require the hash and the real path of what was read, null for what was
 //     missing, and a negative file answer for the folder.
-//  5. Require the compiler's case policy in the encoded graph.
+//  4. Require the compiler's case policy in the encoded graph.
 //
 // @evidence contracts/testing.md#behavioral-verification NewTransformGraph runs over a loaded Program, and its edges, globals, configs, candidates, observations and proofs are read, then its encoding.
 // @evidence contracts/testing.md#independent-expectations The authored references and config chain are the edges; SHA-256 and the filesystem give the proofs; TypeScript's extension order decides which sibling could win.

@@ -69,12 +69,12 @@ function sha1(value: Buffer | string): string {
  * 2. Edit an unimported module, a shared type, a global declaration, an
  *    environment value, a node_modules type, a sibling type, an unreachable
  *    external path and a reached external path; assert exact transform calls.
- * 3. Change the shared type between static-key computation and its transform, then
- *    restart unchanged and verify the reused result carries the new state.
- * 4. Add a root file and edit tsconfig; assert both move the static key and
+ *    Change the shared type between static-key computation and its transform,
+ *    then restart unchanged and verify the reused result carries the new state.
+ * 3. Add a root file and edit tsconfig; assert both move the static key and
  *    re-transform every module. Restore the shared type and environment and
  *    verify fresh dependent evidence validates again.
- * 5. Declare one module's output volatile, and assert the next start transforms
+ * 4. Declare one module's output volatile, and assert the next start transforms
  *    that module alone under an unchanged static key.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives production transformer.getCacheKey, worker.transform, wrapCacheStores and recordTransformEvidence through real temporary files, counting every worker-transform call across repeated starts sharing one cache store.

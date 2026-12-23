@@ -20,14 +20,13 @@ import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
  * by path, so the second removed the first's fresh lock (samchon/ttsc#1515).
  *
  * 1. Claim A, and claim B, which watches A's lock stay silent past the takeover
- *    bound and takes it over.
- * 2. Publish B, then A, and release A.
- * 3. Assert B's publication and B's lock remain.
- * 4. Let two claims race to reclaim a silent lock: one holds the lock, the other
+ *    bound and takes it over. Publish B, then A, and release A. Assert B's
+ *    publication and B's lock remain.
+ * 2. Let two claims race to reclaim a silent lock: one holds the lock, the other
  *    waits for it, and takes it only once it is released.
- * 5. Claim over locks another process left, and count the looks before each is
+ * 3. Claim over locks another process left, and count the looks before each is
  *    taken: of a gone, a live and a foreign owner and of none, silent and not.
- * 6. Leave the lock and the partial write of a killed holder to two waiters: one
+ * 4. Leave the lock and the partial write of a killed holder to two waiters: one
  *    finishes the compile and the other adopts it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls claimSharedCompile directly over real lock directories and a supplied steady clock; publishes successor then former-holder payloads, and asserts only the successor publication/token survive, with one winner among two reclaimers and final removal.

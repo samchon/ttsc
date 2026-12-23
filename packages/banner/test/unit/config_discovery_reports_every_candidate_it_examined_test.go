@@ -29,7 +29,7 @@ import (
 //     content/physical proofs and withdrawal of ancestor observations; repeat.
 //  4. Remove that consumer config, replace the directory with NEARER BANNER and
 //     assert new text/file proofs and unchanged replacement observations.
-//  5. Place a second candidate beside the replacement and require the error
+//     Place a second candidate beside the replacement and require the error
 //     together with the twelve absent names the search examined.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the actual native resolveBannerText through the shared test bridge. OUTER BANNER survives a nearer directory candidate with its kind/physical proofs. The same initially missing consumer path appearing as a regular JSON config selects NEARER BANNER with exact content/physical proofs and withdraws ancestor observations. After removing that consumer config, replacing the directory also selects NEARER BANNER with file proofs. Unchanged repetitions preserve each state's observations. Two candidates in one directory end in the error that names both, after the absent names were reported.

@@ -37,28 +37,26 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    move, that no delivery moves one or looks at one twice, and that none
  *    moves inside a build unless the change arrived during it.
  * 2. Host that asks before it serves a cached module: assert that one signal
- *    starts its build and that only the reached module is refused.
- * 3. Two worker processes with the same modules: assert that the delivery of one
- *    ends the requests of the other.
- * 4. Session restored from the host's cache: assert that its first change runs the
+ *    starts its build and that only the reached module is refused. Two worker
+ *    processes with the same modules: assert that the delivery of one ends the
+ *    requests of the other.
+ * 3. Session restored from the host's cache: assert that its first change runs the
  *    whole project once and later ones the modules they reach. Let two
  *    compilers share a generation: assert that only the first tells a restored
- *    module.
- * 5. Assert what stands in for a signal that cannot be created, and that a
- *    vanished module's signal is removed.
- * 6. Change what all modules read, with one host and with two workers: assert that
+ *    module. Assert what stands in for a signal that cannot be created, and
+ *    that a vanished module's signal is removed.
+ * 4. Change what all modules read, with one host and with two workers: assert that
  *    one file moves, and that an answer from before that move ends no request.
  *    Take the module paths out of the signals of a restored session: assert
  *    that a change still finds its reader, so none of them was opened
- *    (samchon/ttsc#2831).
- * 7. Let the module that is to compile a change leave the build, then all of them,
- *    and let a change reach restored modules only by the new graph: assert
- *    which signals move in its place. Deliver a module for the first time after
- *    the change it reads, then delete both: assert that it owes a run, and that
- *    nothing is due afterwards.
- * 8. Let the routing config of another folder join between two deliveries of one
- *    build: assert that no delivered module runs again, and that all do once a
- *    generation lacks it.
+ *    (samchon/ttsc#2831). Let the module that is to compile a change leave the
+ *    build, then all of them, and let a change reach restored modules only by
+ *    the new graph: assert which signals move in its place. Deliver a module
+ *    for the first time after the change it reads, then delete both: assert
+ *    that it owes a run, and that nothing is due afterwards. Let the routing
+ *    config of another folder join between two deliveries of one build: assert
+ *    that no delivered module runs again, and that all do once a generation
+ *    lacks it.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge, registration and signal files run over a temporary project. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations above, and each moment from when a host takes its baseline.

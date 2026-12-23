@@ -10,14 +10,14 @@ import { loadTypiaRuntimePack } from "../../../../packages/playground/src/sandbo
  * business — so the caller's `signal` is the whole recovery story and it has to
  * actually release the cache entry.
  *
- * 1. Abort a stalled JSON read and require a phase-specific error.
- * 2. Retry that URL and cache the successful pack.
- * 3. Join one stalled fetch from two callers, abort the joiner, and require the
+ * 1. Abort a stalled JSON read and require a phase-specific error. Retry that URL
+ *    and cache the successful pack.
+ * 2. Join one stalled fetch from two callers, abort the joiner, and require the
  *    shared attempt and forwarded fetch signal to cancel.
- * 4. Retry the shared URL, share a healthy pending and fulfilled load, and retry
+ * 3. Retry the shared URL, share a healthy pending and fulfilled load, and retry
  *    HTTP, malformed, fetch and JSON failures without retaining rejected
  *    entries.
- * 5. Load with a signal that was aborted before, abort one after its load, and
+ * 4. Load with a signal that was aborted before, abort one after its load, and
  *    load through the fetch of the host.
  *
  * @evidence contracts/testing.md#behavioral-verification loadTypiaRuntimePack aborts stalled JSON/fetch, forwards cancellation, evicts failures and shares healthy pending and fulfilled promise/record identity. Repeated calls at the failed URL recover actual authored module-text records.

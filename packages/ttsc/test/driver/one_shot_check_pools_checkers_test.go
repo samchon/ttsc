@@ -27,10 +27,10 @@ import (
 //  1. Load eight files, two of them with aliases that index into each other,
 //     as a pooled check and as the same check with one checker.
 //  2. Require the same alias types, never `any`, and the same graph.
-//  3. Require the pooled Program to refuse a declaration digest and a resident
+//     Require the pooled Program to refuse a declaration digest and a resident
 //     session, and the other to give both.
-//  4. Drop each condition of the pool in turn, and require one checker.
-//  5. Ask for two checkers, and require two, and only the build information as
+//  3. Drop each condition of the pool in turn, and require one checker.
+//  4. Ask for two checkers, and require two, and only the build information as
 //     output.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram and NewSession load real Programs; the live checkers are counted, and types, graph, digest, session and output are read from them.

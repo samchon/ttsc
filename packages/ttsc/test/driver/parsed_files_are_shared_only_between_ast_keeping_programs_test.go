@@ -42,9 +42,9 @@ func (sharedFilesCheckingProbe) CheckProgram(program *driver.Program, _ driver.P
 //  3. Borrow the clean tree for a declared read-only check and reject apply.
 //     Borrow nothing for a check that may mutate or from a donor whose trees
 //     may be rewritten, and let that load apply.
-//  4. Load the second project with ReadOnly under each plugin; require it to
+//     Load the second project with ReadOnly under each plugin; require it to
 //     share the tree, run only a declared read-only check and refuse to apply.
-//  5. Load a third project without a plugin over the cache; require it
+//  4. Load a third project without a plugin over the cache; require it
 //     to take the first project's tree, not the copy the plugin's Program made.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs load over one parse cache, and sharing is observed through their SourceFile pointers.

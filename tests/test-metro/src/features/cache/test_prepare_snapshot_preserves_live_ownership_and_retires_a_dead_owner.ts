@@ -14,17 +14,17 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * dead owner retires only its lock; that discovery run still takes a private
  * token, leaving the next preparation to publish the worker observation.
  *
- * 1. Prepare a bare project and write one worker document.
- * 2. Hold the lock with this process's PID and assert a private token without
- *    changing the epoch or pending worker.
- * 3. Hold it with an owner of another process table, whose lock stays until it is
+ * 1. Prepare a bare project and write one worker document. Hold the lock with this
+ *    process's PID and assert a private token without changing the epoch or
+ *    pending worker.
+ * 2. Hold it with an owner of another process table, whose lock stays until it is
  *    a day old. So does the lock of a pid that lives and one with an empty
  *    record. Leave a young and an old copy of everything a killed process
  *    leaves; only the preparation that takes the lock removes the old ones.
- * 4. Replace the owner with a process the system reports gone, verify retirement
+ * 3. Replace the owner with a process the system reports gone, verify retirement
  *    and retained work, then prepare again and verify the unchanged epoch and
  *    merge.
- * 5. Take the lock from a running preparation before it writes its document,
+ * 4. Take the lock from a running preparation before it writes its document,
  *    between its ownership check and the publication, and after the
  *    publication. Require the successor's document, its lock and every worker
  *    file to stay.

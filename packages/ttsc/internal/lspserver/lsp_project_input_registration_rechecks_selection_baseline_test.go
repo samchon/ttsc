@@ -31,10 +31,10 @@ func (s *driftingProjectInputRegistrationSource) ProjectInputReloadFingerprintsA
 // delivery are not exercised.
 //
 //  1. Publish one exact reload-file watcher with a current baseline.
-//  2. Leave the client registration request pending.
-//  3. Mark the selection baseline stale before accepting registration.
-//  4. Prove the proxy notifies the client and requests an expected restart.
-//  5. Accept the same registration over a current baseline and prove neither.
+//     Leave the client registration request pending.
+//  2. Mark the selection baseline stale before accepting registration.
+//  3. Prove the proxy notifies the client and requests an expected restart.
+//  4. Accept the same registration over a current baseline and prove neither.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual pending-request callback sees the supplied currentness change and emits selection-change method text plus ErrLSPPluginSelectionChanged to the async error channel. No launcher restart or actual filesystem change is observed.
 // @evidence contracts/testing.md#independent-expectations Authored current=true then false controls the source; method text presence uses the maintained method constant and errors.Is uses the declared restart sentinel. These assertions do not independently decode the complete notification payload.

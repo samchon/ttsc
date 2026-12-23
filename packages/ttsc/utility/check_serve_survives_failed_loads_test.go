@@ -31,12 +31,12 @@ func (probe *serveCheckPanic) CheckProgram(*driver.Program, driver.PluginContext
 // failure made the repaired project parse everything again (samchon/ttsc#2504).
 //
 //  1. Name a file outside the Program as external: the Program stays.
-//  2. Name a changed member as external too: it is still applied as an edit.
-//  3. Break the config and ask twice: each answer is the cold one and claims no
+//     Name a changed member as external too: it is still applied as an edit.
+//  2. Break the config and ask twice: each answer is the cold one and claims no
 //     complete report.
-//  4. Repair it: one load that keeps the unchanged source's parsed file and
+//  3. Repair it: one load that keeps the unchanged source's parsed file and
 //     lets the dropped Program go.
-//  5. Let the linked check panic: the reply says so and the next request loads.
+//  4. Let the linked check panic: the reply says so and the next request loads.
 //
 // @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request over a temporary project, and a cold check answers the same disk.
 // @evidence contracts/testing.md#independent-expectations The cold check states each answer; an unchanged source needs no second parse, and a config without a Program has no complete report.

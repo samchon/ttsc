@@ -18,24 +18,24 @@ import { sessionTransaction } from "./internal/sessionTransactions";
  * path.
  *
  * 1. Build the serve argv with a null artifact path and require no --artifacts.
- * 2. Complete initial and unchanged requests on the same port, requiring each of
- *    their two writes to carry artifacts equal to "".
- * 3. Publish "artifact path.json", then withdraw it with "", completing each
- *    request with an unchanged reply and checking its written artifacts field.
- * 4. Require all four requests to use the same port, and the host to have been
- *    told of the one changed generation only.
- * 5. Let the host complete its artifacts after a changed generation, and require a
- *    second write that names them before the request settles.
- * 6. Fail that completion, and require the next request to ask again although its
- *    own generation did not change.
- * 7. Edit, add and remove one source of a sharded generation, and require exactly
+ *    Complete initial and unchanged requests on the same port, requiring each
+ *    of their two writes to carry artifacts equal to "". Publish "artifact
+ *    path.json", then withdraw it with "", completing each request with an
+ *    unchanged reply and checking its written artifacts field. Require all four
+ *    requests to use the same port, and the host to have been told of the one
+ *    changed generation only.
+ * 2. Let the host complete its artifacts after a changed generation, and require a
+ *    second write that names them before the request settles. Fail that
+ *    completion, and require the next request to ask again although its own
+ *    generation did not change.
+ * 3. Edit, add and remove one source of a sharded generation, and require exactly
  *    those named, again after a failed completion and not once it was
  *    answered.
- * 8. Lose the peer, delete two sources, and require the next complete generation
+ * 4. Lose the peer, delete two sources, and require the next complete generation
  *    to name them apart (samchon/ttsc#2466). Lose the next peer too, and refuse
- *    a successor that starts with an unchanged answer.
- * 9. Let the last caller leave while the host completes its artifacts, and require
- *    the peer that answered to stay (samchon/ttsc#2816).
+ *    a successor that starts with an unchanged answer. Let the last caller
+ *    leave while the host completes its artifacts, and require the peer that
+ *    answered to stay (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphNativeArguments.serve("/fixture", "tsconfig.json", null) must not include "--artifacts"; four graph() requests must stay on one port and forward host artifacts "", "", "artifact path.json", "" in order, after an initial response and then unchanged responses. A change the host answers with completed artifacts costs exactly one more write, which carries them.
  * @evidence contracts/testing.md#independent-expectations The expected artifact answers, the absence of the flag, the write counts and the port count of one are authored literals; the first two writes are counted before the host answer changes. The host stub supplies every answer, so the test verifies forwarding rather than real artifact discovery.

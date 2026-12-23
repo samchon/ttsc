@@ -10,10 +10,11 @@ import { TestFailureLedger } from "../../../utils/src/TestFailureLedger";
  *
  * 1. Contrast empty completion with a single thrown undefined and one Error.
  * 2. Run owned cleanup callbacks after body failure and preserve their order.
- * 3. Preserve equal primitive occurrences while deduplicating reference reports.
- * 4. Run the rows of a table past the failing ones, awaited and not, and name each
+ *    Preserve equal primitive occurrences while deduplicating reference
+ *    reports.
+ * 3. Run the rows of a table past the failing ones, awaited and not, and name each
  *    failure.
- * 5. Await the actual body/cleanup owner API and continue after independent
+ * 4. Await the actual body/cleanup owner API and continue after independent
  *    refusals.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual shared ledger runs authored synchronous cleanup callbacks, preserves thrown undefined as failure, continues later cleanup and reports the single original or ordered AggregateError used by its E2E consumers. The actual run API awaits authored body and cleanup operations, retains prior scenario causes and continues later cleanup after synchronous or asynchronous refusal.

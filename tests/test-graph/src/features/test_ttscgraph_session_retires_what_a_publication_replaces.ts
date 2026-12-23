@@ -16,14 +16,13 @@ import { SuppliedChild, suppliedGraphHost } from "./internal/suppliedGraphHost";
  * that is started beside its predecessor doubles the memory of a project.
  *
  * 1. Publish twice from one sidecar. It stays, the first proof is released and the
- *    set stands in the same file.
- * 2. Change the manifest, the project context and the compiler arguments of the
- *    sidecar, then the publisher itself.
- * 3. Cancel a request during a question, and another between a finished
+ *    set stands in the same file. Change the manifest, the project context and
+ *    the compiler arguments of the sidecar, then the publisher itself.
+ * 2. Cancel a request during a question, and another between a finished
  *    publication and its admission.
- * 4. Change sources that can add to the set, or cannot, while the set is filled,
+ * 3. Change sources that can add to the set, or cannot, while the set is filled,
  *    emptied or stays empty.
- * 5. Let replaced sidecars end by a signal, then the last one at the close, and a
+ * 4. Let replaced sidecars end by a signal, then the last one at the close, and a
  *    resolver fail to close.
  *
  * @evidence contracts/testing.md#behavioral-verification The public session drives its real publication, daemon, transport and state owners; the log holds every start, question, server request and end in the order they happened.
@@ -145,7 +144,7 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
     ]);
     await ask("again", [...questions("lint"), "serve a set"]);
 
-    // 2. Another configuration needs another sidecar, after the old one.
+    // Another configuration needs another sidecar, after the old one.
     for (const [label, change] of [
       ["manifest", () => (plugins = [{ ...lint, manifest: "[{}]" }])],
       ["context", () => (plugins = [{ ...plugins[0]!, projectContext: "[]" }])],
@@ -168,7 +167,7 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
       "serve a set",
     ]);
 
-    // 3. A cancelled publication leaves neither its sidecars nor its proof.
+    // 2. A cancelled publication leaves neither its sidecars nor its proof.
     plugins = [docs, lint];
     for (const moment of ["docs graph-nodes", "gone lint"]) {
       // The second time the finished publication dropped the other publisher.
@@ -202,7 +201,7 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
     }
     assert.deepEqual(supplied.ran, [], "a retired sidecar was asked again");
 
-    // 4. A changed source asks once more only when it can add to the set.
+    // 3. A changed source asks once more only when it can add to the set.
     for (const [step, answers, expected] of [
       [2, [[true, ["/elsewhere/*.ts"]]], ["serve a set"]],
       [
@@ -236,7 +235,7 @@ export async function test_ttscgraph_session_retires_what_a_publication_replaces
     }
     await ask("filled", [...questions("docs"), "serve a set"]);
 
-    // 5. How a replaced sidecar ended concerns no request, replaced by another
+    // 4. How a replaced sidecar ended concerns no request, replaced by another
     // configuration or by another publisher. An end the close asked for does.
     signal = "SIGTERM";
     plugins = [{ ...docs, manifest: "[{}]" }];

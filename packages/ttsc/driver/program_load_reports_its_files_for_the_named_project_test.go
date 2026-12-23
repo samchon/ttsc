@@ -25,10 +25,10 @@ type casePolicyFS struct {
 //  1. Name the project and load it: the report holds each of
 //     its source files on a line of its own.
 //  2. Name another project: no report is written.
-//  3. Name the project in other letter case: a case-insensitive Program
+//     Name the project in other letter case: a case-insensitive Program
 //     reports, and a case-sensitive one does not.
-//  4. Report where an older report has a second name: that name keeps its text.
-//  5. Report where a folder stands: no partial report stays.
+//  3. Report where an older report has a second name: that name keeps its text.
+//  4. Report where a folder stands: no partial report stays.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadProgram runs over a temporary project with the coordinator's variables set, and the written file is read back.
 // @evidence contracts/testing.md#independent-expectations The authored sources are expected among the reported files; a different project, or another spelling under a case-sensitive policy, names another file and expects no report.
@@ -89,7 +89,7 @@ func TestProgramLoadReportsItsFilesForTheNamedProject(t *testing.T) {
     t.Fatal("a load of another project wrote a report")
   }
 
-  // 3. The Program's case policy decides whether another spelling names it.
+  // The Program's case policy decides whether another spelling names it.
   variant := filepath.Join(root, "TSCONFIG.JSON")
   if _, reported := load(variant, tspath.CaseInsensitive); !reported {
     t.Fatal("a case-insensitive Program did not report for its config in other letter case")
@@ -98,7 +98,7 @@ func TestProgramLoadReportsItsFilesForTheNamedProject(t *testing.T) {
     t.Fatal("a case-sensitive Program reported for another file name")
   }
 
-  // 4. A second name of the old report keeps the old text when the new report
+  // 3. A second name of the old report keeps the old text when the new report
   // takes its place whole.
   kept := filepath.Join(filepath.Dir(report), "kept.txt")
   if err := os.WriteFile(kept, []byte("old"), 0o600); err != nil {
@@ -114,7 +114,7 @@ func TestProgramLoadReportsItsFilesForTheNamedProject(t *testing.T) {
     t.Fatalf("the report was written in place: %q %v", data, err)
   }
 
-  // 5. A report that cannot take its name leaves nothing beside it.
+  // 4. A report that cannot take its name leaves nothing beside it.
   if err := os.MkdirAll(filepath.Join(report, "taken"), 0o755); err != nil {
     t.Fatal(err)
   }

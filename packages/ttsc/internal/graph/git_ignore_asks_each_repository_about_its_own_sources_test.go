@@ -24,16 +24,16 @@ import (
 //
 //  1. Author a repository with a submodule inside it, a linked worktree beside it
 //     and a directory no repository holds.
-//  2. Group the sources of a graph over all four.
-//  3. List the files that decide the answer for each.
-//  4. Ask about one source per repository while Git answers, finds nothing, stops
+//     Group the sources of a graph over all four.
+//     List the files that decide the answer for each.
+//  2. Ask about one source per repository while Git answers, finds nothing, stops
 //     midway or is not installed for one of them. The project is the root of the
 //     first, so no submodule may be asked about it (samchon/ttsc#2820).
-//  5. Ask for a project whose own folder Git ignores, and for one it does not
+//     Ask for a project whose own folder Git ignores, and for one it does not
 //     (samchon/ttsc#2769).
-//  6. Write a question and read answers.
-//  7. Prepare the process of a question asked from inside a Git hook.
-//  8. Reach a source through a linked directory as well, beside a source that is a
+//  3. Write a question and read answers.
+//     Prepare the process of a question asked from inside a Git hook.
+//  4. Reach a source through a linked directory as well, beside a source that is a
 //     link itself (samchon/ttsc#2500). The directory's link is a junction on
 //     Windows (samchon/ttsc#2719).
 //

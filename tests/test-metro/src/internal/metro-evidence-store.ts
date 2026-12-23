@@ -459,21 +459,20 @@ async function assertLostPacksAreWrittenAgain(): Promise<void> {
  *
  * 1. Store a result with valid host and environment evidence; verify hits, content
  *    edits and restorations, environment edits and restorations, empty
- *    evidence, and clear forwarding.
- * 2. Validate predicate-candidate appearance, graph evidence and plugin-tree
- *    evidence against current disk facts.
- * 3. Store malformed evidence, unsupported facts and volatile results; every read
+ *    evidence, and clear forwarding. Validate predicate-candidate appearance,
+ *    graph evidence and plugin-tree evidence against current disk facts.
+ * 2. Store malformed evidence, unsupported facts and volatile results; every read
  *    returns a miss without throwing. Exercise array, factory, omitted-default
  *    and already-wrapped store shapes.
- * 4. Store modules that share inputs. Count one stored copy, one content read and
+ * 3. Store modules that share inputs. Count one stored copy, one content read and
  *    one metadata round of each input, then edit, relink, restart, and lose or
- *    refuse the stored facts.
- * 5. Remove or alter stored facts behind a running process, on a supplied clock.
- *    Its next result must be readable by a process that starts afterwards.
- * 6. Edit one module repeatedly in a process that remembers two results. Count the
- *    facts it stores and loads, and clear the store during a load.
- * 7. Write a pack that a read is loading, refuse the result that wrote it, and
- *    count whether an older pack is still released.
+ *    refuse the stored facts. Remove or alter stored facts behind a running
+ *    process, on a supplied clock. Its next result must be readable by a
+ *    process that starts afterwards.
+ * 4. Edit one module repeatedly in a process that remembers two results. Count the
+ *    facts it stores and loads, and clear the store during a load. Write a pack
+ *    that a read is loading, refuse the result that wrote it, and count whether
+ *    an older pack is still released.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production wrapCacheStores and buildTransformEvidence over real temporary files, verifying hits, misses after edits, hits after A-B-A restoration, candidate and tree invalidation, skipped volatile writes, clearing, all supported store shapes, and the number of stored facts and content reads.
  * @evidence contracts/testing.md#independent-expectations Each expected hit or miss follows from literal authored file/environment changes and protocol shapes, and each count from the authored list of distinct inputs, never from recomputing keys or evidence values.

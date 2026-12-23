@@ -107,15 +107,14 @@ const FORMAT_DISK = "const onDisk = 999;\n";
  *    edit the buffer and assert the dirty publish drops the finding; save and
  *    assert it returns.
  * 3. Ask for code actions over that diagnostic's own range and assert the
- *    ttsc-owned `ttsc.lint.fixAll` action comes back.
- * 4. Execute that command and assert the returned WorkspaceEdit fixes the
- *    violation without writing the file, then shut the server down cleanly.
- *    Startup failure additionally retains the same launcher's existing private
- *    runtime preparation trace, including actual filename/module options and
- *    the first eight consumed source lines. It creates no replacement server or
- *    compiler request and does not infer the nested cause from a package
- *    marker.
- * 5. Open the nine language-scope documents in that same server before requiring
+ *    ttsc-owned `ttsc.lint.fixAll` action comes back. Execute that command and
+ *    assert the returned WorkspaceEdit fixes the violation without writing the
+ *    file, then shut the server down cleanly. Startup failure additionally
+ *    retains the same launcher's existing private runtime preparation trace,
+ *    including actual filename/module options and the first eight consumed
+ *    source lines. It creates no replacement server or compiler request and
+ *    does not infer the nested cause from a package marker.
+ * 4. Open the nine language-scope documents in that same server before requiring
  *    their URI-specific diagnostics. These nine protocol messages add real
  *    document-check work; Program inclusion alone is not publication.
  */
@@ -476,7 +475,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
             }
           };
           try {
-            // 2. Open what was saved and wait for the saved file's own lint finding.
+            // Open what was saved and wait for the saved file's own lint finding.
             //
             // An actual finding for this URI establishes diagnostic readiness.
             // It does not measure build duration or establish readiness of every
@@ -619,7 +618,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
               ),
             );
 
-            // 4. The item an editor shows for the tag the user is halfway through.
+            // The item an editor shows for the tag the user is halfway through.
             const param = items.find((item) => item.insertText === "param");
             check(() =>
               assert.ok(
@@ -669,7 +668,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
               ),
             );
 
-            // 5. The proof that this came from the buffer: disk never had a block.
+            // The proof that this came from the buffer: disk never had a block.
             check(() =>
               assert.equal(
                 fs.readFileSync(file, "utf8"),
@@ -678,7 +677,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
               ),
             );
 
-            // 6. The negative twin, asked only now that the corpus is known to be
+            // The negative twin, asked only now that the corpus is known to be
             // live. A caret on the declaration below the block is outside any JSDoc
             // scope, and an unscoped corpus would fire there too.
             try {
@@ -703,7 +702,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
               );
             }
 
-            // 7. Resolve. TypeScript-Go advertises completionItem/resolve for its own
+            // Resolve. TypeScript-Go advertises completionItem/resolve for its own
             // items and expects its own private data on every request, so a plugin
             // item has to be answered by ttscserver itself.
             if (param !== undefined) {
@@ -937,7 +936,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
             /Unexpected var, use let or const instead/,
           );
 
-          // 3. didChange. While the buffer is dirty the proxy deliberately drops
+          // didChange. While the buffer is dirty the proxy deliberately drops
           // plugin findings: the sidecar reads disk, so a stale underline would sit
           // on text the user has already changed. The edit keeps the violation, so
           // an empty plugin contribution here is suppression, not absence.
@@ -968,7 +967,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
           });
           await dirty;
 
-          // 4. didSave. The editor writes the buffer, then notifies; the sidecar
+          // didSave. The editor writes the buffer, then notifies; the sidecar
           // re-reads disk and the findings come back.
           const saved = step(
             "didSave publishDiagnostics uri=" + uri + " saved-version=2",
@@ -989,7 +988,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
             "the appended line is below the violation, so its range must not move",
           );
 
-          // 5. The lightbulb request, scoped to the diagnostic the editor is
+          // 3. The lightbulb request, scoped to the diagnostic the editor is
           // showing: its own range, its own diagnostic object, and the fix-all kind
           // VS Code asks for on a ttsc squiggle.
           const actions = await step(
@@ -1032,7 +1031,7 @@ module.exports = { ...base, rules: { ...base.rules, "jsdoc/check-tag-names": "er
             SAVED,
             "a failed native command must not mutate the saved input",
           );
-          // 6. executeCommand. The extension applies the returned WorkspaceEdit
+          // executeCommand. The extension applies the returned WorkspaceEdit
           // itself, so the sidecar must not touch the file.
           const edit = await step(
             "workspace/executeCommand",

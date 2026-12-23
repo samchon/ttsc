@@ -29,14 +29,14 @@ import (
 //     the output has the same bytes.
 //  2. Move one input after the other. Nothing is restored until a server has
 //     answered for the new state.
-//  3. Damage the file, give a server what no proof names, and put another build in
+//     Damage the file, give a server what no proof names, and put another build in
 //     the place of the executable.
-//  4. Edit a source behind a restored answer: one shard follows on its base.
-//  5. Edit a source of a loaded session many times. The next server restores the
+//  3. Edit a source behind a restored answer: one shard follows on its base.
+//     Edit a source of a loaded session many times. The next server restores the
 //     last state, and the file stays in proportion to the answer. A step that
 //     another server wrote too is passed over, one that deletes a source takes
 //     its shard out, and a torn one does not hide the steps after it.
-//  6. Let two servers write under different manifests. The step of one does not
+//  4. Let two servers write under different manifests. The step of one does not
 //     follow from the answer of the other.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request loop loads, answers and stores over a project on disk, and the real restore reads it back. Whether a Program was loaded is read from the session that restored an answer.
@@ -190,7 +190,7 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
   }
   restores("every input moved")
 
-  // 3. What proves nothing.
+  // What proves nothing.
   files, err := filepath.Glob(filepath.Join(root, "node_modules", ".cache", "ttsc", "temp", storedAnswersDirectory, "*"))
   if err != nil || len(files) != 1 {
     t.Fatalf("one project has the files %v (%v)", files, err)
@@ -249,7 +249,7 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Errorf("an absent executable is named %q", absent)
   }
 
-  // 4. The first change behind a restored answer. A file nobody used for a month
+  // 3. The first change behind a restored answer. A file nobody used for a month
   //    and what a killed writer left go with the next whole one.
   for name, age := range map[string]time.Duration{
     "abandoned":                     storedAnswersAge,
@@ -284,7 +284,7 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
   }
   restores("an edit behind a restored answer")
 
-  // 5. Steps of a loaded session. The shard of the source outweighs the rest.
+  // Steps of a loaded session. The shard of the source outweighs the rest.
   if err := os.Remove(stored); err != nil {
     t.Fatal(err)
   }
@@ -354,7 +354,7 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
   serve(host, driver.LoadProgramOptions{}, edits(1, func(int) { writeGraphFile(t, source, text(count+1)) }))
   restores("an edit behind a torn step")
 
-  // 6. A second server gives the same generation under another manifest, and the
+  // 4. A second server gives the same generation under another manifest, and the
   //    first one goes on behind it.
   if err := os.Remove(stored); err != nil {
     t.Fatal(err)

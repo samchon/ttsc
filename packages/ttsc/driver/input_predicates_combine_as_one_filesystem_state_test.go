@@ -18,11 +18,11 @@ import (
 //
 //  1. Combine every pair of answers in both orders and compare with the states
 //     that can give each answer.
-//  2. Combine rule witnesses that agree, differ in one field or name another
+//     Combine rule witnesses that agree, differ in one field or name another
 //     physical file.
-//  3. Project each combination to its hash and physical path or its failure.
-//  4. Attach the answers and refusals of linked checks to a graph's own proof.
-//  5. Join repeated resolution inputs and list a path reference's candidates.
+//  2. Project each combination to its hash and physical path or its failure.
+//  3. Attach the answers and refusals of linked checks to a graph's own proof.
+//  4. Join repeated resolution inputs and list a path reference's candidates.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the merge, projection and resolution-input helpers with literal answers and asserts their results in both orders.
 // @evidence contracts/testing.md#independent-expectations Each answer lists the states that can give it: a file, a directory or nothing. A pair must combine exactly when the lists share a state.

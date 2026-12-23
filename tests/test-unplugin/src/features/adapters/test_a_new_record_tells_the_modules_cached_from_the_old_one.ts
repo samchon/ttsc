@@ -27,20 +27,19 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  * states the newer state, webpack would restore a stale module forever.
  *
  * 1. Deliver every module of a project to a host that keeps them, then edit a type
- *    and let a tool that names no module compile.
- * 2. Edit the type between a build start's proof and the first compile.
- * 3. Compile an equal state, a state all modules were already told of, and one
+ *    and let a tool that names no module compile. Edit the type also between a
+ *    build start's proof and the first compile.
+ * 2. Compile an equal state, a state all modules were already told of, and one
  *    whose session has a bridge for the modules.
- * 4. Let a file declare a global, stop declaring it and change again. Then delete
- *    a file, and compile after each step.
- * 5. Restate the record without a config that only routed a restored module,
- *    before and after that config changed. Restate it without the list of its
- *    globals, with a signal that names no module, and with a matcher that
- *    throws. Assert which signals moved in each step.
- * 6. Let a start tell all modules, take the edit back and deliver one module from
+ * 3. Let a file declare a global, stop declaring it and change again. Then delete
+ *    a file, and compile after each step. Restate the record without a config
+ *    that only routed a restored module, before and after that config changed.
+ *    Restate it without the list of its globals, with a signal that names no
+ *    module, and with a matcher that throws. Assert which signals moved in
+ *    each step.
+ * 4. Let a start tell all modules, take the edit back and deliver one module from
  *    the kept generation. Assert that the record no longer counts them as
- *    told.
- * 7. Assert that only a difference no start told lists the signals, and that a
+ *    told, that only a difference no start told lists the signals, and that a
  *    module deleted while nothing ran loses its signal without a listing
  *    (samchon/ttsc#2852). Delete the project's config, and assert that a start
  *    removes the record with every signal.

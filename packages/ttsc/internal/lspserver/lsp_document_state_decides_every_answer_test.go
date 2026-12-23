@@ -33,13 +33,13 @@ const (
 // writes back into the user's file.
 //
 //  1. Format buffers after edits, and require the text the formatter received.
-//  2. Edit or close the document while the formatter works: no edits return.
-//  3. Ask for code actions over valid and invalid ranges, clean and edited.
-//  4. Write late findings, code actions and project findings after each change,
+//     Edit or close the document while the formatter works: no edits return.
+//  2. Ask for code actions over valid and invalid ranges, clean and edited.
+//  3. Write late findings, code actions and project findings after each change,
 //     and after the document closed and opened again.
-//  5. Close and edit the document, and require what is forgotten and kept.
-//  6. Report watched files, and require which plugin work each one starts.
-//  7. End the editor's stream, and require the end of the upstream's input.
+//     Close and edit the document, and require what is forgotten and kept.
+//  4. Report watched files, and require which plugin work each one starts.
+//     End the editor's stream, and require the end of the upstream's input.
 //
 // @evidence contracts/testing.md#behavioral-verification The real proxy handles the envelopes; the frames it writes and the calls its plugin source receives are compared.
 // @evidence contracts/testing.md#independent-expectations Patched texts, forwarded answers and plugin calls are literals of LSP's position rule and of which state is newer.

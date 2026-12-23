@@ -30,13 +30,13 @@ import (
 //  3. Edit, restore, break and repair the project over one resident session.
 //  4. Reword .gitignore, write an index, and then ignore the second source too,
 //     alone and together with a source edit.
-//  5. Write the user's ignore file, name another one in the user's configuration,
+//     Write the user's ignore file, name another one in the user's configuration,
 //     and create a repository below the first (samchon/ttsc#2409).
-//  6. Edit an included configuration file between Git's answer that first names it
+//     Edit an included configuration file between Git's answer that first names it
 //     and its observation, then write the ignore file it names now.
-//  7. Ignore the project's own folder, and then a source in it instead
+//     Ignore the project's own folder, and then a source in it instead
 //     (samchon/ttsc#2769).
-//  8. Replace a folder above a source by a link to a folder with the same text
+//     Replace a folder above a source by a link to a folder with the same text
 //     and no rules, which Git judges elsewhere (samchon/ttsc#2500).
 //
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.

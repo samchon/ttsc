@@ -23,13 +23,13 @@ const digest = (value: string | Buffer): string =>
  * 1. Read one checker-identical file twice and assert one physical read plus an
  *    immutable, reused line array.
  * 2. Mutate a file and re-encode another after provenance capture, asserting text
- *    and raw-byte mismatches are rejected and cached.
- * 3. Model preamble, virtual, capability, and I/O failures, asserting none can be
- *    presented as checker text or retried.
- * 4. Advance a reader by an edited, a deleted and a new source, and require each
+ *    and raw-byte mismatches are rejected and cached. Model preamble, virtual,
+ *    capability, and I/O failures, asserting none can be presented as checker
+ *    text or retried.
+ * 3. Advance a reader by an edited, a deleted and a new source, and require each
  *    generation to answer from its own witnesses and its own reading. A
  *    producer whose capabilities changed gets no advanced reader.
- * 5. Build the minimal synthetic memory used by internal resolver tests and assert
+ * 4. Build the minimal synthetic memory used by internal resolver tests and assert
  *    an absent provenance manifest fails closed without crashing.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphSourceReader asserts immutable reused lines, single physical reads and stable absence after digest, capability or I/O failures; synthetic memory also fails closed.

@@ -28,13 +28,13 @@ import (
 //  1. Start a host, send each verb and require the literal request lines,
 //     including changes queued between requests, each reported once, and a
 //     reload in place of more than the queue keeps (samchon/ttsc#2877).
-//  2. Start a session and refresh its project inputs, and require that one host
+//     Start a session and refresh its project inputs, and require that one host
 //     answered every read (samchon/ttsc#2469).
-//  3. Break the first answer in every way and require one retired process with
+//  2. Break the first answer in every way and require one retired process with
 //     closed pipes, the one-shot answer, and no second attempt.
-//  4. Break a later answer and require a new host that is asked again.
-//  5. Require separate hosts for entries whose start arguments differ.
-//  6. Close the source while an answer is pending and require its end, a retired
+//     Break a later answer and require a new host that is asked again.
+//  3. Require separate hosts for entries whose start arguments differ.
+//  4. Close the source while an answer is pending and require its end, a retired
 //     host and no later start.
 //
 // @evidence contracts/testing.md#behavioral-verification The real source writes to and reads from pipes; only the start of the process is supplied, through the source's own field.

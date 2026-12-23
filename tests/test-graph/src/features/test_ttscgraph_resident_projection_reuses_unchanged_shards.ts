@@ -20,24 +20,20 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * dumps keep separate ownership.
  *
  * 1. Apply a multi-file population, then replace one source and one cross-file
- *    relation.
- * 2. Compare the complete projection and query indexes with full construction;
- *    inspect retained identities.
- * 3. Mutate public DTOs and caller inputs, then apply an empty delta without
- *    changing old models.
- * 4. Advance one model through edits, additions, deletions and metadata changes,
+ *    relation. Compare the complete projection and query indexes with full
+ *    construction; inspect retained identities. Mutate public DTOs and caller
+ *    inputs, then apply an empty delta without changing old models.
+ * 2. Advance one model through edits, additions, deletions and metadata changes,
  *    and compare it after each step with a cold store that received only the
- *    result.
- * 5. Edit one project many times without a question, and compare every generation
- *    afterwards, the newest first.
- * 6. Advance a generation of 200 other shards by one shard, with rows and
+ *    result. Edit one project many times without a question, and compare every
+ *    generation afterwards, the newest first.
+ * 3. Advance a generation of 200 other shards by one shard, with rows and
  *    components that fail when anything reads or copies them. The store hands on
  *    the other records themselves. Count the comparisons that place one row
- *    among 1024: none before a read (samchon/ttsc#2694).
- * 7. Leave the manifest and a universe the store holds out of each delta, and
- *    count how often the projection serializes that universe
- *    (samchon/ttsc#2667).
- * 8. Project a large declaration population without expanding its relations into
+ *    among 1024: none before a read (samchon/ttsc#2694). Leave the manifest and
+ *    a universe the store holds out of each delta, and count how often the
+ *    projection serializes that universe (samchon/ttsc#2667).
+ * 4. Project a large declaration population without expanding its relations into
  *    function arguments.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta advances the model, its indexes and the projection without reading a row or component of another shard. A dump is assembled without writing out one of its four lists.

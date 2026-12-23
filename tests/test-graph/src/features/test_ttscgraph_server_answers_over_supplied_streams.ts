@@ -21,15 +21,15 @@ import {
  * that leaves its native session behind keeps a compiler in memory after the
  * editor closed.
  *
- * 1. Shake hands, list the tool and send an escape over supplied streams.
- * 2. Ask about a declaration of the shared contract twice.
- * 3. End the input: the native session is asked to end and joined.
- * 4. Repeat with a session that ends by a signal, one whose process dies under
+ * 1. Shake hands, list the tool and send an escape over supplied streams. Ask about
+ *    a declaration of the shared contract twice. End the input: the native
+ *    session is asked to end and joined.
+ * 2. Repeat with a session that ends by a signal, one whose process dies under
  *    every other question or every one, one that refuses the project and an
  *    installation without a producer.
- * 5. Ping and list the tool while a question waits for a plugin's cold build, then
+ * 3. Ping and list the tool while a question waits for a plugin's cold build, then
  *    finish the build, or end the input before it finished.
- * 6. Let the server fail before it serves: the process ends at once with status 1
+ * 4. Let the server fail before it serves: the process ends at once with status 1
  *    and the reason, so its client is not left waiting.
  *
  * @evidence contracts/testing.md#behavioral-verification The default launcher command serves the real MCP SDK transport and tool over supplied streams; the JSON-RPC answers, started programs, status and diagnostics are read.
@@ -139,7 +139,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
     await call("escape", { reason: "The answer is in a document." });
     assert.deepEqual(supplied.started, []);
 
-    // 2. One session for every later question.
+    // One session for every later question.
     for (let turn = 0; turn < 2; turn++) {
       const answer = await call("details", model);
       assert.ok(!answer.isError, JSON.stringify(answer));
@@ -154,7 +154,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       ],
     );
 
-    // 3. The end of the input ends the session.
+    // The end of the input ends the session.
     input.end();
     await settle();
     assert.deepEqual(
@@ -162,7 +162,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       [1, [], { stdout: "", stderr: "" }],
     );
 
-    // 4. A session that fails.
+    // 2. A session that fails.
     const killed = serve([initial], (child) => child.close(null, "SIGKILL"));
     await killed.call("details", model);
     killed.input.end();
@@ -211,7 +211,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       assert.deepEqual(failing.supplied.statuses, []);
     }
 
-    // 5. A question that waits for a plugin's build holds nothing else up, and
+    // 3. A question that waits for a plugin's build holds nothing else up, and
     // the end of the input ends the build instead of the wait.
     for (const outcome of ["built", "ended"] as const) {
       const builds: { signal: AbortSignal; finish: () => void }[] = [];
@@ -258,7 +258,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       );
     }
 
-    // 6. A server that cannot be built ends its process with the reason.
+    // 4. A server that cannot be built ends its process with the reason.
     const broken = serve([], undefined, undefined, undefined, () => {
       throw new Error("no controller");
     });

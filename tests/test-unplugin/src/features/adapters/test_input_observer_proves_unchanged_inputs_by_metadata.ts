@@ -22,14 +22,13 @@ import { createTickPinnedFilesystem } from "../../internal/transform-project-cac
  * unchanged declarations.
  *
  * 1. Register a hard-linked input and tick the poll until its signature is
- *    recorded, counting content reads.
- * 2. Tick again and expect no read, no probe write and no report, then a probe
- *    write once the clock was rolled back.
- * 3. Write through the other link and expect one reload of the owner.
- * 4. Retarget a link to another path of the same inode and expect its event to
- *    report the owner.
- * 5. Pin every stamp into one clock tick and expect a read on every tick.
- * 6. Advance two supplied clocks together and apart, and start and close the
+ *    recorded, counting content reads. Tick again and expect no read, no probe
+ *    write and no report, then a probe write once the clock was rolled back.
+ * 2. Write through the other link and expect one reload of the owner. Retarget a
+ *    link to another path of the same inode and expect its event to report the
+ *    owner.
+ * 3. Pin every stamp into one clock tick and expect a read on every tick.
+ * 4. Advance two supplied clocks together and apart, and start and close the
  *    shared poll on supplied timers.
  *
  * @evidence contracts/testing.md#behavioral-verification The production observer polls a real hard-linked file through its injected poll and filesystem view, and reports owners through its callback.
@@ -108,7 +107,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     separable.tick();
     assert.ok(reads > 0, "the first tick captures content");
 
-    // 2. Later ticks read nothing while the signature holds.
+    // Later ticks read nothing while the signature holds.
     reads = mints = 0;
     for (let index = 0; index < 3; index++) separable.tick();
     assert.equal(reads, 0, "an unchanged input costs metadata alone");
@@ -123,7 +122,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     assert.ok(mints > 0, "whichever check asks first");
     assert.deepEqual(separable.reloads, []);
 
-    // 3. A write through the other link moves the signature.
+    // 2. A write through the other link moves the signature.
     fs.writeFileSync(store, "export declare const value: 2;\n");
     separable.tick();
     assert.ok(reads > 0, "a moved signature captures content");
@@ -132,7 +131,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     await separable.observer.dispose();
   }
 
-  // 4. A link retargeted to the same inode keeps every stamp but moves the
+  // A link retargeted to the same inode keeps every stamp but moves the
   // real path, which its event reports without waiting for the poll.
   const linked = path.dirname(retargetable);
   const versions = ["a", "b"].map((name) =>
@@ -165,7 +164,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     await retargeted.observer.dispose();
   }
 
-  // 5. Stamps that never leave one tick cannot stand for the bytes.
+  // 3. Stamps that never leave one tick cannot stand for the bytes.
   const recorded: string[] = [];
   const pinned = createTickPinnedFilesystem({
     device: fs.statSync(input, { bigint: true }).dev,
@@ -190,7 +189,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     await inseparable.observer.dispose();
   }
 
-  // 6. The defaults of both seams, on supplied clocks and timers.
+  // 4. The defaults of both seams, on supplied clocks and timers.
   const now = { monotonic: 10, wall: 1_000_000 };
   const moved = wallClockMovedBack(() => ({ ...now }));
   for (const [monotonic, wall, expected] of [

@@ -196,10 +196,10 @@ func TestPreambleCommentsAreRestoredOnce(t *testing.T) {
 // preamble.
 //
 //  1. Write a script's map, and require no file and an unfinished emit.
-//  2. Write the script, and require both with the map moved by one line.
-//  3. Write a declaration and then its map, and require the same.
-//  4. Write a script that carries its map inline, and require that map moved.
-//  5. Write a JSON output, which can hold no comment, and require its own text.
+//     Write the script, and require both with the map moved by one line.
+//  2. Write a declaration and then its map, and require the same.
+//  3. Write a script that carries its map inline, and require that map moved.
+//  4. Write a JSON output, which can hold no comment, and require its own text.
 //
 // @evidence contracts/testing.md#behavioral-verification The production writer pairs the outputs the compiler names for a loaded project and writes them.
 // @evidence contracts/testing.md#independent-expectations The preamble has one line, so each authored map moves by one generated line.

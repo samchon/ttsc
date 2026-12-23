@@ -10,8 +10,8 @@ import { restartContract } from "../restarts.mjs";
  * 2. Restart twice unchanged and require zero native compiles.
  * 3. In the second adopted session, change and restore config without touching
  *    loaded source modules; require both current values.
- * 4. Edit the input while stopped, restart, and require SECOND.
- * 5. For webpack, restart unchanged again and require SECOND without compiling.
+ * 4. Edit the input while stopped, restart, and require SECOND. For webpack, restart
+ *    unchanged again and require SECOND without compiling.
  *
  * @evidence contracts/testing.md#behavioral-verification
  *   restartContract drives restartCycle in four actual host processes, plus

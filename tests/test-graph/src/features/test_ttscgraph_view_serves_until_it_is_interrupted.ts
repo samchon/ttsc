@@ -27,14 +27,14 @@ const SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"] as const;
  * ignored Ctrl+C for as long as another process built a plugin.
  *
  * 1. View on every platform, with a browser that starts, fails later or cannot be
- *    started, and fetch each address.
- * 2. Ask for the port in use, and run without the bundled page.
- * 3. Stop the running viewers by termination, a closed terminal and Ctrl+Break,
+ *    started, and fetch each address. Ask for the port in use, and run without
+ *    the bundled page.
+ * 2. Stop the running viewers by termination, a closed terminal and Ctrl+Break,
  *    each while it reads a request.
- * 4. Run the shared wait of a plugin build in a starting viewer and count its
+ * 3. Run the shared wait of a plugin build in a starting viewer and count its
  *    listeners around it, then interrupt it before it prepared anything.
- * 5. Interrupt a viewer whose graph was just built.
- * 6. Ask for every address without a graph.
+ *    Interrupt a viewer whose graph was just built.
+ * 4. Ask for every address without a graph.
  *
  * @evidence contracts/testing.md#behavioral-verification The launcher builds the page from a supplied dump and serves it on a real loopback port; the responses, the opener request, the status and Node's own list of signal listeners are read.
  * @evidence contracts/testing.md#independent-expectations Each opener command is its platform's documented one, and every status is 128 plus its signal's number: 2, 15, 1 and Windows' 21.
@@ -143,7 +143,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       );
       assert.ok(payload.counts.nodes > 0);
 
-      // 2. No browser on request, a taken port and a missing page.
+      // No browser on request, a taken port and a missing page.
       const quiet = view(platform, undefined, { argv: ["--no-open"] });
       await ready(quiet);
       assert.deepEqual(quiet.started, []);
@@ -164,7 +164,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       assert.deepEqual(pageless.statuses, [1]);
       assert.match(pageless.written.stderr, /bundled viewer is missing/u);
 
-      // 3. A stopped viewer ends a request it is still reading, and releases its
+      // 2. A stopped viewer ends a request it is still reading, and releases its
       // port and its listeners.
       while (count().some((length) => length > 1)) await settle(1);
       const visitor = net.connect(Number(new URL(url).port), "127.0.0.1");
@@ -197,7 +197,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
       await assert.rejects(fetch(url));
     }
 
-    // 4. Aside while a wait blocks, back once the event loop turned.
+    // 3. Aside while a wait blocks, back once the event loop turned.
     const waiting = view("linux", undefined, { argv: ["--no-open"] });
     const installed = count();
     const [interrupt] = held("SIGINT");
@@ -217,7 +217,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
     while (count().some((length) => length > 0)) await settle(1);
     assert.deepEqual([waiting.statuses, waiting.ran], [[130], []]);
 
-    // 5. A signal that arrives while the graph is built is handled in the turn
+    // A signal that arrives while the graph is built is handled in the turn
     // after it, before the viewer would announce itself.
     const late = view("linux", new SuppliedChild(), {
       building: () => {
@@ -233,7 +233,7 @@ export async function test_ttscgraph_view_serves_until_it_is_interrupted(): Prom
     );
     assert.doesNotMatch(late.written.stderr, /serving/u);
 
-    // 6. Whoever asks a viewer that has no graph is told to come back.
+    // 4. Whoever asks a viewer that has no graph is told to come back.
     for (const address of ["/", "/graph.json", "/viewer.js", undefined])
       assert.deepEqual(viewResponse(undefined, address), {
         status: 503,

@@ -27,10 +27,10 @@ import (
 //  1. Enable case sensitivity on a disposable directory and create two real
 //     dependencies whose paths differ only by case.
 //  2. Compare stored-input aggregation and owner matching for both identities.
-//  3. Compare glob matching and reload containment at the owning directories.
-//  4. Compare missing suffixes under an opted-in directory.
-//  5. On an ordinary directory, compare existing and missing aliases.
-//  6. Change a live directory's flag and normalize UNC volume aliases.
+//     Compare glob matching and reload containment at the owning directories.
+//  3. Compare missing suffixes under an opted-in directory.
+//     On an ordinary directory, compare existing and missing aliases.
+//  4. Change a live directory's flag and normalize UNC volume aliases.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct stored input aggregation, owner selection, glob and reload predicates distinguish case-sensitive siblings and insensitive aliases. Missing-suffix keys react to a directory flag change and recreation. Literal UNC volume assembly and conditional native extended-UNC/junction cases exercise separate path identities; no client publication or actual plugin reload is observed.
 // @evidence contracts/testing.md#independent-expectations Owned native files and observed directory semantics establish equality/inequality premises. Literal transport owner keys and the literal UNC key do not reuse the key helpers as expected values; shared normalization/digest helpers establish inputs and do not independently certify fingerprint correctness.

@@ -25,9 +25,8 @@ import { TestProject } from "../../../utils/src/TestProject";
  *    their sets, and require the merged statement. Each publisher is told once
  *    to drop its Program, after all of them answered.
  * 4. Cancel two fallback commands and require every command to settle before proof
- *    release.
- * 5. Cancel a daemon request and join its close before releasing publication
- *    authority.
+ *    release. Cancel a daemon request and join its close before releasing
+ *    publication authority.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual publishArtifactsResident and artifactsAreStaleResident with explicit SDK/daemon contract implementations. Late cancelled discovery must release once without running verbs; direct fallback preserves argv and phase order, freshness calls the original proof, and cancelled publisher phases join every owner before release.
  * @evidence contracts/testing.md#independent-expectations Authored gates, cancellation signals, command arguments and event order define the oracle independently of publication code. Empty graph output is legitimate resolved absence; this unit does not certify SDK worker execution or kernel process containment.

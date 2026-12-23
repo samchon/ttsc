@@ -24,10 +24,10 @@ import (
 //     function and one method of it.
 //  2. Require the gate to accept matching declarations in every bridge below the
 //     shim root.
-//  3. Check private receiver paths, including a nested field and wrong type.
-//  4. Drift each part of a signature, name targets that do not exist, and require
+//     Check private receiver paths, including a nested field and wrong type.
+//  3. Drift each part of a signature, name targets that do not exist, and require
 //     the gate to name each declaration with its difference.
-//  5. Require a bridge that does not load or type-check to fail the gate.
+//  4. Require a bridge that does not load or type-check to fail the gate.
 //
 // @evidence contracts/testing.md#behavioral-verification checkLinknameSignatures reads real parsed and type-checked packages and is required to accept matching declarations and reject each drifted one by name.
 // @evidence contracts/testing.md#independent-expectations The target signatures and the drifted declarations are authored literals; the expected differences come from the fixture, not from the gate's output.

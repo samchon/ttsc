@@ -21,10 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Retire payloads while the manifests cannot be listed, while one is named
  *    again and while a rename is refused, beside partial files of a dead and a
  *    live writer. An old payload that is moved aside counts as just written.
- * 3. Refuse the manifest's rename once and twice.
- * 4. Publish beside damaged manifests, and require only those to be removed.
- * 5. Wait for a held lock, and require growing pauses with an upper bound.
- * 6. Claim from a store that is a file, and require no claim.
+ * 3. Refuse the manifest's rename once and twice. Publish beside damaged
+ *    manifests, and require only those to be removed.
+ * 4. Wait for a held lock, and require growing pauses with an upper bound. Claim
+ *    from a store that is a file, and require no claim.
  *
  * @evidence contracts/testing.md#behavioral-verification The real write, retire, publish and claim run over real files. The supplied operations fail where a system would, and the files that remain are compared.
  * @evidence contracts/testing.md#independent-expectations The texts, their SHA-256 names, the refusals and the pauses are authored literals.
@@ -205,7 +205,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
     "a failed publication leaves nothing",
   );
 
-  // 4. A manifest that names nothing usable is removed by the next prune.
+  // A manifest that names nothing usable is removed by the next prune.
   await publish(state, "/fourth");
   const usable = JSON.parse(fs.readFileSync(manifest, "utf8"));
   const damaged = [
@@ -230,7 +230,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
   );
   assert.equal(scratchOf(manifest), "/fourth", "a usable one stays");
 
-  // 5. Pauses double from 20 ms and stop growing at 250 ms.
+  // 4. Pauses double from 20 ms and stop growing at 250 ms.
   const lock = path.join(store, `${identity}-${state}.lock`);
   fs.mkdirSync(lock);
   fs.writeFileSync(path.join(lock, "owner"), `${process.pid}:here`);
@@ -246,7 +246,7 @@ export async function test_shared_compile_store_survives_refused_operations(): P
   claim.release();
   assert.deepEqual(pauses, [20, 40, 80, 160, 250, 250, 250]);
 
-  // 6. A store that is no directory leaves the worker to compile for itself.
+  // A store that is no directory leaves the worker to compile for itself.
   assert.equal(
     await claimSharedCompile(manifest, identity, state, {
       adopt: true,

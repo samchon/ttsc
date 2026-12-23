@@ -22,16 +22,16 @@ import (
 //  1. Ask for the kept Program with a valid certificate and with one defect in
 //     each part of it. Only the valid one may move the Program. Name the first
 //     answer to another host, which must answer in full.
-//  2. Edit a source so that only its source map changes, and require the entry
+//     Edit a source so that only its source map changes, and require the entry
 //     in the difference. Fail several edits, and require one record of the file
 //     they moved. Then fail with a moved import, and require the edit after it
 //     to load.
-//  3. Release the project and require its next certified request to load.
-//  4. Link a plugin that changes trees, and require answers without a name and
+//     Release the project and require its next certified request to load.
+//  2. Link a plugin that changes trees, and require answers without a name and
 //     no Program kept: the difference from the last named answer, then the whole.
-//  5. Reduce one graph for a client that joins differences and for one that
+//  3. Reduce one graph for a client that joins differences and for one that
 //     needs the whole graph.
-//  6. Load a source transform that fails, and require a framed failure and an
+//  4. Load a source transform that fails, and require a framed failure and an
 //     answer to the next request.
 //
 // @evidence contracts/testing.md#behavioral-verification The production handler answers over a temporary project; its own decision is asked again with altered requests.
@@ -111,7 +111,7 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
     t.Errorf("another host named its first answer %q beside %q and answered %+v %s", own.Generation, first.Generation, foreign, stderr)
   }
 
-  // 2. The map alone.
+  // The map alone.
   writeCheckServeFile(t, source, "export const value =  1;\n")
   mapped, stderr := askTransformServe(t, state, transformServeRequest{
     Nonce: "map", Args: args, Generation: first.Generation, Complete: true, Changed: []string{source},
@@ -150,7 +150,7 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
   }
   writeCheckServeFile(t, source, "export const value =  1;\n")
 
-  // 3. The release.
+  // The release.
   released, stderr := askTransformServe(t, state, transformServeRequest{
     Nonce: "released", Args: args, Release: []string{""}, Generation: mapped.Generation, Complete: true,
   })
@@ -158,7 +158,7 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
     t.Errorf("a released project answered %+v %s", released, stderr)
   }
 
-  // 4. A plugin that changes trees.
+  // 2. A plugin that changes trees.
   plan := filepath.Join(t.TempDir(), "plan.json")
   writeCheckServeFile(t, plan, `{"projects":[],"entries":[-1],"registrations":[3]}`)
   t.Setenv("TTSC_LINKED_TRANSFORM_PROJECTS", plan)
@@ -181,7 +181,7 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
   }
   t.Setenv("TTSC_LINKED_TRANSFORM_PROJECTS", "")
 
-  // 5. The graph. Every call makes its own pointer, as two generations do.
+  // 3. The graph. Every call makes its own pointer, as two generations do.
   held1, held2, yes, no := "1", "2", true, false
   proofs := func(moved, found *string) map[string]*string {
     same := held1
@@ -243,7 +243,7 @@ func TestTransformServeLoadsWithoutACertificate(t *testing.T) {
     }
   }
 
-  // 6. A source transform that cannot load.
+  // 4. A source transform that cannot load.
   var requests, out, errOut bytes.Buffer
   for nonce, config := range map[string]string{"missing": "missing.json", "present": "tsconfig.json"} {
     if err := json.NewEncoder(&requests).Encode(transformServeRequest{Nonce: nonce, Args: []string{"--cwd", root, "--tsconfig", config}}); err != nil {

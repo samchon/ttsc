@@ -24,8 +24,8 @@ import (
 //  1. Resolve a script and a TypeScript config twice, and require one process, the same text and the same reports.
 //  2. Edit the file the config imports, and require one more process with the new text.
 //  3. Answer incompletely, and require a process for every load.
-//  4. Break the imported file, require a process for every load and its broken state in the reports, then repair it and require the text again.
-//  5. Require the driver's own edge to keep values from one hook to the next.
+//     Break the imported file, require a process for every load and its broken state in the reports, then repair it and require the text again.
+//  4. Require the driver's own edge to keep values from one hook to the next.
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver runs with a counted process whose text names its run, so a stale banner, a needless process and a failure that outlives its repair are all visible.
 // @evidence contracts/testing.md#independent-expectations Run counts and texts are literals, and each digest is computed from the bytes the imported file was written with.

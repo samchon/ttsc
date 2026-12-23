@@ -18,14 +18,14 @@ import (
 //
 //  1. Normalize a directory with one present and one missing name: the digest is
 //     the frame the launcher's own test also writes out.
-//  2. Create another entry: no reload. Create the missing one: a reload.
-//  3. Merge a second producer that counts another name: both names count. A
+//     Create another entry: no reload. Create the missing one: a reload.
+//  2. Merge a second producer that counts another name: both names count. A
 //     change that landed before the merge is still reported after it. Beside a
 //     producer that counts every entry, all of them count.
-//  4. Refresh the producer repeatedly, with other names and with the same ones:
+//  3. Refresh the producer repeatedly, with other names and with the same ones:
 //     an unchanged directory stays current, and a change the old names saw is
 //     kept.
-//  5. Refuse a path in place of a name.
+//  4. Refuse a path in place of a name.
 //
 // @evidence contracts/testing.md#behavioral-verification The host's normalizer, merge, refresh and matcher decide changes made to real files.
 // @evidence contracts/testing.md#independent-expectations The digest is framed by hand from the physical directory, the entry's name and its kind; the authored names decide each match.

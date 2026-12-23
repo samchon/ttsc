@@ -27,9 +27,9 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    sessions settle after each save.
  * 3. Require each session's own build-info directory outside the project, no
  *    listing after the first build, and the error reported again as a cold
- *    `ttsc --noEmit` reports it.
- * 4. Close both and require both directories gone and nothing new in the project.
- * 5. Beside them, break and fix one file of an emitting watch. Require the last
+ *    `ttsc --noEmit` reports it. Close both and require both directories gone
+ *    and nothing new in the project.
+ * 4. Beside them, break and fix one file of an emitting watch. Require the last
  *    good output to outlive the error, the other output to keep its time, and
  *    no build info in the project. Put a folder in the place of an output, then
  *    take it away and edit the other file: the refused output must be there.

@@ -30,13 +30,13 @@ import { collectGarbage } from "../../internal/collectGarbage";
  * 1. Deliver both modules through the actual Vite hook and capture the input
  *    handoffs. Ask both importers about one change and count its passes.
  * 2. Change the private input and require only its dependent module to reload.
- * 3. Release that module, then change the shared declaration and require the other
- *    module to reload.
- * 4. Evict several compiler generations and verify their outputs can be collected
+ *    Release that module, then change the shared declaration and require the
+ *    other module to reload.
+ * 3. Evict several compiler generations and verify their outputs can be collected
  *    while the oldest importer's resolver watch works. Then compare the change
  *    routing of one graph with each file's watch list, and count its edge reads
  *    over a module chain.
- * 5. Edit modules one after another and count the generations still asked about a
+ * 4. Edit modules one after another and count the generations still asked about a
  *    change of their common input.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual delivery, Vite registration and native file comparisons use fixture files and an injected notification. Explicit collections check eight retired generations before the oldest importer's reload.

@@ -17,11 +17,11 @@ import { remapAstLocations } from "../../../../../packages/metro/src/core/remapA
  * 1. Remap nodes whose endpoints fall on the first, between and after the two
  *    segments of one generated line, and on a later generated line.
  * 2. Remap nodes starting on an unmapped segment, a segment of another source and
- *    a line the map does not have.
- * 3. Remap a node whose mapped end precedes its start and a cyclic AST.
- * 4. Remap through segments of several digits and five fields, with ends that are
+ *    a line the map does not have. Remap a node whose mapped end precedes its
+ *    start and a cyclic AST.
+ * 3. Remap through segments of several digits and five fields, with ends that are
  *    absent or on other lines.
- * 5. Remap through a map with a character outside the alphabet.
+ * 4. Remap through a map with a character outside the alphabet.
  *
  * @evidence contracts/testing.md#behavioral-verification remapAstLocations is called on in-memory ASTs against the map "AAAA,KAAK;AAEL;A;ACAA" (generated line 1: columns 0 and 5 to authored line 1 columns 0 and 5; line 2 to authored line 3; line 3 an unmapped segment; line 4 a segment of a second source) and the resulting loc of each node is compared with a literal.
  * @evidence contracts/testing.md#independent-expectations The map is encoded by hand from the Source Map v3 base64 VLQ rules (A=0, K=+5, E=+2, L=-5, C=+1, oB=+20, pB=-20, wlB=+600) and the expected lines and columns are the authored positions those numbers denote plus one for Babel's one-based lines; nothing is computed by the remapper under test.
@@ -88,7 +88,7 @@ export const test_location_remapping_follows_the_source_map = (): void => {
   );
   assert.deepEqual(untouched.loc, { start: at(1, 2), end: at(1, 7) });
 
-  // 4. Long distances, a name index, and ends on other authored lines.
+  // 3. Long distances, a name index, and ends on other authored lines.
   const far = { mappings: "AAoBoBC,wlBAApB;AApBA;AAAK", sources: [file] };
   for (const [name, start, end, expected] of [
     ["before 600", at(1, 3), at(1, 599), [at(21, 20), at(21, 20)]],
@@ -109,7 +109,7 @@ export const test_location_remapping_follows_the_source_map = (): void => {
     );
   }
 
-  // 5. Decoding stops at a character outside the alphabet.
+  // 4. Decoding stops at a character outside the alphabet.
   for (const wrong of ["!", "\u00e9"]) {
     const kept = node(at(1, 0), at(1, 0));
     const lost = node(at(2, 0), at(2, 0));

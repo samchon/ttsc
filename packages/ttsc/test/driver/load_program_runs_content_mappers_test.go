@@ -26,15 +26,15 @@ import (
 //     `query.name` to type-check.
 //  2. Edit query.sql in a session and require the remapped column to replace
 //     `name`, which index.ts then fails to read.
-//  3. Close the session and require one closeProject for each opened project.
-//  4. Load twice with a donor and a shared cache while the mapper answers first
+//     Close the session and require one closeProject for each opened project.
+//  3. Load twice with a donor and a shared cache while the mapper answers first
 //     with the file's own bytes and then with another column. Require the second.
-//  5. Load for source output under a projecting plugin and a snapshot document,
+//  4. Load for source output under a projecting plugin and a snapshot document,
 //     and require the mapped text again.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls LoadProgram and NewSession with forwarded `--runExternalCode`, requiring zero diagnostics and `name: string` in the mapped text, then TS2339 and `label: string` after Session.Apply of query.sql, then one closeProject request per opened project after Close.
 // @evidence contracts/testing.md#independent-expectations The mapper's output is a fixed function of the fixture's column name, so `name: string`, `label: string` and the TS2339 read of `name` follow from the fixture rather than from compiler output.
-// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails step 3; a mapped file taken from another Program fails step 4; a projection admitted beside a mapper reads query.sql unmapped and fails step 5.
+// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails the closing count of step 2; a mapped file taken from another Program fails step 3; a projection admitted beside a mapper reads query.sql unmapped and fails step 4.
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   root := writeContentMapperProject(t)

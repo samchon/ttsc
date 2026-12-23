@@ -16,19 +16,18 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *
  * 1. Start from one valid committed population of a configuration, a metadata and
  *    a source shard, break each rule a delta must keep, and compare the
- *    reason.
- * 2. Contradict a shard the delta does not touch: own its node, source or config,
- *    or drop a node its edge still names (samchon/ttsc#2217).
- * 3. Throw an original cancellation or projection error after validation.
- * 4. Apply a valid successor of the same base after each refusal and require the
+ *    reason. Contradict a shard the delta does not touch: own its node, source
+ *    or config, or drop a node its edge still names (samchon/ttsc#2217). Throw
+ *    an original cancellation or projection error after validation.
+ * 2. Apply a valid successor of the same base after each refusal and require the
  *    old model and base coordinates to remain intact.
- * 5. Leave out the manifest and the universe, and require the generation to refuse
+ * 3. Leave out the manifest and the universe, and require the generation to refuse
  *    a missing shard and a universe the store does not hold
  *    (samchon/ttsc#2667). Follow compact and complete transactions with each
  *    other, and refuse the name of one form on the other (samchon/ttsc#2694).
- * 6. Refuse a first transaction that is not complete, and read the order of the
+ *    Refuse a first transaction that is not complete, and read the order of the
  *    rows and the bytes of a digest from written-out answers.
- * 7. Change the caller's universe after its commit, then remove a config with its
+ * 4. Change the caller's universe after its commit, then remove a config with its
  *    universe entry and bring it back (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual store rejects digest, manifest, base, source/edge/config/duplicate ownership failures and callback refusals, then accepts the valid successor without partial state.

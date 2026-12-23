@@ -15,10 +15,10 @@ import (
 //
 //  1. Build a rooted exposed owner with consumer and producer methods.
 //  2. Remove the producer and confirm direct and named-callback inputs become a gap.
-//  3. Confirm an alias and canonical producer close the same object edge.
-//  4. Remove the receiver root and confirm its result no longer counts.
-//  5. Restore it explicitly, then prove a rootless self-cycle still fails.
-//  6. Prove reachable receivers do not legitimize argument/result cycles.
+//     Confirm an alias and canonical producer close the same object edge.
+//  3. Remove the receiver root and confirm its result no longer counts.
+//     Restore it explicitly, then prove a rootless self-cycle still fails.
+//  4. Prove reachable receivers do not legitimize argument/result cycles.
 //
 // @evidence contracts/testing.md#behavioral-verification Producer closure includes exported methods and canonical aliases: removing the producer makes the consumer a gap, an alias and a canonical producer close the same edge, and a rootless self-cycle still fails.
 // @evidence contracts/testing.md#independent-expectations The expected gaps are literal type and symbol names in the synthetic fixture package.

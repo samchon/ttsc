@@ -32,11 +32,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Release the metadata, and assert the digest follows the edit. Hold it again
  *    and edit again, and assert the digest follows that edit too: the edited
  *    stamp is not yet separable from the clock reference, so nothing was kept.
- * 3. Mint a newer clock reference, and assert the digest is read once and then
+ *    Mint a newer clock reference, and assert the digest is read once and then
  *    kept again.
- * 4. With every present file's metadata held, add a file, and remove one, and
+ * 3. With every present file's metadata held, add a file, and remove one, and
  *    assert each is read again: the file set is part of the signature.
- * 5. Keep the digest, then leave the filesystem with no clock reference, as a
+ * 4. Keep the digest, then leave the filesystem with no clock reference, as a
  *    failed refresh does, and assert the unchanged signature is not reused: a
  *    reference minted now is what rules out a write that a clock rollback put
  *    into a recorded stamp's tick.
@@ -116,7 +116,7 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
   );
   release();
 
-  // 3. A newer reference lets the digest be kept again.
+  // A newer reference lets the digest be kept again.
   settle();
   mint();
   const kept = digest();
@@ -126,7 +126,7 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
   assert.equal(digest(), kept, "kept again");
   release();
 
-  // 4. A file added, and one removed, under held metadata.
+  // 3. A file added, and one removed, under held metadata.
   settle();
   mint();
   digest();
@@ -142,7 +142,7 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
   assert.equal(digest(), pluginSourceDigest(source), "a removal is read");
   release();
 
-  // 5. Kept, then no reference: the unchanged signature is not reused.
+  // 4. Kept, then no reference: the unchanged signature is not reused.
   settle();
   mint();
   const before = digest();

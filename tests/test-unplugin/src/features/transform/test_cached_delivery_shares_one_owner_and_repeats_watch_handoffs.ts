@@ -28,17 +28,16 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * The unresolved Promise is a supported cache input. Settling it supplies
  * literal consumer data, not a replacement compiler or a claimed native run.
  *
- * 1. Deliver six modules through one unresolved then retained owner.
- * 2. Contrast wrapper bypass, divergent text, identical cached output and
- *    out-of-walk output owners with present, omitted and missing source
- *    proofs.
- * 3. Refuse candidate watch registration and deliver four modules through the
+ * 1. Deliver six modules through one unresolved then retained owner. Contrast
+ *    wrapper bypass, divergent text, identical cached output and out-of-walk
+ *    output owners with present, omitted and missing source proofs.
+ * 2. Refuse candidate watch registration and deliver four modules through the
  *    actual coordinator's recorded-state fallback without candidate reads.
- * 4. Create a candidate and assert the actual action selector retires its owner;
- *    do not enter the subsequent native capture from this source unit.
- * 5. Begin an explicit pass, change the descriptor after its first delivery,
+ *    Create a candidate and assert the actual action selector retires its
+ *    owner; do not enter the subsequent native capture from this source unit.
+ * 3. Begin an explicit pass, change the descriptor after its first delivery,
  *    preserve later first deliveries, then require repeated-delivery capture.
- * 6. Write one generation below two host roots; contrast a blocked record with
+ * 4. Write one generation below two host roots; contrast a blocked record with
  *    repeat delivery volatility and one actual process warning; a watching
  *    delivery refuses that same missing record, then succeeds after repair.
  *

@@ -16,10 +16,10 @@ import { createSuppliedCompilerProject } from "../../internal/transform-project-
  * cache over the same files, and only the compiler is supplied.
  *
  * 1. Give the state key each input it must follow, and those it must ignore.
- * 2. Request from two workers at once, then after an edit and a config change.
- * 3. Change an outside input that the state key does not name.
- * 4. End a compile in diagnostics, incompletely, in an exception and by throwing.
- * 5. Move the project during a compile, and withdraw a worker from the session.
+ * 2. Request from two workers at once, then after an edit and a config change, and
+ *    after a change of an outside input that the state key does not name.
+ * 3. End a compile in diagnostics, incompletely, in an exception and by throwing.
+ * 4. Move the project during a compile, and withdraw a worker from the session.
  *
  * @evidence contracts/testing.md#behavioral-verification transformTtsc runs whole in several caches that share one real store; only the compiler behind them is supplied.
  * @evidence contracts/testing.md#independent-expectations Delivered texts are the literal marker and the text on disk. Request counts follow from which state some worker already compiled and proved.

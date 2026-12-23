@@ -25,14 +25,14 @@ type Request = {
  *
  * 1. Capture the requests for a config of every package scope. Require the
  *    interpreter, the arguments, the environment and the two files they name.
- * 2. Require every path the evaluation may write to in the private directory,
+ *    Require every path the evaluation may write to in the private directory,
  *    which links the config's own installation and is gone afterward, and an
  *    unchanged project.
- * 3. Install the compiler and the launcher beside the config, the project and the
+ * 2. Install the compiler and the launcher beside the config, the project and the
  *    descriptor, and nowhere. Require the first anchor that has each.
- * 4. Answer the interpreter probe in every way, on each platform, and require the
+ * 3. Answer the interpreter probe in every way, on each platform, and require the
  *    first capable candidate or the refusal.
- * 5. Give every class of answer to the evaluation and require the payload or the
+ * 4. Give every class of answer to the evaluation and require the payload or the
  *    exact failure.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production evaluation up to each process start and through everything after it.

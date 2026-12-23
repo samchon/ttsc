@@ -14,11 +14,9 @@ import (
 // shard-store base.
 //
 // 1. Publish index.ts and OtherBefore in a committed shard generation.
-// 2. Change the first file, force a relative-root projection error, repair the root and change the second file.
-// 3. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
-// 4. Change a return type, let the compiler take the edit, and refuse the read that records it. The next request would compare the edited shape with itself, so only a reload can still reach the unchanged consumer.
-// 5. Drop an import, save the dropped file too, and refuse the reload this needs. Restore the dropped file, so the next request sees the one edit the Program already holds, and require a reload again, after which the disk witness holds nothing of the dropped file.
-// 6. Remove a file right after its edit was read. The answer states no digest for it, and the next request reloads.
+// 2. Change the first file, force a relative-root projection error, repair the root and change the second file. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
+// 3. Change a return type, let the compiler take the edit, and refuse the read that records it. The next request would compare the edited shape with itself, so only a reload can still reach the unchanged consumer. Drop an import, save the dropped file too, and refuse the reload this needs. Restore the dropped file, so the next request sees the one edit the Program already holds, and require a reload again, after which the disk witness holds nothing of the dropped file.
+// 4. Remove a file right after its edit was read. The answer states no digest for it, and the next request reloads.
 //
 // @evidence contracts/testing.md#behavioral-verification An accepted edit that could not be recorded reports the read error, keeps the committed store and makes the next request reload, whether the capture or the reload failed. Require the pending first change and new second change to commit together on the incremental lane, clear pending state and match a full projection.
 // @evidence contracts/testing.md#independent-expectations The expectations are literal states over index.ts and other.ts: a first edit that fails projection with a relative root must leave pending set and the committed generation/sequence unchanged. Recovery after the second edit must be incremental and changed, clear pending, advance the original base once, and contain FirstAfter and OtherAfter without BeforeEdit or OtherBefore. Committed shards also equal a full projection over the same compiler and extraction helpers; that differential comparison cannot independently detect a shared checker or extraction defect.

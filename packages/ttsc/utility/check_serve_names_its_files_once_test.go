@@ -21,7 +21,7 @@ import (
 //     not say it is unchanged, and the list sent before it still counts.
 //  4. Add a source: the longer list is sent although the client holds one, and
 //     the next edit leaves that one out.
-//  5. Rename it: the list is as long as the held one and is sent.
+//     Rename it: the list is as long as the held one and is sent.
 //
 // @evidence contracts/testing.md#behavioral-verification The real check-serve state answers each request over a temporary project.
 // @evidence contracts/testing.md#independent-expectations The authored writes decide when the set of files moves.

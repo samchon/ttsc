@@ -38,16 +38,15 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 1. Write the record of a project from the state of its inputs: a read file, a
  *    file the compile found missing, and the walk's membership under a policy
  *    with an undefined member, which the record must still serialize as JSON a
- *    refresh can read back.
- * 2. Refresh, and assert nothing moved; write below the output directory and
- *    assert nothing moved either.
- * 3. Edit the read file, create the missing one, and add a root file below `src`,
+ *    refresh can read back. Refresh, and assert nothing moved; write below the
+ *    output directory and assert nothing moved either.
+ * 2. Edit the read file, create the missing one, and add a root file below `src`,
  *    refreshing after each, and assert each moves the record; then assert a
  *    refresh with no delivery since moves it again, since only a delivery
  *    writes the state the refresh found.
- * 4. Remove the tsconfig, refresh twice, and assert the record is removed and
+ * 3. Remove the tsconfig, refresh twice, and assert the record is removed and
  *    stays removed.
- * 5. Start over three records that name one library in two states, and count its
+ * 4. Start over three records that name one library in two states, and count its
  *    reads across an edit and its restoration (samchon/ttsc#2446). Then ask the
  *    shared proof about pairs of records, and require one proof for equal
  *    states of one file and two for every other pair.

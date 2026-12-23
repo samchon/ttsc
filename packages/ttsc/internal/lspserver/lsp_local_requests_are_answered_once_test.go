@@ -22,9 +22,9 @@ import (
 //  1. Start a request, cancel it, and require the end of its context.
 //  2. Start another one under the same id while the first plugin call still
 //     runs, end the first call, and require no reply from it.
-//  3. End the second call and require its reply.
-//  4. Cancel the id once more and require silence.
-//  5. Require that only a formatting hands a source the text of the buffer.
+//     End the second call and require its reply.
+//  3. Cancel the id once more and require silence.
+//  4. Require that only a formatting hands a source the text of the buffer.
 //
 // @evidence contracts/testing.md#behavioral-verification The real proxy routes the envelopes and writes the frames that are compared.
 // @evidence contracts/testing.md#independent-expectations The reply table is a literal of LSP's rule of one reply per request, and -32800 is its RequestCancelled.

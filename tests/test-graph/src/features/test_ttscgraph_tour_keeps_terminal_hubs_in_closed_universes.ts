@@ -15,13 +15,13 @@ import { createSyntheticGraph } from "../internal/resolverGraph";
  * 1. Build a closed auditWrite universe with eleven callers and Service.handle,
  *    then require the sole terminal action and its literal step to survive.
  * 2. Build a separate commitTx universe with eleven callers, Service.report and
- *    flushBuffer, then require both literal steps of that named chain.
- * 3. Check every returned step's source name belongs to its flow's start/reached
+ *    flushBuffer, then require both literal steps of that named chain. Check
+ *    every returned step's source name belongs to its flow's start/reached
  *    handles, retaining the original source-endpoint coherence control.
- * 4. Fan one call out to eight and nine callees, as ordinary steps and as hubs,
+ * 3. Fan one call out to eight and nine callees, as ordinary steps and as hubs,
  *    and require only the flow that lost its ninth step to say it is
  *    truncated.
- * 5. Reach a twelve-caller function at the end of the traced depth, and require
+ * 4. Reach a twelve-caller function at the end of the traced depth, and require
  *    its step only when it calls more than one thing (samchon/ttsc#2816).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual runTour over TtscGraphMemory retains auditWrite in the terminal-only twelve-caller universe and the inbound Service.report-to-commitTx step before flushBuffer in the separate intermediate-hub universe. The named flows assert literal steps and reached handles; every returned flow additionally checks its step source against retained start/reached names.

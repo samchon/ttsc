@@ -17,10 +17,10 @@ import {
  * edits.
  *
  * 1. Initialize the candidate's launcher on an authored TypeScript project.
- * 2. Open the source and check its diagnostic and upstream language queries.
- * 3. Repair the assignment in the editor and require no findings.
- * 4. Join shutdown and require a pending notification wait to reject.
- * 5. Require independent exits with open stdin and with EOF before initialize.
+ * 2. Open the source and check its diagnostic and upstream language queries. Repair
+ *    the assignment in the editor and require no findings.
+ * 3. Join shutdown and require a pending notification wait to reject.
+ * 4. Require independent exits with open stdin and with EOF before initialize.
  *
  * @evidence contracts/testing.md#behavioral-verification Framed stdio carries initialize, file watching registration, didOpen, pull diagnostics and four language requests to the native upstream. A rejected unknown method and a ranged edit exercise refusal and new-buffer state. Closing the same process rejects an unmatched notification wait.
  * @evidence contracts/testing.md#independent-expectations Assigning a string to a number requires TS2322 at the authored binding. Declared names, a declaration and its use prescribe the query results. Assigning 1 withdraws the finding. The pinned TypeScript-Go servers report InvalidRequest for unknown methods. Clean shutdown exits zero.

@@ -91,10 +91,10 @@ var residentSources = map[string][]string{
 //     copy. Require one status, one output and equal files, but for what
 //     ResidentCompilation says its build information has otherwise. The files
 //     the last load named are those tsc lists.
-//  3. For the steps in place require how many files were parsed and checked.
-//  4. Take further steps at random over the same files, and rest the host after
+//     For the steps in place require how many files were parsed and checked.
+//  3. Take further steps at random over the same files, and rest the host after
 //     every other one.
-//  5. Repeat under each kind of build: emitting, checking only, incremental with
+//  4. Repeat under each kind of build: emitting, checking only, incremental with
 //     and without declarations, composite, without outputs after an error, with
 //     a coloured report, and without a check, as a watch emits what @ttsc/lint
 //     has checked.
@@ -204,9 +204,9 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //
 //  1. Delete the project's build information, and let another tsc build an edit
 //     first. After each, the resident answer and files equal a new process's.
-//  2. Edit and delete the output of a referenced project, which the Program
+//     Edit and delete the output of a referenced project, which the Program
 //     reads, and edit a config the project extends.
-//  3. Delete an output: it stays away until its source changes. Refuse outputs
+//  2. Delete an output: it stays away until its source changes. Refuse outputs
 //     of a source once (samchon/ttsc#2764, samchon/ttsc#2867): the answer
 //     reports them, the others are written, and the next compile writes the
 //     refused ones, whether nothing, another source, the host or that source
@@ -214,7 +214,7 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     Emit without a refusal: files, reports, build information and operations
 //     on the disk are those of upstream's own emit.
 //     Refused build information is written by the next compile too.
-//  4. Rename a file in letter case alone on a disk that ignores case: the answer
+//  3. Rename a file in letter case alone on a disk that ignores case: the answer
 //     has the new spelling.
 //     Move a parameter that a caller's report points at, and delete the target
 //     of a barrel: the reports follow, as in a build that finds no build
@@ -224,17 +224,17 @@ func TestResidentCompilationAnswersAsTscDoes(t *testing.T) {
 //     global type: the emit records that report, and nothing is written again.
 //     Ask for statistics: the lines are those of tsc, but for the config that an
 //     update does not read. Turn `incremental` on and off between two compiles.
-//  5. Edit in place and load again: the previous Program is garbage afterwards.
+//     Edit in place and load again: the previous Program is garbage afterwards.
 //     Rest the host: the Program that was checked is garbage too, nothing is
 //     asked of the disk, its changes stay compared, and the next compile answers
 //     as before.
-//  6. Name an edited file as somebody else's input: the Program does not move,
+//     Name an edited file as somebody else's input: the Program does not move,
 //     unless the file is a manifest.
 //     Leave an edit untold in an incomplete change: it is found. Edit a file
 //     again right after a compile read it: the next compile answers for that.
-//  7. Edit a config, a package.json and a JSX pragma of files in the Program:
+//     Edit a config, a package.json and a JSX pragma of files in the Program:
 //     each moves more than its own text.
-//  8. Give commands that print, trace or name no config. Each is declined and
+//  4. Give commands that print, trace or name no config. Each is declined and
 //     writes nothing, and a broken config does not end the host.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation meets a disk that moved without it; its answers, files and refusals are observed.

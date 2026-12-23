@@ -35,23 +35,23 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * and failed reads do not establish absence; a legacy null is therefore a lossy
  * projection, never a replacement for replaying the original predicates.
  *
- * 1. Combine complementary file predicates and equal repeated observations.
- * 2. Reject conflicting duplicates, changed list order and cross-predicate
- *    contradictions while preserving consistent input records.
- * 3. Compare literal missing/readable/directory and unavailable projections.
- * 4. Replay rich candidate facts against actual files, preserve public not-file
+ * 1. Combine complementary file predicates and equal repeated observations. Reject
+ *    conflicting duplicates, changed list order and cross-predicate
+ *    contradictions while preserving consistent input records. Compare literal
+ *    missing/readable/directory and unavailable projections.
+ * 2. Replay rich candidate facts against actual files, preserve public not-file
  *    evidence and reject contradictory legacy representations without reading
  *    content for a file-existence-only predicate; after refused watch
  *    registration, replay unchanged candidates and distinguish appearance.
- * 5. Release an owned scratch wrapper without invalidating persistent graph
+ * 3. Release an owned scratch wrapper without invalidating persistent graph
  *    inputs, including malformed/conflicting scratch facts. The original config
  *    and a same-prefix sibling remain independently validated.
- * 6. Replay versioned raw file, directory, entry and optional-file witnesses;
+ * 4. Replay versioned raw file, directory, entry and optional-file witnesses;
  *    mutation refuses both direct replay and generation admission while
  *    repaired bytes restore validity. Malformed versions and unstable producer
- *    identity remain refused.
- * 7. Preserve a proof failure on one lexical alias even when another spelling of
- *    the same native file has an independently recorded successful proof.
+ *    identity remain refused. Preserve a proof failure on one lexical alias
+ *    even when another spelling of the same native file has an independently
+ *    recorded successful proof.
  *
  * @evidence contracts/testing.md#behavioral-verification Versioned native predicates preserve independent byte/kind/scope semantics, reject mutation and untrusted identity, and gate cached generation admission even without legacy hashes. The actual directory replay additionally keeps matching/refused verdicts and one directory query with tracing off/on, emits only the existing digest/physical comparison, and preserves refusal when the absolute sink is a regular file. An authored EACCES directory query remains refused with tracing off/on and carries its actual error fields without inventing a current digest. Directly calls normalization, mergeGraphInputObservations, graphInputObservationCompatible and legacyProjectionOfGraphInputObservation. Asserts all six repeated predicates agree or reject, complementary predicates merge, incompatible cross-fields reject and legacy encoding preserves exact supported outputs/failure kinds. Actual envelope indexing, compilerGraphInputProofFailures, captureExternalInputSnapshot and evidencedWatchInput preserve rich speculative predicates/public not-file evidence, reject legacy contradictions and avoid candidate content reads for existence-only observations.
  * @evidence contracts/testing.md#independent-expectations Literal BOM raw bytes, file\0/missing\0 prefixes and sorted directory a\0file\0\0z\0directory\0 records prescribe native predicate digests independently of replay. A distinct literal directory digest prescribes refusal; the receipt must carry the already-authored original digest, exact path and stage rather than a new read-derived oracle. Authored file/directory/missing facts, ordered entry lists, distinct literal hashes and absolute POSIX targets define equality/conflict expectations. Independent Node SHA-256 of the documented directory marker and native file bytes defines legacy digests. Literal graph/proof-conflict path/detail expectations and exact candidate-only read counters distinguish representations without generating expected classifications from the validator.

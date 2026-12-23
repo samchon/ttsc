@@ -44,13 +44,12 @@ const AFTER = "Coupon layering across issuers";
  * watches moves when the heading does, and a session that did not watch them
  * separately went on answering with the heading the document used to have.
  *
- * 1. Install a project whose rule publishes a document's H2 sections.
- * 2. Take a graph through a resident session and read the section's node.
- * 3. Rename the heading in the document alone, touching no source and leaving the
- *    anchor the citation names in place.
- * 4. Take another graph from the same session and require the node to carry the
- *    new heading.
- * 5. Restore the heading while the source declares no type, which leaves the claim
+ * 1. Install a project whose rule publishes a document's H2 sections. Take a graph
+ *    through a resident session and read the section's node.
+ * 2. Rename the heading in the document alone, touching no source and leaving the
+ *    anchor the citation names in place. Take another graph from the same
+ *    session and require the node to carry the new heading.
+ * 3. Restore the heading while the source declares no type, which leaves the claim
  *    without a host and withholds the section, then restore the source alone
  *    and require the section again.
  *
