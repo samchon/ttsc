@@ -15,7 +15,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    directory of packages is listed once.
  * 2. Follow the same members again, then one more in a new directory: nothing is
  *    listed. After a package was installed beside the others, only that
- *    directory is.
+ *    directory is. The source directories hold no packages, and none of those
+ *    missing places was resolved.
  * 3. Create a virtual store in the nearer `node_modules`, and a `node_modules`
  *    below a folder inside the package: events without a name move nothing. Then
  *    create a `node_modules` that holds another package beside a source, and one
@@ -88,6 +89,8 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     new Promise((resolve) => setImmediate(resolve));
   const open = (heard: boolean) => {
     const backend = authorDirectoryWatches();
+    /** What was resolved although nothing stands there. */
+    const absent: string[] = [];
     const arrived: string[] = [];
     const errors: unknown[] = [];
     const listed: string[] = [];
@@ -107,8 +110,13 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
         if (location.startsWith(base)) listed.push(location);
         return fs.readdirSync(location, options);
       }) as typeof fs.readdirSync,
+      (location) => {
+        if (!fs.existsSync(location)) absent.push(location);
+        return fs.realpathSync.native(location);
+      },
     );
     return {
+      absent,
       arrivals: () => arrived.splice(0),
       errors,
       listings: () => listed.splice(0).sort(),
@@ -144,6 +152,7 @@ export async function test_member_link_watch_reads_only_what_moved(): Promise<vo
     heard.watch.follow(members());
     assert.deepEqual(heard.listings(), [nearer]);
     assert.deepEqual(await heard.moves(), []);
+    assert.deepEqual(heard.absent, [], "a missing place is not resolved");
 
     // 3.
     create(path.join(nearer, ".store", "other@1", "index.d.ts"));

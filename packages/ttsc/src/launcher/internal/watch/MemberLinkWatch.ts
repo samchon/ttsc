@@ -80,17 +80,27 @@ export class MemberLinkWatch {
    *
    * @param readDirectory Lists a directory of packages; the filesystem's own by
    *   default.
+   * @param realpath Resolves a place to compare it; the filesystem's own by
+   *   default.
    */
   public constructor(
     private readonly topology: Owner,
     private readonly readDirectory: typeof fs.readdirSync = fs.readdirSync,
+    realpath: Realpath = fs.realpathSync.native,
   ) {
     this.places = new PlaceWatch({
       hears: topology.hears,
-      moved: (place) =>
-        place.entries === true
-          ? this.gains(place.path)
-          : stateOf(place) !== place.target,
+      moved: (place) => {
+        if (place.entries === true) return this.gains(place.path);
+        // Nearly every directory of sources has a place where nothing stands.
+        // Resolving one fails, which costs far more than its missing metadata.
+        if (
+          place.target === "" &&
+          WatchFileSnapshot.stat(place.path) === undefined
+        )
+          return false;
+        return stateOf(place, realpath) !== place.target;
+      },
       onError: topology.onError,
       onMoved: (moved) => {
         const led: Link[] = [];
@@ -603,6 +613,9 @@ type Holder = {
   scopes: readonly string[];
 };
 
+/** Names the physical path of a location, or throws where nothing stands. */
+type Realpath = (location: string) => string;
+
 /** What the watch uses of the topology that owns it. */
 type Owner = {
   /** Whether a directory's entries reach the topology now, asked per batch. */
@@ -768,16 +781,22 @@ function linkChangedAt(link: string): number | undefined {
 }
 
 /** What a place is compared by. */
-function stateOf({ nearer, path: location }: Link): string {
-  const target = targetOf(location);
+function stateOf(
+  { nearer, path: location }: Link,
+  realpath?: Realpath,
+): string {
+  const target = targetOf(location, realpath);
   return nearer === true && target !== ""
     ? `${target}\0${directoryIdentity(location) ?? ""}`
     : target;
 }
 
-function targetOf(link: string): string {
+function targetOf(
+  link: string,
+  realpath: Realpath = fs.realpathSync.native,
+): string {
   try {
-    return fs.realpathSync.native(link);
+    return realpath(link);
   } catch {
     return "";
   }
