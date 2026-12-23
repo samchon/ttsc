@@ -152,17 +152,17 @@ export namespace TrustedPreloadGraph {
   }
 
   /**
-   * Tokenize a `NODE_OPTIONS` string using Node's `ParseNodeOptionsEnvVar`
-   * rules, returning `null` on an unterminated double quote or trailing
-   * escape.
+   * Tokenize a `NODE_OPTIONS` string as `ParseNodeOptionsEnvVar` of Node's
+   * `src/node_options.cc` does, returning `null` on an unterminated double
+   * quote or trailing escape.
    *
-   * ASCII whitespace outside double quotes separates tokens. Double quotes
-   * group characters and are stripped; single quotes are ordinary characters.
-   * Backslash escapes the next character only inside double quotes and stays
-   * literal outside quotes.
+   * A space outside double quotes separates tokens; a tab or a line break is an
+   * ordinary character. Double quotes group characters and are stripped; single
+   * quotes are ordinary characters. Backslash escapes the next character only
+   * inside double quotes and stays literal outside quotes.
    *
    * @param text Raw `NODE_OPTIONS` value.
-   * @evidence contracts/common.md#principled-implementation Follows Node's ParseNodeOptionsEnvVar state machine for ASCII whitespace, double quotes, and in-string backslash escapes.
+   * @evidence contracts/common.md#principled-implementation Follows Node's ParseNodeOptionsEnvVar state machine for spaces, double quotes, and in-string backslash escapes.
    * @evidence contracts/common.md#clear-and-simple-design Single linear pass with two booleans and no regex backtracking.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unterminated quotes and trailing escapes return null rather than repairing malformed options.
    * @evidence contracts/common.md#meaningful-documentation Native prose states whitespace, quoting, single-quote, and backslash rules and the null return condition.
@@ -180,7 +180,7 @@ export namespace TrustedPreloadGraph {
       if (ch === "\\" && inString) {
         if (index + 1 === text.length) return null;
         ch = text[++index]!;
-      } else if (!inString && isAsciiWhitespace(ch)) {
+      } else if (!inString && ch === " ") {
         startNew = true;
         continue;
       } else if (ch === '"') {
@@ -195,17 +195,6 @@ export namespace TrustedPreloadGraph {
       }
     }
     return inString ? null : args;
-  }
-
-  function isAsciiWhitespace(ch: string): boolean {
-    return (
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\n" ||
-      ch === "\r" ||
-      ch === "\f" ||
-      ch === "\v"
-    );
   }
 
   /**

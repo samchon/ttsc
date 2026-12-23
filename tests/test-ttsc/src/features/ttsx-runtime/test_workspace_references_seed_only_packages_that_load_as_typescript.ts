@@ -90,6 +90,8 @@ export function test_workspace_references_seed_only_packages_that_load_as_typesc
     // Node groups by double quotes only, and one option names one condition.
     [false, [], "--conditions='source'"],
     [false, ["--conditions=other,source"]],
+    // It joins a value to a long option alone.
+    [false, ["-C=source"]],
     [false, ["--conditions"]],
     [false, ["source"]],
     [false, ["--conditions=sources"]],

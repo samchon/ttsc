@@ -24,7 +24,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    behind a link.
  *
  * @evidence contracts/testing.md#behavioral-verification The projection and options are the ones the observer starts its thread with, and Node's own resolver answers in that thread.
- * @evidence contracts/testing.md#independent-expectations Each argument list is a literal from Node's option rules, and each condition selects its own authored file.
+ * @evidence contracts/testing.md#independent-expectations Each argument list is a literal from OptionsParser::Parse in Node's src/node_options-inl.h (v22.15.0 and v24.0.0), and each condition selects its own authored file.
  * @evidence contracts/testing.md#distinguishing-cases Environment and command line, joined and separate values, quoted and unterminated text, preloads before and after a condition, present and absent default conditions, and either variable spelling.
  * @evidence contracts/testing.md#execution-ownership A unit with one worker thread in one temporary project; no process starts.
  */
@@ -59,6 +59,18 @@ export function test_lexical_package_worker_keeps_conditions_without_replaying_p
       "--no_addons",
       ["--experimental-require-module", "--no-warnings"],
       ["--no-addons", "--experimental-require-module"],
+    ],
+    // A short option takes no joined value, and a switch ignores its own.
+    [
+      "--no-addons=1",
+      ["-C=cli", "--conditions=a,b"],
+      ["--no-addons", "--conditions=a,b"],
+    ],
+    // A hyphen is escaped in a value of its own, not in a joined one.
+    [
+      "-C \\-env",
+      ["--conditions=\\-cli"],
+      ["--conditions=-env", "--conditions=\\-cli"],
     ],
     ['--conditions="open', ["--conditions"], []],
   ] as const)

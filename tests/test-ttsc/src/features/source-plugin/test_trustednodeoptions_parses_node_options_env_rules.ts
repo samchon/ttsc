@@ -28,15 +28,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    match.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the parser and the shared key function with real preload files and asserts exact tokens, keys and refusals.
- * @evidence contracts/testing.md#independent-expectations Tokens follow Node's documented ParseNodeOptionsEnvVar rules, and each option is accepted or refused by what Node documents it to do, not by reading the list under test.
+ * @evidence contracts/testing.md#independent-expectations Tokens follow ParseNodeOptionsEnvVar in Node's src/node_options.cc (v22.15.0 and v24.0.0), and each option is accepted or refused by what Node documents it to do, not by reading the list under test.
  * @evidence contracts/testing.md#distinguishing-cases Covers quoting, escapes, two values of one option, both name spellings, a missing and a detached value, loader and resolution options, untrusted, missing, unloaded and glob-listed preloads, edited bytes, an added child, a foreign working directory, NODE_PATH, home and runtime.
  * @evidence contracts/testing.md#execution-ownership Unit test over one owned temp folder and a supplied module cache; it starts no process.
  */
 export function test_trustednodeoptions_parses_node_options_env_rules(): void {
   for (const [text, tokens] of [
     ["", []],
-    ["  \t\r\n ", []],
-    ["--require=/a.cjs\t-r\n/b.cjs", ["--require=/a.cjs", "-r", "/b.cjs"]],
+    ["   ", []],
+    ["--require=/a.cjs  -r /b.cjs ", ["--require=/a.cjs", "-r", "/b.cjs"]],
+    // Only a space separates.
+    ["--require=/a.cjs\t-r\n/b.cjs", ["--require=/a.cjs\t-r\n/b.cjs"]],
     [
       '--require "/path with spaces/port zero.cjs"',
       ["--require", "/path with spaces/port zero.cjs"],
@@ -100,7 +102,7 @@ export function test_trustednodeoptions_parses_node_options_env_rules(): void {
       }),
     });
 
-  for (const empty of [undefined, "", "  \t "]) assert.equal(key(empty), "");
+  for (const empty of [undefined, "", "   "]) assert.equal(key(empty), "");
   assert.equal(key("", { expectedPreloadGraph: [preload] }), null);
 
   const inert = [

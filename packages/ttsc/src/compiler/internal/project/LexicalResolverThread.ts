@@ -43,6 +43,9 @@ export namespace LexicalResolverThread {
   /**
    * Project the active native conditions, with argv fallback on older hooks.
    *
+   * Startup options are read as `OptionsParser::Parse` of Node's
+   * `src/node_options-inl.h` reads them.
+   *
    * @param conditions The conditions a resolver hook reported for the request.
    * @param startup What the process started with, read without them.
    * @returns Node arguments that make a thread resolve under them.
@@ -85,15 +88,20 @@ export namespace LexicalResolverThread {
     ]) {
       for (let index = 0; index < argv.length; index++) {
         const argument = argv[index]!;
-        const equals = argument.indexOf("=");
+        // Node joins a value to a long option alone, and `-C=x` is unknown to it.
+        const equals = argument.startsWith("--") ? argument.indexOf("=") : -1;
         const name = (
           equals === -1 ? argument : argument.slice(0, equals)
         ).replaceAll("_", "-");
         if (name === "--conditions" || name === "-C") {
+          // A value of its own escapes a leading hyphen.
           const value =
-            equals === -1 ? argv[++index] : argument.slice(equals + 1);
+            equals === -1
+              ? argv[++index]?.replace(/^\\-/, "-")
+              : argument.slice(equals + 1);
           if (value !== undefined) result.push(`--conditions=${value}`);
-        } else if (equals === -1 && CONDITION_SWITCHES.has(name)) {
+        } else if (CONDITION_SWITCHES.has(name)) {
+          // Node ignores what is joined to a switch.
           result.push(name);
         }
       }
