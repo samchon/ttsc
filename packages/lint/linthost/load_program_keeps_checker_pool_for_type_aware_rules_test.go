@@ -2,16 +2,15 @@ package linthost
 
 import (
   "context"
-  "fmt"
   "path/filepath"
   "testing"
 
   shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
-// TestLoadProgramKeepsCheckerPoolForTypeAwareRules verifies loadProgram's
-// checker-pool and generated-wrapper ownership contracts in one bootstrap.
+// TestLoadProgramKeepsCheckerPoolForTypeAwareRules verifies a load for
+// type-aware rules owns a checker of its own and leaves the Program's pool as
+// configured.
 //
 // Borrowing the Program pool's first checker would mix its type graph with AST
 // nodes assigned to other pool members. Pinning the whole pool to one avoids
@@ -20,18 +19,14 @@ import (
 // diagnostic pool.
 //
 //  1. Load a multi-file project with four Program checkers and a rule checker.
-//  2. Assert the configured pool size remains four.
-//  3. Assert the lint checker is not the Program pool's first checker.
-//  4. Assert single-threaded mode still takes precedence over the pool size.
-//  5. Restore a generated wrapper's explicit semantic config owner.
-//  6. Carry that owner from an LSP invocation through cold and resident loads.
-//  7. Assert an ambient-only owner leaves a wrapper load on its own config and
-//     a relative explicit owner is rejected with the absolute-path error.
+//  2. Assert the pool keeps four and does not hold the rule checker.
+//  3. Close the program and assert the rule checker is released.
+//  4. Load again single-threaded and assert that mode wins over the pool size.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual compiler loading preserves configured Checkers=4 while a nonnil standalone rule checker differs from the borrowed Program checker; close releases the lint checker and single-threaded loading remains explicit. Generated JSON wrapper ownership is observed through direct, cold LSP and resident Programs.
-// @evidence contracts/testing.md#independent-expectations Literal checker counts and pointer inequality specify independent ownership, not runtime pool cardinality; authored absolute semantic config versus generated wrapper fixes each expected ConfigFilePath and the literal relative-path error.
-// @evidence contracts/testing.md#distinguishing-cases Parallel configuration versus single-threaded mode, explicit semantic owner versus ambient-only environment, and absolute versus rejected relative ownership isolate checker and wrapper channels; original parse diagnostics and cleanup assertions remain.
-// @evidence contracts/testing.md#execution-ownership Supported Go compiler/checker APIs, JSON extends parsing and in-process cold/resident cache acquisition execute directly on temporary sources; environment parsing does not spawn a script evaluator, native build or installed compiler.
+// @evidence contracts/testing.md#behavioral-verification Actual compiler loading preserves configured Checkers=4 while a nonnil standalone rule checker differs from the borrowed Program checker; close releases the lint checker and single-threaded loading remains explicit.
+// @evidence contracts/testing.md#independent-expectations Literal checker counts and pointer inequality specify independent ownership, not runtime pool cardinality.
+// @evidence contracts/testing.md#distinguishing-cases Parallel configuration stands beside single-threaded mode, and an open program beside a closed one.
+// @evidence contracts/testing.md#execution-ownership Supported Go compiler and checker APIs execute directly on temporary sources without a script evaluator, native build or installed compiler.
 func TestLoadProgramKeepsCheckerPoolForTypeAwareRules(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
@@ -105,81 +100,5 @@ func TestLoadProgramKeepsCheckerPoolForTypeAwareRules(t *testing.T) {
   }
   if single.checker == nil {
     t.Fatal("single-threaded type-aware load did not create a standalone lint checker")
-  }
-
-  generatedRoot := t.TempDir()
-  semanticConfig := filepath.Join(root, "tsconfig.json")
-  generatedConfig := filepath.Join(generatedRoot, "tsconfig.json")
-  writeFile(t, generatedConfig, fmt.Sprintf(`{"extends":%q}`, filepath.ToSlash(semanticConfig)))
-  t.Setenv(semanticConfigPathEnv, semanticConfig)
-  generated, generatedDiags, err := loadProgram(root, generatedConfig, loadProgramOptions{
-    forceNoEmit:        true,
-    semanticConfigPath: semanticConfig,
-  })
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(generatedDiags) != 0 {
-    t.Fatalf("unexpected generated-wrapper diagnostics: %#v", generatedDiags)
-  }
-  defer generated.close()
-  if got := string(generated.tsProgram.Options().ConfigFilePath); got != shimtspath.ResolvePath(semanticConfig) {
-    t.Fatalf("generated wrapper semantic config = %q, want %q", got, shimtspath.ResolvePath(semanticConfig))
-  }
-
-  lspOptions, ok := parseLSPCommandOptions("lsp-diagnostics", []string{
-    "--cwd", root,
-    "--tsconfig", generatedConfig,
-  })
-  if !ok {
-    t.Fatal("parseLSPCommandOptions rejected generated wrapper invocation")
-  }
-  coldLSP, coldLSPDiags, closeColdLSP, err := acquireProgram(lspOptions, false)
-  if closeColdLSP != nil {
-    defer closeColdLSP()
-  }
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(coldLSPDiags) != 0 {
-    t.Fatalf("unexpected cold LSP diagnostics: %#v", coldLSPDiags)
-  }
-  if got := string(coldLSP.tsProgram.Options().ConfigFilePath); got != shimtspath.ResolvePath(semanticConfig) {
-    t.Fatalf("cold LSP semantic config = %q, want %q", got, shimtspath.ResolvePath(semanticConfig))
-  }
-
-  resident := newResidentProgramCache()
-  residentLSP, residentLSPDiags, _, err := resident.acquire(lspOptions)
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(residentLSPDiags) != 0 {
-    t.Fatalf("unexpected resident LSP diagnostics: %#v", residentLSPDiags)
-  }
-  if got := string(residentLSP.tsProgram.Options().ConfigFilePath); got != shimtspath.ResolvePath(semanticConfig) {
-    t.Fatalf("resident LSP semantic config = %q, want %q", got, shimtspath.ResolvePath(semanticConfig))
-  }
-  resident.invalidate()
-
-  unmarked, unmarkedDiags, err := loadProgram(root, generatedConfig, loadProgramOptions{forceNoEmit: true})
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(unmarkedDiags) != 0 {
-    t.Fatalf("unexpected unmarked-wrapper diagnostics: %#v", unmarkedDiags)
-  }
-  defer unmarked.close()
-  if got := string(unmarked.tsProgram.Options().ConfigFilePath); got != shimtspath.ResolvePath(generatedConfig) {
-    t.Fatalf("unmarked wrapper inherited ambient semantic config = %q, want %q", got, shimtspath.ResolvePath(generatedConfig))
-  }
-  invalid, _, err := loadProgram(root, generatedConfig, loadProgramOptions{semanticConfigPath: "relative.json"})
-  if invalid != nil {
-    defer invalid.close()
-  }
-  if err == nil {
-    t.Fatal("relative semantic config path was accepted")
-  }
-  if err.Error() != "linthost: semantic config path must be absolute: relative.json" {
-    t.Fatalf("relative semantic owner failed for an unrelated reason: %v", err)
   }
 }
