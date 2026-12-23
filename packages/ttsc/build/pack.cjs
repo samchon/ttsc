@@ -101,17 +101,17 @@ function pack(root, entries, companions) {
     Buffer.from(`${JSON.stringify(ranges)}\n`),
     ...texts,
   ]);
-  fs.writeFileSync(path.join(root, TEXT), packed);
+  const digest = crypto.createHash("sha256").update(packed).digest("base64");
+  fs.writeFileSync(
+    path.join(root, TEXT),
+    Buffer.concat([packed, Buffer.from(digest)]),
+  );
   const generate = (file, body, ...values) =>
     fs.writeFileSync(
       path.join(root, file),
       `"use strict";\n${NOTICE}module.exports = (${body.toString()})(${["require", "module", ...values].join(", ")});\n`,
     );
-  generate(
-    PACK,
-    load,
-    JSON.stringify(crypto.createHash("sha256").update(packed).digest("base64")),
-  );
+  generate(PACK, load, JSON.stringify(digest));
   generate(
     CONTENTS,
     contents,
@@ -184,6 +184,11 @@ function strip(file, source) {
  * Their name holds `digest`, the content this `lib/pack.js` was written with, so
  * a thread that starts after an update reads the file of its own version.
  *
+ * During an update the file can still be the old one, or not be complete. It
+ * therefore ends with the digest of its content, which an installer writes last.
+ * Bytes without the expected end stay with the thread that read them. Hashing
+ * them instead would cost every start more than one comparison.
+ *
  * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate
  * file by a patch tool or by hand did nothing. Each module therefore runs from
  * its separate file when `contents` finds another text there.
@@ -196,7 +201,7 @@ function load(native, owner, digest) {
   const { edited } = native("./contents.js");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
 
-  /** Read the pack into memory that every thread started later shares. */
+  /** Read the pack, and share a proven one with every thread started later. */
   const read = () => {
     const fs = native("node:fs");
     const file = fs.openSync(path.join(root, "lib", "pack.txt"), "r");
@@ -206,7 +211,8 @@ function load(native, owner, digest) {
       let offset = 0;
       for (let count = -1; count !== 0; offset += count)
         count = fs.readSync(file, bytes, { offset });
-      threads.setEnvironmentData(name, memory);
+      if (bytes.subarray(-digest.length).toString("latin1") === digest)
+        threads.setEnvironmentData(name, memory);
       return memory;
     } finally {
       fs.closeSync(file);

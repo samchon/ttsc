@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getEnvironmentData } from "node:worker_threads";
 
 /**
  * Verifies each executable entry of the built package reads one packed file
@@ -23,13 +24,14 @@ import { fileURLToPath } from "node:url";
  * 4. Require a dynamic import to be refused, since the pack cannot serve it.
  * 5. Remove the packed text and load the pack again, as a thread started later
  *    does: it takes the bytes that were read before.
- * 6. Install another version under the loaded entry: a thread started now runs that
- *    version. Then remove the package: what the first entry loads afterwards is
- *    still of its own version.
+ * 6. Install another version under the loaded entry. While its packed text is the
+ *    old one, cut or not yet filled, no other thread gets those bytes. A thread
+ *    started afterwards runs that version. Then remove the package: what the
+ *    first entry loads afterwards is still of its own version.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
  * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.
- * @evidence contracts/testing.md#distinguishing-cases A module deleted from disk proves the pack serves it, a module loaded earlier from its file proves the pack does not instantiate it twice, and a file outside the pack proves the ordinary loader still answers.
+ * @evidence contracts/testing.md#distinguishing-cases A module deleted from disk proves the pack serves it, a module loaded earlier from its file proves the pack does not instantiate it twice, and a file outside the pack proves the ordinary loader still answers. Unfinished texts are not shared, while the complete one is.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; it owns its temporary package and starts no process, while the built package is only read.
  */
 export function test_built_entries_start_from_one_packed_file(): void {
@@ -197,7 +199,9 @@ export function test_built_entries_start_from_one_packed_file(): void {
       forgetModules();
       return require(entry) as { updated(): string };
     };
-    fs.rmSync(path.join(root, "lib", "pack.txt"));
+    const text = path.join(root, "lib", "pack.txt");
+    const old = fs.readFileSync(text);
+    fs.rmSync(text);
     assert.equal(startThread().updated(), "first", "the bytes are shared");
 
     // What loads after an update or a removal is still of the version that runs.
@@ -205,7 +209,32 @@ export function test_built_entries_start_from_one_packed_file(): void {
     fs.writeFileSync(entry, authored.join("\n"));
     fs.writeFileSync(nested, "");
     pack(root, ["lib/launcher/entry.js"], ["companion.cjs"]);
+    // The installer has written the new `pack.js`, but not all of its text.
+    const complete = fs.readFileSync(text);
+    const places = complete.subarray(0, complete.indexOf("\n") + 1);
+    const digest = /\)\(require, module, "([^"]+)"\);/.exec(
+      fs.readFileSync(path.join(root, "lib", "pack.js"), "utf8"),
+    )![1]!;
+    const shared = () => getEnvironmentData(`ttsc/pack:${digest}`);
+    for (const [state, bytes] of [
+      ["the old text", old],
+      ["a part of the text", places],
+      [
+        "a text not yet filled",
+        Buffer.concat([places, Buffer.alloc(complete.length - places.length)]),
+      ],
+    ] as const) {
+      fs.writeFileSync(text, bytes);
+      try {
+        startThread().updated();
+      } catch {
+        // This thread met an unfinished installation. Later ones must not.
+      }
+      assert.equal(shared(), undefined, `${state} was shared`);
+    }
+    fs.writeFileSync(text, complete);
     assert.equal(startThread().updated(), "the version installed under it");
+    assert.notEqual(shared(), undefined);
     forgetModules();
     assert.equal(loaded.updated(), "first");
     fs.rmSync(root, { recursive: true });
