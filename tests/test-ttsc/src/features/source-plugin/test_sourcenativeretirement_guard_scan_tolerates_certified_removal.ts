@@ -15,12 +15,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Remaining ownership and genuine read failures must still block reclamation.
  *
  * 1. Certify a never-started boundary exactly when its listed guard is read.
- * 2. Observe absence through admission, protection, generations and diagnostics.
- * 3. Preserve an independent pending guard and refuse a read error that stays.
- * 4. Answer the readings of one guard as they fall into its creation and its
+ *    Observe absence through admission, protection, generations and
+ *    diagnostics.
+ * 2. Preserve an independent pending guard and refuse a read error that stays.
+ * 3. Answer the readings of one guard as they fall into its creation and its
  *    removal: empty, refused as Windows does, then complete or gone. One that
  *    stays is waited for once, and not at all when it is an hour old.
- * 5. Let a waiter look at the guard during its removal, and require that it adopts
+ * 4. Let a waiter look at the guard during its removal, and require that it adopts
  *    the published binary instead of refusing the key.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls maintained guard observers over real metadata; task-local read operations settle the original never-started boundary between actual enumeration and the original filesystem read, producing a real ENOENT. Independent pending ownership and an authored EACCES remain protected.

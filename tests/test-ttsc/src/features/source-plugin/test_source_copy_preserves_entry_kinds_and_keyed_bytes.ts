@@ -16,12 +16,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * runs.
  *
  * 1. Author regular source files, a worktree file and a backup-shaped directory.
- * 2. Contrast pruned directories, backup files and two links, and refuse to key
+ *    Contrast pruned directories, backup files and two links, and refuse to key
  *    the one a build would read, naming its path.
- * 3. Copy the tree and compare literal paths and file bytes.
- * 4. Remove the refused link, then compare the collected files and the digest the
+ * 2. Copy the tree and compare literal paths and file bytes.
+ * 3. Remove the refused link, then compare the collected files and the digest the
  *    copy returned with a reading of both trees.
- * 5. Give the copy a regular file as its source, which it refuses.
+ * 4. Give the copy a regular file as its source, which it refuses.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual SourcePluginWorkspace.materialize copies vendor/lib/dist/build source, the worktree .git file and notes~/notes.txt while leaving out repository/cache directories, backup/archive files and a directory link. The digest it returns equals the source's and the copy's.
  * @evidence contracts/testing.md#independent-expectations Authored literal relative paths and file contents define the expected copy independently of the filter and digest. Digest equality supplements these byte assertions and does not generate their expectations.

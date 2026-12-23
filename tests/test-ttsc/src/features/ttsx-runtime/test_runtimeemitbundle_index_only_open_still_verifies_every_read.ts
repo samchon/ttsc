@@ -15,13 +15,12 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  * launcher had already admitted the artifact whole.
  *
  * 1. Write an artifact of two outputs, then change one byte of the second body
- *    without changing its length.
- * 2. Open it by its index: the first output reads, and the changed one fails its
- *    read.
- * 3. Ask for whole admission afterwards: it still hashes every body and refuses
+ *    without changing its length. Open it by its index: the first output reads,
+ *    and the changed one fails its read.
+ * 2. Ask for whole admission afterwards: it still hashes every body and refuses
  *    the artifact, as a direct open does.
- * 4. Damage the index itself and observe the index-only opener refuse it.
- * 5. Admit a whole artifact, read one output and change the other in place: its
+ * 3. Damage the index itself and observe the index-only opener refuse it.
+ * 4. Admit a whole artifact, read one output and change the other in place: its
  *    later read must fail, since no opener keeps a body in memory.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained writer, openers and reader run against a native artifact the test damages at chosen bytes.

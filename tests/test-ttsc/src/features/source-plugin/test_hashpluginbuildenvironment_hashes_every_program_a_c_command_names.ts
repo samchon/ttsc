@@ -22,11 +22,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * text.
  *
  * 1. Hash an environment whose `CC` is a quoted launcher, a flag, and a compiler.
- * 2. Change only the compiler's bytes, then only the flag.
- * 3. Assert each change moves the digest, and an unchanged environment keeps it.
- * 4. Call computeCacheKey with one CC name selected from two PATH roots and
+ * 2. Change only the compiler's bytes, then only the flag. Assert each change
+ *    moves the digest, and an unchanged environment keeps it.
+ * 3. Call computeCacheKey with one CC name selected from two PATH roots and
  *    require different compiler bytes to change the complete plugin key.
- * 5. Compare the exact text each quoting form and each variable of the C toolchain
+ * 4. Compare the exact text each quoting form and each variable of the C toolchain
  *    adds to the key.
  *
  * @evidence contracts/testing.md#behavioral-verification A missing reference or open change tick requires executable bytes in the environment witness. Settled executable records avoid this read. The unchanged quoted launcher/flag/compiler command keeps its digest; delegated compiler bytes and flag text independently invalidate it. The actual computeCacheKey consumer must also invalidate when the same CC command resolves through PATH to different authored compiler bytes, and preserve an unchanged selection.

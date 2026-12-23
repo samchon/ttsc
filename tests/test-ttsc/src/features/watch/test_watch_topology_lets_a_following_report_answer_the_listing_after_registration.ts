@@ -43,10 +43,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    edit the root's member while the first runs before it throws: assert the
  *    first refresh after it lists both projects and rebuilds only for that
  *    member, as its edit, and the second throw, with nothing waiting, lists
- *    nothing.
- * 5. Create a source while the first build runs, then fail that build and the
- *    listing after it, twice, and edit a source below the root: assert the
- *    creation waits, starts one build after the first failure and none after
+ *    nothing. Create a source while the first build runs, then fail that build
+ *    and the listing after it, twice, and edit a source below the root: assert
+ *    the creation waits, starts one build after the first failure and none after
  *    the second, and the edit starts one (samchon/ttsc#2304).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
@@ -396,7 +395,7 @@ async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
     saving.topology.close();
   }
 
-  // 5. The build and the listing after it both fail, so no report is coming:
+  // The build and the listing after it both fail, so no report is coming:
   // what the watch heard, or hears next, starts the build that may succeed.
   const broken = open({ resident: true });
   try {

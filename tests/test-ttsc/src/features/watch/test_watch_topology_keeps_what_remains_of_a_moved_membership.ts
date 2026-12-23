@@ -26,9 +26,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    watches that directory.
  * 3. Where names fold case, report a second spelling of a member and drop it: the
  *    member is still heard. A JSON member is no output of itself where `outDir`
- *    names its folder in another case (samchon/ttsc#2751).
- * 4. Report a file the command names gone from the members: it is still heard.
- * 5. Emit declarations alone: no JSON member is copied, so a file where its copy
+ *    names its folder in another case (samchon/ttsc#2751). Report a file the
+ *    command names gone from the members: it is still heard.
+ * 4. Emit declarations alone: no JSON member is copied, so a file where its copy
  *    would lie is data.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.

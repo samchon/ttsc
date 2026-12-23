@@ -24,25 +24,25 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Emit and check without a plugin: one host, started with the compiler's own
  *    arguments, hears every edit. Its errors, files and emitted files are
- *    reported as the compiler's, and a delegated change asks nothing.
- * 2. Emit behind a check plugin: the host also hears the edits of a cycle whose
+ *    reported as the compiler's, and a delegated change asks nothing. Emit
+ *    behind a check plugin: the host also hears the edits of a cycle whose
  *    check failed.
- * 3. Emit a workspace project without transforms: the host answers until a source
+ * 2. Emit a workspace project without transforms: the host answers until a source
  *    of a package with a transform joins. That package's host writes then, so
- *    the compiler's ends, and a new one starts after the source left.
- * 4. Select other arguments: the former host ends before the next one starts.
- * 5. Let the host decline, or end before its first answer: the compiler runs in
+ *    the compiler's ends, and a new one starts after the source left. Select
+ *    other arguments: the former host ends before the next one starts.
+ * 3. Let the host decline, or end before its first answer: the compiler runs in
  *    that cycle and the next ones, until a reload. A host that ends later is
  *    replaced in the next cycle, and the compiler's own state is dropped once a
- *    host was asked, whatever it answers (samchon/ttsc#2765).
- * 6. Select a compiler without a package or a declared commit, or list emitted
- *    files: no host starts.
- * 7. Install another compiler during the watch (samchon/ttsc#2729): the next edit
+ *    host was asked, whatever it answers (samchon/ttsc#2765). Select a compiler
+ *    without a package or a declared commit, or list emitted files: no host
+ *    starts.
+ * 4. Install another compiler during the watch (samchon/ttsc#2729): the next edit
  *    ends the former host and starts one for the new compiler, or fails while
  *    none is installed. While no file that decided the compiler seems moved,
- *    none is looked for.
- * 8. Count what an edit asks the filesystem to prove its compiler: one stat for
- *    each place that decided it, at three depths of the project.
+ *    none is looked for. Count what an edit asks the filesystem to prove its
+ *    compiler: one stat for each place that decided it, at three depths of the
+ *    project.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
@@ -352,7 +352,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await verbose.close();
   }
 
-  // 2. A check that fails keeps no edit from the emit.
+  // A check that fails keeps no edit from the emit.
   const linted = open({ plugins: "lint" });
   try {
     assert.deepEqual(await linted.steps({}), [
@@ -377,7 +377,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await linted.close();
   }
 
-  // 3. Two hosts never write the same outputs.
+  // 2. Two hosts never write the same outputs.
   const member = open({ workspace: true });
   try {
     const options: RunBuildOptions = {
@@ -408,7 +408,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await member.close();
   }
 
-  // 4. Other arguments are another command.
+  // Other arguments are another command.
   const moved = open();
   try {
     await moved.run({});
@@ -430,7 +430,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await moved.close();
   }
 
-  // 5. The compiler answers whatever its host does not.
+  // 3. The compiler answers whatever its host does not.
   for (const [name, reply] of [
     ["a declined command", { declined: true, programFiles: undefined }],
     ["a host that cannot start", new Error("pipe closed")],
@@ -479,7 +479,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     }
   }
 
-  // 6. A host stands only for the compiler it holds and for a whole answer.
+  // A host stands only for the compiler it holds and for a whole answer.
   for (const [name, props, options] of [
     ["no declared commit", { manifest: { gitHead: undefined } }, () => ({})],
     [
@@ -511,7 +511,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     }
   }
 
-  // 7. A host never answers for a compiler installed after it.
+  // 4. A host never answers for a compiler installed after it.
   const replaced = open();
   try {
     const change = { changed: [replaced.index] };
@@ -575,7 +575,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
   assert.equal(inputs.recorded("manifest"), "first");
   assert.equal(inputs.unchanged(), false);
 
-  // 8. Two more for each directory below the installation, and none for a file.
+  // Two more for each directory below the installation, and none for a file.
   const modules = path.join("node_modules", "@typescript", platform);
   for (const levels of [["."], [".", "apps"], [".", "apps", "apps/view"]]) {
     const proved = open();

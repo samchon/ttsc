@@ -14,16 +14,15 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  * Verifies that managed runtime control files stay within the qualified run.
  *
  * 1. Refuse a linked hint store, then publish a prebuild manifest on the ordinary
- *    store.
- * 2. Preserve outside bytes behind both hard-linked and symbolic manifest names.
- * 3. Refresh an owner record without changing another hard link to the old inode,
+ *    store. Preserve outside bytes behind both hard-linked and symbolic manifest
+ *    names.
+ * 2. Refresh an owner record without changing another hard link to the old inode,
  *    and publish none into a run that stopped qualifying meanwhile.
- * 4. Claim an inherited run beside its running owner, beside one that ended and
+ * 3. Claim an inherited run beside its running owner, beside one that ended and
  *    alone: only the last two may use the lock (samchon/ttsc#2207).
- * 5. Refuse every channel that does not name one qualified run, and claim nothing
- *    without a manifest.
- * 6. Claim a run of the project's own cache by the claimant its key names, and
- *    refuse a link in its place.
+ * 4. Refuse every channel that does not name one qualified run, and claim nothing
+ *    without a manifest. Claim a run of the project's own cache by the claimant
+ *    its key names, and refuse a link in its place.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual prebuild entry reads its own remembered hint and calls the shared writer; the required manifest and owner writer use the same managed directory qualification.
  * @evidence contracts/testing.md#independent-expectations A separate external file supplies the exact bytes that each operation must preserve; the environment callback counts whether prebuild could reach launch.

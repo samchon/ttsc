@@ -22,9 +22,9 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Change one part of a provable request at a time and require no proof owner.
  * 2. Take the name of a request, then move each thing the name was read from.
  * 3. Judge results that lack or falsify one part of their report.
- * 4. Give a parked build back the observations it carried, and no others.
- * 5. Read the trace of a run after it, or before the next one where no clock can
- *    order the inputs.
+ * 4. Give a parked build back the observations it carried, and no others. Read the
+ *    trace of a run after it, or before the next one where no clock can order
+ *    the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory, its names and its admission run over a real project; no answer of theirs is replaced.
  * @evidence contracts/testing.md#independent-expectations Each row states its verdict as a literal beside the one thing it changes, and the unchanged request and result are accepted first.
@@ -402,7 +402,7 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
   );
   assert.deepEqual(compiler.taken(), [], "no compiler starts");
 
-  // 5. The trace of the emitting run, read after it. A clock reference taken
+  // The trace of the emitting run, read after it. A clock reference taken
   // before the compile must show that no input moved since.
   compiler.settle();
   const clocked = create()!;

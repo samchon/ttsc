@@ -198,9 +198,8 @@ function replacedAtReadBoundary(
  *    recorded answer is refused.
  * 4. Compare native spellings for case and Unicode variants. Verify sparse inputs
  *    skip listing, wide directories stop at their budget and refused listings
- *    fall back.
- * 5. Withdraw search permission from listed files and create an absent parent, and
- *    verify both refuse the record.
+ *    fall back. Withdraw search permission from listed files and create an
+ *    absent parent, and verify both refuse the record.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the descriptor cache and host input helpers with native files, directories, links, absent candidates and Unicode names. Observes the calls asked of the filesystem and whether phases keep a complete listing, skip the listing or discard it as too wide or refused.
  * @evidence contracts/testing.md#independent-expectations Computes SHA-256 from authored bytes and physical paths with direct native realpath; call counters and phase observations distinguish absent, dense, sparse and wide work.

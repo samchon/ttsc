@@ -17,14 +17,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * stamp or a device without a reference, which sends later builds of the same
  * request to trace before compiling.
  *
- * 1. Write a source and observe its device and stamps.
- * 2. Witness it against a later reference, an earlier one, and none for its
- *    device.
- * 3. Order the listing of its directory against the same three.
- * 4. Reach old files through links older and newer than the reference: pointing a
+ * 1. Write a source and observe its device and stamps. Witness it against a later
+ *    reference, an earlier one, and none for its device.
+ * 2. Order the listing of its directory against the same three.
+ * 3. Reach old files through links older and newer than the reference: pointing a
  *    link elsewhere leaves its target's stamps old, so only the link's own show
  *    that the compile read another file (samchon/ttsc#2807).
- * 5. Rename an old folder into place above an input (samchon/ttsc#2818), alone and
+ * 4. Rename an old folder into place above an input (samchon/ttsc#2818), alone and
  *    with an entry added to it afterwards, which hides its own unmoved
  *    modification time. Add an entry to another folder, which stays
  *    recordable.

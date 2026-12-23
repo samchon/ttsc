@@ -27,9 +27,9 @@ import type {
  *    a run that misses meanwhile reuses that record.
  * 4. Two runs wait for a producer whose build fails, as a project with a type
  *    error does; both must then build at once rather than one waiting for the
- *    other, so N concurrent runs cost two builds of time, not N.
- * 5. A park-in producer whose build is over the store's byte limit while a run
- *    waits must still leave its build to the launcher, and the waiter builds.
+ *    other, so N concurrent runs cost two builds of time, not N. A park-in
+ *    producer whose build is over the store's byte limit while a run waits must
+ *    still leave its build to the launcher, and the waiter builds.
  *
  * @evidence contracts/testing.md#behavioral-verification Threads that load the store separately drive RuntimeBuildCache.run against one directory; each reports whether its build ran and which run's bytes it served, and the store's files show whether a record or a park request was written.
  * @evidence contracts/testing.md#independent-expectations Gates decide which run builds first and when it publishes, so "one build, the waiter serves the producer's bytes" follows from the scenario, not from the admission code.

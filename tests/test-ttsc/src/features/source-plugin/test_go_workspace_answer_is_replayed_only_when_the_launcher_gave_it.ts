@@ -21,8 +21,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 1. Decide from the settings and from the first answer whether to ask at all.
  * 2. Remember a local answer, delete the workspace and recall it.
  * 3. Observe a delegated answer: it refines the binary key and is not remembered.
- * 4. Replace a compiler while no clock can date it.
- * 5. Edit the workspace between its answer and the attempt to remember it.
+ * 4. Replace a compiler while no clock can date it. Edit the workspace between its
+ *    answer and the attempt to remember it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls GoWorkspaceEnvironment.canUseOrigin, observe, binaryKey, remember and recall over a workspace on disk and a real record store.
  * @evidence contracts/testing.md#independent-expectations Each verdict is a literal; the origin key is an authored string that a binary key either repeats or must not.
@@ -138,7 +138,7 @@ export function test_go_workspace_answer_is_replayed_only_when_the_launcher_gave
   assert.equal(values[1], values[0]);
   assert.notEqual(values[2], values[0]);
 
-  // 5. A workspace edited after its answer is not the one that was asked.
+  // A workspace edited after its answer is not the one that was asked.
   fs.appendFileSync(path.join(workspace, "go.mod"), "\ngo 1.28\n");
   GoWorkspaceEnvironment.remember(identities, "edited", workspace, answered);
   assert.equal(GoWorkspaceEnvironment.recall(identities, "edited"), undefined);

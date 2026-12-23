@@ -23,9 +23,9 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Ask twice from one state: only the first question starts the compiler.
  * 2. Move each input and one file that is none of them, and return to an earlier
  *    state.
- * 3. Fail the compiler, and move an input while it answers: neither is kept.
- * 4. Ask where an input cannot be named: the compiler answers every time.
- * 5. Prepare an entry inside the project and one outside it twice through the
+ * 3. Fail the compiler, and move an input while it answers: neither is kept. Ask
+ *    where an input cannot be named: the compiler answers every time.
+ * 4. Prepare an entry inside the project and one outside it twice through the
  *    launcher: each second, unchanged run starts nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader, record store and launcher preparation run over real files; the authored compiler expands the response files and counts its commands.
@@ -221,7 +221,7 @@ export function test_shown_options_outlive_the_run_that_asked_for_them(): void {
     }
   }
 
-  // 4. Inputs that cannot be named.
+  // Inputs that cannot be named.
   write("custom/tsc", "");
   const always = (name: string, ...props: Parameters<typeof read>): void => {
     // The first start of a compiler can make it executable, which moves it.
@@ -239,7 +239,7 @@ export function test_shown_options_outlive_the_run_that_asked_for_them(): void {
   always("a config behind a condition", args);
   write("tsconfig.json", config);
 
-  // 5. The launcher starts nothing for an unchanged run.
+  // 4. The launcher starts nothing for an unchanged run.
   for (const entry of ["src/main.ts", "tools/tool.ts"])
     for (const run of ["first", "unchanged"]) {
       compiler.settle();

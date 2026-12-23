@@ -27,9 +27,9 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Keep a proven answer in the process and, after the runtime was replaced and
  *    restored, from the record store.
  * 3. Answer with every failure and every foreign shape; none is kept. A probe that
- *    is stopped at its deadline is an error, not an answer.
- * 4. Probe runtimes no record can name, which must not even be read for one.
- * 5. Select the first candidate that is a Node with hooks.
+ *    is stopped at its deadline is an error, not an answer. Probe runtimes no
+ *    record can name, which must not even be read for one.
+ * 4. Select the first candidate that is a Node with hooks.
  *
  * @evidence contracts/testing.md#behavioral-verification The production probe and selector run against real files and a real record store, and the probe's own program is executed.
  * @evidence contracts/testing.md#independent-expectations The request and features are literals. Each number of probes follows from what the row changed.
@@ -331,7 +331,7 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
   reply = healthy;
   assert.deepEqual(probe(slow).value, { ...node, executable: slow });
 
-  // 4. No record can name these, so none reads the executable to make one.
+  // No record can name these, so none reads the executable to make one.
   const records = (): string[] =>
     fs.readdirSync(cache, { encoding: "utf8", recursive: true }).sort();
   const unread = write("unread", "never fingerprinted");
@@ -430,7 +430,7 @@ export function test_runtime_probe_is_sent_exactly_and_kept_only_for_its_runtime
     delete loaded.cache[helper];
   }
 
-  // 5. The first candidate that is a Node with hooks.
+  // 4. The first candidate that is a Node with hooks.
   reply = healthy;
   const select = (candidate: string, cwd: string) =>
     answerCommands(

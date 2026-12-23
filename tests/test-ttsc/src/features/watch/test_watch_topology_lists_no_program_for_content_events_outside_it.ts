@@ -43,12 +43,11 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 3. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again, and the
  *    `package.json` edit rebuilds although membership stayed, while on Windows
- *    an edit of a `package.json` above no member lists without a rebuild.
- * 4. Edit the member and deliver `change`: assert it is reported without a
- *    listing.
- * 5. On Windows and Linux, edit the untracked source while a build runs whose
- *    report then names it: assert its edit is reported with the report.
- * 6. Record more such edits than the limit: assert no name is kept and every file
+ *    an edit of a `package.json` above no member lists without a rebuild. Edit
+ *    the member and deliver `change`: assert it is reported without a listing.
+ * 4. On Windows and Linux, edit the untracked source while a build runs whose
+ *    report then names it: assert its edit is reported with the report. Record
+ *    more such edits than the limit: assert no name is kept and every file
  *    counts as edited (samchon/ttsc#2850).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
@@ -59,7 +58,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
   await Promise.all((["win32", "linux", "darwin"] as const).map(run));
 
-  // 6. An idle watch keeps no name past the limit, and rules no edit out.
+  // 4. An idle watch keeps no name past the limit, and rules no edit out.
   const edited = new EditedOutsideProgram(2);
   for (const key of ["a", "b", "a"]) edited.add(key);
   assert.equal(edited.size, 2);
@@ -236,7 +235,7 @@ async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
       );
     }
 
-    // 4. A member's edit is still reported, without a listing.
+    // A member's edit is still reported, without a listing.
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
@@ -249,7 +248,7 @@ async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
       `the member's edit is reported: ${JSON.stringify(changes)}`,
     );
 
-    // 5. The build that ran meanwhile read the sibling before its edit.
+    // 4. The build that ran meanwhile read the sibling before its edit.
     if (narrowed) {
       const begun = Date.now() - 5_000;
       fs.writeFileSync(sibling, "export const b = 2;\n");

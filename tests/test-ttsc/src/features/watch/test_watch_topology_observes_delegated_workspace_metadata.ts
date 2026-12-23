@@ -13,16 +13,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that the CLI topology reports delegated SDK edits through the plugin
  * change lane without listing the compiler or subscribing to SDK files.
  *
- * 1. Publish ordinary source and exact workspace metadata.
- * 2. Edit only the external SDK and retain its baseline through a source-only
- *    publication. Observe one plugin invalidation.
- * 3. Publish a repair detected before admission. Verify one immediate event and no
+ * 1. Publish ordinary source and exact workspace metadata. Edit only the external
+ *    SDK and retain its baseline through a source-only publication. Observe one
+ *    plugin invalidation.
+ * 2. Publish a repair detected before admission. Verify one immediate event and no
  *    repeated event once its refreshed baseline is installed.
- * 4. Remove the workspace publication, edit again, and verify no reading waits.
- * 5. Publish 257 entries and edit the last one twice. Verify each edit waits for
- *    the second reading of its round.
- * 6. Close the topology. Verify the waiting reading is cancelled, and that one
- *    already running reports nothing.
+ * 3. Remove the workspace publication, edit again, and verify no reading waits.
+ * 4. Publish 257 entries and edit the last one twice. Verify each edit waits for
+ *    the second reading of its round. Close the topology. Verify the waiting
+ *    reading is cancelled, and that one already running reports nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Real metadata replay observes the edited external file and sends an actual plugin input change, while the listing and native-subscription seams reveal no additional work for the SDK.
  * @evidence contracts/testing.md#independent-expectations The real file edit is the only mutation after initial registration. Its literal path and the known source-only publication determine the expected plugin callback.

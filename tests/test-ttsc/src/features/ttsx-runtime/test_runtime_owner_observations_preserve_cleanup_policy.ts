@@ -29,8 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Join a run beside a running process, and require it live once that process
  *    ended; then beside an ended, a remote and an unrecorded owner, and in a
  *    directory that is absent or removed meanwhile. A refused join writes
- *    nothing.
- * 5. Renew the own record, plainly and guardedly written, until it is
+ *    nothing. Renew the own record, plainly and guardedly written, until it is
  *    relinquished, and never that of another process.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual ProcessOwnedDirectory.ownership and join with real records and native process probes, asserting classification, diagnostic provenance, unchanged bytes, the join answers and what a later cleanup scan sees.

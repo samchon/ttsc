@@ -19,14 +19,14 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  * `ttsc/register` start loaded the plugin loader with the Go build chain behind
  * it, which was the longest part of a start that had nothing to compile.
  *
- * 1. Follow every import that remains at run time from the serving barrel.
- * 2. Require the barrel's own serving modules among them, and none of the build
- *    chain's modules.
- * 3. Follow the build barrel the same way and find the same build modules there,
+ * 1. Follow every import that remains at run time from the serving barrel. Require
+ *    the barrel's own serving modules among them, and none of the build chain's
+ *    modules.
+ * 2. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
- * 4. Follow each entry that can compile: it reaches the build and no module of a
+ * 3. Follow each entry that can compile: it reaches the build and no module of a
  *    native host, which the walk finds behind their own barrel.
- * 5. Follow the preload of every process: it reaches the hooks, but no compiler
+ * 4. Follow the preload of every process: it reaches the hooks, but no compiler
  *    module, neither barrel and nothing a barrel hands out.
  *
  * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.

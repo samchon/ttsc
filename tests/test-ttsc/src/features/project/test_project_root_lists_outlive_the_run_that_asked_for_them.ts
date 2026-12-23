@@ -23,10 +23,10 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Ask twice from one state: only the first question starts the compiler.
  * 2. Move each input of the list and one file that is none of them, and return to
  *    an earlier state.
- * 3. Fail the compiler, and add a file while it lists: neither answer is kept.
- * 4. Ask where an input cannot be named: the compiler answers every time. A
+ * 3. Fail the compiler, and add a file while it lists: neither answer is kept. Ask
+ *    where an input cannot be named: the compiler answers every time. A
  *    package's config is asked once per state of its lookup.
- * 5. Prepare a solution three times through the launcher, whose entry project
+ * 4. Prepare a solution three times through the launcher, whose entry project
  *    extends a package: only the first run starts anything. The second adopts
  *    the parked build and reads an ordinary project's config once more to
  *    record it; the third parses it only in the config reader
@@ -194,7 +194,7 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   assert.deepEqual(ask(), [1, "src/early.ts", ...added]);
   fs.rmSync(at("src/early.ts"));
 
-  // 4. Inputs that cannot be named.
+  // Inputs that cannot be named.
   write("custom/tsc", "");
   const always = (name: string, ...props: Parameters<typeof ask>): void => {
     // The first start of a compiler can make it executable, which moves it.
@@ -274,7 +274,7 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
     fs.renameSync(at("tsconfig.moved.json"), at("tsconfig.base.json"));
   }
 
-  // 5. The launcher selects the entry's project from the stored lists.
+  // 4. The launcher selects the entry's project from the stored lists.
   // The entry's project extends a package, whose build is stored all the same.
   fs.unlinkSync(at("src/loop"));
   write("tsconfig.lib.json", { ...lib, extends: "preset/tsconfig.json" });

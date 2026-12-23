@@ -15,18 +15,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * says about itself, and registers its observer once.
  *
  * 1. Give a held generation the record of another one, or a broken record, both
- *    naming an ended process: the lock stays held.
- * 2. Read the size of the running build's output, and none from another
- *    generation's build, a directory, or a link to another place.
- * 3. Look repeatedly: one observer record, no candidate left, and no further entry
+ *    naming an ended process: the lock stays held. Read the size of the running
+ *    build's output, and none from another generation's build, a directory, or
+ *    a link to another place.
+ * 2. Look repeatedly: one observer record, no candidate left, and no further entry
  *    made in the lock's directory.
- * 4. Release the lock during a look, once with a successor: the look reports it
+ * 3. Release the lock during a look, once with a successor: the look reports it
  *    released. An id that is unreadable for a moment is read again, and a place
  *    that cannot be asked is not free.
- * 5. Look at a holder of another process table without signs of life: a fresh
- *    build output keeps it, an old one does not.
- * 6. Look twice at a lock of the oldest protocol: both looks return one fence. A
- *    malformed fence refuses, and no candidate is left.
+ * 4. Look at a holder of another process table without signs of life: a fresh
+ *    build output keeps it, an old one does not. Look twice at a lock of the
+ *    oldest protocol: both looks return one fence. A malformed fence refuses,
+ *    and no candidate is left.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped inspector runs over real leases and lock directories; its answers and the directories it leaves are compared.
  * @evidence contracts/testing.md#independent-expectations The records, the five written bytes and the malformed fence are authored; a directory's own modification time tells whether an entry was made in it.
@@ -78,7 +78,7 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     );
   });
 
-  // 2. The output of the running build.
+  // The output of the running build.
   const output = (lock: string): string =>
     path.join(current(lock), "go-build-output");
   held("output", (lock) => {
@@ -102,7 +102,7 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     assert.equal(active(lock, true).outputBytes, undefined);
   });
 
-  // 3. One registration for every look.
+  // 2. One registration for every look.
   held("observed", (lock) => {
     active(lock);
     const observers = fs.readdirSync(path.join(current(lock), "observers"));
@@ -127,7 +127,7 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     );
   });
 
-  // 4. A generation that changes while it is looked at.
+  // 3. A generation that changes while it is looked at.
   const looking = (
     lock: string,
     look: (directory: string) => string | null,
@@ -179,7 +179,7 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     );
   }
 
-  // 5. A holder of another process table that shows no signs of life. The
+  // 4. A holder of another process table that shows no signs of life. The
   // output of its build is a trace of it.
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
   for (const fresh of [true, false])
@@ -200,7 +200,7 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
       );
     });
 
-  // 6. The fence of the oldest protocol.
+  // The fence of the oldest protocol.
   const oldest = path.join(root, "oldest.lock");
   fs.mkdirSync(oldest);
   const { fence } = active(oldest);

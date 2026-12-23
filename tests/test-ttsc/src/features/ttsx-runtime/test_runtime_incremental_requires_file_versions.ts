@@ -10,10 +10,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Seed a real output and associate it with its listed source.
  * 2. Admit both upstream file version forms and reject missing versions.
- * 3. Deny pending owners, malformed lists and aliases still awaiting emit.
- * 4. Refuse an output with two owners, a moved or unreadable owner, another hard
- *    link's version, or no ordinary file of its own.
- * 5. Drop the outputs of a removed source, and every output of a failed check.
+ * 3. Deny pending owners, malformed lists and aliases still awaiting emit. Refuse
+ *    an output with two owners, a moved or unreadable owner, another hard link's
+ *    version, or no ordinary file of its own.
+ * 4. Drop the outputs of a removed source, and every output of a failed check.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production carry verifier over private source, output and build info files.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes the owner and the one-based upstream file IDs.

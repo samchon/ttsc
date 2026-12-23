@@ -21,20 +21,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * source, so a remembered list can never put a source through a wrong chain.
  *
  * 1. Emit two projects, with and without a transform of the entry's own, and edit
- *    again: one listing in all, one question a save.
- * 2. Let a source join a known project: a second question, the same plan file. Let
- *    a new project join: another plan file.
- * 3. Emit the entry alone and let a sibling's source join it.
- * 4. Break the host, and have no private place: one one-shot build over a fresh
- *    listing, and no plan file left.
- * 5. Break a package: its error stands while the Program holds it, and the emit
+ *    again: one listing in all, one question a save. Let a source join a known
+ *    project: a second question, the same plan file. Let a new project join:
+ *    another plan file.
+ * 2. Emit the entry alone and let a sibling's source join it. Break the host, and
+ *    have no private place: one one-shot build over a fresh listing, and no plan
+ *    file left.
+ * 3. Break a package: its error stands while the Program holds it, and the emit
  *    succeeds once its source left (samchon/ttsc#2510). A watch that refuses a
  *    registration is not listed for.
- * 6. Edit known sources while a nearer config appears unreported: the owners stay.
+ * 4. Edit known sources while a nearer config appears unreported: the owners stay.
  *    An uncertified change, another path, a member that is no file and a joined
- *    source each find it.
- * 7. Edit a project that reaches no package, with and without a chain: a new
- *    package is not looked for until something else changed.
+ *    source each find it. Edit a project that reaches no package, with and
+ *    without a chain: a new package is not looked for until something else
+ *    changed.
  *
  * @evidence contracts/testing.md#behavioral-verification The production planner runs over a real workspace; the host, the build and the listing are recorded edges, and the host applies the driver's own coverage rule to the plan file it reads.
  * @evidence contracts/testing.md#independent-expectations Every owner, count and plan name follows from the authored packages and Program files.
@@ -264,7 +264,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     assert.deepEqual(watch.written(), both);
     assert.deepEqual(watch.names, [first], "the host keeps its plan file");
 
-    // 2. A source of a known project, then a new project.
+    // A source of a known project, then a new project.
     watch.state.program = [entry, engine, helper, library];
     assert.deepEqual(await watch.save(), {
       asks: 2,
@@ -290,7 +290,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     assert.notEqual(watch.names[1], first, "another chain is another host's");
     assert.equal((await watch.save()).asks, 1);
 
-    // 4. Nothing checks a remembered list once no host answers.
+    // 2. Nothing checks a remembered list once no host answers.
     watch.state.broken = true;
     watch.state.program = [entry, engine, library];
     const fallen = await watch.save();
@@ -307,7 +307,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
     assert.deepEqual([homeless.asks, homeless.builds], [0, 1]);
   }
 
-  // 3. The entry's own chain is checked against the Program as well.
+  // The entry's own chain is checked against the Program as well.
   const alone = open([linked]);
   alone.state.program = [entry, library];
   assert.deepEqual(await alone.save(), {
@@ -338,7 +338,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
   assert.deepEqual([own.asks, own.builds, own.listings], [1, 1, 1]);
   assert.deepEqual(alone.names.at(-1), "", "an entry alone needs no plan");
 
-  // 5. A refusing watch ends the emit at once. A package that fails is listed
+  // 3. A refusing watch ends the emit at once. A package that fails is listed
   // again: it fails while the Program holds it and counts no more after that.
   const broken = open([linked]);
   await broken.save();
@@ -359,7 +359,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
   });
   assert.deepEqual(broken.written(), named([entry, "entry"]));
 
-  // 6. A nearer config that nobody reported tells whether the disk was asked.
+  // 4. A nearer config that nobody reported tells whether the disk was asked.
   const nearer = at("packages", "engine", "src", "tsconfig.json");
   const steady = open([linked]);
   for (const move of [
@@ -398,7 +398,7 @@ export async function test_watch_emit_keeps_one_host_for_every_project(): Promis
   }
   fs.rmSync(nearer);
 
-  // 7. A project whose root reaches no package lists none for an edit.
+  // A project whose root reaches no package lists none for an edit.
   const enclosed = BuildExecution.resolveExecutionContext({
     binary: process.execPath,
     cwd: root,

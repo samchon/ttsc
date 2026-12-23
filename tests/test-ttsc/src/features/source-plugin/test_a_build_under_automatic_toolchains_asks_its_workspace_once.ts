@@ -19,12 +19,12 @@ import { answerCommands } from "../../internal/answerCommands";
  * one Go then builds in, has to disappear on every path, and must not be
  * generated again by the next launch.
  *
- * 1. Build, and build again.
- * 2. Move the settings file without and with an effect on the build.
- * 3. Let the workspace select another toolchain, twice.
- * 4. Fail while the workspace is generated and while it is built.
- * 5. Build with two contributors given in the reverse order of their names.
- * 6. Put a link where a managed cache keeps the binary.
+ * 1. Build, and build again. Move the settings file without and with an effect on
+ *    the build.
+ * 2. Let the workspace select another toolchain, twice.
+ * 3. Fail while the workspace is generated and while it is built.
+ * 4. Build with two contributors given in the reverse order of their names. Put a
+ *    link where a managed cache keeps the binary.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole on real files, including its record store, its scratch folder and its publication.
  * @evidence contracts/testing.md#independent-expectations The commands each step needs are literals. Only a changed value of the settings or another toolchain changes what is built, so which binaries are equal follows from the authored edits.
@@ -132,7 +132,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   assert.equal(commands.length, 0, "a later launch asks Go nothing");
   assert.deepEqual([again.binary, again.matchesSource], [first.binary, true]);
 
-  // 2. A moved input is asked about; only a changed answer builds.
+  // A moved input is asked about; only a changed answer builds.
   edit(settings, "# a comment\n");
   const commented = build();
   assert.deepEqual(
@@ -144,7 +144,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   assert.deepEqual(tagged.asked, ["work", "build"]);
   assert.notEqual(tagged.binary, first.binary);
 
-  // 3. Which toolchain Go selects next time is not known from this time.
+  // 2. Which toolchain Go selects next time is not known from this time.
   edit(path.join(source, "main.go"), "// delegated\n");
   delegated = true;
   const selected = build();
@@ -165,7 +165,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   );
   assert.notEqual(local.binary, selected.binary);
 
-  // 4. A failure leaves its inputs to the watcher and no folder to anybody.
+  // 3. A failure leaves its inputs to the watcher and no folder to anybody.
   for (const [index, name] of ["work", "build"].entries()) {
     edit(path.join(source, "main.go"), `// failure ${index}\n`);
     failing = name;
@@ -189,7 +189,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
     assert.equal(build().asked.at(-1), "build");
   }
 
-  // 5. One key names one order of the contributors' init functions.
+  // 4. One key names one order of the contributors' init functions.
   const contributed = (...names: string[]) =>
     fs.readFileSync(
       build({
@@ -205,7 +205,7 @@ export function test_a_build_under_automatic_toolchains_asks_its_workspace_once(
   assert.match(ordered, /contrib\/alpha"\n\t_ ".*contrib\/zeta"\n/);
   assert.equal(contributed("zeta", "alpha"), ordered);
 
-  // 6. A managed entry is a folder of the cache, never a way out of it.
+  // A managed entry is a folder of the cache, never a way out of it.
   const managed = build({ cacheDir: undefined });
   const entry = path.dirname(managed.binary);
   assert.ok(entry.startsWith(path.join(root, "node_modules") + path.sep));

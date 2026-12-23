@@ -14,13 +14,13 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * `use`, a compiler source left out of `replace`, or a manifest edited during
  * its reading builds the plugin against other code, and Go reports nothing.
  *
- * 1. Write the workspace of a plain plugin and compare the whole file.
- * 2. Write it for ttsc's own module, which must not be used twice.
- * 3. Refuse a plugin that replaces one of these modules, and a compiler source of
+ * 1. Write the workspace of a plain plugin and compare the whole file. Write it
+ *    for ttsc's own module, which must not be used twice.
+ * 2. Refuse a plugin that replaces one of these modules, and a compiler source of
  *    another module.
- * 4. Edit the manifest, the settings and the tool while Go reads: refuse, then
+ * 3. Edit the manifest, the settings and the tool while Go reads: refuse, then
  *    read again.
- * 5. Refuse to copy a source into itself.
+ * 4. Refuse to copy a source into itself.
  *
  * @evidence contracts/testing.md#behavioral-verification SourcePluginWorkspace.writeGoWork, its manifest reader and materialize run over real directories; the case compares the file Go would read.
  * @evidence contracts/testing.md#independent-expectations Each workspace is written out by hand from the go.work grammar: `use` for modules the build edits together, `replace` for those required at a version that does not exist.
@@ -88,7 +88,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
     ].join("\n"),
   );
 
-  // 2. ttsc's module is the source itself here, and may replace its own shims.
+  // ttsc's module is the source itself here, and may replace its own shims.
   assert.equal(
     write("own", ["ttsc", "facade", "foreign", "bare"]),
     [
@@ -102,7 +102,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
     ].join("\n"),
   );
 
-  // 3. The compiler source must be the module the bridges compile against.
+  // 2. The compiler source must be the module the bridges compile against.
   write("plugin", ["compiler"], "compiler");
   for (const [source, declared] of [
     ["foreign", /declares module "example\.com\/foreign"/],
@@ -122,7 +122,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
   }
   write("plugin", []);
 
-  // 4. Go's answer describes one state of its inputs, or is not used.
+  // 3. Go's answer describes one state of its inputs, or is not used.
   const renamed = original.replace("example.com/plugin", "example.com/renamed");
   for (const [moved, message, change] of [
     [
@@ -166,7 +166,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
     );
   }
 
-  // 5. A copy inside its own source would grow without end.
+  // 4. A copy inside its own source would grow without end.
   for (const target of ["foreign", "foreign/copy", "foreign/..copy"])
     assert.throws(
       () => SourcePluginWorkspace.materialize(at("foreign"), at(target)),

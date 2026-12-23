@@ -13,19 +13,19 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies Go cache maintenance respects budgets, leases and path ownership.
  *
- * 1. Seed ordered object populations and prune to literal byte budgets.
- * 2. Contrast an expired prepared lease with a real admitted and closed lease.
- * 3. Refuse one removal, and require the recent cohort kept and an earlier next
+ * 1. Seed ordered object populations and prune to literal byte budgets. Contrast
+ *    an expired prepared lease with a real admitted and closed lease.
+ * 2. Refuse one removal, and require the recent cohort kept and an earlier next
  *    pass; stay between target and limit, and require nothing removed. Prune
  *    without a heartbeat and beside a native owner, and require nothing
  *    removed; then require the oldest object alone removed.
- * 4. Add objects within a day of a pass: only the changed buckets are read, again
+ * 3. Add objects within a day of a pass: only the changed buckets are read, again
  *    while another build may write there, in the seconds after a change, and
  *    when the record is damaged or older than the last pass. A pass starts once
  *    the sum passes the limit (samchon/ttsc#2794).
- * 5. Prune a cache that links to objects outside it, and require those kept.
- * 6. Prune after a future marker and verify the external hard-link target.
- * 7. Resolve caller-owned caches and verify the entries remain untouched.
+ * 4. Prune a cache that links to objects outside it, and require those kept. Prune
+ *    after a future marker and verify the external hard-link target. Resolve
+ *    caller-owned caches and verify the entries remain untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual cache collectors and the public root resolution used by preparation. It checks precise retained populations, external marker bytes, object content and maintenance-file absence.
  * @evidence contracts/testing.md#independent-expectations Authored byte counts and timestamps prescribe the budget and recency order. A 31-day-old artifact generation and a two-hour-old build lease exhaust their published lifetimes without using any output of the collectors as an oracle.

@@ -31,15 +31,14 @@ interface Edges {
  * must build again.
  *
  * 1. Refuse or move one fact after another while a build is published, then none.
- * 2. Ask for another request's build, for a build whose input moved, without a
- *    name and without a store: each builds, and only the moved one is
- *    replaced.
- * 3. Rewrite the outputs between two reads of a deferred publication, and let one
+ *    Ask for another request's build, for a build whose input moved, without a
+ *    name and without a store: each builds, and only the moved one is replaced.
+ * 2. Rewrite the outputs between two reads of a deferred publication, and let one
  *    fail: both report it, finish and free the request.
- * 4. Follow the order in which moved inputs are asked first.
- * 5. Restore and adopt a build, compare each path with the new folder, and rewrite
- *    the restored output: the store keeps its own.
- * 6. Park a build whose outputs are gone: nothing stays in the store.
+ * 3. Follow the order in which moved inputs are asked first.
+ * 4. Restore and adopt a build, compare each path with the new folder, and rewrite
+ *    the restored output: the store keeps its own. Park a build whose outputs
+ *    are gone: nothing stays in the store.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store publishes, restores and parks real files; the count of builds, the reported reason and the store's folders show each outcome.
  * @evidence contracts/testing.md#independent-expectations The test names every folder, output and moved input, so each expected path and order follows from the scenario.
@@ -182,7 +181,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     assert.deepEqual([built, result.status], [false, 0]);
   });
 
-  // 2. A stored build answers its own request alone.
+  // A stored build answers its own request alone.
   ledger.row("requests apart", () => {
     const directory = store();
     const built = (change: Partial<Edges>): boolean =>
@@ -233,7 +232,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     }
   });
 
-  // 3. A deferred publication that cannot finish still ends the request.
+  // 2. A deferred publication that cannot finish still ends the request.
   const failure = "not-recorded cache-publication-io-or-output-failure";
   const many = 513;
   const unfinished: [string, Partial<Edges>][] = [
@@ -285,7 +284,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       assert.equal(request(directory).built, true);
     });
 
-  // 4. The inputs that moved last are asked first, by any later request.
+  // 3. The inputs that moved last are asked first, by any later request.
   ledger.row("the order of moved inputs", () => {
     const ordered = store();
     const asks = (...answers: (string | undefined)[]): string[][] =>
@@ -312,7 +311,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
       });
   });
 
-  // 5. A build carries its folder's paths to the run that takes it.
+  // 4. A build carries its folder's paths to the run that takes it.
   const carries: Partial<Edges> = {
     change: (result, emitDir) => ({
       ...result,
@@ -376,7 +375,7 @@ export async function test_runtimebuildcache_publishes_only_a_proven_and_still_b
     });
   }
 
-  // 6. A build whose outputs are gone leaves no parked folder.
+  // A build whose outputs are gone leaves no parked folder.
   ledger.row("a parked build without outputs", () => {
     const parked = path.join(root, "parked", "build");
     assert.equal(

@@ -15,24 +15,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Fill the cache past the limit with a large, a second large and a small recent
  *    entry: the cohort takes the first and the small one, so the second goes.
  *    Date the last two beyond the recent window: the small, oldest one goes
- *    too.
- * 2. Stay between target and limit: nothing goes.
- * 3. Keep the cache over its limit through an entry in use: the next pass is due
+ *    too. Stay between target and limit: nothing goes.
+ * 2. Keep the cache over its limit through an entry in use: the next pass is due
  *    after the recent window instead of a day later. An entry whose removal is
- *    refused does not save the next one.
- * 4. Date entries without a use record by their binary, or by their directory when
- *    there is none.
- * 5. Leave coordination directories to their own rules, however old they are.
- * 6. Name an entry in use that lies outside the cache or is a link: the pass
- *    removes nothing and records no pass.
- * 7. Publish binaries within a day of a pass: the entries are read again only once
+ *    refused does not save the next one. Date entries without a use record by
+ *    their binary, or by their directory when there is none.
+ * 3. Leave coordination directories to their own rules, however old they are. Name
+ *    an entry in use that lies outside the cache or is a link: the pass removes
+ *    nothing and records no pass.
+ * 4. Publish binaries within a day of a pass: the entries are read again only once
  *    the sum passes the limit or its record is damaged, and the binary just
- *    published stays, though it is the oldest (samchon/ttsc#2794).
- * 8. Cut, empty or link the record, move the marker as another ttsc version does,
- *    or name an entry that is gone: the size is unknown and the entries are
- *    read. Nothing is written through the link.
- * 9. Let another build publish and pass while a pass runs: the next sum holds its
- *    binary, and no binary twice.
+ *    published stays, though it is the oldest (samchon/ttsc#2794). Cut, empty
+ *    or link the record, move the marker as another ttsc version does, or name
+ *    an entry that is gone: the size is unknown and the entries are read.
+ *    Nothing is written through the link. Let another build publish and pass
+ *    while a pass runs: the next sum holds its binary, and no binary twice.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped collector runs over real directories; the surviving names and the recorded pass time are compared.
  * @evidence contracts/testing.md#independent-expectations Entry sizes and ages are authored in bytes and milliseconds, and the survivors follow from the documented limit, target and recent window by hand.
@@ -101,14 +98,14 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   prune("window");
   assert.deepEqual(entries("window"), ["first"]);
 
-  // 2. Between the target and the limit.
+  // Between the target and the limit.
   seed("between", "first", 60, 6 * minute);
   seed("between", "second", 30, 7 * minute);
   prune("between");
   assert.deepEqual(entries("between"), ["first", "second"]);
   assert.equal(passed("between"), `${now}\n`);
 
-  // 3. Still over the limit.
+  // 2. Still over the limit.
   const used = seed("over", "used", 120, 7 * minute);
   seed("over", "idle", 20, 6 * minute);
   prune("over", { protectedEntries: [used] });
@@ -123,7 +120,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   prune("refused");
   assert.deepEqual(entries("refused"), ["kept"]);
 
-  // 4. No use record.
+  // No use record.
   const date = (file: string, age: number): void => {
     const time = new Date(now - age);
     fs.utimesSync(file, time, time);
@@ -150,7 +147,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
     "windows-fresh",
   ]);
 
-  // 5. Coordination directories are no binaries.
+  // 3. Coordination directories are no binaries.
   const coordination = ["gone.lock", "gone.lock.v2", "gone.lock.other"].map(
     (name) => directory("locks", name),
   );
@@ -158,7 +155,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   prune("locks", { maxBytes: 0, targetBytes: 0 });
   assert.deepEqual(coordination.map(fs.existsSync), [true, true, true]);
 
-  // 6. An entry in use that this cache does not hold.
+  // An entry in use that this cache does not hold.
   const outside = directory("elsewhere", "entry");
   for (const cache of ["outside", "linked"]) {
     seed(cache, "old", 20, 31 * day);
@@ -177,7 +174,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   prune("outside");
   assert.deepEqual(entries("outside"), []);
 
-  // 7. A build adds its binary to what the last pass left.
+  // 4. A build adds its binary to what the last pass left.
   const count = (
     cache: string,
     added: string,
@@ -206,7 +203,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
   assert.deepEqual(publish("sixth", 20, 10 * minute), collected);
   assert.deepEqual(entries("grown"), ["fifth", "fourth", "sixth"]);
 
-  // 8. A size that may be too low is not known.
+  // A size that may be too low is not known.
   const outer = path.join(root, "outer-size");
   for (const [cache, spoil] of [
     ["cut", (size) => fs.appendFileSync(size, "+9")],
@@ -239,7 +236,7 @@ export function test_pruneplugincacheroot_evicts_by_size_and_last_use(): void {
     "an entry that cannot be read",
   );
 
-  // 9. Another build publishes and passes after this pass read the entries.
+  // Another build publishes and passes after this pass read the entries.
   const first = seed("busy", "first", 40, 9 * minute);
   fs.mkdirSync(path.join(root, "busy", "gone.lock.v3", "retired"), {
     recursive: true,

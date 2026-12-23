@@ -16,12 +16,12 @@ type Reading = PluginBuildEnvironmentWitness.Record;
  * different ones simply replaced the earlier, the result would match the disk
  * and be kept, although a part of it was computed from what is gone.
  *
- * 1. Join readings that agree and readings that differ.
- * 2. Read an executable twice into one record, unchanged and changed.
- * 3. Offer a clock that can date the executable to a record of its bytes.
- * 4. Ask whether an earlier reading covers a new one.
- * 5. Keep the last state each path was seen in, for the comparison of a retry.
- * 6. Join two states of a file whose change time or modification time moved.
+ * 1. Join readings that agree and readings that differ. Read an executable twice
+ *    into one record, unchanged and changed.
+ * 2. Offer a clock that can date the executable to a record of its bytes.
+ * 3. Ask whether an earlier reading covers a new one.
+ * 4. Keep the last state each path was seen in, for the comparison of a retry.
+ *    Join two states of a file whose change time or modification time moved.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls PluginBuildEnvironmentWitness.join, executableDigest, holds, hasChanged, covers and retainForRecovery.
  * @evidence contracts/testing.md#independent-expectations The variables and the file bytes are authored, so whether a record can hold follows from them; every verdict is a literal.
@@ -61,7 +61,7 @@ export function test_build_environment_readings_are_joined_without_lending_proof
       assert.equal(holdsUnder(joined, { A, B: "2" }), false);
   }
 
-  // 2. The bytes of two reads are one proof only when they are equal.
+  // The bytes of two reads are one proof only when they are equal.
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-witness-"));
   const tool = path.join(root, "tool");
   const digest = (bytes: string) =>
@@ -80,14 +80,14 @@ export function test_build_environment_readings_are_joined_without_lending_proof
   fs.writeFileSync(tool, "first");
   assert.equal(holds(moved), false);
 
-  // 3. Once a clock can date the file, its bytes are no longer read for proof.
+  // 2. Once a clock can date the file, its bytes are no longer read for proof.
   const { ctimeNs, dev } = fs.statSync(tool, { bigint: true });
   const dated = (reference: bigint): boolean =>
     holds(bytes, undefined, undefined, new Map([[dev, reference]]));
   assert.equal(dated(ctimeNs), true);
   assert.equal(dated(ctimeNs + 10n ** 12n), false);
 
-  // 4. An earlier reading speaks for a new one that asks nothing else.
+  // 3. An earlier reading speaks for a new one that asks nothing else.
   const prior = variables({ A: "1", B: "2" });
   assert.equal(covers(prior, variables({ A: "1" })), true);
   assert.equal(covers(prior, prior), true);
@@ -96,7 +96,7 @@ export function test_build_environment_readings_are_joined_without_lending_proof
   requireToolchainProbe(prior);
   assert.equal(covers(prior, variables({ A: "1" })), false);
 
-  // 5. A refusal names a path to watch and hides no state seen before it.
+  // 4. A refusal names a path to watch and hides no state seen before it.
   const seen: Reading = new Map();
   add(seen, tool);
   const state = seen.get(tool);
@@ -116,7 +116,7 @@ export function test_build_environment_readings_are_joined_without_lending_proof
     assert.deepEqual([...kept], [[tool, expected]]);
   }
 
-  // 6. A state is device, inode, mode, size, modification and change time.
+  // A state is device, inode, mode, size, modification and change time.
   const [device, inode, mode, size, written, changed] = state!.split(":");
   const file = [device, inode, mode, size];
   const present = [...file, written, changed].join(":");

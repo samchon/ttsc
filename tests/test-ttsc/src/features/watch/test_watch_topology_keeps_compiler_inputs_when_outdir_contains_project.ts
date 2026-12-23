@@ -23,12 +23,12 @@ const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
  * that exclusion there leaves no watcher of a source's directory on POSIX and
  * no tracked-file match behind the recursive watcher on Windows.
  *
- * 1. Model output at the project root and prove source edits remain live.
- * 2. Model output at the project's parent and prove the same boundary.
- * 3. Put a source inside a descendant output directory and retain it.
- * 4. Keep a product-only output subtree unchanged.
- * 5. Keep the no-emit lane unchanged.
- * 6. In every case, keep an authored JavaScript output-shaped path quiet.
+ * 1. Model output at the project root and prove source edits remain live. Model
+ *    output at the project's parent and prove the same boundary.
+ * 2. Put a source inside a descendant output directory and retain it.
+ * 3. Keep a product-only output subtree unchanged. Keep the no-emit lane
+ *    unchanged.
+ * 4. In every case, keep an authored JavaScript output-shaped path quiet.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology consumes five authored output layouts and explicitly supplied source membership: a source edit reaches the compiler lane, authored JavaScript attention adds no compiler change, and declared project inputs inside overlapping output trees still report. No compiler emits these files; the no-emit control has no inferred JavaScript product.
  * @evidence contracts/testing.md#independent-expectations Authored outDir values, explicit main.ts membership and literal declared-input/output-shaped paths define the source-unit inputs. Compiler change count stays equal after the JavaScript write and project count rises after the declared edit, independently of topology output.

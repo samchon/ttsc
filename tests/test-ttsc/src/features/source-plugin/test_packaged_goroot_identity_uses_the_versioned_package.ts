@@ -13,12 +13,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * unrelated Go root must use its own content identity.
  *
  * 1. Describe two installs of one platform package with the same SDK version.
- * 2. Compare their identities, also through a directory link, and verify the
+ *    Compare their identities, also through a directory link, and verify the
  *    reader only touches two files.
- * 3. Change the version inputs and offer a foreign or unreadable root.
- * 4. Take away each part of the identity, one at a time, and require a witness of
+ * 2. Change the version inputs and offer a foreign or unreadable root.
+ * 3. Take away each part of the identity, one at a time, and require a witness of
  *    the refusal.
- * 5. Put a directory, and a link to a device, in the place of either file, and
+ * 4. Put a directory, and a link to a device, in the place of either file, and
  *    require that no byte is read.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the packaged SDK identity reader over real package manifests and SDK paths. The file reader records and delegates each byte read to Node, and the real witness detects a written version file or manifest.

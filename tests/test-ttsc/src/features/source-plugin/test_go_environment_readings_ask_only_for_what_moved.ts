@@ -20,11 +20,11 @@ import type { answerCommands } from "../../internal/answerCommands";
  * name taken over without a check would prove an answer by the wrong file.
  *
  * 1. Read with a known, a recorded, an unknown, a wrong and a never resting name,
- *    and count the questions.
- * 2. Ask for the launcher's own version again after each thing it depends on.
- * 3. Record an answer, serve it, and refuse to start Go.
- * 4. Store answers of a wrong shape, and one whose witness does not hold.
- * 5. Report observations inside, beside and after a load that ends in an error.
+ *    and count the questions. Ask for the launcher's own version again after
+ *    each thing it depends on.
+ * 2. Record an answer, serve it, and refuse to start Go.
+ * 3. Store answers of a wrong shape, and one whose witness does not hold.
+ * 4. Report observations inside, beside and after a load that ends in an error.
  *
  * @evidence contracts/testing.md#behavioral-verification GoEnvironmentReading and WitnessedLoadAnswers run whole over a real record store.
  * @evidence contracts/testing.md#independent-expectations The number of questions follows from which input the row moves; names and answers are authored.
@@ -114,7 +114,7 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
   assert.equal(PluginBuildEnvironmentWitness.holds(restless.witness), false);
   go.reply = () => undefined;
 
-  // 2. Without GOTOOLCHAIN the launcher must state its own version once.
+  // Without GOTOOLCHAIN the launcher must state its own version once.
   const free: NodeJS.ProcessEnv = { GOENV: "off" };
   for (const [name, env, directory, asked, change] of [
     ["first", free, module, 2, undefined],
@@ -137,7 +137,7 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
     assert.equal(reading.witness.has(go.binary), true, name);
   }
 
-  // 3. A caller can still refuse the tool before it starts.
+  // 2. A caller can still refuse the tool before it starts.
   const recorded = (env: NodeJS.ProcessEnv, beforeGo: () => void) =>
     go.record(() =>
       GoEnvironmentReading.recorded(
@@ -172,7 +172,7 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
   );
   assert.equal(go.commands.length, refused);
 
-  // 4. A record is served whole or not at all.
+  // 3. A record is served whole or not at all.
   const settings = path.join(root, "settings");
   const witness: PluginBuildEnvironmentWitness.Record = new Map();
   PluginBuildEnvironmentWitness.add(witness, settings);
@@ -209,7 +209,7 @@ export function test_go_environment_readings_ask_only_for_what_moved(): void {
   WitnessedLoadAnswers.write(store, "unit", "late", "kept", witness);
   assert.equal(PluginLoadAnswers.read(store, "unit", "late"), undefined);
 
-  // 5. What lies in the working directory belongs to its own owner.
+  // 4. What lies in the working directory belongs to its own owner.
   const seen: [string, string[]][] = [];
   const observing =
     (name: string) =>

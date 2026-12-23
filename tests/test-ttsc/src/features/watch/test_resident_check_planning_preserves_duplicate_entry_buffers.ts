@@ -13,12 +13,12 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  *
  * 1. Plan two identical synthetic check entries and require one shared key.
  * 2. Buffer one cycle and consume only the first entry (as if it failed before the
- *    second entry ran).
- * 3. Buffer the next cycle and require the deferred entry to retain both
- *    transitions while the first entry receives only the new transition.
- * 4. Gather names up to the limit and past it, and require an invalidation only
+ *    second entry ran). Buffer the next cycle and require the deferred entry to
+ *    retain both transitions while the first entry receives only the new
+ *    transition.
+ * 3. Gather names up to the limit and past it, and require an invalidation only
  *    for the latter (samchon/ttsc#2877).
- * 5. Contrast nonresident and transform entries with empty/singleton plans.
+ * 4. Contrast nonresident and transform entries with empty/singleton plans.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls planResidentCheckEntries, bufferResidentCheckEntryRequests and takeResidentCheckEntryRequest to preserve separate entry positions and change delivery despite equal process keys.
  * @evidence contracts/testing.md#independent-expectations Literal initial/next path lists establish exactly what each independently indexed entry receives. Duplicate-path union, sticky invalidation and compiler-argument key differences follow the delivery/process-identity contract rather than mirroring key construction.

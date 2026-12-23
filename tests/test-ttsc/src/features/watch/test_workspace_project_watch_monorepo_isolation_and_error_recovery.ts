@@ -408,8 +408,8 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
   );
   await syncWatch.close();
 
-  // 5. Concurrent close() mid-checksAsync and mid-settle must spawn ZERO post-close
-  //    sessions or topologies and emit zero spurious shutdown stderr for queued siblings.
+  // Concurrent close() mid-checksAsync and mid-settle must spawn ZERO post-close
+  // sessions or topologies and emit zero spurious shutdown stderr for queued siblings.
   for (const rejectInFlight of [false, true]) {
     let createdSessions = 0;
     let createdTopologies = 0;
@@ -625,9 +625,9 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
     assert.equal(settleCreatedSessions, 0);
   }
 
-  // 6. verify() after a synchronous first check refreshes unit.topology when
-  //    programFiles grow quietly, and also fires onChange() when the result
-  //    (status/stdout) changed too, unless close() lands during refresh.
+  // verify() after a synchronous first check refreshes unit.topology when
+  // programFiles grow quietly, and also fires onChange() when the result
+  // (status/stdout) changed too, unless close() lands during refresh.
   const initialB: TtscBuildResult = {
     diagnostics: [],
     programFiles: [pkgB.indexTs],

@@ -13,9 +13,9 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  *
  * 1. Admit a BOM-decoded source, raw host input and absent candidates.
  * 2. Contrast directory membership, content changes and missing proof.
- * 3. Refuse a changed, newly set or newly unset recorded environment read.
- * 4. Refuse producer-declared incompleteness and unsupported native codecs.
- * 5. Admit inputs given by hash and place alone, and what a caller has seen.
+ * 3. Refuse a changed, newly set or newly unset recorded environment read. Refuse
+ *    producer-declared incompleteness and unsupported native codecs.
+ * 4. Admit inputs given by hash and place alone, and what a caller has seen.
  *
  * @evidence contracts/testing.md#behavioral-verification Production admission reads real files and compares authored witnesses; equivalent compiler text with different BOM bytes stays valid until the independent raw host witness is supplied, while source changes, candidate creation and directory members invalidate reuse. A recorded environment read admits only the build environment that still has its value or absence.
  * @evidence contracts/testing.md#independent-expectations Standard SHA-256 of authored text and raw bytes supplies the two distinct witness codecs. Literal existence, sorted members and failure markers define expectations without calling a product hash helper. Environment expectations are the literal recorded values and authored environments.

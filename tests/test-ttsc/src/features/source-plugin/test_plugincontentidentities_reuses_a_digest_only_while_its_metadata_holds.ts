@@ -19,21 +19,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * reading: a reused record returns the corrupted value, a fresh one does not.
  *
  * 1. Record a module's digest, corrupt it, and reopen the store as a new process
- *    would; unchanged separable metadata must return the record.
- * 2. Rewrite identical bytes, edit, add, rename and remove files; each must read
- *    the content again and match an independent digest.
- * 3. Give a file a stamp the reference cannot separate; the record must be neither
- *    trusted nor rewritten.
- * 4. Refuse a store whose root lies inside a plugin source.
- * 5. Hand the store a second reference for another device; it must ask for it only
+ *    would; unchanged separable metadata must return the record. Rewrite
+ *    identical bytes, edit, add, rename and remove files; each must read the
+ *    content again and match an independent digest.
+ * 2. Give a file a stamp the reference cannot separate; the record must be neither
+ *    trusted nor rewritten. Refuse a store whose root lies inside a plugin
+ *    source.
+ * 3. Hand the store a second reference for another device; it must ask for it only
  *    when a proof needs one, once per store, and keep its own reference.
- * 6. Mint the references of the other devices from temporary directories on a
+ * 4. Mint the references of the other devices from temporary directories on a
  *    covered device, on one that refuses, and twice on a new one, with a
- *    project whose own device is covered and one whose is not.
- * 7. List the directories a mint considers by itself. The unit worker's
- *    environment names its own folder alone, so a second drive or `/tmp` never
- *    appears.
- * 8. Mint the real reference from a private directory every mint reuses.
+ *    project whose own device is covered and one whose is not. List the
+ *    directories a mint considers by itself. The unit worker's environment
+ *    names its own folder alone, so a second drive or `/tmp` never appears.
+ *    Mint the real reference from a private directory every mint reuses.
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
  * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Authored devices and stamps of the second reference decide which proofs separate.

@@ -26,10 +26,9 @@ import { answerCommands } from "../../internal/answerCommands";
  *    parent directory; compare every command and what Go finds on disk.
  * 2. End the build in every way Go can end it, and build again.
  * 3. Edit a source and exchange the toolchain while the build runs.
- * 4. Refuse the layouts a contributor merge would overwrite.
- * 5. Refuse a cache inside a source, end a load's epoch, and compare what a
- *    compile, an adoption and a compile after a counted one remove from the
- *    cache.
+ * 4. Refuse the layouts a contributor merge would overwrite. Refuse a cache inside
+ *    a source, end a load's epoch, and compare what a compile, an adoption and
+ *    a compile after a counted one remove from the cache.
  *
  * @evidence contracts/testing.md#behavioral-verification buildSourcePlugin runs whole: key, scratch copies, lock, publication and reuse on real files. The authored build reads the scratch workspace as Go would and writes what it found there as the binary, so the published bytes show which sources reached Go.
  * @evidence contracts/testing.md#independent-expectations The commands, flags, variables and messages are literals. The parent module's text is written once in its source and expected in the binary.
@@ -527,7 +526,7 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     );
   }
 
-  // 5. The cache is no part of a source, whichever way the build reads it.
+  // The cache is no part of a source, whichever way the build reads it.
   for (const cache of ["parent/child/cache", "parent/cache"]) {
     assert.throws(() => build(cache), /lies inside the plugin source/, cache);
     assert.deepEqual([builds().length, published(cache)], [0, []], cache);

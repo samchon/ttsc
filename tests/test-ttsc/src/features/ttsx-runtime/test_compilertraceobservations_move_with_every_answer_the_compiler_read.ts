@@ -22,16 +22,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    past a missing candidate, a package, a manifest imported as JSON, `types:
  *    ["*"]`, an excluded directory and a referenced project.
  * 2. Make one change at a time and replay: the replay names the moved input, or
- *    nothing.
- * 3. Replay an unread manifest edit without the projections: it moves.
- * 4. Record without `types`, whose type roots the compiler never lists, and with
- *    `--types` restated, which leaves nothing recorded.
- * 5. Add a JavaScript file without `allowJs`, with an inherited one and with a
- *    restated one: only the first record holds (samchon/ttsc#2460).
- * 6. Link the source directory twice into itself: the walk ends there, and a link
- *    that comes to lead to an equal copy moves (samchon/ttsc#2473).
- * 7. Refer to a project whose source root is derived: a source beside that root
- *    moves it, and the recording and the replay parse each config once
+ *    nothing. Replay an unread manifest edit without the projections: it moves.
+ * 3. Record without `types`, whose type roots the compiler never lists, and with
+ *    `--types` restated, which leaves nothing recorded. Add a JavaScript file
+ *    without `allowJs`, with an inherited one and with a restated one: only the
+ *    first record holds (samchon/ttsc#2460).
+ * 4. Link the source directory twice into itself: the walk ends there, and a link
+ *    that comes to lead to an equal copy moves (samchon/ttsc#2473). Refer to a
+ *    project whose source root is derived: a source beside that root moves it,
+ *    and the recording and the replay parse each config once
  *    (samchon/ttsc#2456).
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads an authored report over real files, and the production replay judges real edits; the returned path is the verdict.

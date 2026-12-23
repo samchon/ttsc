@@ -16,12 +16,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Collect missing and empty coordination directories without creating records.
  * 2. Compare fresh, exactly-at-grace and expired records across owner identities.
- * 3. Age the same retained synthetic lease by two hours and require its removal.
- * 4. Remove completed records immediately and apply age policy to malformed JSON.
- * 5. Keep a record from the future for one ordinary grace period from now, and
- *    leave a file outside the cache that shares its inode as it is.
- * 6. Refuse a linked cache and a linked coordination directory. Finish a record
- *    whose removal is refused: it starts no refresher and is collected at once.
+ *    Age the same retained synthetic lease by two hours and require its
+ *    removal.
+ * 3. Remove completed records immediately and apply age policy to malformed JSON.
+ * 4. Keep a record from the future for one ordinary grace period from now, and
+ *    leave a file outside the cache that shares its inode as it is. Refuse a
+ *    linked cache and a linked coordination directory. Finish a record whose
+ *    removal is refused: it starts no refresher and is collected at once.
  *    Finish records beside another task's native guard: they go as usual. Keep
  *    a record whose age cannot be read.
  *

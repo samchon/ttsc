@@ -20,7 +20,7 @@ import { answerCommands } from "../../internal/answerCommands";
  * 3. Find the helper and the manifest in an installed platform package of either
  *    system, and refuse a package that names no digest.
  * 4. Read the usage receipt of a finished build, and refuse every malformed one.
- * 5. Record and seal a publisher build: the exact commands, and every refusal.
+ *    Record and seal a publisher build: the exact commands, and every refusal.
  *
  * @evidence contracts/testing.md#behavioral-verification The production selection, usage, recording and sealing run over real files; the answers of the helper and of Go stand in the place of their processes.
  * @evidence contracts/testing.md#independent-expectations The helper's flags and receipts are those its Go program declares, the `go list` template is Go's, and the manifest digest is computed here from the written bytes.

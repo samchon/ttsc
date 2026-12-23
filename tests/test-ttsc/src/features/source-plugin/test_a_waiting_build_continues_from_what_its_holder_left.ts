@@ -27,14 +27,13 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * and a long build without signs of life loses its lock to another container.
  *
  * 1. Lock the key, start a second build, and let the holder act while that build
- *    waits, before or after the wait reads the lock.
- * 2. Require the number of builds, the binary, its one reader, the reports and a
- *    free key.
- * 3. Take the binary again as a registered reader: beside a holder, refused, and
+ *    waits, before or after the wait reads the lock. Require the number of
+ *    builds, the binary, its one reader, the reports and a free key.
+ * 2. Take the binary again as a registered reader: beside a holder, refused, and
  *    while a command still guards the key.
- * 4. Fail a build and require its own error, also when the release fails too.
- * 5. Count the threads that renew a lock: one for each build.
- * 6. Release a lock whose signs are renewed: its thread ends at once.
+ * 3. Fail a build and require its own error, also when the release fails too.
+ * 4. Count the threads that renew a lock: one for each build. Release a lock whose
+ *    signs are renewed: its thread ends at once.
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
@@ -57,7 +56,7 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
       "a build, and nothing else, renews its lock",
     );
 
-    // 6. The thread sleeps for five seconds between two renewals.
+    // 4. The thread sleeps for five seconds between two renewals.
     const lock = path.join(TestProject.tmpdir("ttsc-renewed-lock-"), "lock");
     const lease = acquireDependencyBuildLock(lock);
     assert.ok(lease);
@@ -221,7 +220,7 @@ function playBuilds(): number {
     assert.deepEqual(inspectPluginBuildLock(lockDir), { state: "released" });
   }
 
-  // 3. The first adoption registers this process as a reader.
+  // 2. The first adoption registers this process as a reader.
   const cacheDir = path.join(root, "registered");
   const lockDir = `${cacheDir}.lock`;
   const binary = path.join(cacheDir, "plugin");
@@ -282,7 +281,7 @@ function playBuilds(): number {
     assert.deepEqual([waits, ...events], [1, "validate", "touch"]);
   });
 
-  // 4. A failed build, and one whose lock cannot be released after it.
+  // 3. A failed build, and one whose lock cannot be released after it.
   for (const stuck of [false, true]) {
     const cacheDir = path.join(root, stuck ? "stuck" : "failing");
     const protocolDir = `${cacheDir}.lock.v3`;

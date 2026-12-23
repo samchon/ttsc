@@ -25,8 +25,8 @@ import { runOnListingThread } from "../../../../../packages/ttsc/src/launcher/in
  * 3. Ask where unresolved imports were sought: the trace is asked for in English,
  *    and a failure is not an empty answer.
  * 4. Let the thread answer, fail, break, end early and answer twice: the caller
- *    settles once, with that outcome, and receives data only.
- * 5. Run both questions on the answering side: each gets its operation, a failure
+ *    settles once, with that outcome, and receives data only. Run both
+ *    questions on the answering side: each gets its operation, a failure
  *    crosses as an error, and so does an answer that cannot cross.
  *
  * @evidence contracts/testing.md#behavioral-verification The production question, reader, thread owner and answering side run; the compiler and the thread are supplied.
@@ -275,7 +275,7 @@ export async function test_watch_listing_follows_every_answer_of_the_compiler():
   ] as const)
     await assert.rejects(settle(run), message);
 
-  // 5. The answering side.
+  // The answering side.
   const replies: ({ answer: unknown } | { error: unknown })[] = [];
   const operations = {
     inputs: () => [a],

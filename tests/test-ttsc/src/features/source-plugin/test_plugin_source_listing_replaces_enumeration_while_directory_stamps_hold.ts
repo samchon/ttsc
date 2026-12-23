@@ -23,14 +23,14 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *
  * 1. Prepare the identity directory, then open a store after the filesystem clock
  *    has had time to advance. The real probe must move both stamps.
- * 2. A hit records the listing its walk read.
- * 3. A held listing returns the record without listing any directory.
- * 4. A store that has not admitted the device walks, and still reuses by
+ * 2. A hit records the listing its walk read. A held listing returns the record
+ *    without listing any directory.
+ * 3. A store that has not admitted the device walks, and still reuses by
  *    signature.
- * 5. A file added in a nested directory moves that directory's stamps; the proof
- *    walks and reads the content again.
- * 6. Removing that file and setting the directory's modification time back still
- *    leaves its change stamp moved; the proof walks and reads again.
+ * 4. A file added in a nested directory moves that directory's stamps; the proof
+ *    walks and reads the content again. Removing that file and setting the
+ *    directory's modification time back still leaves its change stamp moved;
+ *    the proof walks and reads again.
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open and sourceDirectory run against a real module tree and a real cache root; the returned digest, the record on disk and the walks the proof asked for are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations pluginSourceDigest called with no store is the oracle for every fresh reading, the corrupted literal for a reused record, and the walk count is none for a replay and one whenever a directory's stamps cannot stand for its entries.

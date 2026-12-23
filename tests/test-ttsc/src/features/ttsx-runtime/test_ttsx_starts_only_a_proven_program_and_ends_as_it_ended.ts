@@ -22,15 +22,14 @@ import type { answerCommands } from "../../internal/answerCommands";
  * that runs stale code, never runs or never ends (samchon/ttsc#2350).
  *
  * 1. Run a TypeScript entry and read the program's command, environment and
- *    manifest; run it again without a compile, then without a cache.
- * 2. End the program with statuses, signals and a failed start.
- * 3. Answer the compile with errors, crashes and cut-off reports, and require the
+ *    manifest; run it again without a compile, then without a cache. End the
+ *    program with statuses, signals and a failed start.
+ * 2. Answer the compile with errors, crashes and cut-off reports, and require the
  *    next run to compile again.
- * 4. Send the launcher signals before and while the program runs, on each
- *    platform.
- * 5. Prebuild a noted dependency beside an edited entry, and stop its worker with
- *    the program, a failed compile and a signal.
- * 6. Run a JavaScript entry and refuse what no entry can run.
+ * 3. Send the launcher signals before and while the program runs, on each
+ *    platform. Prebuild a noted dependency beside an edited entry, and stop its
+ *    worker with the program, a failed compile and a signal.
+ * 4. Run a JavaScript entry and refuse what no entry can run.
  *
  * @evidence contracts/testing.md#behavioral-verification The production launcher parses, prepares, starts, stores and cleans up over real files; the compiler's answers and the operating system are passed in.
  * @evidence contracts/testing.md#independent-expectations Commands, variables, exit codes and signal orders are written out, and a program reads its own code through the manifest it was given.
@@ -99,7 +98,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   let code = "";
   const store = at(".cache/runtime-builds");
   // The first program runs until its build is stored, however long the reads of
-  // its outputs take. The builds of step 3 start from that build.
+  // its outputs take. The builds of step 2 start from that build.
   const first = new AuthoredLauncherSystem(async (request) => {
     code = loaded(request);
     while (
@@ -220,7 +219,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   });
   assert.equal(same.programs.at(-1)!.options.env!.TTSX_DISABLE_CACHE, "1");
 
-  // 2. How the program ends is how ttsx ends.
+  // How the program ends is how ttsx ends.
   const held =
     process.platform === "win32"
       ? ["SIGINT", "SIGBREAK", "SIGHUP"]
@@ -242,7 +241,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     assert.equal(system.printed.stderr, stderr);
   }
 
-  // 3. An answer that proves no complete build starts no program and is never
+  // 2. An answer that proves no complete build starts no program and is never
   // stored: the source stays the same, so a stored one would serve the next run.
   const report = (
     change: (stdout: string) => string,
@@ -368,7 +367,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     ["true", root, "true"],
   );
 
-  // 4. A signal ends the launcher only after everything is cleaned up.
+  // 3. A signal ends the launcher only after everything is cleaned up.
   edit();
   for (const platform of ["linux", "win32"] as const) {
     const names = (
@@ -431,7 +430,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     assert.deepEqual(received, [], JSON.stringify(end));
   }
 
-  // 5. What the last program served is built beside this entry's compile.
+  // What the last program served is built beside this entry's compile.
   const noting = new AuthoredLauncherSystem((request) => {
     RuntimeDependencyPrebuild.note(
       request.options.env!.TTSX_RUNTIME_RUN_DIR!,
@@ -499,7 +498,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
   );
   assert.deepEqual(shared, given, "a worker keys as its program does");
 
-  // 6. A JavaScript entry has no build of its own.
+  // 4. A JavaScript entry has no build of its own.
   const script = new AuthoredLauncherSystem(() => ({ code: 5 }));
   assert.deepEqual(
     await run(script, [...options, "--no-cache", "bin.js", "--project", "x"]),

@@ -20,22 +20,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * package install stayed unbuilt until the next save.
  *
  * 1. With a queue of eight events, hear three in one read and three in the next.
- *    Nobody is told of a loss.
- * 2. Hear six in one read. Every open watch is told once.
- * 3. Close a watch and let its unread events finish the burst. The open watch is
+ *    Nobody is told of a loss. Hear six in one read. Every open watch is told
+ *    once.
+ * 2. Close a watch and let its unread events finish the burst. The open watch is
  *    told, the closed one hears nothing, and its handle closes after the read.
- * 4. Refuse a registration for lack of watches while a closed handle still holds
+ *    Refuse a registration for lack of watches while a closed handle still holds
  *    one. The handle is released, the registration succeeds and a possible loss
- *    is told. A refusal with nothing to release, or for another reason,
- *    throws.
- * 5. Take the thread's watch of each platform: Linux counts all its watches
+ *    is told. A refusal with nothing to release, or for another reason, throws.
+ * 3. Take the thread's watch of each platform: Linux counts all its watches
  *    together, and the others use the system's own watch as it is.
- * 6. Edit a member of a watched project without any event of its own while other
+ * 4. Edit a member of a watched project without any event of its own while other
  *    entries fill the queue. The edit is reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The real gauge counts authored callbacks, and the real topology recovers the edit through the gauge's notice alone.
  * @evidence contracts/testing.md#independent-expectations The queue size, the number of callbacks per read and the edited file are authored, so whether a loss is possible is known before the gauge answers.
- * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads against six in one, an open watch against a closed one, a refusal a release cures against two it cannot. Without the gauge step 6 reports nothing.
+ * @evidence contracts/testing.md#distinguishing-cases Six callbacks over two reads against six in one, an open watch against a closed one, a refusal a release cures against two it cannot. Without the gauge step 4 reports nothing.
  * @evidence contracts/testing.md#execution-ownership The case drives the read boundary itself and uses recorded watches over a test-owned directory; no native watch opens, so it runs on every platform.
  */
 export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events =

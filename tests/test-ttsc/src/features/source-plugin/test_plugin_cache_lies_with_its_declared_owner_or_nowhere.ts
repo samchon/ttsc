@@ -14,14 +14,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * builds each plugin once per package. A linked cache directory lets a clean
  * delete files of somebody else.
  *
- * 1. Place the cache for each form of a workspace declaration.
- * 2. Name the cache and the Go cache in the options and the environment.
- * 3. Make each level of the default location a link, a file or nothing.
- * 4. Tell a refused place from a failed write, and fail a write.
- * 5. Read the timestamps a cache entry can carry.
- * 6. Mark a cache as chosen, twice and over a folder in the marker's place. Offer
- *    linked folders to each owner that writes, and require the target
- *    untouched.
+ * 1. Place the cache for each form of a workspace declaration. Name the cache and
+ *    the Go cache in the options and the environment.
+ * 2. Make each level of the default location a link, a file or nothing.
+ * 3. Tell a refused place from a failed write, and fail a write.
+ * 4. Read the timestamps a cache entry can carry. Mark a cache as chosen, twice
+ *    and over a folder in the marker's place. Offer linked folders to each
+ *    owner that writes, and require the target untouched.
  *
  * @evidence contracts/testing.md#behavioral-verification The production placement, layout check and metadata writer act on real folders, links and files.
  * @evidence contracts/testing.md#independent-expectations The owner of each layout, the refusal of each location and each timestamp are literals.
@@ -164,7 +163,7 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
       );
     });
 
-  // 2. Named places.
+  // Named places.
   check("named", (directory) => {
     fs.writeFileSync(path.join(directory, "package.json"), "{}");
     const at = (...names: string[]) => path.join(directory, ...names);
@@ -208,7 +207,7 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
       });
   });
 
-  // 3. The default location.
+  // 2. The default location.
   const unsafe = { code: "TTSC_UNSAFE_NODE_MODULES_CACHE" };
   for (const [name, prepare, expected] of [
     ["nothing installed", () => undefined, "app"],
@@ -275,7 +274,7 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
       /invalid default workspace cache layout/,
     );
 
-  // 4. A refusal and a failure.
+  // 3. A refusal and a failure.
   for (const [code, refused] of [
     ["EACCES", true],
     ["EPERM", true],
@@ -313,7 +312,7 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     ]);
   });
 
-  // 5. When an entry was used.
+  // 4. When an entry was used.
   check("timestamps", (directory) => {
     const file = path.join(directory, "stamp");
     assert.equal(SourceBuildCacheLayout.readTimestamp(file), null);
@@ -335,7 +334,7 @@ export function test_plugin_cache_lies_with_its_declared_owner_or_nowhere(): voi
     }
   });
 
-  // 6. What writes to a place checks it first.
+  // What writes to a place checks it first.
   check("marker", (directory) => {
     const cache = cacheOf(directory);
     const mark = () =>

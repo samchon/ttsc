@@ -26,12 +26,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    exact hits, case aliases, non-ASCII spellings, untracked files,
  *    member-free outputs, member-holding outputs and directories under
  *    insensitive, sensitive and unknown case policies, requiring exact plan
- *    equality.
- * 4. Use the other path grammar to check unnamed events and parent renames against
- *    the known source, with and without the index.
- * 5. Remove a directory whose only member has a name outside ASCII, and one whose
- *    index was built for another path grammar: both still held a member.
- * 6. Let files come and leave, down to the last of an extension and a directory:
+ *    equality. Use the other path grammar to check unnamed events and parent
+ *    renames against the known source, with and without the index.
+ * 4. Remove a directory whose only member has a name outside ASCII, and one whose
+ *    index was built for another path grammar: both still held a member. Let
+ *    files come and leave, down to the last of an extension and a directory:
  *    each revised index equals a new one.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises `CompilerTrackedFilesIndex.create`, `WatchPaths.pathKey` and `planCompilerDirectoryWatchEvent` directly against real temporary paths and explicit case-policy contexts.

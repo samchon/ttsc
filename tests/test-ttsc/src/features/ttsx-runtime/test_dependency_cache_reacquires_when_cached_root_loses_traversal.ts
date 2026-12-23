@@ -17,14 +17,14 @@ import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory
  * 1. Acquire below the first of two temporary directories, beside the directory of
  *    an ended process: that one goes, and the new one names this process. A
  *    second acquisition keeps the first directory.
- * 2. Remove the directory: a new one is acquired.
- * 3. On POSIX, close the directory, then its parent: a new one is acquired, in the
- *    second case below the next temporary directory.
- * 4. Offer only the project's own tree: the directory lies in the project's
+ * 2. Remove the directory: a new one is acquired. On POSIX, close the directory,
+ *    then its parent: a new one is acquired, in the second case below the next
+ *    temporary directory.
+ * 3. Offer only the project's own tree: the directory lies in the project's
  *    private installation directory, and nothing appears beside `node_modules`.
  *    A project around the kept directory gets another one, and so does one
  *    whose kept directory is reached through a link since its parent moved.
- * 5. Take the process's own directory: one exit listener appears, and running it
+ * 4. Take the process's own directory: one exit listener appears, and running it
  *    removes the directory.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production acquisition over real directories and permissions, and reads the returned path and the directory listing.
@@ -66,7 +66,7 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   assert.notEqual(second, first);
   assert.equal(path.dirname(second), primary);
 
-  // 3. So is a closed one, and a closed parent passes to the next directory.
+  // So is a closed one, and a closed parent passes to the next directory.
   if (process.platform !== "win32") {
     const closed = (location: string, probe: () => void): boolean => {
       fs.chmodSync(location, 0o600);
@@ -92,7 +92,7 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
     }
   }
 
-  // 4. The one place inside a project is its private installation directory.
+  // 3. The one place inside a project is its private installation directory.
   directory("project", "node_modules");
   const installed = acquire(undefined, [project]);
   assert.equal(
@@ -108,7 +108,7 @@ export function test_dependency_cache_reacquires_when_cached_root_loses_traversa
   fs.symlinkSync(moved, primary, "junction");
   assert.equal(path.dirname(acquire(second)), moved);
 
-  // 5. A process removes its own directory when it ends.
+  // 4. A process removes its own directory when it ends.
   const listeners = process.listeners("exit");
   const own = dependencyCacheRoot.privateRoot(project);
   assert.equal(dependencyCacheRoot.privateRoot(project), own);

@@ -17,12 +17,12 @@ import { RuntimeDependencyPrebuild } from "../../../../../packages/ttsc/src/laun
  * 1. Start with no record: the reference is seeded only under the export condition
  *    that loads its TypeScript, and never by a prebuild worker.
  * 2. Remember an empty run for each way a signal ends one: the first-run state
- *    remains.
- * 3. Remember a completed empty run, then start again: no worker starts.
- * 4. Remember a project for another entry of the config: each entry and each
+ *    remains. Remember a completed empty run, then start again: no worker
+ *    starts.
+ * 3. Remember a project for another entry of the config: each entry and each
  *    plugin policy keeps its own answer, and a project that is gone is
  *    skipped.
- * 5. Remember an equal list: its record keeps its file and gets a new use time.
+ * 4. Remember an equal list: its record keeps its file and gets a new use time.
  *    Any other record is replaced (samchon/ttsc#2459).
  *
  * @evidence contracts/testing.md#behavioral-verification The production prebuild reads and writes its records and selects the projects. The selection is observed from the manifest a start writes only when it has projects.
@@ -161,7 +161,7 @@ export async function test_dependency_prebuild_treats_an_empty_list_as_an_answer
       "each entry keeps the list of its own last run",
     );
 
-    // 5. Only a list that differs from its record is written.
+    // 4. Only a list that differs from its record is written.
     const inode = (file: string): bigint =>
       fs.statSync(file, { bigint: true }).ino;
     const listed = JSON.stringify(

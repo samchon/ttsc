@@ -14,13 +14,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * because replacing it with a file changes discovery.
  *
  * 1. Create a project whose package.json is a directory below a workspace that
- *    holds a real manifest.
- * 2. Load the project plugins from its tsconfig.
- * 3. Require no native plugins, both candidates among the host inputs and content
+ *    holds a real manifest. Load the project plugins from its tsconfig.
+ * 2. Require no native plugins, both candidates among the host inputs and content
  *    hashes matching the authored manifest bytes and directory marker.
- * 4. Replace the nearer directory with a manifest and require discovery to stop
+ * 3. Replace the nearer directory with a manifest and require discovery to stop
  *    there.
- * 5. Cut that manifest short and require an error that names it, for its reader
+ * 4. Cut that manifest short and require an error that names it, for its reader
  *    rarely wrote the file.
  *
  * @evidence contracts/testing.md#behavioral-verification Discovery reports no plugins and records the nearer directory plus ancestor manifest with exact fingerprints; replacing the directory with a regular manifest removes the unconsulted ancestor from host inputs and proofs.

@@ -12,13 +12,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * A key that misses one source serves a stale binary, and a key that takes in
  * how a source was named builds the same binary twice (#625).
  *
- * 1. Write a plugin, one overlay and two contributors, and take their key.
- * 2. Edit one file at a time, require another key, then restore the file and
- *    require the first key again.
- * 3. Name the same sources in other ways, and require the first key.
- * 4. Give a contributor another name, trade the sources of two, and ask for the
+ * 1. Write a plugin, one overlay and two contributors, and take their key. Edit
+ *    one file at a time, require another key, then restore the file and require
+ *    the first key again.
+ * 2. Name the same sources in other ways, and require the first key.
+ * 3. Give a contributor another name, trade the sources of two, and ask for the
  *    ownership of packages, and require another key for each.
- * 5. Change one Go setting, the entry or a version at a time, and require another
+ * 4. Change one Go setting, the entry or a version at a time, and require another
  *    key. Move the scratch folders, and require the first key.
  *
  * @evidence contracts/testing.md#behavioral-verification Each edit of the Go source, of an embedded data file, of a nested package, of a package under vendor, lib, dist or build, of the overlay or of a contributor moves the key, and its restoration brings the first key back.

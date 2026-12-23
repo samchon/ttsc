@@ -18,10 +18,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Require false, empty and all-disabled explicit inputs to remain absent, and
  *    mixed or implicitly enabled inputs to remain present.
  * 2. Resolve omitted inputs from configured and automatic entries, including
- *    ordinary absence and disabled automatic markers.
- * 3. Require malformed automatic markers to throw their literal diagnostics.
- * 4. Leave out a tsconfig entry of the language service, and keep every other one.
- * 5. Retain one default automatic strip entry from an own or ancestor manifest; a
+ *    ordinary absence and disabled automatic markers. Require malformed
+ *    automatic markers to throw their literal diagnostics.
+ * 3. Leave out a tsconfig entry of the language service, and keep every other one.
+ * 4. Retain one default automatic strip entry from an own or ancestor manifest; a
  *    configured entry for that package replaces it and preserves configFile.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual hasProjectPluginEntries export consumes full readProjectConfig results and native temporary manifests. Explicit selections bypass an automatic marker that throws when omitted; configured and discovered enabled entries return true without descriptor execution, and malformed discovered markers remain errors.

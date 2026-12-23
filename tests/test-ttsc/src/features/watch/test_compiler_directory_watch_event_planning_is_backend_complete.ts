@@ -19,15 +19,15 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *    also after an input disappeared, and require every surviving tracked input
  *    to change, with a refresh; plan a named change of an untracked file and
  *    require a refresh only.
- * 2. Contrast missing/empty members and an outside root.
- * 3. For named untracked paths, refresh only for compiler-readable names,
- *    member-holding paths, member-proven mapper extensions and directories a
- *    backend may not descend into (#1865).
- * 4. On Windows and Linux, refresh for a content change of a surviving untracked
+ * 2. Contrast missing/empty members and an outside root. For named untracked
+ *    paths, refresh only for compiler-readable names, member-holding paths,
+ *    member-proven mapper extensions and directories a backend may not descend
+ *    into (#1865).
+ * 3. On Windows and Linux, refresh for a content change of a surviving untracked
  *    file only when its times do not precede the listing's start (#2015,
  *    #2018), and for a Linux directory. On macOS, whose FSEvents stream can
  *    report a copy as change, and on other platforms, keep the name rules.
- * 5. Create a directory: what it holds decides between a refresh and watching it,
+ * 4. Create a directory: what it holds decides between a refresh and watching it,
  *    except below `@types` and where members lie, which nobody looks into.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual directory-event planner for named content changes, replacements and unnamed notifications, checking exact change and refresh plans.

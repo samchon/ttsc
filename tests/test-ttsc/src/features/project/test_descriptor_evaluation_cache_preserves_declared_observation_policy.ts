@@ -18,8 +18,8 @@ import { declaresHostInputReads } from "../../../../../packages/ttsc/src/plugin/
  * 1. Contrast declaration presence and key coverage with value validation.
  * 2. Publish authored observations and change content, candidates and targets.
  * 3. Refuse incomplete/conflicting proofs and malformed or unreadable entries.
- * 4. Require a stored entry to name each ordinary input once.
- * 5. Write into a default workspace store, which is marked before its first entry,
+ *    Require a stored entry to name each ordinary input once.
+ * 4. Write into a default workspace store, which is marked before its first entry,
  *    and age an entry that only a hit may date again.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual declaresHostInputReads and PluginDescriptorEvaluationCache.write/read on private files. Literal declaration booleans, exact returned evaluations, absent publication and null misses distinguish declaration, persistence and currentness.

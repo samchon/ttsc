@@ -17,14 +17,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * adverse order itself.
  *
  * 1. Leave the lock with an owner that ended, and let contenders A and B observe
- *    it before either acts.
- * 2. Let A recover and take the lock: B's recovery and acquisition both fail.
- * 3. Retire A's generation, let B take the lock, and let A release late, with its
+ *    it before either acts. Let A recover and take the lock: B's recovery and
+ *    acquisition both fail.
+ * 2. Retire A's generation, let B take the lock, and let A release late, with its
  *    tombstone and after that was given up: B still holds it, and B's own
  *    release succeeds.
- * 4. Require every spent step to fail on the free lock, with the first
+ * 3. Require every spent step to fail on the free lock, with the first
  *    generation's tombstone kept for its live observer and B's collected.
- * 5. Remove the owner record of a held generation: it is held for 30 seconds and
+ * 4. Remove the owner record of a held generation: it is held for 30 seconds and
  *    recoverable then. Keep a lock whose directory cannot be read.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production acquire, inspect, reclaim and release over one real lock directory and reads their answers and the tombstones.
@@ -59,7 +59,7 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
     return observed.fence;
   });
 
-  // 2. Only the first recovery succeeds.
+  // Only the first recovery succeeds.
   assert.equal(reclaimDependencyBuildLock(lock, a!), true);
   const first = acquireDependencyBuildLock(lock);
   assert.ok(first !== null);
@@ -67,7 +67,7 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.equal(acquireDependencyBuildLock(lock), null);
   assert.equal(holder(), first.generation);
 
-  // 3. A's late release meets B's lock.
+  // 2. A's late release meets B's lock.
   assert.equal(reclaimDependencyBuildLock(lock, first), true);
   const successor = acquireDependencyBuildLock(lock);
   assert.ok(successor !== null);
@@ -83,7 +83,7 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.equal(holder(), successor.generation);
   assert.equal(releaseDependencyBuildLock(lock, successor), true);
 
-  // 4. Nothing is left to act on.
+  // 3. Nothing is left to act on.
   assert.deepEqual(inspectDependencyBuildLock(lock, Date.now()), {
     state: "released",
   });
@@ -92,7 +92,7 @@ export function test_dependency_lock_corpus_preserves_dead_owner_and_successor_f
   assert.equal(retired(seed.generation), true);
   assert.equal(retired(successor.generation), false);
 
-  // 5. A generation without its owner record is given up once it is old.
+  // 4. A generation without its owner record is given up once it is old.
   const unnamed = acquireDependencyBuildLock(lock);
   assert.ok(unnamed !== null);
   fs.rmSync(file);

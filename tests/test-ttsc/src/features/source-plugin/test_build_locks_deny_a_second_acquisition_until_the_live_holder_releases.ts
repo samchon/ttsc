@@ -21,22 +21,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * test_plugin_lock_protocol_initialization_preserves_existing_layouts.
  *
  * 1. Acquire each protocol's lease and assert a second acquisition is denied.
- * 2. Release each holder in finally.
- * 3. Assert each protocol admits a new lease and release those controls.
- * 4. Retire a plugin generation, then reject its stale release/reclaim and a
+ *    Release each holder in finally. Assert each protocol admits a new lease
+ *    and release those controls.
+ * 2. Retire a plugin generation, then reject its stale release/reclaim and a
  *    vanished legacy fence while a successor remains active.
- * 5. Let a successor take the lock between the two looks of one observation, and
+ * 3. Let a successor take the lock between the two looks of one observation, and
  *    require the successor. An id that stays invalid is refused. Then let the
  *    generation, or the whole root, vanish while an observer writes its record:
  *    the lock is released, and no candidate stays.
- * 6. In both protocols, let a blocked holder's signs be renewed by one thread,
+ * 4. In both protocols, let a blocked holder's signs be renewed by one thread,
  *    then require a holder whose pid runs again as another process to be
  *    abandoned (samchon/ttsc#2245), and its file not to stay open. A holder
- *    without a thread withdraws the promise of signs.
- * 7. In both protocols, empty the records of a held generation as a power loss
- *    does. Two observers must agree on its fence, the key must be free after
- *    one reclamation, and the other must not touch the successor
- *    (samchon/ttsc#2297).
+ *    without a thread withdraws the promise of signs. In both protocols, empty
+ *    the records of a held generation as a power loss does. Two observers must
+ *    agree on its fence, the key must be free after one reclamation, and the
+ *    other must not touch the successor (samchon/ttsc#2297).
  *
  * @evidence contracts/testing.md#behavioral-verification Actual plugin and dependency lock admission return null while a live generation occupies current, then admit post-release leases. Plugin-only reclamation retires one observed generation; its delayed release and second captured fence cannot retire the successor. A removed legacy path's fence likewise leaves a v3 successor active.
  * @evidence contracts/testing.md#independent-expectations Owning leases establish current occupancy. Literal true/false retirement results, exact successor fence, released classification and both retained generation paths distinguish ownership from pathname reuse. A real current-PID legacy record establishes the separate namespace input; no filesystem errors are injected.

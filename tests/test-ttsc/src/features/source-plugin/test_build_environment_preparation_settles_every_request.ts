@@ -21,12 +21,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Ask for one directory by two spellings, again, and afresh.
  * 2. Let a queue of requests meet a failed reading, a failed worker, one that
  *    ends, one that takes no message and one that cannot start.
- * 3. Change a variable and a witnessed file between a question and its answer.
- * 4. End the worker between two requests.
- * 5. Prove two directories by one check of the file they share.
- * 6. Answer with an executable, for a scope that is not the working directory of
- *    the process: assert that the clock probe goes into the scope's
- *    installation.
+ * 3. Change a variable and a witnessed file between a question and its answer. End
+ *    the worker between two requests.
+ * 4. Prove two directories by one check of the file they share. Answer with an
+ *    executable, for a scope that is not the working directory of the process:
+ *    assert that the clock probe goes into the scope's installation.
  *
  * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run; only the worker is an emitter the case answers for.
  * @evidence contracts/testing.md#independent-expectations Each answer is a literal of the case, and the number of questions and workers follows from what the case ended.
@@ -164,7 +163,7 @@ export async function test_build_environment_preparation_settles_every_request()
     assert.equal(await again, name, "a refused request can be repeated");
   }
 
-  // 4. Nobody waits for an idle worker that ends.
+  // Nobody waits for an idle worker that ends.
   last.emit("error", new Error("idle"));
   last.emit("exit", 1);
   const revived = prepare("revived");
@@ -173,7 +172,7 @@ export async function test_build_environment_preparation_settles_every_request()
   answer(workers[4]!, "revived");
   assert.equal(await revived, "revived");
 
-  // 5. One observation of the shared file proves both.
+  // 4. One observation of the shared file proves both.
   const names = ["file", "revived", "absent", "file"];
   const start = PluginBuildEnvironmentWitness.observations();
   assert.deepEqual(
@@ -186,7 +185,7 @@ export async function test_build_environment_preparation_settles_every_request()
   );
   assert.equal(PluginBuildEnvironmentWitness.observations() - start, 1);
 
-  // 6. The clock is read in the installation of the scope.
+  // The clock is read in the installation of the scope.
   const clocks = at("node_modules/.cache/ttsc/temp");
   fs.mkdirSync(at("node_modules"));
   const clocked = prepare("clocked");

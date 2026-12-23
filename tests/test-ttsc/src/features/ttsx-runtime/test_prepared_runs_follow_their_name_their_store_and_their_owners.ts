@@ -20,9 +20,9 @@ import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
  *    outside its project, also while the compiler's manifest goes, one of a
  *    project without output, one without output of its own, and a watch.
  *    Collect the default cache alone.
- * 3. Fail a build while another process owns its run, then fail it alone.
- * 4. Let the compiler write outputs without reporting them.
- * 5. Turn a run in system temp into a project before its compile.
+ * 3. Fail a build while another process owns its run, then fail it alone. Let the
+ *    compiler write outputs without reporting them.
+ * 4. Turn a run in system temp into a project before its compile.
  *
  * @evidence contracts/testing.md#behavioral-verification The production preparation names, claims, compiles and cleans up over real files; only the compiler's answers are authored.
  * @evidence contracts/testing.md#independent-expectations The refused names, the directories and the kept file are written out here.
@@ -220,7 +220,7 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   compiler.interfere = () => ({ status: 3, stderr: "panic: no memory\n" });
   assert.throws(() => prepare("broken"), /panic: no memory/);
 
-  // 4. Outputs that no report assigns to a source are not run.
+  // Outputs that no report assigns to a source are not run.
   write("src/main.ts", "export const main = 2;\n");
   compiler.interfere = () => ({ stdout: "" });
   assert.throws(() => prepare("silent"), {
@@ -228,7 +228,7 @@ export function test_prepared_runs_follow_their_name_their_store_and_their_owner
   });
   assert.equal(fs.existsSync(path.join(runs, "silent")), false);
 
-  // 5. Without a place for the default cache, a run lies in system temp. One
+  // 4. Without a place for the default cache, a run lies in system temp. One
   // that becomes a project before its compile is neither written nor removed.
   fs.rmSync(at("node_modules/.cache"), { force: true, recursive: true });
   write("node_modules/.cache", "no directory");

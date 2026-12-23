@@ -69,11 +69,11 @@ interface Row {
  * descriptor again. One that is no candidate makes every later load prove it.
  *
  * 1. Settle one request per form of a map, a manifest, a path, an importer and a
- *    failure, and look for the files it names.
- * 2. Refuse the requests that name no file.
- * 3. Let a file appear beside a request whose resolver chose freely.
- * 4. Ask which base a selected file belongs to.
- * 5. Install the hooks on hosts that support, lack and refuse them.
+ *    failure, and look for the files it names. Refuse the requests that name no
+ *    file.
+ * 2. Let a file appear beside a request whose resolver chose freely.
+ * 3. Ask which base a selected file belongs to.
+ * 4. Install the hooks on hosts that support, lack and refuse them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads real files between the two calls that bracket a resolution, and its hook is called as Node calls it.
  * @evidence contracts/testing.md#independent-expectations Each row lists its files by hand from Node's documented resolution of the authored layout.
@@ -335,7 +335,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     );
   });
 
-  // 2. Requests that name no file.
+  // Requests that name no file.
   check("no file", (directory) => {
     const importer = path.join(directory, "entry.cjs");
     for (const [request, parent] of [
@@ -362,7 +362,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     }
   });
 
-  // 3. What is read after the choice proves only what did not move.
+  // 2. What is read after the choice proves only what did not move.
   for (const moves of [false, true])
     check(`a spelling beside a mapped path ${moves}`, (directory) => {
       TestProject.writeFiles(directory, {
@@ -385,7 +385,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       assert.equal(hashes[later], moves ? undefined : null);
     });
 
-  // 4. The base of a selected file.
+  // 3. The base of a selected file.
   check("bases", (directory) => {
     TestProject.writeFiles(directory, {
       "a.cjs": "",
@@ -416,7 +416,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       );
   });
 
-  // 5. The hooks of a runtime.
+  // 4. The hooks of a runtime.
   check("hooks", (directory) => {
     TestProject.writeFiles(directory, { "a.cjs": "", "entry.cjs": "" });
     const file = path.join(directory, "a.cjs");

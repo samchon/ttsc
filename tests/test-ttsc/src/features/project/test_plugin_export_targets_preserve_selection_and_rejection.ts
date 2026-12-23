@@ -14,11 +14,10 @@ import { FileSystemIterator } from "../../../../utils/src/FileSystemIterator";
  * target, while an array of blocked targets remains blocked.
  *
  * 1. Author thirteen export maps and two independent project-local ordinary
- *    packages.
- * 2. Resolve every package through the owning source operation.
- * 3. Compare all selected files and refusal codes with literal contract outcomes.
- * 4. Repeat with scoped packages for each further shape of a map and its targets.
- * 5. Find a dependency's manifest beside the project, above it and behind exports
+ *    packages. Resolve every package through the owning source operation.
+ * 2. Compare all selected files and refusal codes with literal contract outcomes.
+ * 3. Repeat with scoped packages for each further shape of a map and its targets.
+ * 4. Find a dependency's manifest beside the project, above it and behind exports
  *    that hide it.
  *
  * @evidence contracts/testing.md#behavioral-verification Directly calls PluginPackageResolution.resolvePluginRequest for thirteen export maps and checks exact canonical descriptor/default paths or exact refusal codes. Two projects with the same ordinary package name must select their separate authored descriptors, while an absent bare package must fail in both projects. Existing escaping files distinguish target rejection from accidental missing-file rejection; encoded-space selection must choose the decoded filename despite an existing literal-percent distractor. A dedicated condition and wildcard substitution select descriptor files beside throwing runtime files, while absent opt-in selects the default file.

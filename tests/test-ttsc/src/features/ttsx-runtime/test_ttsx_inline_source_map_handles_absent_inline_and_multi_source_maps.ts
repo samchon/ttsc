@@ -20,17 +20,17 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * wrapped; and a multi-source map must have each relative source absolutized
  * against the map's own directory.
  *
- * 1. Assert text without a trailer is returned unchanged.
- * 2. Assert a missing-sibling external trailer is stripped entirely.
- * 3. Assert an already-inline `data:` map is rewritten to one trailer with an
- *    absolute source, in either encoding and for whichever source it serves.
- * 4. Assert a two-source map uses the sibling fallback directory, then move the
- *    unchanged map to its referenced subdirectory and check both URLs.
- * 5. Replace that map under the same text with ones whose sources are URLs, then
- *    with an index map, and at last the text under the same map.
- * 6. Assert a template that ends like a trailer is returned unchanged.
- * 7. Put comments behind the trailer: it is rewritten all the same.
- * 8. Rewrite 129 files and count which of them are rewritten again.
+ * 1. Assert text without a trailer is returned unchanged. Assert a missing-sibling
+ *    external trailer is stripped entirely. Assert an already-inline `data:`
+ *    map is rewritten to one trailer with an absolute source, in either
+ *    encoding and for whichever source it serves.
+ * 2. Assert a two-source map uses the sibling fallback directory, then move the
+ *    unchanged map to its referenced subdirectory and check both URLs. Replace
+ *    that map under the same text with ones whose sources are URLs, then with an
+ *    index map, and at last the text under the same map.
+ * 3. Assert a template that ends like a trailer is returned unchanged. Put
+ *    comments behind the trailer: it is rewritten all the same.
+ * 4. Rewrite 129 files and count which of them are rewritten again.
  *
  * @evidence contracts/testing.md#behavioral-verification inlineServedSourceMap preserves plain code, removes a dangling external trailer, and absolutizes inline or multi-source maps without altering executable body or map payload.
  * @evidence contracts/testing.md#independent-expectations Base64-decoded JSON is compared to literal names/mappings and independently constructed file URLs; unchanged code and a single trailer constrain the rewrite.
@@ -50,7 +50,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       "text without a sourceMappingURL trailer must be returned unchanged",
     );
 
-    // 2. External trailer whose sibling map is missing → comment stripped.
+    // External trailer whose sibling map is missing → comment stripped.
     const dangling = "exports.x = 1;\n//# sourceMappingURL=missing.js.map";
     const stripped = inlineServedSourceMap(
       dangling,
@@ -63,7 +63,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       "a dangling external trailer must be stripped so no data:null is cached",
     );
 
-    // 3. Already-inline data URI → absolutized, single trailer.
+    // Already-inline data URI → absolutized, single trailer.
     const inlineMap = Buffer.from(
       JSON.stringify({
         version: 3,
@@ -124,7 +124,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       reinlined,
     );
 
-    // 4. Multi-source map → each relative source absolutized against map dir.
+    // 2. Multi-source map → each relative source absolutized against map dir.
     const multiEmitted = path.join(dir, "multi.js");
     const referencedMap = path.join(dir, "maps", "multi.js.map");
     const multiServed =
@@ -174,7 +174,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       "the referenced map's directory determines source URLs even with unchanged bytes",
     );
 
-    // 5. Same text, another map → a source that is a URL stays one.
+    // Same text, another map → a source that is a URL stays one.
     // A relative root lies beside the map.
     for (const [sourceRoot, sources, expected] of [
       [
@@ -234,7 +234,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       true,
     );
 
-    // 6. A template that ends like a comment is the program's own text.
+    // 3. A template that ends like a comment is the program's own text.
     const literal =
       "exports.x = `\n//# sourceMappingURL=missing.js.map`; // end";
     assert.equal(
@@ -243,7 +243,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
       "a directive inside a template must not be stripped",
     );
 
-    // 7. A bundler's footer behind the directive leaves it the directive.
+    // A bundler's footer behind the directive leaves it the directive.
     for (const footer of ["\n/* footer */\n", "\n// one\n/* two\n */ // three"])
       assert.equal(
         inlineServedSourceMap(
@@ -255,7 +255,7 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
         footer,
       );
 
-    // 8. The last 128 rewrites are kept, by use.
+    // 4. The last 128 rewrites are kept, by use.
     const session = new Session();
     session.connect();
     try {

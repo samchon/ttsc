@@ -9,12 +9,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies owned and selected toolchains retain their distinct permission
  * policy.
  *
- * 1. Author a nonexecutable tool and normalize its owned mode to 0755.
- * 2. Restore 0666 and require only owner execution for a selected tool.
- * 3. Keep an already executable selected mode unchanged on the warm call.
- * 4. Repair gofmt and the tools at every depth of a recognized SDK, and no other
+ * 1. Author a nonexecutable tool and normalize its owned mode to 0755. Restore
+ *    0666 and require only owner execution for a selected tool.
+ * 2. Keep an already executable selected mode unchanged on the warm call.
+ * 3. Repair gofmt and the tools at every depth of a recognized SDK, and no other
  *    file of it.
- * 5. Reject directory inputs without changing their modes or sentinel bytes,
+ * 4. Reject directory inputs without changing their modes or sentinel bytes,
  *    including a gofmt directory beside a recognized SDK's ordinary go file.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source permission repair changes the real authored file to the original 0755 and 0766 expectations, then preserves 0700. Authored go and SDK gofmt directories must retain their kind, mode and sentinel bytes while an SDK's ordinary go file still receives the selected policy.

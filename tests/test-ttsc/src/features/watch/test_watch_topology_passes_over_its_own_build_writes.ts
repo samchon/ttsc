@@ -24,17 +24,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Watch a project whose configured cache directory lies inside it, does not
  *    exist yet and is spelled through a link, with the project root as a
- *    project-input reload directory.
- * 2. Write an identity listing and a plugin use marker in the cache, create the
- *    cache directory entry, and rewrite the emitted output: assert no listing
- *    and no rescan.
- * 3. Write a JSON file outside the cache and a new source file: assert each lists
+ *    project-input reload directory. Write an identity listing and a plugin use
+ *    marker in the cache, create the cache directory entry, and rewrite the
+ *    emitted output: assert no listing and no rescan.
+ * 2. Write a JSON file outside the cache and a new source file: assert each lists
  *    the program again, and the JSON file rescans the project.
- * 4. Make a compiler member of a file inside the cache through the listing a
- *    source change starts, edit it, and assert the edit is reported.
- * 5. Declare a plugin source, a project input and a reload file inside the cache,
- *    edit each, and assert it is reported.
- * 6. Write below a Go build cache inside the project: assert no listing where
+ * 3. Make a compiler member of a file inside the cache through the listing a
+ *    source change starts, edit it, and assert the edit is reported. Declare a
+ *    plugin source, a project input and a reload file inside the cache, edit
+ *    each, and assert it is reported.
+ * 4. Write below a Go build cache inside the project: assert no listing where
  *    ttsc's own variable names it, and one where `GOCACHE` does.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings and project-root rescans counted through its supplied operations, and reported input changes, are the observed behavior.
@@ -43,7 +42,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_passes_over_its_own_build_writes(): Promise<void> {
-  // 6. Only a Go build cache that is ttsc's own is passed over.
+  // 4. Only a Go build cache that is ttsc's own is passed over.
   assert.equal(
     await writeGoCache((cache) => ({ TTSC_GO_CACHE_DIR: cache })),
     0,
@@ -128,7 +127,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
     });
     await topology.whenIdle();
 
-    // 2. ttsc's own writes and the compiler's output.
+    // 1. ttsc's own writes and the compiler's output.
     fs.mkdirSync(cache, { recursive: true });
     const listed = listings.length;
     const reads = rootReads;
@@ -147,7 +146,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
     assert.equal(listings.length, listed, "no write of ttsc's lists again");
     assert.equal(rootReads, reads, "no write of ttsc's rescans the project");
 
-    // 3. The same kind of write outside the cache is still decided.
+    // 2. The same kind of write outside the cache is still decided.
     const data = path.join(root, "c.json");
     write(data, "{}\n");
     deliverWatchEvent(recorder.watchers, data, "rename");
@@ -164,7 +163,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
     await decided();
     assert.ok(listings.at(-1)!.includes(added), "a new source is listed");
 
-    // 4. A compiler member inside the cache is still heard. Its creation is a
+    // 3. A compiler member inside the cache is still heard. Its creation is a
     // write there, so a source change brings it into the next listing.
     const held = path.join(cache, "held.ts");
     write(held, "export const c = 1;\n");
@@ -186,7 +185,7 @@ export async function test_watch_topology_passes_over_its_own_build_writes(): Pr
       `the member's edit is reported: ${JSON.stringify(changes)}`,
     );
 
-    // 5. So is every other input declared there.
+    // So is every other input declared there.
     const inputs = [
       [path.join(cache, "rules", "rule.go"), "plugin"],
       [path.join(cache, "declared.json"), "project"],

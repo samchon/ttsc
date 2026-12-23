@@ -51,13 +51,12 @@ interface IHost {
  * supplied.
  *
  * 1. Select the descriptor from each export form and call a factory with its
- *    context.
- * 2. Refuse the removed transform functions before JSON drops them, and report
- *    every thrown value with its reason.
- * 3. Record each resolution of the descriptor alone, also under Bun, and take the
+ *    context. Refuse the removed transform functions before JSON drops them,
+ *    and report every thrown value with its reason.
+ * 2. Record each resolution of the descriptor alone, also under Bun, and take the
  *    snapshot only after the value was read.
- * 4. Ask for `ttsx` only when TypeScript is what Node could not load.
- * 5. Report the startup modules of trusted preloads only when all were recorded.
+ * 3. Ask for `ttsx` only when TypeScript is what Node could not load.
+ * 4. Report the startup modules of trusted preloads only when all were recorded.
  *
  * @evidence contracts/testing.md#behavioral-verification The complete emitted text of both programs runs unchanged, except that the static imports of the module form become parameters.
  * @evidence contracts/testing.md#independent-expectations Payloads, exit statuses and the order of recorded steps are literals of the evaluator protocol.
@@ -259,7 +258,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
         assert.deepEqual([exits, printed], [[], ""]);
       });
 
-    // 2. Refusals and failures.
+    // Refusals and failures.
     const fail = (value: unknown) => () => {
       throw value;
     };
@@ -298,7 +297,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
           assert.match(printed, /Error: module body\n +at /, "the stack stays");
       });
 
-    // 3. A getter still loads something after the factory returned.
+    // 2. A getter still loads something after the factory returned.
     const lazy = await evaluate(kind, {
       load: () => ({
         default: {
@@ -323,7 +322,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
   }
   assert.equal(reads.length, 2, "each value is read once");
 
-  // 3. The records of the CommonJS program.
+  // 2. The records of the CommonJS program.
   const observed = await evaluate("commonjs", {
     load: (hooks) => {
       const parentURL = pathToFileURL(request).href;
@@ -411,7 +410,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     "snapshot",
   ]);
 
-  // 4. What sends a descriptor to ttsx.
+  // 3. What sends a descriptor to ttsx.
   const refused = (code: string) => Object.assign(new Error(code), { code });
   const missing = (specifier: string, parent?: string) => (hooks?: IHooks) =>
     hooks!.resolve(
@@ -447,7 +446,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       assert.deepEqual(exits, [1]);
     });
 
-  // 5. Startup modules.
+  // 4. Startup modules.
   const [a, b] = [file("a.cjs"), file("b.cjs")];
   const startups: [
     label: string,

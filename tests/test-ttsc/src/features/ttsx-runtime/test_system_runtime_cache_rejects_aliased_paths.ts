@@ -19,13 +19,12 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * Verifies the runtime fallback refuses aliases before creating a run or lock.
  *
  * 1. Select a missing cache under existing private temp without creating it.
- * 2. Redirect each cache and lock component to a visible source directory.
- * 3. Refuse project-owned and read-only cache children, then claim ordinary
- *    storage.
- * 4. Retire an abandoned run and preserve another that gained a project marker.
- * 5. Keep marked trash and its children while draining ordinary retired output.
- * 6. Keep a nested project inside a dead run and reclaim a proven emitted JSON.
- * 7. Collect the caches of projects idle for a month, and none that was used, runs
+ * 2. Redirect each cache and lock component to a visible source directory. Refuse
+ *    project-owned and read-only cache children, then claim ordinary storage.
+ * 3. Retire an abandoned run and preserve another that gained a project marker.
+ *    Keep marked trash and its children while draining ordinary retired output.
+ *    Keep a nested project inside a dead run and reclaim a proven emitted JSON.
+ * 4. Collect the caches of projects idle for a month, and none that was used, runs
  *    or holds a project (samchon/ttsc#2862).
  *
  * @evidence contracts/testing.md#behavioral-verification Real fallback pinning rejects native aliases, including the run index. Each cache refuses deterministic children owned by a selected or marked project. The system run claim retires ordinary abandoned output. Native retirement and drain exercise project markers and payloads in trash at both the root and child level. A live claim preserves a nested project in an abandoned run and reclaims a run whose copied JSON has compiler output evidence. Non-root POSIX verifies native permission refusal.
@@ -259,7 +258,7 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       stopDrain();
     }
 
-    // 7. A cache whose project no longer runs leaves with the daily pass.
+    // 4. A cache whose project no longer runs leaves with the daily pass.
     const day = 24 * 60 * 60 * 1000;
     const now = Date.now();
     const own = pinSystemRuntimeCachePath(source, alternate, [source]);

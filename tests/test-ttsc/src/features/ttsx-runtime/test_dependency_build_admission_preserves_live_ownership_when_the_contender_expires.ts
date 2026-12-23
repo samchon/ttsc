@@ -18,19 +18,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * The actual source operations acquire a lease for this still-running process,
  * then expire both passive observation and full builder admission against it.
  *
- * 1. Acquire a real lease for this live process and inspect it as active.
- * 2. Expire passive waiting and full builder admission with one-millisecond and
- *    zero budgets and require timeout errors, an unreached builder and an
- *    unchanged lock state.
- * 3. Require negative, NaN and infinite budgets to throw RangeError, then release
+ * 1. Acquire a real lease for this live process and inspect it as active. Expire
+ *    passive waiting and full builder admission with one-millisecond and zero
+ *    budgets and require timeout errors, an unreached builder and an unchanged
+ *    lock state.
+ * 2. Require negative, NaN and infinite budgets to throw RangeError, then release
  *    the lease and require the next wait to report it released.
- * 4. Publish the build before the lock is taken, while a waiter pauses and with
- *    the release itself: nobody builds it again.
- * 5. Let a builder succeed and fail: it holds the lock only while it works.
- * 6. Leave the lock of an ended holder: a waiter names its generation, and a
- *    builder takes it over.
- * 7. Refuse and break the lock's place, also while it is used: the build still
- *    runs, and nothing is moved in a refused place.
+ * 3. Publish the build before the lock is taken, while a waiter pauses and with
+ *    the release itself: nobody builds it again. Let a builder succeed and
+ *    fail: it holds the lock only while it works.
+ * 4. Leave the lock of an ended holder: a waiter names its generation, and a
+ *    builder takes it over. Refuse and break the lock's place, also while it is
+ *    used: the build still runs, and nothing is moved in a refused place.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation; inspection afterward retains its exact generation and no build callback executes. Normal release then produces the distinct released observation.
  * @evidence contracts/testing.md#independent-expectations Ownership is supplied by a successfully acquired lease of this live test process, independently of the contender's elapsed budget. A deadline restricts waiting rather than proving death; the acquired generation must remain unchanged until its owner releases it.
@@ -115,7 +114,7 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
     },
   );
 
-  // 4. A build that another process published is used, whenever it appears.
+  // 3. A build that another process published is used, whenever it appears.
   const base = TestProject.physicalPath(root);
   let place = 0;
   const open = () => {
@@ -222,7 +221,7 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
     "published and released after the cache was read",
   );
 
-  // 5. The builder holds the lock while it works, and never after it.
+  // The builder holds the lock while it works, and never after it.
   const fresh = open();
   assert.deepEqual(
     fresh.run(() => {
@@ -248,7 +247,7 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   );
   assert.equal(failing.state(), "released");
 
-  // 6. The lock of an ended holder is taken over by its exact generation.
+  // 4. The lock of an ended holder is taken over by its exact generation.
   const lost = "f".repeat(32);
   const abandon = (lock: string): string => {
     const current = path.join(lock, "current");
@@ -279,7 +278,7 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
   assert.deepEqual(orphaned.run(orphaned.publish), orphaned.built);
   assert.equal(orphaned.state(), "released");
 
-  // 7. A lock that cannot be used costs coordination, never the build.
+  // A lock that cannot be used costs coordination, never the build.
   const refused = open();
   assert.deepEqual(
     refused.run(refused.publish, (location) => location === refused.cache),

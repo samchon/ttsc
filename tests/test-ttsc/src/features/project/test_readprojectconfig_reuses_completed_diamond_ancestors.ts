@@ -18,12 +18,12 @@ import {
  * without replacing filesystem methods or changing production resolution. The
  * topology has two configs per layer but exponentially many paths.
  *
- * 1. Author singleton, duplicate-base and layered diamond configurations.
- * 2. Read each through the production source under precise call coverage.
- * 3. Assert unique reads, declared-edge resolutions and ordered merged values.
- * 4. Require the plugin loader to select the configs of that DAG twice over one
+ * 1. Author singleton, duplicate-base and layered diamond configurations. Read
+ *    each through the production source under precise call coverage.
+ * 2. Assert unique reads, declared-edge resolutions and ordered merged values.
+ * 3. Require the plugin loader to select the configs of that DAG twice over one
  *    reading of them, and a new operation to read an edited config.
- * 5. Count the file reads of that load and of one that discovers packages
+ * 4. Count the file reads of that load and of one that discovers packages
  *    (samchon/ttsc#2873).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls readProjectConfig and uses V8's supported precise function counts to require one readJsoncFile call per distinct config and one resolveTsconfigExtends call per declared edge. Also asserts inherited values, final-consumer paths and exact configPaths order. The actual no-plugin loader must select all distinct configs in each of two reader observations, both over the bytes it hashed, while preserving its host-input proofs.

@@ -21,14 +21,14 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * claims against the loader's own reading, serves a stale answer for good.
  *
  * 1. Refuse each malformed declaration, and a linked package in the check stage.
- * 2. Declare inputs that agree with the loader's reading, contradict it, lack a
+ *    Declare inputs that agree with the loader's reading, contradict it, lack a
  *    fingerprint or did not hold still, and that two of three plugins agree
  *    on.
- * 3. Give a plugin a config file, and let discovery read the project manifest.
- * 4. Edit the config during the load. Edit it, add a nearer manifest and move the
+ * 2. Give a plugin a config file, and let discovery read the project manifest.
+ * 3. Edit the config during the load. Edit it, add a nearer manifest and move the
  *    folder behind a link between the two observations of the selection, and
  *    edit it at every one. Make one manifest candidate a link to nowhere.
- * 5. Break Go's settings file, and refuse the handoffs of the load.
+ * 4. Break Go's settings file, and refuse the handoffs of the load.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache; the case reads only its result, its handoffs and its errors.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from authored bytes, and which input keeps a proof is a literal per row.
@@ -182,7 +182,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   ] as [object, RegExp][])
     assert.throws(() => load(change), message, JSON.stringify(change));
 
-  // 2. A claim adds a proof only where the loader has none of its own.
+  // A claim adds a proof only where the loader has none of its own.
   const plain = load();
   assert.equal(plain.nativePlugins.length, 1);
   assert.equal(plain.descriptorReadsDeclared, true);
@@ -247,7 +247,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     assert.equal(shared.hostInputHashes[extra], proof);
   }
 
-  // 3. The native plugin proves a config file, unless the descriptor read it.
+  // 2. The native plugin proves a config file, unless the descriptor read it.
   const configFile = "./one.config.json";
   const configured = (
     change: object,
@@ -315,7 +315,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
   assert.equal(disabled.nativePlugins.length, 0);
   assert.equal(evaluator.evaluations.length, evaluations);
 
-  // 4. A file that moved is named without a proof of either state.
+  // 3. A file that moved is named without a proof of either state.
   evaluator.reply = () => {
     fs.appendFileSync(tsconfig, "\n");
     return evaluate();
@@ -412,7 +412,7 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     [0, 0, 0],
   );
 
-  // 5. A load that Go's settings broke names them, so their repair is heard.
+  // 4. A load that Go's settings broke names them, so their repair is heard.
   type Handoff = Parameters<NonNullable<Options["onWatchInputs"]>>;
   const watching = (publish: (handoff: Handoff, count: number) => void) => {
     const handoffs: Handoff[] = [];
