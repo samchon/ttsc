@@ -14,7 +14,7 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  * dead owner retires only its lock; that discovery run still takes a private
  * token, leaving the next preparation to publish the worker observation.
  *
- * 1. Prepare a bare project and write one version-five worker document.
+ * 1. Prepare a bare project and write one worker document.
  * 2. Hold the lock with this process's PID and assert a private token without
  *    changing the epoch or pending worker.
  * 3. Hold it with an owner of another process table, whose lock stays until it is
@@ -30,7 +30,7 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    file to stay.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls source fingerprint.prepareSnapshot directly over a real temporary directory. Live ownership produces nonce: plus 32 hex digits without rewriting the main epoch or removing the worker. A proven-dead owner produces the same token grammar, retires the fixed lock to its token-named quarantine and retains the worker; a later preparation keeps the epoch, includes the recorded path and removes every worker document.
- * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal version-five document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
+ * @evidence contracts/testing.md#independent-expectations The current PID and an id above every system's limit establish ownership inputs independently of prepareSnapshot. Only ESRCH from a separate signal-zero query establishes the departed PID is absent; success, EPERM and every other error fail that premise. Literal document fields, owner tokens, nonce grammar and the recorded path establish the expected state transitions. Epoch equality checks preservation, not the implementation's epoch-generation algorithm.
  * @evidence contracts/testing.md#distinguishing-cases Live ownership contrasts proven-dead ownership and the subsequent successful merge. The dead-owner discovery itself must not consume the worker. An inconclusive native query fails preparation of this case rather than being treated as death or skipped. An empty record and a living pid each stand an hour before and after the day, as does every leftover beside another tool's file. Competing reapers and real concurrent 150-round compaction are not exercised here.
  * @evidence contracts/testing.md#execution-ownership Source unit discovered as this exported test under src/features/cache. It invokes the authored fingerprint operation in-process through TestMetroRuntime. No process runs. The owned temporary root is removed in finally. This case does not replace the shipped-package or concurrent-process E2E boundaries.
  */

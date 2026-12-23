@@ -3,7 +3,6 @@ import path from "node:path";
 
 import {
   type TransformEvidence,
-  buildTransformEvidence,
   runWithTransformEvidence,
 } from "../../../../packages/metro/src/core/transformEvidence";
 import { TestMetroRuntime } from "./metro-runtime";
@@ -35,10 +34,11 @@ export async function assertTransformerRecordsEvidenceForPassthroughFiles(): Pro
       )) as { ast: Record<string, unknown> };
       assert.equal(result.ast.__fakeUpstream, true);
       assert.equal(result.ast.src, src);
-      assert.deepEqual(
-        slot.evidence,
-        buildTransformEvidence(undefined, undefined, false),
-      );
+      assert.deepEqual(slot.evidence, {
+        environment: {},
+        inputs: [],
+        version: 1,
+      });
     },
   );
 }

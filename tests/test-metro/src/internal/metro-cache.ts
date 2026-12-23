@@ -586,376 +586,136 @@ export async function assertPrepareSnapshotSkipsNonexistentRoot(): Promise<void>
 }
 
 /**
- * Asserts each malformed snapshot shape independently disables reuse and heals
- * under a fresh epoch. Worker rows cover malformed fields and ordering; main
- * and recovery rows prove their distinct parser call paths too.
+ * Asserts the reader refuses every document that breaks one rule of the
+ * snapshot format, and that compaction heals each place such a document can
+ * stand: a worker file, the main file and a recovery file.
+ *
+ * Every row changes one field of a document the reader accepts, so a refusal
+ * names the rule that made it.
  */
 export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<void> {
-  for (const scenario of [
+  const root = createBareProject();
+  const fingerprint = await TestMetroRuntime.loadFingerprint();
+  await prepareSnapshot(root);
+  const first = path.join(root, "src", "app.ts");
+  const second = path.join(root, "src", "secondary.ts");
+  const document = {
+    accessibleEntries: [first],
+    compacted: ["graph-inputs.worker-claimed-a.json"],
+    environment: ["ALPHA", "BETA"],
+    files: [first, second],
+    id: "0".repeat(32),
+    nativePredicates: { [first]: ["directory", "file"] },
+    projects: [first, second],
+    tainted: false,
+    trees: [first],
+    version: 7,
+    volatile: false,
+  };
+  const worker = path.join(
+    snapshotDirectory(root),
+    "graph-inputs.worker-row.json",
+  );
+  const read = (text: string): unknown => {
+    fs.writeFileSync(worker, text, "utf8");
+    return fingerprint.readSnapshotState(root);
+  };
+  assert.deepEqual(
+    (read(JSON.stringify(document)) as { files: string[] } | undefined)?.files,
+    [first, second],
+    "the unchanged document is accepted",
+  );
+  for (const text of ["{ torn", "null", "[]", "7"])
+    assert.equal(read(text), undefined, text);
+  // The fields that name recorded files are emptied where `files` is not a
+  // list of them, so only the rule of `files` can refuse.
+  const alone = { accessibleEntries: [], nativePredicates: {}, trees: [] };
+  for (const change of [
+    { foreign: true },
+    { version: 6 },
+    { version: 8 },
+    { version: "7" },
+    { ...alone, files: {} },
+    { ...alone, files: [7] },
+    { files: [first, "src/app.ts"] },
+    { files: [first, first] },
+    { files: [second, first] },
+    { projects: {} },
+    { projects: [7] },
+    { projects: ["tsconfig.json"] },
+    { projects: [first, first] },
+    { projects: [second, first] },
+    { trees: {} },
+    { trees: [7] },
+    { trees: [path.join(root, "src", "unrecorded.ts")] },
+    { trees: [first, first] },
+    { trees: [second, first] },
+    { accessibleEntries: {} },
+    { accessibleEntries: [7] },
+    { accessibleEntries: [path.join(root, "src", "unrecorded.ts")] },
+    { accessibleEntries: [first, first] },
+    { accessibleEntries: [second, first] },
+    { nativePredicates: null },
+    { nativePredicates: [] },
+    { nativePredicates: { [first]: "file" } },
+    { tainted: 0 },
+    { volatile: "true" },
+    { id: 7 },
+    { id: "0".repeat(31) },
+    { id: "A".repeat(32) },
+    { compacted: {} },
+    { compacted: [] },
+    { compacted: [7] },
+    { compacted: ["../graph-inputs.worker-claimed-a.json"] },
+    { compacted: ["graph-inputs.worker-a.json"] },
+    { compacted: [...document.compacted, ...document.compacted] },
+  ])
+    assert.equal(
+      read(JSON.stringify({ ...document, ...change })),
+      undefined,
+      JSON.stringify(change),
+    );
+  fs.rmSync(worker);
+
+  for (const { corrupt, name } of [
+    { corrupt: worker, name: "worker" },
+    { corrupt: mainSnapshotPath(root), name: "main" },
     {
-      name: "torn JSON",
-      value: (absolute: string) => "{ torn",
-    },
-    {
-      name: "non-string file",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute, 7],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "non-boolean taint",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: 0,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "non-boolean volatility",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: "true",
-        }),
-    },
-    {
-      name: "invalid identity",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          id: "not-a-snapshot-identity",
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "legacy version",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          version: 1,
-          volatile: false,
-        }),
-    },
-    {
-      name: "relative file",
-      value: () =>
-        JSON.stringify({
-          files: ["src/app.ts"],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "duplicate file",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute, absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "unsorted files",
-      value: (absolute: string, secondary: string) =>
-        JSON.stringify({
-          files: [absolute, secondary].sort().reverse(),
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "tree outside the files",
-      value: (absolute: string, secondary: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [secondary],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "non-string tree",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [7],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "unsorted trees",
-      value: (absolute: string, secondary: string) =>
-        JSON.stringify({
-          files: [absolute, secondary].sort(),
-          tainted: false,
-          trees: [absolute, secondary].sort().reverse(),
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "foreign field",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          foreign: true,
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "entries outside files",
-      value: (absolute: string, secondary: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [secondary],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "non-string entries",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [7],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "duplicate entries",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [absolute, absolute],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "unsorted entries",
-      value: (absolute: string, secondary: string) =>
-        JSON.stringify({
-          files: [absolute, secondary].sort(),
-          tainted: false,
-          trees: [],
-          accessibleEntries: [absolute, secondary].sort().reverse(),
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
-    },
-    {
-      name: "invalid compacted name",
-      value: (absolute: string) =>
-        JSON.stringify({
-          files: [absolute],
-          tainted: false,
-          trees: [],
-          accessibleEntries: [],
-          compacted: ["../graph-inputs.worker-claimed-other.json"],
-          nativePredicates: {},
-          environment: [],
-          projects: [],
-          version: 7,
-          volatile: false,
-        }),
+      corrupt: path.join(
+        snapshotCacheDirectory(root),
+        "unhealthy-corrupt.json",
+      ),
+      name: "recovery",
     },
   ]) {
-    const root = createBareProject();
-    await prepareSnapshot(root);
-    const identity = readMainSnapshot(root).id;
-    const corrupt = path.join(
-      snapshotDirectory(root),
-      "graph-inputs.worker-corrupt.json",
-    );
+    const id = readMainSnapshot(root).id;
     fs.writeFileSync(
       corrupt,
-      scenario.value(
-        path.join(root, "src", "app.ts"),
-        path.join(root, "src", "secondary.ts"),
-      ),
+      JSON.stringify({ ...document, id, tainted: "true" }),
       "utf8",
     );
     assert.notEqual(
       await cacheKeyForRun(root),
       await cacheKeyForRun(root),
-      `${scenario.name} worker state must disable reuse by itself`,
+      `malformed ${name} state must disable reuse by itself`,
     );
     await prepareSnapshot(root);
     assert.equal(
       fs.existsSync(corrupt),
-      false,
-      `${scenario.name} worker state must be swept`,
+      name === "main",
+      `malformed ${name} state must be swept or replaced`,
     );
     assert.notEqual(
       readMainSnapshot(root).id,
-      identity,
-      `${scenario.name} worker state must rotate the epoch`,
+      id,
+      `malformed ${name} state must rotate the epoch`,
     );
     assert.equal(
       await cacheKeyForRun(root),
       await cacheKeyForRun(root),
-      `${scenario.name} worker state must heal to stable reuse`,
+      `malformed ${name} state must heal to stable reuse`,
     );
   }
-
-  const mainRoot = createBareProject();
-  await prepareSnapshot(mainRoot);
-  const mainIdentity = readMainSnapshot(mainRoot).id;
-  fs.writeFileSync(
-    mainSnapshotPath(mainRoot),
-    JSON.stringify({
-      files: [],
-      id: mainIdentity,
-      tainted: "true",
-      trees: [],
-      accessibleEntries: [],
-      nativePredicates: {},
-      environment: [],
-      projects: [],
-      version: 7,
-      volatile: false,
-    }),
-    "utf8",
-  );
-  assert.notEqual(
-    await cacheKeyForRun(mainRoot),
-    await cacheKeyForRun(mainRoot),
-    "malformed main state must disable reuse",
-  );
-  await prepareSnapshot(mainRoot);
-  assert.notEqual(readMainSnapshot(mainRoot).id, mainIdentity);
-  assert.equal(
-    await cacheKeyForRun(mainRoot),
-    await cacheKeyForRun(mainRoot),
-    "malformed main state must heal to stable reuse",
-  );
-
-  const recoveryRoot = createBareProject();
-  await prepareSnapshot(recoveryRoot);
-  const recoveryIdentity = readMainSnapshot(recoveryRoot).id;
-  const recovery = path.join(
-    snapshotCacheDirectory(recoveryRoot),
-    "unhealthy-corrupt.json",
-  );
-  fs.writeFileSync(
-    recovery,
-    JSON.stringify({
-      files: [path.join(recoveryRoot, "src", "app.ts")],
-      tainted: false,
-      trees: [],
-      accessibleEntries: [],
-      nativePredicates: {},
-      environment: [],
-      projects: [],
-      version: 7,
-      volatile: "true",
-    }),
-    "utf8",
-  );
-  assert.notEqual(
-    await cacheKeyForRun(recoveryRoot),
-    await cacheKeyForRun(recoveryRoot),
-    "malformed recovery state must disable reuse",
-  );
-  await prepareSnapshot(recoveryRoot);
-  assert.equal(fs.existsSync(recovery), false);
-  assert.notEqual(readMainSnapshot(recoveryRoot).id, recoveryIdentity);
-  assert.equal(
-    await cacheKeyForRun(recoveryRoot),
-    await cacheKeyForRun(recoveryRoot),
-    "malformed recovery state must heal to stable reuse",
-  );
 }
 
 /** Verify recorder-only config, topology and malformed-baseline transitions. */
@@ -1199,51 +959,82 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
     snapshotDirectory(corruptRoot),
     `key-baseline-${corruptRunId}.json`,
   );
-  const corruptBaseline = JSON.parse(
-    fs.readFileSync(corruptBaselinePath, "utf8"),
-  ) as { inputs: Record<string, Record<string, unknown>> };
+  const baseline = JSON.parse(fs.readFileSync(corruptBaselinePath, "utf8")) as {
+    inputs: Record<string, Record<string, unknown>>;
+    projects: string[];
+    staticInputs: string[];
+  };
   const observedCorruptInput = unplugin.captureWatchInputBaseline(corruptInput);
   assert.ok(observedCorruptInput);
-  const corruptEntry = Object.values(corruptBaseline.inputs).find(
-    (entry) => entry.identity === observedCorruptInput.identity,
+  const corruptEntry = Object.entries(baseline.inputs).find(
+    ([, entry]) => entry.identity === observedCorruptInput.identity,
   );
   assert.ok(corruptEntry);
-  corruptEntry.realpath = { ok: true };
-  fs.writeFileSync(
-    corruptBaselinePath,
-    JSON.stringify(corruptBaseline),
-    "utf8",
-  );
-  fingerprint.createSnapshotRecorder(corruptRunId).recordMany({
-    inputs: [
-      {
-        evidence: {
-          identity: observedCorruptInput.identity,
-          missing: false,
-          state: {
-            codec: "graph",
-            hash: observedCorruptInput.graphHash,
-            realpath: null,
-          },
+  // The worker's evidence agrees with the baseline as it was written, so only
+  // the one changed field of a row can keep the input from being covered.
+  for (const { change, name, refused } of [
+    { change: {}, name: "unchanged", refused: false },
+    { change: { version: 6 }, name: "another version", refused: true },
+    { change: { runId: "0".repeat(32) }, name: "another run", refused: true },
+    {
+      change: {
+        inputs: {
+          ...baseline.inputs,
+          [corruptEntry[0]]: { ...corruptEntry[1], realpath: { ok: true } },
         },
-        file: corruptInput,
       },
-    ],
-    project: fingerprint.resolveProjectView({ projectRoot: corruptRoot }),
-  });
-  const corruptWorker = JSON.parse(
-    fs.readFileSync(listWorkerSnapshots(corruptRoot)[0]!, "utf8"),
-  );
-  assert.deepEqual(
-    corruptWorker.files,
-    [corruptInput],
-    "a corrupt baseline must retain even a statically fingerprinted input",
-  );
-  assert.equal(
-    corruptWorker.tainted,
-    true,
-    "a corrupt baseline must rotate the snapshot epoch",
-  );
+      name: "malformed realpath witness",
+      refused: true,
+    },
+    {
+      change: { projects: [7] },
+      name: "non-string project",
+      refused: true,
+    },
+    {
+      change: { projects: [...baseline.projects, ...baseline.projects] },
+      name: "repeated project",
+      refused: true,
+    },
+    {
+      change: {
+        staticInputs: [
+          ...baseline.staticInputs,
+          path.join(corruptRoot, "unobserved.ts"),
+        ],
+      },
+      name: "static input without a witness",
+      refused: true,
+    },
+  ]) {
+    fs.writeFileSync(
+      corruptBaselinePath,
+      JSON.stringify({ ...baseline, ...change }),
+      "utf8",
+    );
+    // A recorder reads its baseline once, so each row takes one of its own.
+    fingerprint.createSnapshotRecorder(corruptRunId).recordMany({
+      inputs: [
+        {
+          evidence: {
+            identity: observedCorruptInput.identity,
+            missing: false,
+            state: { codec: "host", hash: observedCorruptInput.hostHash },
+          },
+          file: corruptInput,
+        },
+      ],
+      project: fingerprint.resolveProjectView({ projectRoot: corruptRoot }),
+    });
+    const [written] = listWorkerSnapshots(corruptRoot);
+    const { files, tainted } = JSON.parse(fs.readFileSync(written!, "utf8"));
+    assert.deepEqual(
+      { files, tainted },
+      { files: refused ? [corruptInput] : [], tainted: refused },
+      name,
+    );
+    fs.rmSync(written!);
+  }
 }
 
 /**
@@ -1348,17 +1139,11 @@ export async function assertWithTtscPreparesTheSnapshot(): Promise<void> {
 /**
  * Asserts Metro asks the membership policy the way the adapter does.
  *
- * Three differences the previous cycle left between the two packages
- * (samchon/ttsc#1316), all of them the same shape: one product answering one
- * question two ways.
- *
- * The overlay is the one with consequences. It can widen the program through
- * `allowJs`, and path-valued options must replace the inherited `outDir` and
- * `declarationDir` exclusions rather than append to them. The adapter and Metro
- * must derive the same final policy from that effective configuration.
- *
- * The directory stamp and the per-input lookup are cost rather than
- * correctness, and both are measured in the issue.
+ * Both packages answer which files belong to one project, so they must select
+ * the same config file and derive the same final policy from it
+ * (samchon/ttsc#1316). A compiler-options overlay can widen the program through
+ * `allowJs`, and its path-valued options replace the inherited `outDir` and
+ * `declarationDir` exclusions rather than append to them.
  */
 export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
   const fingerprint = await TestMetroRuntime.loadFingerprint();
@@ -1861,19 +1646,13 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
 
 /**
  * Asserts the cache key covers a source the caller's compiler-options overlay
- * admits, which is samchon/ttsc#1316's stated acceptance criterion: "Metro's
- * walk admits `.js` exactly as the adapter's does, provable through
- * `getCacheKey` responding to a new `.js` file."
+ * admits: "Metro's walk admits `.js` exactly as the adapter's does, provable
+ * through `getCacheKey` responding to a new `.js` file" (samchon/ttsc#1316).
  *
- * Widening the policy object is not enough on its own, and getting only half of
- * it is worse than getting neither. The walk and the recorder are the two
- * halves of one cache key, and they run in different processes, so they agree
- * only by deriving from the same declared options. Hand the overlay to the
- * recorder alone and `isProjectWalkPath` answers that the walk covers an
- * overlay-admitted `.js`, so the recorder drops it from the out-of-walk
- * snapshot while the narrower walk never hashes it: the file is covered by
- * neither half, and Metro serves its dependents' transforms across runs with
- * nothing to notice the edit by.
+ * The static key covers which files belong to the program, and the evidence of
+ * each result covers their contents. A walk that ignored the overlay would miss
+ * a new `.js`, which no stored result can name, so an arrival or a removal must
+ * move the key while an edit must not.
  *
  * The same scenario also pins path-option replacement. New TypeScript sources
  * under the old declaration directory enter the key after the overlay, while
@@ -1908,10 +1687,8 @@ export async function assertCacheKeyCoversOverlayAdmittedSources(): Promise<void
     "editing a source's content leaves the static key stable; per-result evidence validates it",
   );
 
-  // The criterion's own wording is a *new* `.js` file rather than an edited
-  // one, and the two are different questions: an edit changes a file the walk
-  // already hashes, while an appearance changes which files the walk hashes at
-  // all. Both must move the key under the overlay.
+  // An arrival changes which files the program has, which no stored result can
+  // tell.
   const appeared = await cacheKeyForRun(root, overlay);
   fs.writeFileSync(
     path.join(root, "src", "arrived.js"),
@@ -1980,24 +1757,13 @@ export async function assertCacheKeyCoversOverlayAdmittedSources(): Promise<void
  * Asserts output in a directory no configuration names leaves the cache key
  * alone, while a new source the program could include still moves it.
  *
- * The Metro half of samchon/ttsc#1307's sharpest case, required by
- * samchon/ttsc#1317 and missing when that work merged. Content-hashed output is
- * not a rewrite in place: every rebuild adds a name nothing had seen before,
- * and the walk used to hash every entry regardless of whether it could ever
- * enter the program.
+ * Content-hashed output is not a rewrite in place: every rebuild adds a name
+ * nothing had seen before (samchon/ttsc#1307, samchon/ttsc#1317). The key holds
+ * the project's members, so a name the program cannot include must stay out.
  *
- * Metro reaches that through file hashes alone rather than through the
- * directory-membership snapshot the adapter also keeps — `getCacheKey` folds
- * only `collectProjectInputHashes`, so what has to be absent here is the new
- * file's own hash. The adapter's directory identities are what make the same
- * output cost it a compile, and
- * {@link assertHashedBundleOutputKeepsTheGeneration} in `@ttsc/test-unplugin`
- * covers that side.
- *
- * It costs more here than it does for a bundler. Metro folds one static key
- * into every file's per-content cache key, so a walk that re-keyed on emitted
- * output would discard the entire per-file transform cache rather than cost one
- * compile — and `.expo/` is written to constantly by the dominant React Native
+ * Metro folds one static key into every file's per-content cache key, so a walk
+ * that re-keyed on emitted output would discard the entire per-file transform
+ * cache — and `.expo/` is written to constantly by the dominant React Native
  * toolchain, so the discard would happen on essentially every run.
  *
  * `lib` is deliberately neither the project's `outDir` nor one of the three
@@ -2043,10 +1809,10 @@ export async function assertCacheKeyIgnoresOutputInAnUnlistedDirectory(): Promis
  * `references` name (samchon/ttsc#1397).
  *
  * The worker compiles each module with the project the solution config
- * references, so that project's config and sources must move the key. The
- * solution config itself declares `"files": []`, and the fingerprint used to
- * key only it, so editing a source or the referenced config reused output
- * compiled from the earlier state.
+ * references, while the solution config itself declares `"files": []`. A key
+ * that read only the solution would reuse output compiled under an earlier
+ * referenced config. An edited source moves no key, because the evidence of each
+ * result covers contents.
  */
 export async function assertCacheKeyFollowsSolutionReferences(): Promise<void> {
   const root = createBareProject();

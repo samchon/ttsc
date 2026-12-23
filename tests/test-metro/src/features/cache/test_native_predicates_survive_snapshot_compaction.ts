@@ -7,18 +7,22 @@ import path from "node:path";
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
 /**
- * Retain native requests through persistence and observe current facts on
- * restart.
+ * Verifies native requests survive persistence and observe current facts.
  *
- * 1. Record all four native kinds outside the project walk and compact them.
- * 2. A fresh module instance must produce the same key from the retained requests.
- * 3. Each native transition moves a stable current key while same-run publication
- *    refuses to replace its immutable baseline. Mismatching generation evidence
- *    taints a reusable run; invalid snapshots withdraw proof.
- * 4. Same-path kind unions and native-admitted volume-root aliases retain all
- *    requested facts in both the immutable baseline and the final key.
- * 5. A failed worker write retains all four requests in recovery storage;
- *    compaction restores them under a new epoch before reuse resumes.
+ * A native plugin's reads lie outside the project walk. A request lost between
+ * runs would leave its input out of the next key, and a stale result would be
+ * reused.
+ *
+ * 1. Record all four native kinds outside the project walk, compact them, and
+ *    require the same key from a fresh module instance.
+ * 2. Move a stable current key by each native transition while same-run
+ *    publication refuses to replace its immutable baseline. Mismatching
+ *    generation evidence taints a reusable run; invalid snapshots withdraw
+ *    proof.
+ * 3. Retain all requested facts of same-path kind unions and native-admitted
+ *    volume-root aliases in both the immutable baseline and the final key.
+ * 4. Fail a worker write, find all four requests in recovery storage, and restore
+ *    them under a new epoch before reuse resumes.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises actual source recorder, compaction, strict persisted parsing, immutable key-baseline comparison and key assembly over owned external paths; one fresh module instance, which shares no snapshot state with the recorder's, reads the same persisted population. Each native transition rejects publication under the original run identity without changing its baseline bytes, while current fingerprint calls without a run identity remain nonnonce, changed and repeatable. A regular-file obstruction forces the actual worker recovery route, whose native requests must survive subsequent compaction and affect the restored key.
  * @evidence contracts/testing.md#independent-expectations Authored byte framing establishes native digests and literal kind requests. Key equality and inequality follow unchanged versus changed inputs; expected current hashes are computed independently from authored bytes, never copied from recorded producer digests. The immutable-run contract requires same-run withdrawal after mutation and preservation of the independently captured original baseline bytes; it does not permit replacing that baseline with the current observation.

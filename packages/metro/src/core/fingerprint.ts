@@ -155,12 +155,15 @@ const CLAIMED_WORKER_SNAPSHOT_PREFIX = "graph-inputs.worker-claimed-";
  */
 const SNAPSHOT_LISTING_ATTEMPTS = 8;
 
+/** The wait between two passes, in which a compaction elsewhere can finish. */
+const SNAPSHOT_PAUSE_MS = 5;
+
 const HOST_SNAPSHOT_READ_OPERATIONS: SnapshotReadOperations = {
   existsSync: (file) => fs.existsSync(file),
   readFileSync: (file, encoding) => fs.readFileSync(file, encoding),
   readdirSync: (directory) => fs.readdirSync(directory),
-  pause: () => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  pause: (milliseconds) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
   },
 };
 
@@ -1913,7 +1916,7 @@ export function readSnapshotState(
         return state;
       }
     }
-    operations.pause();
+    operations.pause(SNAPSHOT_PAUSE_MS);
   }
   return undefined;
 }

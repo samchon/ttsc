@@ -121,8 +121,8 @@ export interface SnapshotReadOperations {
   readdirSync: (directory: string) => string[];
 
   /**
-   * Block for 5 ms before the next attempt, so a compaction in another process
-   * can finish.
+   * Block for the given milliseconds before the next attempt, so a compaction in
+   * another process can finish.
    *
    * @evidence contracts/common.md#principled-implementation
    *   The reader is synchronous, so its wait blocks the thread as well.
@@ -134,7 +134,7 @@ export interface SnapshotReadOperations {
    *   The wait decides nothing; every attempt reads the directory again.
    *
    * @evidence contracts/common.md#meaningful-documentation
-   *   States how long the reader waits and for what.
+   *   States what the argument is and what the reader waits for.
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
    *   Declares a shape only; it holds no state, handle or buffer.
@@ -148,5 +148,5 @@ export interface SnapshotReadOperations {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation
    *   Takes no path and names no platform facility.
    */
-  pause: () => void;
+  pause: (milliseconds: number) => void;
 }

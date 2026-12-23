@@ -1,5 +1,6 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -14,6 +15,9 @@ import {
 import { TestMetroRuntime } from "./metro-runtime";
 
 const ENV_NAME = "TTSC_METRO_WORKER_EVIDENCE_TEST";
+
+/** The protocol value of a result for which nothing was recorded. */
+const EMPTY_EVIDENCE = { environment: {}, inputs: [], version: 1 };
 
 function observedInput(file: string): TtscWatchInput {
   const baseline = captureWatchInputBaseline(file, undefined, {});
@@ -39,12 +43,12 @@ function observedInput(file: string): TtscWatchInput {
  *    evidence without cross-call leakage.
  * 3. Assert the original worker receives every transform argument unchanged.
  * 4. Assert cache-key delegation forwards the config and options, returns an empty
- *    contribution when the original module lacks the callback, and resolves a
- *    relative original worker path from the project root.
+ *    contribution when the original module lacks the callback, and resolves the
+ *    original worker from the project root, then from the adapter.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production packages/metro/src/worker transform and getCacheKey with temporary CommonJS original worker modules and the production evidence context, asserting response fields, per-call evidence and delegated key results.
- * @evidence contracts/testing.md#independent-expectations Literal fixture file paths, response markers, forwarded argument references and delegated key strings define every expected value instead of recomputing adapter outputs.
- * @evidence contracts/testing.md#distinguishing-cases Separates clean host evidence, volatile evidence, absent evidence fallback, concurrent calls, preserved original fields, full argument forwarding, delegated key, absent original getCacheKey and project-relative original path resolution.
+ * @evidence contracts/testing.md#independent-expectations Literal fixture file paths, response markers, forwarded argument references and delegated key strings are authored. The empty evidence is the literal protocol value, and node:crypto digests the JSON text of the environment value.
+ * @evidence contracts/testing.md#distinguishing-cases Separates clean host evidence, volatile evidence, absent evidence fallback, concurrent calls, preserved original fields, full argument forwarding, delegated key, absent original getCacheKey and project-relative original path resolution. An absent, empty or non-string recorded worker means the project's own one, whose primitive result still carries evidence. A name the project lacks is answered by the adapter's packages, and one nobody has fails by its name.
  * @evidence contracts/testing.md#execution-ownership One source unit owns temporary project and worker fixtures in-process, and removes its roots in finally.
  */
 export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
@@ -165,11 +169,9 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
     assert.equal(resultA.unstable_ttscMetroEvidence.volatile, undefined);
     assert.equal(resultA.unstable_ttscMetroEvidence.inputs.length, 1);
     assert.equal(resultA.unstable_ttscMetroEvidence.inputs[0].file, fileA);
-    assert.deepEqual(
-      resultA.unstable_ttscMetroEvidence.environment,
-      buildTransformEvidence(undefined, { [ENV_NAME]: "alpha" }, false)
-        .environment,
-    );
+    assert.deepEqual(resultA.unstable_ttscMetroEvidence.environment, {
+      [ENV_NAME]: createHash("sha256").update('"alpha"').digest("hex"),
+    });
 
     assert.equal(resultB.marker, "original:src/b.ts");
     assert.equal(resultB.unstable_ttscMetroEvidence.volatile, true);
@@ -179,7 +181,7 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
     assert.equal(resultC.marker, "original:src/c.ts");
     assert.deepEqual(
       resultC.unstable_ttscMetroEvidence,
-      buildTransformEvidence(undefined, undefined, false),
+      EMPTY_EVIDENCE,
       "an unrecorded call receives honest empty evidence",
     );
 
@@ -240,13 +242,7 @@ export async function assertWorkerTransformerAttachesEvidence(): Promise<void> {
     ]) {
       assert.deepEqual(
         await worker.transform(unrecorded, root, "src/a.ts", contentA, {}),
-        {
-          unstable_ttscMetroEvidence: buildTransformEvidence(
-            undefined,
-            undefined,
-            false,
-          ),
-        },
+        { unstable_ttscMetroEvidence: EMPTY_EVIDENCE },
       );
       assert.equal(worker.getCacheKey(unrecorded, { projectRoot: root }), "");
     }

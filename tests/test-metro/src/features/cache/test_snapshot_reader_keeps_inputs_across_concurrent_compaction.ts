@@ -21,13 +21,14 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    find the compaction at the same step or any later one, and a listing may
  *    span several steps.
  * 3. Require the complete state or `undefined` from every schedule, and
- *    `undefined` after eight lock checks when the compaction never finishes.
- * 4. Hold the lock on disk and require the same from the default reads, with the
- *    length of each default pause.
+ *    `undefined` after eight lock checks and eight pauses of 5 ms when the
+ *    compaction never finishes.
+ * 4. Hold the lock on disk and require the same from the default reads, whose
+ *    pauses really block.
  *
  * @evidence contracts/testing.md#behavioral-verification The real prepareSnapshot compacts a real project through recording write operations. The real readSnapshotState then reads the recorded directories, and every schedule must return the recorded state or undefined. The default reads and pauses then meet a lock directory on disk.
- * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks and zero listings are authored from the documented protocol.
- * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined after eight pauses of 5 ms, and a released lock gives the recorded state.
+ * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks, eight pauses and zero listings are authored from the documented protocol.
+ * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined no sooner than half of the eight pauses, which a default that does not wait fails, and a released lock gives the recorded state.
  * @evidence contracts/testing.md#execution-ownership Unit layer: one real compaction in a temporary project, then in-memory reads and one lock directory on disk. No second process runs; the recorded steps stand for the concurrent compactor.
  */
 export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
@@ -104,6 +105,7 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
       let locks = 0;
       let listings = 0;
       let starting = false;
+      const pauses: number[] = [];
       const state = fingerprint.readSnapshotState(root, {
         existsSync: (file: string) => {
           step = advance(step);
@@ -112,7 +114,8 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
           if (file === lock) locks += 1;
           return steps[step]!.has(file);
         },
-        pause: () => {
+        pause: (milliseconds: number) => {
+          pauses.push(milliseconds);
           starting = true;
         },
         readFileSync: (file: string) => {
@@ -132,7 +135,7 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
             .map((file) => path.basename(file));
         },
       });
-      return { listings, locks, state };
+      return { listings, locks, pauses, state };
     };
 
     // 2. Depth-first over every choice the reads offer. The reader keeps
@@ -190,24 +193,21 @@ export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
     // 3. A compaction that stopped with the lock held.
     assert.deepEqual(
       read(() => 1),
-      { listings: 0, locks: 8, state: undefined },
+      {
+        listings: 0,
+        locks: 8,
+        pauses: [5, 5, 5, 5, 5, 5, 5, 5],
+        state: undefined,
+      },
     );
 
     // 4. The default reads and pauses meet the same lock, and end without it.
-    // The blocking wait is answered at once, so only its length is observed.
+    // Eight pauses take 40 ms. A system may end a wait early by a clock tick,
+    // so half of it is what tells a wait from none.
     fs.mkdirSync(lock);
-    const pauses: unknown[] = [];
-    const wait = Atomics.wait;
-    Atomics.wait = ((...args: unknown[]) => {
-      pauses.push(args[3]);
-      return "timed-out";
-    }) as typeof wait;
-    try {
-      assert.equal(fingerprint.readSnapshotState(root), undefined);
-    } finally {
-      Atomics.wait = wait;
-    }
-    assert.deepEqual(pauses, new Array(8).fill(5));
+    const started = performance.now();
+    assert.equal(fingerprint.readSnapshotState(root), undefined);
+    assert.ok(performance.now() - started >= 20, "the default pause blocks");
     fs.rmdirSync(lock);
     assert.deepEqual(fingerprint.readSnapshotState(root), expected);
   };
