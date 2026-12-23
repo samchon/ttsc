@@ -1,9 +1,10 @@
 /**
- * What the unit runner expects of particular cases, by test name.
+ * What the unit runners expect of particular cases, by test name.
  *
- * `skips` lists each case that may return `false`, with the platforms on which
- * it must. A skip anywhere else fails the run, and so does a listed case that
- * runs where it should skip.
+ * `skips` lists each case that may skip, with the platforms on which it must. A
+ * TypeScript case skips by returning `false`, a Go test by `t.Skip`; a Go
+ * subtest is named as Go prints it. A skip anywhere else fails the run, and so
+ * does a listed case that runs where it should skip.
  */
 export const unitPopulation: {
   skips: Readonly<Record<string, readonly NodeJS.Platform[]>>;
@@ -18,5 +19,29 @@ export const unitPopulation: {
       "darwin",
     ],
     test_runtime_clean_handler_refuses_a_denied_run_index: ["win32"],
+
+    // Only Windows has junctions.
+    TestReloadFingerprintsReadAJunctionAsALink: ["linux", "darwin"],
+
+    // These need a folder where two spellings of a name are one file.
+    TestOverrideGlobMatchesAFileNamedThroughAMiscasedImport: ["linux"],
+    TestOverrideGlobStoredCasePreservesCharacterClass: ["linux"],
+
+    // Windows names files in UTF-16, so no name or link target holds a byte
+    // that is not text. The file system of macOS refuses such a name.
+    TestLSPRawPluginSelectionRestartsWithoutEditorEvents: ["win32"],
+    "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/workspace-\uFFFD_metadata":
+      ["darwin"],
+    "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/renamed_raw_workspace_directory":
+      ["darwin"],
+    "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/same-content_link_retarget":
+      ["darwin"],
+    "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/source_content": [
+      "darwin",
+    ],
+    "TestLSPRawPluginSelectionRestartsWithoutEditorEvents/source_membership": [
+      "darwin",
+    ],
+    TestReloadFileFingerprintPreservesRawSymlinkTarget: ["win32"],
   },
 };

@@ -5,6 +5,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import platformPackage from "../packages/ttsc/build/platform-package.cjs";
+import { createGoTestReport } from "./go-test-report.mjs";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -69,8 +70,7 @@ const checks = [
 const mode = process.argv[2] ?? "test";
 if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
-// The time of every top-level test, known only from Go's event stream.
-const tests = [];
+const report = createGoTestReport();
 const populations =
   mode === "vet" ? [] : [refuseOwnPrograms(), refuseUnlistedLintTests()];
 if (mode === "programs") populations.push(refuseSystemFiles());
@@ -96,13 +96,9 @@ if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/ttsc/bridge/compiler", "./..."],
   ["packages/ttsc/bridge/vfs", "./..."],
 ].map(([module, packages]) => run([packages], module))));
-if (tests.length) {
-  console.log("Slowest Go tests");
-  for (const { Package, Test, Elapsed } of tests
-    .sort((left, right) => right.Elapsed - left.Elapsed)
-    .slice(0, 40))
-    console.log(`  ${Elapsed.toFixed(2)}s ${Package} ${Test}`);
-}
+const unplanned = report.finish();
+for (const failure of unplanned) console.error(failure);
+populations.push(unplanned.length ? 1 : 0);
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
 
 // A test can still start a program by its path: its own binary, or the Go SDK it
@@ -180,27 +176,27 @@ function refuseSystemFiles() {
 // Go's cache separates packages by these compile settings. Tests that differ
 // from the shipped build would compile the whole TypeScript compiler again.
 //
-// TTSC_CI_GO_JSON names a file that receives Go's -json event stream for the
-// CI receipt gate. The console still reads like plain `go test`: package
-// lines print as they arrive, a test's own output prints only when it fails,
-// and the slowest tests are named at the end.
+// go-test-report.mjs reads Go's -json event stream, prints it and judges the
+// skips. TTSC_CI_GO_JSON names a file that receives the stream as well, for the
+// CI receipt gate.
 //
 // TTSC_CI_GO_VETTED says that the mode "vet" already passed for these files on
 // this system, so the tests do not repeat its checks. A `module` lies outside
 // go.work.
 async function run(packages, module) {
   const { COMPILE } = platformPackage;
-  const json = mode === "vet" ? undefined : process.env.TTSC_CI_GO_JSON;
+  const tested = mode !== "vet";
+  const json = tested ? process.env.TTSC_CI_GO_JSON : undefined;
   if (json && !path.isAbsolute(json))
     throw new Error(`TTSC_CI_GO_JSON must be an absolute file path: ${json}`);
   const args = [
     ...(module ? ["-C", module] : []),
-    ...(mode === "vet"
+    ...(!tested
       ? ["vet", ...COMPILE.flags, ...checks]
       : [
           "test",
           ...COMPILE.flags,
-          ...(json ? ["-json"] : []),
+          "-json",
           ...(process.env.TTSC_CI_GO_VETTED ? ["-vet=off"] : []),
           "-count=1",
           "-exec",
@@ -215,7 +211,7 @@ async function run(packages, module) {
       ...COMPILE.env,
       ...(module ? { GOWORK: "off" } : {}),
     },
-    stdio: ["inherit", json ? "pipe" : "inherit", "inherit"],
+    stdio: ["inherit", tested ? "pipe" : "inherit", "inherit"],
   });
   const exited = new Promise((resolve) => {
     child.once("error", (error) => {
@@ -227,54 +223,21 @@ async function run(packages, module) {
       resolve(code ?? 1);
     });
   });
-  if (json) {
-    const sink = fs.openSync(json, "a");
-    const pending = new Map();
+  if (tested) {
+    const sink = json ? fs.openSync(json, "a") : undefined;
+    const stream = report.open();
     try {
       for await (const line of readline.createInterface({
         input: child.stdout,
         crlfDelay: Infinity,
       })) {
-        fs.writeSync(sink, line + "\n");
-        renderGoEvent(line, pending);
+        if (sink !== undefined) fs.writeSync(sink, line + "\n");
+        stream.line(line);
       }
-      for (const output of pending.values()) process.stdout.write(output);
+      stream.end();
     } finally {
-      fs.closeSync(sink);
+      if (sink !== undefined) fs.closeSync(sink);
     }
   }
   return exited;
-}
-
-function renderGoEvent(line, pending) {
-  let row;
-  try {
-    row = JSON.parse(line);
-  } catch {
-    process.stdout.write(line + "\n");
-    return;
-  }
-  if (row.Test === undefined) {
-    // A test binary that dies mid-test (a panic or timeout) reports no
-    // terminal event for its running tests, only the package's own lines.
-    // Plain `go test` shows their output first, so print it before them.
-    for (const [key, output] of pending)
-      if (key.startsWith(`${row.Package}\0`)) {
-        process.stdout.write(output);
-        pending.delete(key);
-      }
-    if (typeof row.Output === "string") process.stdout.write(row.Output);
-    return;
-  }
-  const key = `${row.Package}\0${row.Test}`;
-  if (row.Action === "output") {
-    pending.set(key, (pending.get(key) ?? "") + row.Output);
-    return;
-  }
-  if (row.Action === "fail") process.stdout.write(pending.get(key) ?? "");
-  if (row.Action === "pass" || row.Action === "fail" || row.Action === "skip") {
-    pending.delete(key);
-    // A parent's time already holds its subtests.
-    if (!row.Test.includes("/")) tests.push(row);
-  }
 }

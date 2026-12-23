@@ -21,12 +21,13 @@ import { answerCommands } from "../../internal/answerCommands";
  *    gives it up, the lock is free and the error names the command and its time;
  *    any other failure is a result.
  * 3. Run the compiler, which has no deadline: its output goes through pipes only
- *    while no other thread can start a host, and into files otherwise.
+ *    while no other thread can start a host and the system creates one, and into
+ *    files otherwise.
  * 4. Run one that throws: the lock is free again.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped functions run a recorded start in place of Node's.
  * @evidence contracts/testing.md#independent-expectations The lock is read from the shared memory that host starts take, and the options are those of Node's spawnSync.
- * @evidence contracts/testing.md#distinguishing-cases A command that returns, one stopped at the common or its own deadline, one that cannot start and one that throws stand beside each other, and the compiler runs with and without a second thread.
+ * @evidence contracts/testing.md#distinguishing-cases A command that returns, one stopped at the common or its own deadline, one that cannot start and one that throws stand beside each other, and the compiler runs with and without a second thread, without a descriptor for a pipe and without its program.
  * @evidence contracts/testing.md#execution-ownership In-process unit; the start is a function of the case and creates no process.
  */
 export function test_piped_command_excludes_the_start_of_a_host(): void {
@@ -97,6 +98,30 @@ export function test_piped_command_excludes_the_start_of_a_host(): void {
       () => spawnNative(program, [], { cwd: root, pipe: true }, held),
     );
     assert.equal(result.stdout, "said");
+  }
+  // A system without a low descriptor creates no pipe, but still opens files.
+  for (const [code, starts, said] of [
+    ["EBADF", ["pipe", "number"], "said"],
+    ["ENOENT", ["pipe"], ""],
+  ] as const) {
+    const started: string[] = [];
+    const result = answerCommands(
+      ({ options: { stdio } }) => {
+        const [, stdout] = stdio as unknown[];
+        started.push(stdout === "pipe" ? stdout : typeof stdout);
+        return stdout === "pipe" ? failed(code) : { stdout: "said" };
+      },
+      () =>
+        spawnNative(
+          program,
+          [],
+          { cwd: root, pipe: true },
+          new Int32Array(new SharedArrayBuffer(8)),
+        ),
+    );
+    assert.deepEqual(started, starts);
+    assert.equal(result.stdout, said);
+    assert.equal(result.error === undefined, code === "EBADF");
   }
 
   assert.throws(

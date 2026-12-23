@@ -5,6 +5,7 @@ import { inspect } from "node:util";
 
 import { TestRunRoot } from "./TestRunRoot";
 import { UnitWorkerPool } from "./internal/UnitWorkerPool";
+import { judgeUnitSkip } from "./internal/judgeUnitSkip";
 import { unitPopulation } from "./internal/unitPopulation";
 
 /**
@@ -243,17 +244,16 @@ export namespace TestExecutor {
           ++cost.cases;
           cost.milliseconds += outcome.milliseconds;
           const { name, status } = outcome;
-          const mustSkip =
-            population.skips[name]?.includes(owner.platform) ?? false;
+          const unplanned = judgeUnitSkip(
+            population.skips,
+            name,
+            status === "skipped",
+            owner.platform,
+          );
           if (status === "failed") {
             failures.push(`${name} (${unit.file})`);
             say(`  - \x1b[31m${name}\x1b[0m: FAILED`);
-          } else if (mustSkip !== (status === "skipped"))
-            fail(
-              mustSkip
-                ? `${name} ran on ${owner.platform}, where unitPopulation expects it to skip`
-                : `${name} skipped on ${owner.platform}, where it must run`,
-            );
+          } else if (unplanned !== undefined) fail(unplanned);
           else if (status === "skipped")
             say(
               `  - ${name}: SKIPPED (returned false; no coverage claimed)`,

@@ -4,7 +4,6 @@ import (
   "encoding/json"
   "os"
   "path/filepath"
-  "runtime"
   "strings"
   "testing"
 )
@@ -23,12 +22,9 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Fix-all rejects a mode-0000 target outside cwd with the authored workspace-boundary error. This observes the rejection response, not a count of filesystem reads.
 // @evidence contracts/testing.md#independent-expectations The authored outside URI and required outside-cwd error establish project-boundary rejection independently of platform-specific permission error text.
-// @evidence contracts/testing.md#distinguishing-cases The outside file has mode 0000, which can deny an unprivileged read; privileged runners may still read it. The test requires nonzero status and the outside-cwd message, without proving read denial or detecting an ignored earlier read. It is skipped on Windows, where chmod read checks differ, so it is POSIX-only.
-// @evidence contracts/testing.md#execution-ownership Calls run lsp-execute-command with fix-all in process on a URI for a mode 0000 file outside the project and inspects the captured stderr; the test is skipped on Windows, and no editor or built host is started.
+// @evidence contracts/testing.md#distinguishing-cases The outside file has mode 0000, which can deny an unprivileged read; privileged runners and Windows, where the mode only sets the read-only attribute, may still read it. The test requires nonzero status and the outside-cwd message, without proving read denial or detecting an ignored earlier read.
+// @evidence contracts/testing.md#execution-ownership Calls run lsp-execute-command with fix-all in process on a URI for a mode 0000 file outside the project and inspects the captured stderr on every system; no editor or built host is started.
 func TestLSPExecuteCommandRejectsTargetOutsideCwdBeforeRead(t *testing.T) {
-  if runtime.GOOS == "windows" {
-    t.Skip("chmod read checks differ on Windows")
-  }
   root := seedLintProject(t, "var legacy = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   outside := filepath.Join(t.TempDir(), "outside.ts")

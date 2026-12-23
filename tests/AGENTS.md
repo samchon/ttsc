@@ -18,7 +18,7 @@ pnpm --filter @ttsc/test-unplugin start --include=x,y
 
 `pnpm test:units` runs the unit programs together. Every unit run executes its files in up to four worker processes, one file at a time per worker. A worker serves one program and keeps its loaded modules between files, while its temporary folder is its own. So a case must not depend on another case's order, state or fixed paths and ports.
 
-A case returns `false` only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run.
+A case returns `false`, and a Go test calls `t.Skip`, only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run.
 
 The unit runner fails a case that starts any process, and names the command. There is no exception; the Windows query for a directory's case policy is answered in process. It also fails a case that connects to another machine, writes into the checkout or the user's home outside its temporary folder, or replaces a timer, `Date.now`, `process.execPath`, `process.platform` or the `write` of a standard stream. Go unit tests run without any program on `PATH`.
 
