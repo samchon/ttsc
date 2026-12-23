@@ -132,8 +132,15 @@ async function runFile(
     });
     const started = Date.now();
     try {
-      const skipped =
-        (await throughLastTurn(() => Promise.race([run(), overdue]))) === false;
+      const result = await throughLastTurn(async () => {
+        try {
+          return await Promise.race([run(), overdue]);
+        } finally {
+          // The turn after it must not turn a settled case into an overdue one.
+          ended = true;
+        }
+      });
+      const skipped = result === false;
       requireNoRefusal(refusals());
       recordResult(skipped ? "skipped" : "returned");
       results.push({
@@ -147,8 +154,6 @@ async function runFile(
         ...fail(host, name, `Test failed: ${name} (${file})`, error),
         milliseconds: Date.now() - started,
       });
-    } finally {
-      ended = true;
     }
     if (abandoned) break;
   }
