@@ -35,7 +35,6 @@ export function test_evidence_unknown_reader_cache_identity_blocks_native_alias_
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "evidence-native-cache-identity-"),
   );
-  const previous = process.env.TTSC_TEST_CACHE_DIR;
   const cache = path.join(root, "cache");
   const other = path.join(root, "other");
   const alias = path.join(root, "alias");
@@ -44,6 +43,8 @@ export function test_evidence_unknown_reader_cache_identity_blocks_native_alias_
   const ownership = EvidenceProcessOwnership.create((reason) =>
     delegated.push(reason),
   );
+  const select = (fixture: string, location: string): string =>
+    pluginCacheDirectory(fixture, ownership, { TTSC_TEST_CACHE_DIR: location });
   const first = path.join(root, "first-fixture");
   const second = path.join(root, "second-fixture");
   const reason = new Error("Authored unresolved-reader identity input.");
@@ -53,25 +54,17 @@ export function test_evidence_unknown_reader_cache_identity_blocks_native_alias_
     fs.writeFileSync(path.join(cache, "sentinel"), "original bytes");
     linkDirectory(cache, alias);
     assert.equal(fs.realpathSync.native(alias), fs.realpathSync.native(cache));
-    process.env.TTSC_TEST_CACHE_DIR = cache;
-    assert.equal(pluginCacheDirectory(first, ownership), cache);
-    process.env.TTSC_TEST_CACHE_DIR = alias;
-    assert.equal(pluginCacheDirectory(first, ownership), alias);
+    assert.equal(select(first, cache), cache);
+    assert.equal(select(first, alias), alias);
     ownership.retain(first, reason);
     linkDirectory(cache, freshAlias);
     assert.equal(
       fs.realpathSync.native(freshAlias),
       fs.realpathSync.native(cache),
     );
-    process.env.TTSC_TEST_CACHE_DIR = freshAlias;
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
+    assert.throws(() => select(second, freshAlias), { cause: reason });
     fs.unlinkSync(freshAlias);
-    process.env.TTSC_TEST_CACHE_DIR = alias;
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
+    assert.throws(() => select(second, alias), { cause: reason });
     assert.equal(
       fs.readFileSync(path.join(cache, "sentinel"), "utf8"),
       "original bytes",
@@ -79,27 +72,19 @@ export function test_evidence_unknown_reader_cache_identity_blocks_native_alias_
     fs.unlinkSync(alias);
     linkDirectory(other, alias);
     assert.equal(fs.realpathSync.native(alias), fs.realpathSync.native(other));
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
-    process.env.TTSC_TEST_CACHE_DIR = other;
-    assert.equal(pluginCacheDirectory(second, ownership), other);
+    assert.throws(() => select(second, alias), { cause: reason });
+    assert.equal(select(second, other), other);
     fs.unlinkSync(alias);
     fs.rmSync(cache, { recursive: true });
     fs.mkdirSync(cache);
     fs.writeFileSync(path.join(cache, "sentinel"), "replacement bytes");
-    process.env.TTSC_TEST_CACHE_DIR = cache;
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
+    assert.throws(() => select(second, cache), { cause: reason });
     assert.equal(
       fs.readFileSync(path.join(cache, "sentinel"), "utf8"),
       "replacement bytes",
     );
     assert.deepEqual(delegated, [reason.message]);
   } finally {
-    if (previous === undefined) delete process.env.TTSC_TEST_CACHE_DIR;
-    else process.env.TTSC_TEST_CACHE_DIR = previous;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }
