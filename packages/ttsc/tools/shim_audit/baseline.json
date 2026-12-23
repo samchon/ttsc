@@ -656,7 +656,6 @@
     "FUNC|core|CompareBooleans",
     "FUNC|core|CompareTextRanges",
     "FUNC|core|ComputeECMALineStartsSeq",
-    "FUNC|core|EnsureScriptKindFromFileName",
     "FUNC|core|GetDefaultExtensionForScriptKind",
     "FUNC|core|GetRequestID",
     "FUNC|core|GetScriptKindFromFileName",
