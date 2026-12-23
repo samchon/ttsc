@@ -423,7 +423,7 @@ function certainty(root: string): Rows {
   ]);
 }
 
-/** 4 and 5. */
+/** 4. */
 function ends(root: string): Rows {
   const refused = /^refused\n$/;
   const shutdown = /^ttsc: watch shutdown failed: refused\n$/;

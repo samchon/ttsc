@@ -215,7 +215,6 @@ export function authorWatchHosts() {
     at,
     /** A check host that leaves TypeScript's own errors to the compiler. */
     audit: plugin("audit", "check", { residentCheck: true }),
-    base,
     /** A transform host that stays for checks and for emits. */
     compile: plugin("compile", "transform", {
       residentBuild: true,

@@ -41,4 +41,5 @@ export async function test_watch_loop_tells_a_delegated_change_apart(): Promise<
   } finally {
     await watch.stop();
   }
+  assert.deepEqual(watch.errors, []);
 }

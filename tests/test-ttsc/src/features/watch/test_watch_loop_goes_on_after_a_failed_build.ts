@@ -60,4 +60,5 @@ export async function test_watch_loop_goes_on_after_a_failed_build(): Promise<vo
   } finally {
     await watch.stop();
   }
+  assert.deepEqual(watch.errors, []);
 }
