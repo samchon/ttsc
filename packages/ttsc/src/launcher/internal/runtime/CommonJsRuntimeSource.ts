@@ -51,31 +51,70 @@ export namespace CommonJsRuntimeSource {
   }
 
   /**
-   * A private public-hook URL serves an owned view of Node's module API on
-   * runtimes whose native createRequire.resolve does not consult hooks. The
-   * view delegates construction and every unrelated member to Node. Its
+   * The address that serves an owned view of Node's module API in place of
+   * `node:module`, for runtimes whose native createRequire.resolve does not
+   * consult hooks. {@link moduleSource} gives what is served there.
+   *
+   * A `require` and an `import` get different addresses, because Node gives
+   * them different things: the API itself, and a namespace of its names. An ES
+   * module could give a `require` the API only by one more export, which every
+   * module that re-exports `node:module` would then pass on.
+   *
+   * @param parent The module that asks. The served ES module asks for Node's
+   *   own API and gets no address.
+   * @param required Whether a `require` asks, by the condition of its request.
+   * @evidence contracts/common.md#principled-implementation Node names the kind of a request by its conditions, and each kind gets the module format in which Node itself answers it.
+   * @evidence contracts/common.md#clear-and-simple-design The namespace that owns the served modules decides about their addresses, and the hook only forwards its request.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither form carries a name for the other one, and only the served module's own import reaches past it.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why there are two addresses and which request gets none.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The addresses are private URLs that no filesystem resolves.
+   * @evidence contracts/performance.md#efficient-algorithms At most one comparison of two texts.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The choice costs no more than a kept answer.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function moduleAddress(
+    parent: string | undefined,
+    required: boolean,
+  ): string | undefined {
+    if (required) return REQUIRED_URL;
+    return parent === IMPORTED_URL ? undefined : IMPORTED_URL;
+  }
+
+  /**
+   * What the load hook serves at an address of {@link moduleAddress}, or
+   * undefined for any other one.
+   *
+   * The view delegates construction and every unrelated member to Node. Its
    * createRequire returns the same source-aware callable used by served
    * CommonJS modules; Node's original exports and module cache are untouched.
+   * The ES module exports the names Node's own has and no other one.
    *
-   * The hook serves this module to `require` as well. Its `module.exports`
-   * export gives such a caller the API itself, as Node's own does. Without that
-   * export Node would hand out the namespace and build a facade for it, where
-   * Node 24 can abort.
+   * WARNING: do not serve an ES module to a `require`. It has a default export,
+   * so Node would build a facade for it, where Node 24 can abort.
    *
-   * @evidence contracts/common.md#principled-implementation The load hook supplies this module body and bypasses only its own native import. A process-owned symbol supplies the shared facade without assigning a foreign property, and Node's documented export name gives it to a require.
+   * @evidence contracts/common.md#principled-implementation The load hook supplies these module bodies. A process-owned symbol supplies the shared facade without assigning a foreign property.
    * @evidence contracts/common.md#clear-and-simple-design CommonJS and ESM module API consumers share one facade and one require construction policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The facade is an owned callable view, not a replacement of Node's builtin exports or private resolver.
-   * @evidence contracts/common.md#meaningful-documentation The native comment states its private URL, delegation and unchanged native ownership.
+   * @evidence contracts/common.md#meaningful-documentation The native comment states delegation, unchanged native ownership and why a require gets no ES module.
    * @evidence contracts/portability.md#os-neutral-implementation Public createRequire validates native paths and file URLs before the adapter converts the accepted anchor.
-   * @evidence contracts/performance.md#efficient-algorithms The fixed module body retains no source population and the process owns one facade.
+   * @evidence contracts/performance.md#efficient-algorithms The fixed module bodies retain no source population and the process owns one facade.
    * @evidence contracts/performance.md#reuse-equivalent-work One facade preserves identity across served consumers; Node continues to own evaluated-module reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The installed runtime retains one facade and symbol slot, with no per-request history or native handles.
    */
-  export function moduleSource(): { url: string; source: string } {
-    return {
-      url: MODULE_URL,
-      source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${JSON.stringify(`globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`)}); export const createRequire=owned.createRequire; export const Module=owned; export default owned; export { owned as "module.exports" };`,
-    };
+  export function moduleSource(
+    url: string,
+  ): { format: "commonjs" | "module"; source: string } | undefined {
+    if (url === REQUIRED_URL)
+      return {
+        format: "commonjs",
+        source: `module.exports=require("node:vm").runInThisContext(${MODULE_EXPRESSION});`,
+      };
+    if (url === IMPORTED_URL)
+      return {
+        format: "module",
+        source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${MODULE_EXPRESSION}); export const createRequire=owned.createRequire; export const Module=owned; export default owned;`,
+      };
+    return undefined;
   }
 
   /**
@@ -411,7 +450,14 @@ const FACTORY_NAME = `ttsc.CommonJsRuntimeSource:${__filename}`;
 const FACTORY_KEY = Symbol.for(FACTORY_NAME);
 const MODULE_NAME = `ttsc.CommonJsRuntimeSource.module:${__filename}`;
 const MODULE_KEY = Symbol.for(MODULE_NAME);
+const MODULE_EXPRESSION = JSON.stringify(
+  `globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`,
+);
+// The kind stands last, so that the addresses have no file extension: Node's
+// CommonJS loader would hand one to the handler registered for it.
 const MODULE_URL = `ttsc:owned-module:${encodeURIComponent(__filename)}`;
+const REQUIRED_URL = `${MODULE_URL}:require`;
+const IMPORTED_URL = `${MODULE_URL}:import`;
 // The owned callable retains Node's constructor and static API semantics. Its
 // properties are copied by descriptor, so reflective reads of createRequire see
 // the owned function rather than escaping its policy. Its prototype is Node's

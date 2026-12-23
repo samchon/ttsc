@@ -404,14 +404,17 @@ function resolve(
       );
     }
     selected = result.url;
-    const moduleApi = CommonJsRuntimeSource.moduleSource();
     if (
       !nativeRequireResolveHooks &&
       result.url === "node:module" &&
-      context.parentURL !== moduleApi.url &&
       !isDescriptorEvaluatorBootstrap(context.parentURL ?? "")
-    )
-      return { shortCircuit: true, url: moduleApi.url };
+    ) {
+      const url = CommonJsRuntimeSource.moduleAddress(
+        context.parentURL,
+        hasCondition(context, "require"),
+      );
+      if (url !== undefined) return { shortCircuit: true, url };
+    }
     if (context.parentURL === undefined && !hasCondition(context, "require"))
       esmEntryUrls.add(result.url);
     return result;
@@ -511,9 +514,8 @@ function load(
   context: LoadContext,
   nextLoad: NextLoad,
 ): LoadResult {
-  const moduleApi = CommonJsRuntimeSource.moduleSource();
-  if (url === moduleApi.url)
-    return { shortCircuit: true, format: "module", source: moduleApi.source };
+  const moduleApi = CommonJsRuntimeSource.moduleSource(url);
+  if (moduleApi !== undefined) return { shortCircuit: true, ...moduleApi };
   // Preserve Node's file-entry evaluation without facade/export-name scans of
   // the owned bootstrap or observations of its temporary path and manifests.
   if (isDescriptorEvaluatorBootstrap(url)) return nextLoad(url, context);
