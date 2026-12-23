@@ -162,8 +162,8 @@ func TestCLICommandOperationFamilies(t *testing.T) {
           t.Fatal("source response requires actual compile-owned Program")
         }
         // Actual noEmit loader mechanism is separately owned by
-        // TestDriverLoadProgramForceNoEmitSuppressesRawEmit. This response
-        // borrows the emit-capable generation without changing its options.
+        // TestLoadProgramAppliesItsOptions. This response borrows the
+        // emit-capable generation without changing its options.
         return writeTransformedProgramResponse(owned, initial, request.cwd)
       })
     }

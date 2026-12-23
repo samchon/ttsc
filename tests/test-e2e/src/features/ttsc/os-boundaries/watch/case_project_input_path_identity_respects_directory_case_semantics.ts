@@ -9,8 +9,8 @@ import path from "node:path";
  * case semantics, including a Windows case-sensitive directory.
  *
  * The source unit
- * `test_project_input_path_identity_respects_directory_case_semantics` owns
- * this contract for the authored operation; this case runs the
+ * `test_project_input_path_identity_respects_explicit_directory_case_authority`
+ * owns this contract for the authored operation; this case runs the
  * `ttsc/path-identity` export the packed SDK publishes.
  *
  * 1. Create a marker and an empty directory; a real `mARKER.TXT` alias check gives

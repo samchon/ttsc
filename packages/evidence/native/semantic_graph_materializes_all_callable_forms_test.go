@@ -9,9 +9,7 @@ import (
  * TestEvidenceSemanticGraphMaterializesAllCallableForms verifies graph materializes all callable forms.
  *
  * This unit alone owns the transferred declaration literals and their actual
- * parser and graph-rule assertions. The retained
- * case_evidence_file_rules_share_one_consumer_check exercises a separate
- * canonical corpus for public typed configuration and compiler transport.
+ * parser and graph-rule assertions.
  *
  * 1. Materialize the unchanged original declaration and claim files.
  * 2. Evaluate the original claim and reference options.

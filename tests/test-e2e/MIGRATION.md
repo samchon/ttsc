@@ -1,5 +1,7 @@
 # E2E assertion transfers
 
+This file is a historical record. Each row names the owner of an assertion at the time of its transfer, and later renames, merges and deletions do not change it. CI checks the current owners in [unit-transfers.json](migration/unit-transfers.json) and [ci-coverage.json](migration/ci-coverage.json). To find what replaced a missing test, run `git log --diff-filter=D -- "*<name>*"`.
+
 These rows record authored assertion ownership, not successful execution. Local execution and CI inspection remain deferred until implementation preparation is complete. The nine selected boundary sessions are not a certificate that every legacy scenario has been transferred.
 
 Paths in the first column are relative to `src/features/`. Source-unit paths are relative to the repository root. Those units call the actual source operations; their Go environment and filesystem observations are inputs to those operations, without native compiler builds or product hosts.
