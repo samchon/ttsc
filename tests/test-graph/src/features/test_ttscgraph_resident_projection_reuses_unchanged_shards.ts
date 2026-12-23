@@ -29,8 +29,9 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * 5. Edit one project many times without a question, and compare every generation
  *    afterwards, the newest first.
  * 6. Advance a generation of 200 other shards by one shard, with rows and
- *    components that fail when anything reads or copies them, and count the
- *    comparisons that place one row among 1024 (samchon/ttsc#2694).
+ *    components that fail when anything reads or copies them. The store hands on
+ *    the other records themselves. Count the comparisons that place one row
+ *    among 1024: none before a read (samchon/ttsc#2694).
  * 7. Leave the manifest and a universe the store holds out of each delta, and
  *    count how often the projection serializes that universe
  *    (samchon/ttsc#2667).
@@ -150,7 +151,10 @@ export function test_ttscgraph_resident_projection_reuses_unchanged_shards(): vo
       return left.place - right.place;
     },
   );
-  assert.equal(many.advance([], [{ place: 511.5 }]).all[512]!.place, 511.5);
+  const placed = many.advance([], [{ place: 511.5 }]);
+  assert.equal(comparisons, 0, "an edit was placed before anything read it");
+  assert.equal(placed.all[512]!.place, 511.5);
+  assert.equal(placed.all, placed.all);
   assert.ok(comparisons <= 11, `${comparisons} comparisons placed one row`);
 
   // This is an input population, not a performance threshold. Structural
@@ -505,6 +509,12 @@ function leavesOtherShardsUnread(): void {
         value: Object.create(dump.provenance, { sources: { get: refuse } }),
       },
     });
+    // The store hands on the records it holds, and copies the moved one only.
+    const held = changes!.base.nodes;
+    assert.deepEqual(
+      dump.nodes.filter((node, index) => node !== held[index]),
+      changed.nodes,
+    );
     return {
       next: TtscGraphMemory.fromResident(seen, model, changes),
       advanced: TtscGraphProjection.advance(seen, unread, changes!)!,
