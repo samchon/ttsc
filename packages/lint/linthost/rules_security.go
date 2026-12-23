@@ -240,7 +240,7 @@ func securityNewBufferReplacements(
   if !ok {
     return nil
   }
-  successors :=[]string{".from", ".alloc", ".allocUnsafe"}
+  successors := []string{".from", ".alloc", ".allocUnsafe"}
   suggestions := make([]Suggestion, 0, len(successors))
   for _, method := range successors {
     successor := src[calleePos:calleeEnd] + method
