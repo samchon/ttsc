@@ -97,16 +97,21 @@ function pack(root, entries, companions) {
     ranges[file] = [length, (length += text.length)];
   }
 
-  fs.writeFileSync(
-    path.join(root, TEXT),
-    Buffer.concat([Buffer.from(`${JSON.stringify(ranges)}\n`), ...texts]),
-  );
+  const packed = Buffer.concat([
+    Buffer.from(`${JSON.stringify(ranges)}\n`),
+    ...texts,
+  ]);
+  fs.writeFileSync(path.join(root, TEXT), packed);
   const generate = (file, body, ...values) =>
     fs.writeFileSync(
       path.join(root, file),
       `"use strict";\n${NOTICE}module.exports = (${body.toString()})(${["require", "module", ...values].join(", ")});\n`,
     );
-  generate(PACK, load);
+  generate(
+    PACK,
+    load,
+    JSON.stringify(crypto.createHash("sha256").update(packed).digest("base64")),
+  );
   generate(
     CONTENTS,
     contents,
@@ -174,19 +179,41 @@ function strip(file, source) {
  * running process. Its bytes stay outside the heap of V8, which gets only the
  * text of the modules that run.
  *
+ * A thread takes the bytes its creator has: they are shared memory in the
+ * environment data, which Node hands to every new thread (samchon/ttsc#2350).
+ * Their name holds `digest`, the content this `lib/pack.js` was written with, so
+ * a thread that starts after an update reads the file of its own version.
+ *
  * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate
  * file by a patch tool or by hand did nothing. Each module therefore runs from
  * its separate file when `contents` finds another text there.
  */
-function load(native, owner) {
+function load(native, owner, digest) {
   const Module = native("node:module");
   const path = native("node:path");
   const vm = native("node:vm");
+  const threads = native("node:worker_threads");
   const { edited } = native("./contents.js");
   const root = path.dirname(path.dirname(owner.filename)) + path.sep;
-  const packed = native("node:fs").readFileSync(
-    path.join(root, "lib", "pack.txt"),
-  );
+
+  /** Read the pack into memory that every thread started later shares. */
+  const read = () => {
+    const fs = native("node:fs");
+    const file = fs.openSync(path.join(root, "lib", "pack.txt"), "r");
+    try {
+      const memory = new SharedArrayBuffer(fs.fstatSync(file).size);
+      const bytes = Buffer.from(memory);
+      let offset = 0;
+      for (let count = -1; count !== 0; offset += count)
+        count = fs.readSync(file, bytes, { offset });
+      threads.setEnvironmentData(name, memory);
+      return memory;
+    } finally {
+      fs.closeSync(file);
+    }
+  };
+  const name = `ttsc/pack:${digest}`;
+  const packed = Buffer.from(threads.getEnvironmentData(name) ?? read());
   const line = packed.indexOf("\n");
   const ranges = JSON.parse(packed.toString("utf8", 0, line));
   const texts = packed.subarray(line + 1);

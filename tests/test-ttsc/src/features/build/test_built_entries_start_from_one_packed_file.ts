@@ -21,8 +21,11 @@ import { fileURLToPath } from "node:url";
  * 3. Compare a packed module's names, cycle, companions and thrown position with
  *    the authored text.
  * 4. Require a dynamic import to be refused, since the pack cannot serve it.
- * 5. Install another version under the loaded entry, then remove the package: what
- *    the entry loads afterwards is still of its own version.
+ * 5. Remove the packed text and load the pack again, as a thread started later
+ *    does: it takes the bytes that were read before.
+ * 6. Install another version under the loaded entry: a thread started now runs that
+ *    version. Then remove the package: what the first entry loads afterwards is
+ *    still of its own version.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped entries are read as built, and the production packer writes a package that Node loads through its ordinary loader.
  * @evidence contracts/testing.md#independent-expectations A module absent from disk can only come from the pack, and the authored module text decides each name, line and column.
@@ -185,10 +188,25 @@ export function test_built_entries_start_from_one_packed_file(): void {
     assert.throws(() => pack(root, [], []), /lib\/late\.js uses import\(\)/);
     fs.rmSync(path.join(root, "lib", "late.js"));
 
+    // Every thread evaluates the pack for itself, with modules of its own.
+    const forgetModules = () => {
+      for (const file of Object.keys(require.cache))
+        if (file.startsWith(root + path.sep)) delete require.cache[file];
+    };
+    const startThread = () => {
+      forgetModules();
+      return require(entry) as { updated(): string };
+    };
+    fs.rmSync(path.join(root, "lib", "pack.txt"));
+    assert.equal(startThread().updated(), "first", "the bytes are shared");
+
     // What loads after an update or a removal is still of the version that runs.
     lazy("the version installed under it");
     fs.writeFileSync(entry, authored.join("\n"));
+    fs.writeFileSync(nested, "");
     pack(root, ["lib/launcher/entry.js"], ["companion.cjs"]);
+    assert.equal(startThread().updated(), "the version installed under it");
+    forgetModules();
     assert.equal(loaded.updated(), "first");
     fs.rmSync(root, { recursive: true });
     assert.equal(loaded.removed(), "first");
