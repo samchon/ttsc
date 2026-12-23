@@ -28,7 +28,9 @@ export interface ITtscLintReactRules {
    * and both arms of a condition have to be valid.
    *
    * Unlike upstream, any other expression, such as `type={kind}`, is accepted,
-   * because the type of the prop already allows only the three values.
+   * because the type of the prop already allows only the three values. A
+   * function imported or stored under another name, such as `h`, is still
+   * `createElement`, where upstream asks for that name.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/button-has-type.md
    */
@@ -159,6 +161,11 @@ export interface ITtscLintReactRules {
    * `some`, `reduce`, `reduceRight`, `Children.map` and `Children.forEach` hand
    * to a callback, at any depth inside it. It reads the `key` of
    * `React.createElement` and `React.cloneElement` as well.
+   *
+   * Upstream compares spellings, while this rule asks what a name stands for. So
+   * it also reports `index!`, `index as number`, a quoted `"key"` and the two
+   * functions in a variable, and leaves alone a parameter that shadows the
+   * index.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md
    */

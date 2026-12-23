@@ -78,6 +78,7 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c, private d) { while (g()) { this.b = b; } h(() => { this.c = c; }); if (g) { this.d = 1; } this.d = d; } }", nil},
 
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(a[i]); } for (let i = 0; i < a.length; i += 1) f(a[i].b); for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); } for (let i = 0; i < a.length; ++i) {}", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); }", "for (let i = 0; i < a.length; i += 1) f(a[i].b);", "for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); }", "for (let i = 0; i < a.length; ++i) {}"}},
+    {"prefer-for-of", "for (let i = 0; i < a.length; (++(i))) { f(a[i]); } for (let i = 0; i < a.length; i = ((1) + i)) { f(a[i]); }", []string{"for (let i = 0; i < a.length; (++(i))) { f(a[i]); }", "for (let i = 0; i < a.length; i = ((1) + i)) { f(a[i]); }"}},
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(i); } for (let i = 0; i < a.length; i++) { a[i] = 1; } for (let i = 0; i < a.length; i++) { f(b[i]); } for (let i = 0; i < a.length; i += 2) { f(a[i]); } for (let i = 1; i < a.length; i++) { f(a[i]); } for (let i = 0; i; i++) { f(a[i]); }", nil},
     {"prefer-for-of", "for (var j = 0; j < a.length; j++) { f(a[j]); } f(j); for (let i = 0; i < a.length; i++) { f(a[i]); i++; }", nil},
 

@@ -9,8 +9,8 @@
 // keep the length, as `let i = 0, n = arr.length`. The rule reports only a loop
 // that `for…of` can replace: the body reads `arr[i]`, uses the array for nothing
 // else and assigns neither the element, the index nor the kept length. A name
-// that stands for a string or another primitive is no array; the types are not
-// asked.
+// that stands for a primitive or an object literal is no array; the types are
+// not asked.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
 package linthost
 
@@ -38,7 +38,7 @@ func (unicornNoForLoop) Check(ctx *Context, node *shimast.Node) {
   if array == nil {
     return
   }
-  if _, _, primitive := constantValue(ctx, array); primitive {
+  if _, _, primitive := constantValue(ctx, array); primitive || tracedValue(ctx, array).Kind == shimast.KindObjectLiteralExpression {
     return
   }
   if unicornOnlyReadsElements(ctx, stmt.Statement, array, index, length) {

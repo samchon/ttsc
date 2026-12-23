@@ -729,6 +729,8 @@ Example:
 
 Prefer `for...of` over index-based `for` loops over arrays, also where the loop keeps the length, as in `let i = 0, n = xs.length`. A loop without a block as body, one that uses the array for more than reading the current element, and one that assigns the index or the kept length are accepted.
 
+So is a loop over a name that stands for a string or an object literal, which is no array. Upstream reports such an object when it holds a value that is not constant.
+
 Example:
 
 ```ts

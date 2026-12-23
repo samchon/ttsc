@@ -39,7 +39,7 @@ func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
     {"no-rest-destructuring", named + "const { l: { ...m } } = useInfiniteQuery(n); const { ...o } = useQueries(p);", nil},
     // The page of the family counts a renamed hook and one read from a namespace
     // against upstream: they are the same functions.
-    {"no-rest-destructuring", space +"const { ...a } = q.useSuspenseQuery(b); const { ...c } = r.useQuery(d);", []string{"{ ...a }"}},
+    {"no-rest-destructuring", space + "const { ...a } = q.useSuspenseQuery(b); const { ...c } = r.useQuery(d);", []string{"{ ...a }"}},
     {"no-rest-destructuring", other + "const { ...a } = useQuery(b); const { ...c } = q.useQuery(d);", nil},
     {"no-rest-destructuring", "import { useQuery } from '@tanstack/react-query-devtools'; const { ...a } = useQuery(b);", nil},
 

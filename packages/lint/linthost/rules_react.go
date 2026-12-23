@@ -122,18 +122,49 @@ func checkReactNoArrayIndexKey(ctx *Context, node *shimast.Node) {
 }
 
 // reactCalls reports whether call calls a function of React with one of the
-// names, as a member of `React` or by an import from `react`.
+// names, under whatever name the file has for it.
 func reactCalls(ctx *Context, call *shimast.CallExpression, names ...string) bool {
-  callee := stripParens(call.Expression)
-  if object, member, ok := reactPropertyAccessParts(callee); ok {
-    return slices.Contains(names, member) && identifierText(stripParens(object)) == "React"
+  return slices.Contains(names, reactMemberName(ctx, stripParens(call.Expression)))
+}
+
+// reactMemberName returns the name of the member of React that node reads, by an
+// import, a `require` or a variable that holds it, or "". The name `React` means
+// the module also in a file that does not declare it.
+func reactMemberName(ctx *Context, node *shimast.Node) string {
+  if member := reactMemberOfGlobal(node); member != "" {
+    return member
   }
-  local := identifierText(callee)
-  if local == "" {
-    return false
+  if source := securityModulePathOf(ctx, node); source != nil {
+    if source.module == "react" && len(source.path) == 1 {
+      return source.path[0]
+    }
+    return ""
   }
-  imports := tanstackImportsFrom(ctx, func(module string) bool { return module == "react" })
-  return slices.Contains(names, imports.values[local])
+  if identifierText(node) == "" {
+    return ""
+  }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return ""
+  }
+  initializer := stripParens(binding.declaration.Initializer())
+  path, known := destructuredNames(binding.name, binding.declaration)
+  switch {
+  case known && len(path) == 0:
+    return reactMemberOfGlobal(initializer)
+  case known && len(path) == 1 && identifierText(initializer) == "React":
+    return path[0]
+  }
+  return ""
+}
+
+// reactMemberOfGlobal returns the name of the member in `React.member`, or "".
+func reactMemberOfGlobal(node *shimast.Node) string {
+  object, member, ok := reactPropertyAccessParts(node)
+  if !ok || identifierText(stripParens(object)) != "React" {
+    return ""
+  }
+  return member
 }
 
 // reactKeySpellsIndex reports whether a key is the index of an iteration, a

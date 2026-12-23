@@ -315,6 +315,10 @@ export interface ITtscLintUnicornRules {
    * block as body, one that uses the array for more than reading the current
    * element, and one that assigns the index or the kept length are accepted.
    *
+   * So is a loop over a name that stands for a string or an object literal,
+   * which is no array. Upstream reports such an object when it holds a value
+   * that is not constant.
+   *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-for-loop.md
    */
   "unicorn/no-for-loop"?: TtscLintRuleSetting;

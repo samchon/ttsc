@@ -40,6 +40,10 @@ func TestUnicornNoRulesFollowTheirDocumentation(t *testing.T) {
     {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => { i++; }); }", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => { i++; }); }"}},
     {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; i++) { b.forEach((c, i) => f(a[i])); } for (let i = 0; i < a.length; i++) { f(a[i]); b.forEach((c, i) => f(a[i])); }", nil},
     {"unicorn/no-for-loop", "", "for (let i = 0, n = a.length; i < n; i++) { f(a[i]); } for (let i = 0, n = b.length; n > i; i++, n) { f(b[i], n); } for (let i = 0; i < c.length; i = i + 1) { f(c[i]); }", []string{"for (let i = 0, n = a.length; i < n; i++) { f(a[i]); }", "for (let i = 0, n = b.length; n > i; i++, n) { f(b[i], n); }", "for (let i = 0; i < c.length; i = i + 1) { f(c[i]); }"}},
+    // Upstream passes the first object and reports the second, whose member it
+    // cannot evaluate. `for…of` throws on both.
+    {"unicorn/no-for-loop", "", "const a = { length: 1, 0: 'b' }, c = { length: d }; for (let i = 0; i < a.length; i++) { f(a[i]); } for (let i = 0; i < c.length; i++) { f(c[i]); }", nil},
+    {"unicorn/no-for-loop", "", "for (let i = 0; i < a.length; (i)++) { f(a[i]); } for (let i = 0; i < b.length; i += (1)) { f(b[i]); }", []string{"for (let i = 0; i < a.length; (i)++) { f(a[i]); }", "for (let i = 0; i < b.length; i += (1)) { f(b[i]); }"}},
     {"unicorn/no-for-loop", "", "for (let i = 0, n = a.length; i < n; i++) { f(a[i]); n--; } for (let i = 0, n = a.length; i < m; i++) { f(a[i]); } for (let i = 0, n = a.length, o = 1; i < n; i++) { f(a[i]); } const s = 'a'; for (let i = 0; i < s.length; i++) { f(s[i]); }", nil},
     {"unicorn/no-null", "", "const a = null; if (b == null) {} f(null); Object.create(null, null); useRef(b, null); c.insertBefore(null, null);", []string{"null", "null", "null", "null", "null", "null"}},
     {"unicorn/no-null", "", "if (a === null || (null) !== b) {} Object.create(null); Object.create(null, c); useRef(null); React.useRef(null); d.insertBefore(e, null); let f: string | null;", nil},

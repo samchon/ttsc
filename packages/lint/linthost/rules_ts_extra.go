@@ -526,30 +526,33 @@ func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shima
 // isCounterIncrement reports whether node adds one to the identifier named
 // counter: `i++`, `++i`, `i += 1` or `i = i + 1`.
 func isCounterIncrement(node *shimast.Node, counter string) bool {
+  isCounter := func(operand *shimast.Node) bool { return identifierText(stripParens(operand)) == counter }
+  isOne := func(operand *shimast.Node) bool { return numericLiteralText(stripParens(operand)) == "1" }
+  node = stripParens(node)
   switch node.Kind {
   case shimast.KindBinaryExpression:
     binary := node.AsBinaryExpression()
-    if identifierText(binary.Left) != counter {
+    if !isCounter(binary.Left) {
       return false
     }
     switch binary.OperatorToken.Kind {
     case shimast.KindPlusEqualsToken:
-      return numericLiteralText(binary.Right) == "1"
+      return isOne(binary.Right)
     case shimast.KindEqualsToken:
-      if binary.Right.Kind != shimast.KindBinaryExpression {
+      value := stripParens(binary.Right)
+      if value.Kind != shimast.KindBinaryExpression {
         return false
       }
-      sum := binary.Right.AsBinaryExpression()
+      sum := value.AsBinaryExpression()
       return sum.OperatorToken.Kind == shimast.KindPlusToken &&
-        (identifierText(sum.Left) == counter && numericLiteralText(sum.Right) == "1" ||
-          numericLiteralText(sum.Left) == "1" && identifierText(sum.Right) == counter)
+        (isCounter(sum.Left) && isOne(sum.Right) || isOne(sum.Left) && isCounter(sum.Right))
     }
   case shimast.KindPostfixUnaryExpression:
     post := node.AsPostfixUnaryExpression()
-    return post.Operator == shimast.KindPlusPlusToken && identifierText(post.Operand) == counter
+    return post.Operator == shimast.KindPlusPlusToken && isCounter(post.Operand)
   case shimast.KindPrefixUnaryExpression:
     pre := node.AsPrefixUnaryExpression()
-    return pre.Operator == shimast.KindPlusPlusToken && identifierText(pre.Operand) == counter
+    return pre.Operator == shimast.KindPlusPlusToken && isCounter(pre.Operand)
   }
   return false
 }
