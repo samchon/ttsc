@@ -311,7 +311,9 @@ jobs:
         with:
           pattern: boundary-observations-*
           path: boundary-observations
+      # No cell runs after a failed `compile`, which the last step reports.
       - name: Require all compatibility cells
+        if: ${{ needs.compile.result == 'success' }}
         shell: pwsh
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
