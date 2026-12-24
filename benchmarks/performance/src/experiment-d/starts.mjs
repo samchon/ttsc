@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 
 const [commit, turnsText] = process.argv.slice(2);
 const turns = Number(turnsText);
@@ -39,6 +40,8 @@ for (const [variant, text] of Object.entries(packers)) {
   command("node packages/ttsc/build/pack.cjs");
   for (const file of [
     "package.json",
+    // Marks the root of the package for the launcher.
+    "go.mod",
     "lib",
     "driver/resolutioninputs/recorder.cjs",
     "internal/pnpm-workspace.cjs",
@@ -89,6 +92,9 @@ const start = (variant, flags) => {
   if (child.status !== 0) throw new Error(child.stderr);
   return { wall, text: child.stderr };
 };
+// A start keeps no content of a file that changed within the last two seconds,
+// so a later start would read the files of the last copy again.
+await sleep(3_000);
 for (let turn = -3; turn < turns; ++turn)
   for (const variant of turn % 2 === 0
     ? ["before", "after"]

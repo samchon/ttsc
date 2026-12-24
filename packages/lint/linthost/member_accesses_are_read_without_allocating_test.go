@@ -1,10 +1,6 @@
 package linthost
 
-import (
-  "testing"
-
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-)
+import "testing"
 
 // TestMemberAccessesAreReadWithoutAllocating verifies a member access is taken
 // apart without an object of its own for the key.

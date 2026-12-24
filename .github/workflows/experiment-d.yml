@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   # What a start saves when the pack holds the module that each request names,
-  # what a first start saves when no read only finds the end of a file, and that
-  # the tests refuse a pack without either (#2896).
+  # and what a first start saves when no read only finds the end of a file
+  # (#2896). The tests refuse a pack without either in run 51596895652, job
+  # 159475742931.
   starts:
     name: starts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -39,32 +40,6 @@ jobs:
           git --no-pager diff --exit-code
       - run: pnpm --filter ttsc run build
         if: ${{ !cancelled() }}
-      - name: Tests on the repair
-        if: ${{ !cancelled() }}
-        run: pnpm --filter @ttsc/test-ttsc start --include=test_packed_modules_find_each_other,test_built_entries_start_from_one_packed_file,test_a_patched_package_runs_its_separate_files
-      - name: Tests on each fault
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: |
-          packer=packages/ttsc/build/pack.cjs
-          cp "$packer" "$RUNNER_TEMP/pack.cjs"
-          refuse() {
-            echo "=== $1"
-            if cmp -s "$packer" "$RUNNER_TEMP/pack.cjs"; then echo "the fault changed nothing"; exit 1; fi
-            if pnpm --filter @ttsc/test-ttsc start "--include=$2" > "$RUNNER_TEMP/log" 2>&1; then echo "the test accepts it"; exit 1; fi
-            grep -E "AssertionError|Error:|^[+-] " "$RUNNER_TEMP/log"
-            cp "$RUNNER_TEMP/pack.cjs" "$packer"
-          }
-          git show "$BEFORE:$packer" > "$packer"
-          sed -i 's/^module\.exports = { ENTRIES, afterStart, contents, pack };$/module.exports = { ENTRIES, afterStart, contents, load, pack };/' "$packer"
-          refuse "every path joined, as before the repair" test_packed_modules_find_each_other
-          sed -i 's/^        requests\.add(token\.value);$/        void 0;/' "$packer"
-          refuse "no prepared request" test_packed_modules_find_each_other
-          sed -i 's/^    const place = \[key, `${key}\.js`, `${key}\/index\.js`\]$/    const place = [key, `${key}\/index.js`, `${key}.js`]/' "$packer"
-          refuse "a folder before the file of its name" test_packed_modules_find_each_other
-          sed -i 's/for (let rest = size; rest > 0; ) {/for (let rest = size; ; ) {/' "$packer"
-          refuse "a read that only finds the end, as before the repair" test_a_patched_package_runs_its_separate_files
-          sed -i 's/^        rest -= count;$/        rest = 0;/' "$packer"
-          refuse "only the first buffer of a long file" test_a_patched_package_runs_its_separate_files
       - name: Measure a start
         if: ${{ !cancelled() }}
         run: node benchmarks/performance/src/experiment-d/starts.mjs ${{ env.BEFORE }} 60
@@ -73,57 +48,12 @@ jobs:
       matrix:
         runner: [ubuntu-latest, windows-2025, macos-15]
 
-  # Which process holds the peak of a launch (#2896). `places`: whether that of a
-  # plain `ttsc` follows the launcher's version or the project's directory.
-  # `packs`: 0.41.2 against this checkout with the pack of an earlier commit and
-  # with its own, also for a plain `ttsx` with nothing changed, whose peak rose
-  # on macOS (jobs 159424702992 and 159451061825). Earlier jobs: runs
-  # 51542611473 and 51546208827 (the unrepaired state of #2903), 51554414463
-  # (the repaired reader), 51570861457 (the edits, the launcher's threads and
-  # the lock renewal of #2896), 51581052507 (the size classes) and 51588834373
-  # (the Contexts in blocks, and their tests without the repair).
-  # `spread`: what the typia host still holds beside its live heap when a member
-  # access leaves no key behind, 19.3 MiB in the class of 16 bytes before and
-  # 9.0 in 0.41.2 (#2903, job 159448850319).
-  measure:
-    name: ${{ matrix.mode }} (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { script: peaks, mode: places 30 c42762284, runner: ubuntu-latest }
-          - { script: peaks, mode: places 30 c42762284, runner: windows-2025 }
-          - { script: peaks, mode: packs 30 c42762284, runner: ubuntu-latest }
-          - { script: peaks, mode: packs 30 c42762284, runner: windows-2025 }
-          - { script: peaks, mode: packs 30 c42762284, runner: macos-15 }
-          - { script: automovie, mode: spread 3, runner: ubuntu-latest }
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version-file: packages/ttsc/go.mod
-          cache: false
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - run: pnpm install --frozen-lockfile
-      # Before the build, so that a wrong probe costs none.
-      - run: pnpm --dir benchmarks/performance run check
-      - run: pnpm run build --host
-      - working-directory: benchmarks/performance
-        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/${{ matrix.script }}.ts ${{ matrix.mode }}
+  # Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired state of
+  # #2903), 51554414463 (the repaired reader), 51570861457 (the edits, the
+  # launcher's threads and the lock renewal of #2896), 51581052507 (the size
+  # classes), 51588834373 (the Contexts in blocks, and their tests without the
+  # repair) and 51596895652 (which process holds the peak of a launch, and the
+  # size classes without the copied keys).
 
   # The test of the member accesses fails without each part of their repair.
   members:

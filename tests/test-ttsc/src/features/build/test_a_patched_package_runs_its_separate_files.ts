@@ -26,12 +26,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
  * 3. Count what the check reads: the files it is asked about, each with one read
- *    into one buffer, and kept only once the process has nothing else to do, or ends
- *    (samchon/ttsc#2898). Then the others, then none, then the changed one. Let
- *    two processes read at once: the record holds what both read. Ask while the
- *    files are fresh, without a change time or a cache, below a linked cache
- *    and with a broken record: nothing is kept or trusted, and every answer
- *    holds.
+ *    into one buffer, and kept only once the process has nothing else to do, or
+ *    ends (samchon/ttsc#2898). Then the others, then none, then the changed
+ *    one. Let two processes read at once: the record holds what both read. Ask
+ *    while the files are fresh, without a change time or a cache, below a
+ *    linked cache and with a broken record: nothing is kept or trusted, and
+ *    every answer holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
  *    can load, also behind the first buffer of a long one.
  *
@@ -375,8 +375,9 @@ function author(root: string): string {
 
 /**
  * The check of one new process, with the files it reads, the buffers it reads
- * them into, its reads and its stats. `idle` runs what it leaves for the event loop.
- * `changed` is the change time that its file system reports for every file.
+ * them into, its reads and its stats. `idle` runs what it leaves for the event
+ * loop. `changed` is the change time that its file system reports for every
+ * file.
  */
 function ask(
   root: string,
