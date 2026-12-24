@@ -9,7 +9,7 @@ import type { ITtscBenchmarkPerformanceRelease } from "../structures/ITtscBenchm
 
 // Temporary, not for merging. Takes the edits of the automovie lane apart
 // (samchon/ttsc#2903). Modes: phases, cpu, calls, profile, rest, files,
-// collided.
+// collided, spread, released-rules.
 
 type Variant = ITtscBenchmarkPerformanceRelease.Variant;
 
@@ -399,6 +399,8 @@ import (
   "runtime/debug"
   "runtime/metrics"
   "runtime/pprof"
+  "strconv"
+  "strings"
   "sync/atomic"
   "time"
 )
@@ -409,6 +411,64 @@ var ProbeCounts [6]atomic.Int64
 func init() {
   if directory := os.Getenv("TTSC_PROBE_DIR"); directory != "" {
     go answerProbe(directory)
+    if os.Getenv("TTSC_PROBE_SPANS") != "" {
+      runtime.MemProfileRate = 65536
+      if percent, err := strconv.Atoi(os.Getenv("TTSC_PROBE_PERCENT")); err == nil {
+        debug.SetGCPercent(percent)
+      }
+      go followHeap(filepath.Join(directory, fmt.Sprintf("%d.timeline", os.Getpid())))
+    }
+  }
+}
+
+// followHeap writes the state of the heap, and where the main goroutine is,
+// after each collection and twice a second, for a minute.
+func followHeap(name string) {
+  file, err := os.Create(name)
+  if err != nil {
+    return
+  }
+  defer file.Close()
+  names := []string{"/gc/cycles/total:gc-cycles", "/gc/heap/allocs:bytes", "/gc/heap/live:bytes", "/memory/classes/heap/objects:bytes", "/memory/classes/heap/unused:bytes", "/memory/classes/heap/free:bytes", "/memory/classes/heap/released:bytes"}
+  samples := make([]metrics.Sample, len(names))
+  for index, name := range names {
+    samples[index].Name = name
+  }
+  stacks := make([]byte, 4<<20)
+  var cycles uint64
+  started, written := time.Now(), time.Time{}
+  for time.Since(started) < time.Minute {
+    time.Sleep(10 * time.Millisecond)
+    metrics.Read(samples)
+    if samples[0].Value.Uint64() == cycles && time.Since(written) < 500*time.Millisecond {
+      continue
+    }
+    collected := samples[0].Value.Uint64() != cycles
+    cycles, written = samples[0].Value.Uint64(), time.Now()
+    var frames []string
+    for _, goroutine := range strings.Split(string(stacks[:runtime.Stack(stacks, true)]), "\\n\\n") {
+      if !strings.HasPrefix(goroutine, "goroutine 1 ") {
+        continue
+      }
+      for _, line := range strings.Split(goroutine, "\\n") {
+        if !strings.HasPrefix(line, "\\t") && (strings.HasPrefix(line, "main.") || strings.Contains(line, "/driver.") || strings.Contains(line, "/linthost.") || strings.Contains(line, "compiler.")) {
+          call := line[strings.LastIndex(line, "/")+1:]
+          if end := strings.LastIndex(call, "("); end > 0 {
+            call = call[:end]
+          }
+          frames = append(frames, call)
+        }
+      }
+    }
+    fmt.Fprintf(file, "%6d ms", time.Since(started).Milliseconds())
+    for index, label := range []string{"collections", "allocated", "marked", "objects", "unused", "free", "released"} {
+      value := samples[index].Value.Uint64()
+      if index != 0 {
+        value >>= 20
+      }
+      fmt.Fprintf(file, ", %s %d", label, value)
+    }
+    fmt.Fprintf(file, ", after a collection %t, in %s\\n", collected, strings.Join(frames[:min(len(frames), 6)], " < "))
   }
 }
 
@@ -437,6 +497,16 @@ func answerProbe(directory string) {
       }
     case "release":
       debug.FreeOSMemory()
+      answer = probeStats()
+    case "usual":
+      debug.SetGCPercent(100)
+    case "dump":
+      runtime.GC()
+      runtime.GC()
+      if profile, err = os.Create(own("dump")); err == nil {
+        debug.WriteHeapDump(profile.Fd())
+        err = profile.Close()
+      }
     case "start":
       if profile, err = os.Create(own("cpu")); err == nil {
         err = pprof.StartCPUProfile(profile)
@@ -565,13 +635,30 @@ function copies(variant: Variant, name: string): string[] {
   return found;
 }
 
-/** Adds the probes to both installations, before their plugins are built. */
-function plant(): void {
+/** Adds the probe of the host to both installations. */
+function plantHost(): void {
   for (const variant of VARIANTS)
     for (const directory of copies(variant, "ttsc")) {
       fs.writeFileSync(path.join(directory, "driver/zz_probe.go"), GO_PROBE);
       say(`probe planted in ${directory}`);
     }
+}
+
+/** Puts the released rules on the candidate's compiler driver. */
+function plantReleasedRules(): void {
+  for (const name of ["@ttsc/lint", "@ttsc/evidence"]) {
+    const source = copies("release", name)[0]!;
+    for (const directory of copies("candidate", name)) {
+      fs.rmSync(directory, { recursive: true });
+      fs.cpSync(source, directory, { recursive: true });
+      say(`${directory} is a copy of ${source}`);
+    }
+  }
+}
+
+/** Adds the probes to both installations, before their plugins are built. */
+function plant(): void {
+  plantHost();
   for (const directory of copies("candidate", "@ttsc/lint")) {
     const linthost = path.join(directory, "linthost");
     fs.writeFileSync(path.join(linthost, "zz_probe.go"), LINT_PROBE);
@@ -908,6 +995,94 @@ async function rest(turns: number): Promise<void> {
   }
 }
 
+/**
+ * Span memory that the host holds beside its live heap: when the first build
+ * leaves it, in which size classes, beside whose objects, and whether more
+ * frequent collections during that build leave less.
+ */
+async function spread(turns: number): Promise<void> {
+  const settings = VARIANTS.flatMap((variant) =>
+    ["", "50"].map((percent) => ({ variant, percent })),
+  );
+  const samples = new Map<string, number[]>();
+  const record = (name: string, value: number): void =>
+    void samples.set(name, [...(samples.get(name) ?? []), value]);
+  for (let turn = 0; turn < turns; ++turn)
+    for (const { variant, percent } of turn % 2 === 0
+      ? settings
+      : [...settings].reverse()) {
+      const label = `${variant}${percent === "" ? "" : ", collected at 50 percent during the first build"}`;
+      installation.empty(variant);
+      const session = new Session(variant, {
+        TTSC_PROBE_DIR: probes,
+        TTSC_PROBE_SPANS: "1",
+        TTSC_PROBE_PERCENT: percent,
+      });
+      const rested = async (when: string): Promise<void> => {
+        const answer = await ask(host(session), "release");
+        say(
+          `${turn} ${label}, ${when}: ${resident(host(session))}, host ${words(answer)}`,
+        );
+        record(`${when}, live | ${label}`, answer.heap!);
+        record(`${when}, spare | ${label}`, answer.spans! - answer.heap!);
+        record(
+          `${when}, resident | ${label}`,
+          parseFloat(resident(host(session))),
+        );
+        if (turn > 1 || (turn === 1 && percent !== "")) return;
+        await ask(host(session), "dump");
+        const dump = path.join(probes, `${host(session)}.dump`);
+        say(`=== spans of ${turn} ${label}, ${when}`);
+        say(
+          execFileSync(
+            "go",
+            ["run", path.join(import.meta.dirname, "spans.go"), dump],
+            { encoding: "utf8", maxBuffer: 1 << 28 },
+          ),
+        );
+        fs.rmSync(dump);
+      };
+      try {
+        record(`first build | ${label}`, await session.first());
+        await ask(host(session), "usual");
+        await session.settle(5_000);
+        await rested("after the first build");
+        for (let index = 0; index < 6; ++index)
+          for (const edit of round(index)) {
+            const lines = await session.edit(edit);
+            await session.settle(150);
+            if (index > 0)
+              record(
+                `edit | ${label}`,
+                lines.find((line) => milestone(line.text) === "marker")!.at,
+              );
+          }
+        await session.settle(5_000);
+        await rested("after 24 edits");
+        say(`=== timeline of ${turn} ${label}`);
+        say(
+          fs.readFileSync(
+            path.join(probes, `${host(session)}.timeline`),
+            "utf8",
+          ),
+        );
+      } finally {
+        await session.close();
+      }
+    }
+  say("=== spread, median, all or middle half");
+  for (const [name, values] of [...samples].sort(([a], [b]) =>
+    a < b ? -1 : 1,
+  ))
+    say(
+      `${name}: ${median(values).toFixed(1)} ${
+        values.length > 9
+          ? `[${quarter(values, 0.25).toFixed(1)}, ${quarter(values, 0.75).toFixed(1)}]`
+          : `(${values.map((value) => value.toFixed(1)).join(", ")})`
+      }`,
+    );
+}
+
 /** Each edit's time beside the collections of the host that fell on it. */
 async function collided(turns: number): Promise<void> {
   const samples = new Map<string, Map<Variant, number[]>>();
@@ -939,6 +1114,9 @@ async function collided(turns: number): Promise<void> {
             say(
               `${turn} ${variant} ${index} ${edit.name}: started ${at("build started").toFixed(0)}, answered ${answered.toFixed(0)}, reported ${at("marker").toFixed(0)}, collections ${collections}, collecting ${spent("collecting").toFixed(0)}, assisting ${spent("assisting").toFixed(0)}, working ${spent("working").toFixed(0)}, allocated ${spent("allocated").toFixed(0)}, heap ${after.heap}, goal ${after.goal}`,
             );
+            const rows = ["working", "collecting", "assisting"].map(
+              (name) => [name, spent(name)] as const,
+            );
             before = after;
             // The first edit is a row of its own.
             if (index === 0 && edit.name === "entry") continue;
@@ -953,9 +1131,8 @@ async function collided(turns: number): Promise<void> {
             ]) {
               record(variant, `${name} | reported`, at("marker"));
               record(variant, `${name} | answered`, answered);
-              record(variant, `${name} | working`, spent("working"));
-              record(variant, `${name} | collecting`, spent("collecting"));
-              record(variant, `${name} | assisting`, spent("assisting"));
+              for (const [row, value] of rows)
+                record(variant, `${name} | ${row}`, value);
             }
           }
       } finally {
@@ -1203,8 +1380,11 @@ const turns: number = Number(amount ?? 1);
 try {
   installation.installAutomovie();
   if (mode === "rest" || mode === "cpu" || mode === "collided") plant();
+  if (mode === "spread" || mode === "released-rules") plantHost();
+  if (mode === "released-rules") plantReleasedRules();
   await installation.prepare("automovie");
-  if (mode === "phases") await phases(turns);
+  if (mode === "spread" || mode === "released-rules") await spread(turns);
+  else if (mode === "phases") await phases(turns);
   else if (mode === "profile") await profile();
   else if (mode === "rest") await rest(turns);
   else if (mode === "cpu") await cpu();

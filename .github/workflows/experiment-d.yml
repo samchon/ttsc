@@ -10,11 +10,12 @@ permissions:
   contents: read
 
 jobs:
-  # What each thread of the launcher allocates and keeps in the automovie watch,
-  # and what the typia host holds beside its live heap (#2903). Also each edit's
-  # time beside the collections that fell on it, and the repaired host's profile.
-  # Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired state) and
-  # 51554414463 (the repaired state, and the reader's tests without its repair).
+  # Which span memory the typia host holds beside its live heap, when the first
+  # build leaves it and beside whose objects (#2903). The second mode runs the
+  # released rules on the candidate's compiler driver, which says whose change
+  # leaves it. Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired
+  # state), 51554414463 (the repaired reader) and 51570861457 (the edits, the
+  # threads of the launcher and the lock renewal of #2896).
   automovie:
     name: automovie ${{ matrix.mode }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -23,9 +24,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { mode: rest 3, runner: ubuntu-latest }
-          - { mode: collided 10, runner: ubuntu-latest }
-          - { mode: cpu, runner: ubuntu-latest }
+          - { mode: spread 4, runner: ubuntu-latest }
+          - { mode: released-rules 4, runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -46,83 +46,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Before the build, so that a wrong probe costs none.
       - run: pnpm --dir benchmarks/performance run check
+      - run: go vet benchmarks/performance/src/experiment-d/spans.go
       - run: pnpm run build --host
       - working-directory: benchmarks/performance
         run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/automovie.ts ${{ matrix.mode }}
-
-  # The tests of #2896 fail without each part of the repair, and where a plugin
-  # build or a clean no longer renews its lock.
-  renewal:
-    name: lock renewal with each fault (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, windows-2025, macos-15]
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: packages/ttsc/go.mod
-          cache: false
-      - run: pnpm install --frozen-lockfile
-      - run: |
-          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
-          pnpm --filter ttsc exec node build/pack.cjs
-      - name: Run the tests on the repair and on each fault
-        run: |
-          if [ "$RUNNER_OS" = Windows ]; then export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"; fi
-          failed=0
-          src=packages/ttsc/src
-          runtime=$src/launcher/internal/runtime
-          producer=runtimebuildcache_admits_one_producer_per_request
-          dependency=dependency_build_admission_preserves_live_ownership_when_the_contender_expires
-          holder=build_locks_deny_a_second_acquisition_until_the_live_holder_releases
-          plugin=a_waiting_build_continues_from_what_its_holder_left
-          clean=runtime_directory_lock_serializes_claim_and_clean
-          refuse() {
-            echo "=== FAULT $1"
-            if git diff --quiet HEAD -- packages; then echo "=== THE FAULT CHANGED NOTHING"; failed=1; fi
-            git diff -U0 HEAD -- packages
-            for name in "${@:2}"; do
-              pnpm run test:units --include="$name" 2>&1 | tee "$RUNNER_TEMP/units.log" || true
-              if ! grep -q "$name.*: FAILED" "$RUNNER_TEMP/units.log"; then echo "=== ACCEPTED BY $name"; failed=1; fi
-            done
-            git checkout --quiet HEAD -- packages
-          }
-          echo "=== REPAIRED"
-          pnpm run test:units --include=$producer,$dependency,$holder,$plugin,$clean || failed=1
-
-          file=$src/compiler/internal/build/RuntimeBuildAdmission.ts
-          perl -pi -e 's/^import path from/import { LockHolder } from "..\/..\/..\/internal\/LockHolder";\nimport path from/; s/HELD\.add\(lockDir\);/HELD.add(lockDir); LockHolder.sustain(lockDir, lease.generation);/' $file
-          refuse "a thread renews the lock of a ttsx build" $producer
-
-          file=$runtime/DependencyBuildAdmission.ts
-          perl -pi -e 's/^import path from/import { LockHolder } from "..\/..\/..\/internal\/LockHolder";\nimport path from/; s/return built \?\? build\(\);/if (built === null) LockHolder.sustain(lockDir, held.generation); return built ?? build();/' $file
-          refuse "a thread renews the lock of a dependency build" $dependency
-
-          perl -pi -e 's/fs\.futimesSync\(descriptor, now, now\);/void now;/' $src/internal/LockHolder.ts
-          refuse "the event loop renews nothing" $holder
-
-          perl -pi -e 's/stop: \(\) => clearInterval\(timer\)/stop: () => undefined/' $src/internal/LockHolder.ts
-          refuse "the release leaves the interval" $holder
-
-          perl -pi -e 's/LockHolder\.sustain\(retirementRoot, held\.generation\);//' $src/plugin/internal/source/buildUnderPluginLock.ts
-          refuse "a plugin build renews nothing" $plugin
-
-          perl -pi -e 's/^    sustain\(\);//' $src/internal/cleanCompilerCaches.ts
-          refuse "a clean renews nothing" $clean
-
-          perl -pi -e 's/if \(held !== null && held !== generation\) return false;/if (held !== null) generation = held;/' $runtime/DependencyBuildLockProtocol.ts
-          refuse "a builder that lost its lock frees its successor" $producer $dependency
-          exit $failed
