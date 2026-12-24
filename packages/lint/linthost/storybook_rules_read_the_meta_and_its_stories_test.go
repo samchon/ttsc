@@ -47,7 +47,7 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
     {"csf-component", "const meta = { title: 'a' }; export { meta as default };", []string{"export { meta as default };"}},
     // This `meta` belongs to the other module.
     {"csf-component", "const meta = { title: 'a' }; export { meta as default } from './meta';", nil},
-    {"csf-component", "export default { title: 'a' };",[]string{"export default { title: 'a' };"}},
+    {"csf-component", "export default { title: 'a' };", []string{"export default { title: 'a' };"}},
     {"csf-component", "export default { component };", nil},
     {"csf-component", "const meta = (<Meta>{ title: 'a' }); export default meta;", []string{"export default meta;"}},
     {"csf-component", "export default { title: 'a' } as Meta;", []string{"export default { title: 'a' } as Meta;"}},
@@ -58,7 +58,7 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
 
     {"meta-inline-properties", "export default { title: 'X' as const, args: {} satisfies Args };", nil},
     {"meta-inline-properties", "export default { title: name as const, args: base satisfies Args };", []string{"title: name as const", "args: base satisfies Args"}},
-    {"meta-inline-properties", "export default { title: name, args: base };",[]string{"title: name", "args: base"}},
+    {"meta-inline-properties", "export default { title: name, args: base };", []string{"title: name", "args: base"}},
     {"meta-inline-properties", "export default { title, args };", []string{"title", "args"}},
     {"meta-inline-properties", "export default { title: `a`, args: ({ b }), component: C };", nil},
 
