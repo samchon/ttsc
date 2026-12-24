@@ -1,6 +1,5 @@
 # Temporary, for one round of worker A. Not for merging. It holds only what the
-# checks of the pull request do not answer: the benchmark of the pull request
-# compares the memory itself with 0.41.2.
+# checks of the pull request do not answer.
 name: experiment-a
 on:
   push:
@@ -15,112 +14,6 @@ defaults:
   run:
     shell: pwsh
 env:
-  # The commit before a watch left plain sources and normal paths as they are.
-  FORMER: 1dc7bbf25
-  # Loaded before every thread of a launcher, until the first build is reported.
-  # A_MODE=timeline writes what each thread holds every 20 ms, and
-  # A_MODE=profile what each thread allocated, by function.
-  PROBE: |
-    const fs = require("node:fs");
-    const threads = require("node:worker_threads");
-    const v8 = require("node:v8");
-    if (threads.isMainThread && /launcher[\\/]ttsc\.js$/.test(process.argv[1] ?? ""))
-      process.env.A_PID = String(process.pid);
-    if (process.env.A_LOG && process.env.A_PID === String(process.pid)) {
-      const name = threads.isMainThread ? "main" : Object.keys(threads.workerData ?? {}).includes("options") || Object.keys(threads.workerData ?? {}).includes("projectRoot") ? "topology" : Object.keys(threads.workerData ?? {}).join("+") || "other";
-      const now = () => performance.timeOrigin + performance.now();
-      const say = (record) =>
-        fs.appendFileSync(process.env.A_LOG, JSON.stringify({ at: now(), pid: process.pid, thread: `${threads.threadId} ${name}`, ...record }) + "\n");
-      const sample = () => {
-        const { heapTotal, heapUsed, external, rss } = process.memoryUsage();
-        const { malloced_memory, peak_malloced_memory } = v8.getHeapStatistics();
-        const young = v8.getHeapSpaceStatistics().find(({ space_name }) => space_name === "new_space").space_size;
-        say({ event: "sample", heapTotal, heapUsed, external, rss, malloced_memory, peak_malloced_memory, young });
-      };
-      let finish = () => {};
-      if (process.env.A_MODE === "profile") {
-        const { Session } = require("node:inspector");
-        const session = new Session();
-        session.connect();
-        session.post("HeapProfiler.startSampling", {
-          samplingInterval: 8192,
-          includeObjectsCollectedByMajorGC: true,
-          includeObjectsCollectedByMinorGC: true,
-        });
-        finish = () =>
-          session.post("HeapProfiler.stopSampling", (error, result) => {
-            if (error) return say({ event: "error", error: String(error.message ?? error) });
-            // The function that allocated, and the nearest one of the package above it.
-            const totals = new Map();
-            let all = 0;
-            const place = ({ functionName, lineNumber, url }) => `${functionName || "(anonymous)"} ${url.replace(/^.*?(?=node_modules|node:|lib\/)/, "").replace(/^.*node_modules\//, "")}:${lineNumber + 1}`;
-            const visit = ({ callFrame, children, selfSize }, owner) => {
-              const own = /ttsc[\\/]lib[\\/]/.test(callFrame.url) ? place(callFrame) : owner;
-              if (selfSize > 0) {
-                const key = `${place(callFrame)}  <  ${own}`;
-                totals.set(key, (totals.get(key) ?? 0) + selfSize);
-                all += selfSize;
-              }
-              for (const child of children) visit(child, own);
-            };
-            visit(result.profile.head, "nothing of ttsc");
-            say({ event: "profile", all, top: [...totals].sort((a, b) => b[1] - a[1]).slice(0, 30) });
-          });
-      }
-      const timer = process.env.A_MODE === "timeline" ? setInterval(sample, 20) : setInterval(() => {}, 1000);
-      timer.unref();
-      const channel = new threads.BroadcastChannel("experiment-a");
-      channel.unref();
-      const stop = () => {
-        clearInterval(timer);
-        if (process.env.A_MODE === "timeline") sample();
-        finish();
-        finish = () => {};
-        channel.close();
-      };
-      if (threads.isMainThread) {
-        say({ event: "process", program: process.argv[1] });
-        const write = process.stdout.write;
-        let reported = false;
-        process.stdout.write = function (text, ...rest) {
-          if (!reported && /watch build (?:complete|failed)/.test(String(text))) {
-            reported = true;
-            say({ event: "report" });
-            channel.postMessage(0);
-            stop();
-          }
-          return write.call(this, text, ...rest);
-        };
-      } else channel.onmessage = stop;
-    }
-  REPORT: |
-    import fs from "node:fs";
-    const records = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    const mib = (bytes) => (bytes / 2 ** 20).toFixed(1);
-    for (const { pid, at: began, program } of records.filter(({ event }) => event === "process")) {
-      const next = records.find((record) => record.event === "process" && record.pid === pid && record.at > began)?.at ?? Infinity;
-      const own = records.filter((record) => record.pid === pid && record.at >= began && record.at < next);
-      const reported = own.find(({ event }) => event === "report")?.at ?? Infinity;
-      console.log(`FIRST ${/[\\/]release[\\/]/.test(program) ? "release" : "candidate"} ${pid}: reported after ${(reported - began).toFixed(0)} ms`);
-      const names = [...new Set(own.map(({ thread }) => thread))];
-      const samples = own.filter(({ event }) => event === "sample");
-      for (let step = 50; samples.length > 0 && step <= reported - began + 100; step += 50) {
-        const last = (thread) => samples.findLast((record) => (thread === undefined || record.thread === thread) && record.at <= began + step);
-        const whole = last();
-        if (whole === undefined) continue;
-        const cells = names.flatMap((thread) => {
-          const sample = last(thread);
-          return sample === undefined ? [] : [`${thread} ${mib(sample.heapUsed)} of ${mib(sample.heapTotal)}, new ${mib(sample.young)}, external ${mib(sample.external)}, malloced ${mib(sample.malloced_memory)}`];
-        });
-        console.log(`  ${String(step).padStart(5)} ms: resident ${mib(whole.rss)} | ${cells.join(" | ")}`);
-      }
-      for (const { all, error, event, thread, top } of own)
-        if (event === "error") console.log(`  ${thread}: ${error}`);
-        else if (event === "profile") {
-          console.log(`  ${thread}: ${mib(all)} MiB allocated until the first report`);
-          for (const [key, size] of top) console.log(`    ${mib(size).padStart(6)}  ${key}`);
-        }
-    }
   # Replaces one text of one file, or fails when the file has no such text.
   PLANT: |
     function Set-Planted([string] $File, [string] $Old, [string] $New) {
@@ -129,16 +22,25 @@ env:
       [IO.File]::WriteAllText((Resolve-Path $File), $text.Replace($Old, $New))
     }
 jobs:
-  # What each thread of a plain watch holds and allocates while the first build
-  # runs, beside 0.41.2 (#2895).
-  first:
-    name: first build (${{ matrix.runner }})
+  # Why the resting compiler host counts 72 MiB more on macOS than on Linux
+  # (#2895): what the Go runtime of the host says it holds and has returned,
+  # beside what the system counts for the same process. And how the peak of the
+  # first build splits between the processes, for two variants:
+  #
+  # - head: nothing. The host returns its garbage after two idle seconds.
+  # - early: it does so right after its first compile as well, because the
+  #   launcher grows to its largest just then.
+  #
+  # The pass "at once" edits a source as soon as the first report is read. The
+  # host of `early` writes down which requests came while its collection ran.
+  rest:
+    name: host (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, windows-2025]
+        runner: [ubuntu-latest, macos-15, windows-2025]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -152,73 +54,124 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
-      - name: Leave only the first builds of the plain watch
+      - name: Tell what the host and the system count
         run: |
           Invoke-Expression $env:PLANT
           $bench = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts'
-          Set-Planted $bench 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = 0'
           Set-Planted $bench 'await this.watch("plain");' 'return this.watch("plain");'
-          Set-Planted $bench 'index < 6; ++index' 'index < 1; ++index'
-          Set-Planted $bench 'await sleep(55_000);' ''
+          Set-Planted $bench 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = process.env.A_PASS === "at once" ? 0 : 3'
+          Set-Planted $bench 'const first: number = await session.first(kind !== "automovie");' @'
+          const first: number = await session.first(kind !== "automovie");
+                  if (process.env.A_PASS === "at once") {
+                    record(`${name}, launch to first report`, "ms", first);
+                    record(`${name}, edit at once after the first report`, "ms", await session.edit());
+                    await session.settle(0);
+                    return;
+                  }
+          '@
+          $host_ = 'packages/ttsc/internal/compileserve/run.go'
+          Set-Planted $host_ '"runtime/debug"' "`"path/filepath`"`n  `"runtime`"`n  `"runtime/debug`"`n  `"sync/atomic`"`n  `"time`""
+          Set-Planted $host_ 'debug.FreeOSMemory()' "debug.FreeOSMemory()`n    tellHeld()"
+          Set-Planted $host_ '      memory.AfterAnswer()' @'
+                if !early && held.loads == 1 && os.Getenv("A_VARIANT") == "early" {
+                  early = true
+                  collecting.Store(time.Now().UnixMicro())
+                  go func() {
+                    held.rest()
+                    debug.FreeOSMemory()
+                    note("ended", collecting.Swap(0))
+                  }()
+                }
+                memory.AfterAnswer()
+          '@
+          Set-Planted $host_ '      memory.BeforeRequest()' @'
+                if began := collecting.Load(); began != 0 {
+                  if strings.Contains(line, `"lookups"`) || strings.Contains(line, `"candidates"`) {
+                    note("met by a question", began)
+                  } else {
+                    note("met by an edit", began)
+                  }
+                }
+                memory.BeforeRequest()
+          '@
+          Set-Planted $host_ '  encoder := json.NewEncoder(out)' "  early := false`n  var collecting atomic.Int64`n  encoder := json.NewEncoder(out)"
+          Set-Planted $host_ '// rest drops what the last compile left' @'
+          // note writes how long after its start the early collection ended or met
+          // a request.
+          func note(what string, began int64) {
+            file, err := os.OpenFile(filepath.Join(os.Getenv("RUNNER_TEMP"), "a-early.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+            if err != nil {
+              return
+            }
+            defer file.Close()
+            fmt.Fprintf(file, "%d: collection %s after %.1f ms\n", os.Getpid(), what, float64(time.Now().UnixMicro()-began)/1000)
+          }
+
+          func tellHeld() {
+            var held runtime.MemStats
+            runtime.ReadMemStats(&held)
+            mib := func(bytes uint64) float64 { return float64(bytes) / (1 << 20) }
+            text := fmt.Sprintf(
+              os.Getenv("A_VARIANT")+" runtime of the host, MiB: live %.1f, spans in use %.1f, heap from the system %.1f, of it returned %.1f, stacks %.1f, all from the system %.1f",
+              mib(held.HeapAlloc), mib(held.HeapInuse), mib(held.HeapSys), mib(held.HeapReleased), mib(held.StackSys), mib(held.Sys),
+            )
+            _ = os.WriteFile("/tmp/a-host.txt", []byte(text), 0o600)
+          }
+
+          // rest drops what the last compile left
+          '@
+          $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
+          Set-Planted $memory 'import { execFile, spawn }' 'import { execFile, spawn, spawnSync }'
+          Set-Planted $memory '  private largest: number = 0;' @'
+            private largest: number = 0;
+            private top: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
+            private tellPeak(): void {
+              const own = this.top.filter((entry) => entry.pid === this.root);
+              const others = this.top.filter((entry) => entry.pid !== this.root);
+              console.log(`=== PEAK ${this.largest.toFixed(1)} MiB: launcher ${own.map((entry) => entry.resident.toFixed(1))}, others ${others.map((entry) => entry.resident.toFixed(1))}`);
+            }
+            private tell(): void {
+              for (const { pid, resident } of this.current) {
+                const launcher: boolean = pid === this.root;
+                console.log(`=== HELD ${launcher ? "launcher" : "host"} ${pid}: ${resident.toFixed(1)} MiB`);
+                if (process.platform === "win32") continue;
+                if (!launcher) console.log(fs.readFileSync("/tmp/a-host.txt", "utf8"));
+                if (process.platform === "linux")
+                  console.log(fs.readFileSync(`/proc/${pid}/smaps_rollup`, "utf8"));
+                else {
+                  const { stderr, stdout } = spawnSync("sudo", ["-n", "vmmap", "-summary", String(pid)], { encoding: "utf8" });
+                  console.log(stdout, stderr);
+                }
+              }
+            }
+          '@
+          Set-Planted $memory '    return TtscBenchmarkPerformanceReleaseMemory.sum(' "    this.tell();`n    return TtscBenchmarkPerformanceReleaseMemory.sum("
+          # Which process holds how much at the peak (#2895).
+          Set-Planted $memory '      ++this.taken;' @'
+                if (TtscBenchmarkPerformanceReleaseMemory.sum(this.current) === this.largest)
+                  this.top = this.current;
+                ++this.taken;
+          '@
+          Set-Planted $memory '    this.largest = 0;' "    this.tellPeak();`n    this.largest = 0;"
           git --no-pager diff
       - run: pnpm run build --host
       - run: |
-          $work = $env:RUNNER_TEMP.Replace('\', '/')
-          $env:PROBE | Set-Content "$work/probe.cjs"
-          $env:REPORT | Set-Content "$work/report.mjs"
           $failed = 0
-          foreach ($mode in 'timeline', 'profile') {
-            "=== MODE $mode"
-            $env:A_MODE = $mode
-            $env:A_LOG = "$work/$mode.log"
-            $env:NODE_OPTIONS = "--require=$work/probe.cjs"
-            pnpm --dir benchmarks/performance run release watch
-            if ($LASTEXITCODE -ne 0) { $failed = 1 }
-            $env:NODE_OPTIONS = ''
-            node "$work/report.mjs" $env:A_LOG
-            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          foreach ($variant in 'head', 'early') {
+            $env:A_VARIANT = $variant
+            foreach ($pass in 'usual', 'at once') {
+              "=== VARIANT $variant, PASS $pass"
+              $env:A_PASS = $pass
+              pnpm --dir benchmarks/performance run release watch
+              if ($LASTEXITCODE -ne 0) { $failed = 1 }
+              $noted = "$env:RUNNER_TEMP/a-early.txt"
+              if (Test-Path $noted) {
+                Get-Content $noted
+                Remove-Item $noted
+              }
+            }
           }
           exit $failed
         env:
           TTSC_BENCH_RELEASE: 0.41.2
-          TTSC_BENCH_RUNS: "3"
-
-  # Each new or changed case has to fail where its repair is missing.
-  former:
-    name: cases over the former code
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with: { fetch-depth: 0 }
-      - uses: pnpm/action-setup@v6
-        with: { version: 10.6.4 }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.x }
-      - uses: actions/setup-go@v7
-        id: go
-        with: { go-version-file: packages/ttsc/go.mod, cache: false }
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - run: pnpm install --frozen-lockfile
-      - name: The cases over the repaired and the former code
-        shell: bash
-        env:
-          CGO_ENABLED: "0"
-          UNITS: names_read_from_a_text_do_not_keep filesystem_path_in_its_normal_form
-        run: |
-          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
-          pnpm --filter ttsc exec node build/pack.cjs
-          failed=0
-          echo "=== REPAIRED"
-          pnpm run test:units --include=${UNITS// /,} || failed=1
-
-          git checkout $FORMER -- packages/ttsc/src/internal/pathIdentity/resolveFilesystemPath.ts packages/ttsc/src/launcher/internal/watch/SilentImportScan.ts
-          git --no-pager diff --stat HEAD
-          pnpm --filter ttsc exec tsc --noCheck
-          for unit in $UNITS; do
-            echo "=== FORMER $unit"
-            pnpm run test:units --include=$unit && { echo "=== PASSES WITHOUT ITS REPAIR: $unit"; failed=1; }
-          done
-          exit $failed
+          TTSC_BENCH_RUNS: "11"
