@@ -29,8 +29,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    kept only once the process has nothing else to do, or ends
  *    (samchon/ttsc#2898). Then the others, then none, then the changed one. Let
  *    two processes read at once: the record holds what both read. Ask while the
- *    files are fresh, without a change time or a cache, below a linked cache and
- *    with a broken record: nothing is kept or trusted, and every answer holds.
+ *    files are fresh, without a change time or a cache, below a linked cache
+ *    and with a broken record: nothing is kept or trusted, and every answer
+ *    holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
  *    can load.
  *

@@ -442,9 +442,11 @@ function answersAlike(
  * and rows that refuse in the same way (samchon/ttsc#2892).
  */
 function leavesOtherShardsUnread(): void {
-  const others = Array.from({ length: 200 }, (_, index) =>
-    shard("src/other" + String(index).padStart(4, "0") + ".ts", "Other"),
-  );
+  // Each has a name of its own, because one edit may merge an index of few keys.
+  const others = Array.from({ length: 200 }, (_, index) => {
+    const name = String(index).padStart(4, "0");
+    return shard(`src/other${name}.ts`, `Other${name}`);
+  });
   for (const other of others.slice(1))
     other.edges.push({
       from: other.nodes[0]!.id,

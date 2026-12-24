@@ -316,11 +316,17 @@ export class TtscBenchmarkPerformanceReleaseHost {
     collect();
     const { external, heapUsed } = process.memoryUsage();
     let total: number = heapUsed + external;
-    for (const thread of this.threads) {
-      // Only a snapshot makes another thread collect.
-      for await (const _ of await thread.getHeapSnapshot());
-      const heap = await thread.getHeapStatistics();
-      total += heap.used_heap_size + heap.external_memory;
+    // A thread that waits for work does not keep the process running.
+    const running: NodeJS.Timeout = setInterval(() => {}, 1_000);
+    try {
+      for (const thread of this.threads) {
+        // Only a snapshot makes another thread collect.
+        for await (const _ of await thread.getHeapSnapshot());
+        const heap = await thread.getHeapStatistics();
+        total += heap.used_heap_size + heap.external_memory;
+      }
+    } finally {
+      clearInterval(running);
     }
     return total / 1_048_576;
   }

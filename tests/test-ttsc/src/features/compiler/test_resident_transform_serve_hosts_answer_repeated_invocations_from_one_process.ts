@@ -28,9 +28,9 @@ import { authorTransformServe } from "../../internal/authorTransformServe";
  * 3. Keep the host of one project while another one is busy.
  * 4. Reach the same host from a worker thread through the channel, and from
  *    another session through the pool.
- * 5. Open a pool at the longest socket path the system admits and one byte
- *    beyond: only the second needs a directory of its own, whose making cost
- *    `withTtsc` 2 ms (samchon/ttsc#2899).
+ * 5. Open a pool at the longest socket path the system admits and one byte beyond:
+ *    only the second needs a directory of its own, whose making cost `withTtsc`
+ *    2 ms (samchon/ttsc#2899).
  *
  * @evidence contracts/testing.md#behavioral-verification The production registry, channel and pool run against hosts that live in this process behind the start function they take; host identities, start environments and requests are observed.
  * @evidence contracts/testing.md#independent-expectations Each host answers with its own ordinal, and each row states which part of the invocation it changes.
@@ -272,7 +272,7 @@ export async function test_resident_transform_serve_hosts_answer_repeated_invoca
         const directory = path.join(short, "d".repeat(size - 1));
         fs.mkdirSync(directory);
         ResidentTransformServeHosts.openPool(directory, program.start);
-        const channel = process.env.TTSC_TRANSFORM_POOL;
+        const channel: string | undefined = process.env.TTSC_TRANSFORM_POOL;
         assert.ok(channel, `a pool opens for ${directory}`);
         const [socket] = JSON.parse(channel) as [string];
         assert.equal(Buffer.byteLength(path.basename(socket)), NAME.length);

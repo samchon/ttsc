@@ -344,9 +344,10 @@ function load(native, owner, digest) {
  * The first start reads the modules it runs and no others, into one buffer, and
  * keeps their contents once its event loop turns or it exits, which is what
  * `later` waits for (`afterStart`). A launcher starts the compiler before that,
- * so reading the rest would delay the compiler, and a buffer for each file would
- * stay beside its memory (samchon/ttsc#2898). A launcher and its program start
- * together and read different modules, so each adds to what the other kept.
+ * so reading the rest would delay the compiler, and a buffer for each file
+ * would stay beside its memory (samchon/ttsc#2898). A launcher and its program
+ * start together and read different modules, so each adds to what the other
+ * kept.
  *
  * Another version installed under a running process changes the separate files
  * too. That is no edit of the code that runs, so the process keeps its packed
