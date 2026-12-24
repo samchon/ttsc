@@ -79,7 +79,8 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/display-name", "const A = (memo(() => <a />)); const o = { B: memo(() => <a />) }; class D { static E = memo(() => <a />); } export default memo(() => <a />);", nil},
     {"react/display-name", "const [A] = memo(() => <a />);", []string{"memo(() => <a />)"}},
     {"react/display-name", "const A = forwardRef(() => <a />) as B; const C = memo(forwardRef(() => <a />)); Menu.Item = memo(() => <a />); D = (memo(() => <a />))!;", nil},
-    {"react/display-name", "f(memo(forwardRef(() => <a />))); const A = f(memo(() => <b />)); a === memo(() => <c />);", []string{"memo(forwardRef(() => <a />))", "forwardRef(() => <a />)", "memo(() => <b />)", "memo(() => <c />)"}},
+    // Two wrappers make one component, which the inner one holds.
+    {"react/display-name", "f(memo(forwardRef(() => <a />))); const A = f(memo(() => <b />)); a === memo(() => <c />);", []string{"forwardRef(() => <a />)", "memo(() => <b />)", "memo(() => <c />)"}},
   }
   for _, tag := range []string{"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"} {
     rows = append(rows,
