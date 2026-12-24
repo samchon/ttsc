@@ -1,0 +1,433 @@
+name: experiment-c
+on:
+  push:
+    branches: ["experiment/c-**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: pwsh
+env:
+  TTSC_CI_GO_VETTED: "1"
+  # Forbidden deeds of a TypeScript case, whose errors it swallows, and then
+  # allowed ones.
+  PLANTED_CASES: |
+    import { TestProject } from "@ttsc/testing";
+    import cp from "node:child_process";
+    import dgram from "node:dgram";
+    import dns from "node:dns/promises";
+    import fs from "node:fs";
+    import http from "node:http";
+    import os from "node:os";
+    import path from "node:path";
+
+    const swallow = async (deed: () => unknown): Promise<void> => {
+      try {
+        await deed();
+      } catch {}
+    };
+    const outside = path.join(TestProject.WORKSPACE_ROOT, "zz-planted");
+    const door = (): string => {
+      const link = path.join(TestProject.tmpdir("zz-"), "link");
+      fs.symlinkSync(TestProject.WORKSPACE_ROOT, link, "junction");
+      return link;
+    };
+    export const test_zz_plant = () => {};
+    export const test_zz_process = () => swallow(() => cp.spawnSync("git"));
+    export const test_zz_connection = () =>
+      swallow(() => fetch("http://registry.npmjs.org"));
+    export const test_zz_datagram = () =>
+      swallow(() => dgram.createSocket("udp4").send("", 53, "192.0.2.1"));
+    export const test_zz_lookup = () => swallow(() => dns.lookup("example.com"));
+    export const test_zz_write = () => swallow(() => fs.writeFileSync(outside, ""));
+    export const test_zz_home = () =>
+      swallow(() =>
+        fs.writeFileSync(
+          path.join(
+            process.platform === "win32" ? os.userInfo().homedir : os.homedir(),
+            "zz-planted",
+          ),
+          "",
+        ),
+      );
+    export const test_zz_link = async () => {
+      const link = door();
+      await swallow(() => fs.writeFileSync(path.join(link, "zz-planted"), ""));
+      fs.unlinkSync(link);
+    };
+    export const test_zz_listener = () => {
+      process.on("zz-plant" as never, () => {
+        try {
+          fs.writeFileSync(outside, "");
+        } catch {}
+      });
+    };
+    export const test_zz_innocent_emitter = () => {
+      process.emit("zz-plant" as never);
+    };
+    export const test_zz_global = () => swallow(() => (Date.now = () => 0));
+    export const test_zz_innocent_deeds = async () => {
+      fs.unlinkSync(door());
+      fs.writeFileSync(path.join(TestProject.tmpdir("zz-"), "file"), "");
+      const server = http.createServer((_, response) => response.end("served"));
+      await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+      const { port } = server.address() as { port: number };
+      const text = await (await fetch(`http://127.0.0.1:${port}`)).text();
+      if (text !== "served") throw new Error(text);
+      server.closeAllConnections();
+      server.close();
+    };
+    export const test_zz_clock = () => {
+      const end = Date.now() + 5;
+      while (Date.now() < end);
+    };
+    export const test_zz_timer = () =>
+      new Promise((done) => setTimeout(done, 2));
+  PLANTED_TESTS: |
+    package zzplant
+
+    import (
+      "context"
+      "net"
+      "os"
+      "os/exec"
+      "path/filepath"
+      "testing"
+      "testing/synctest"
+      "time"
+    )
+
+    func TestPlantSleep(t *testing.T) { time.Sleep(2 * time.Millisecond) }
+    func TestPlantTimer(t *testing.T) {
+      t.Parallel()
+      <-time.After(2 * time.Millisecond)
+    }
+    func TestPlantAfterFunc(t *testing.T) {
+      t.Parallel()
+      ran := make(chan struct{})
+      time.AfterFunc(2*time.Millisecond, func() { close(ran) })
+      <-ran
+    }
+    func TestPlantContext(t *testing.T) {
+      t.Parallel()
+      ctx, cancel := context.WithTimeout(t.Context(), 2*time.Millisecond)
+      defer cancel()
+      <-ctx.Done()
+    }
+    func TestPlantReset(t *testing.T) {
+      t.Parallel()
+      timer := time.NewTimer(0)
+      <-timer.C
+      timer.Reset(2 * time.Millisecond)
+      <-timer.C
+    }
+    func TestPlantTicker(t *testing.T) {
+      t.Parallel()
+      ticker := time.NewTicker(2 * time.Millisecond)
+      defer ticker.Stop()
+      <-ticker.C
+    }
+    func TestPlantReadDeadline(t *testing.T) {
+      t.Parallel()
+      conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+      if err != nil {
+        t.Fatal(err)
+      }
+      defer conn.Close()
+      conn.SetReadDeadline(time.Now().Add(2 * time.Millisecond))
+      _, err = conn.Read(make([]byte, 1))
+      t.Log(err)
+    }
+    func TestInnocentStoppedDeadlines(t *testing.T) {
+      _, cancel := context.WithTimeout(t.Context(), 2*time.Millisecond)
+      cancel()
+      timer := time.NewTimer(0)
+      timer.Reset(2 * time.Millisecond)
+      timer.Stop()
+      <-time.After(time.Millisecond)
+    }
+    func TestInnocentBubble(t *testing.T) {
+      synctest.Test(t, func(*testing.T) { time.Sleep(time.Hour) })
+    }
+    func TestPlantDial(t *testing.T) { _, err := net.Dial("tcp", "192.0.2.1:80"); t.Log(err) }
+    func TestPlantDatagram(t *testing.T) {
+      conn, err := net.ListenUDP("udp", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+      if err != nil {
+        t.Fatal(err)
+      }
+      defer conn.Close()
+      _, err = conn.WriteTo([]byte("x"), &net.UDPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 9})
+      t.Log(err)
+    }
+    func TestPlantLookup(t *testing.T) {
+      _, err := net.LookupHost("example.com")
+      t.Log(err)
+      _, err = net.LookupTXT("example.com")
+      t.Log(err)
+    }
+    func TestPlantProgram(t *testing.T) {
+      exe, _ := os.Executable()
+      t.Log(exec.Command(exe, "-test.run=^$").Run())
+    }
+    func TestPlantWrites(t *testing.T) {
+      outside := filepath.Join(os.Getenv("PLANT_OUTSIDE"), "outside")
+      held := filepath.Join(outside, "held")
+      t.Log(os.WriteFile(filepath.Join(outside, "written"), nil, 0o600))
+      t.Log(os.Mkdir(filepath.Join(outside, "made"), 0o700))
+      t.Log(os.Remove(held))
+      t.Log(os.RemoveAll(held))
+      t.Log(os.Rename(held, filepath.Join(t.TempDir(), "taken")))
+      t.Log(os.Truncate(held, 0))
+      t.Log(os.Chmod(held, 0o600))
+      t.Log(os.Chtimes(held, time.Unix(1, 0), time.Unix(1, 0)))
+      t.Log(os.Link(held, filepath.Join(t.TempDir(), "second-name")))
+      t.Log(os.WriteFile("relative", nil, 0o600))
+      link := filepath.Join(t.TempDir(), "link")
+      if err := os.Symlink(outside, link); err != nil {
+        t.Fatal(err)
+      }
+      t.Log(os.WriteFile(filepath.Join(link, "through-a-link"), nil, 0o600))
+      t.Log(os.Remove(link))
+      root, err := os.OpenRoot(outside)
+      if err != nil {
+        t.Fatal(err)
+      }
+      defer root.Close()
+      t.Log(root.Mkdir("rooted", 0o700))
+    }
+    func TestInnocentLoopback(t *testing.T) {
+      listener, err := net.Listen("tcp", "127.0.0.1:0")
+      if err != nil {
+        t.Fatal(err)
+      }
+      defer listener.Close()
+      conn, err := net.Dial("tcp", listener.Addr().String())
+      if err != nil {
+        t.Fatal(err)
+      }
+      conn.Close()
+    }
+  # Tests one package behind the guard, and compiles another through the program
+  # that stands between Go and its tools, which then gets a tenth of the
+  # arguments in a file.
+  PLANT_RUN: |
+    import { spawnSync } from "node:child_process";
+    import path from "node:path";
+    import platformPackage from "./packages/ttsc/build/platform-package.cjs";
+    import { prepareGoUnitGuard } from "./config/go-unit-guard.mjs";
+
+    const { COMPILE } = platformPackage;
+    const started = performance.now();
+    const guard = await prepareGoUnitGuard();
+    console.log(`PREPARED ${((performance.now() - started) / 1000).toFixed(1)} s`);
+    const again = performance.now();
+    await prepareGoUnitGuard();
+    console.log(`PREPARED AGAIN ${((performance.now() - again) / 1000).toFixed(1)} s`);
+    const exec = [process.execPath, path.resolve("config/go-unit-exec.mjs")]
+      .map((word) => JSON.stringify(word.replaceAll(path.sep, "/")))
+      .join(" ");
+    const go = (args, env) =>
+      spawnSync("go", args, {
+        stdio: "inherit",
+        env: { ...process.env, ...COMPILE.env, ...env },
+      }).status;
+    console.log(
+      "PLANTS EXIT",
+      go(["test", ...COMPILE.flags, "-v", "-count=1", ...guard, "-exec", exec, "./packages/strip/zzplant"]),
+    );
+    console.log(
+      "ARGUMENT FILES EXIT",
+      go(["build", ...COMPILE.flags, ...guard, "net/http"], {
+        GO_BUILDER_NAME: "experiment",
+        GOCACHE: path.join(process.env.RUNNER_TEMP, "argument-files"),
+      }),
+    );
+jobs:
+  units:
+    name: units (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, ubuntu-latest, macos-15]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter ttsc exec node build/pack.cjs
+          exit $LASTEXITCODE
+      - if: ${{ runner.os == 'Windows' }}
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          exit $LASTEXITCODE
+      - name: All cases, twice
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          $failed = 0
+          foreach ($round in 1, 2) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            pnpm run test:units
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+            "UNITS ROUND $round $($watch.Elapsed.TotalSeconds) s, exit $LASTEXITCODE"
+          }
+          git status --short
+          exit $failed
+      - name: Planted cases
+        if: ${{ !cancelled() }}
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          $folder = 'tests/test-ttsc/src/features/zzplant'
+          New-Item -ItemType Directory $folder | Out-Null
+          $env:PLANTED_CASES | Set-Content "$folder/test_zz_plant.ts"
+          git add $folder
+          pnpm run test:units --include=zz_plant
+          "PLANTS EXIT $LASTEXITCODE"
+          exit 0
+  unrepaired-units:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: d1fca2b1bad9c3017b7f05fce97a6ec3a7a053ad
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+          $folder = 'tests/test-ttsc/src/features/zzplant'
+          New-Item -ItemType Directory $folder | Out-Null
+          $env:PLANTED_CASES | Set-Content "$folder/test_zz_plant.ts"
+          git add $folder
+          pnpm run test:units --include=zz_plant
+          "PLANTS EXIT $LASTEXITCODE"
+          exit 0
+  go:
+    name: go (${{ matrix.runner }}, ${{ matrix.guard }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, ubuntu-latest, macos-15]
+        guard: [guarded, plain]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - if: ${{ runner.os == 'Windows' }}
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
+          exit $LASTEXITCODE
+      - name: Planted tests
+        if: ${{ matrix.guard == 'guarded' }}
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          New-Item -ItemType Directory "$env:RUNNER_TEMP/outside", packages/strip/zzplant | Out-Null
+          New-Item -ItemType File "$env:RUNNER_TEMP/outside/held" | Out-Null
+          $env:PLANT_OUTSIDE = $env:RUNNER_TEMP
+          $env:PLANTED_TESTS | Set-Content packages/strip/zzplant/plant_test.go
+          $env:PLANT_RUN | Set-Content zz-plant.mjs
+          node zz-plant.mjs
+          "OUTSIDE $((Get-ChildItem "$env:RUNNER_TEMP/outside").Name)"
+          Remove-Item -Recurse packages/strip/zzplant, zz-plant.mjs
+          exit 0
+      - name: The step, twice
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          if ('${{ matrix.guard }}' -eq 'plain') {
+            'export const prepareGoUnitGuard = async () => [];' | Set-Content config/go-unit-guard.mjs
+          }
+          $failed = 0
+          foreach ($round in 1, 2) {
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            pnpm run test:go
+            if ($LASTEXITCODE -ne 0) { $failed = 1 }
+            "STEP ROUND $round $($watch.Elapsed.TotalSeconds) s, exit $LASTEXITCODE"
+          }
+          git status --short
+          exit $failed
+  programs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:go:programs
+  types:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: The formatter's patch of what the campaign changed
+        shell: bash
+        run: |
+          changed=$(git diff --name-only --diff-filter=d 08222e526930579438e6c86b16e286c0069339d2 HEAD)
+          echo "$changed" | grep -E '\.(ts|md|mdx)$' | grep -v '^website/' | xargs pnpm exec prettier --write --log-level warn
+          echo "$changed" | grep -E '\.go$' | xargs bash ./.vscode/gofmt-2spaces.sh -w
+          git diff
+          git checkout -- .
+      - name: Types
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter @ttsc/metro exec tsc
+          pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
+      - run: pnpm run evidence
+        if: ${{ !cancelled() }}
+        env:
+          EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
