@@ -1,7 +1,4 @@
-import type {
-  TtscLintRuleOptionsSetting,
-  TtscLintRuleSetting,
-} from "../TtscLintRuleSetting";
+import type { TtscLintRuleOptionsSetting } from "../TtscLintRuleSetting";
 import type {
   ITtscLintBoundariesDependenciesRuleOptions,
   ITtscLintBoundariesElementTypesRuleOptions,

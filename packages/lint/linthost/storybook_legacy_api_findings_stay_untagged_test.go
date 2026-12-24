@@ -5,8 +5,8 @@ import (
   "testing"
 )
 
-// TestStorybookLegacyApiFindingsTagDeprecated keeps the historical entry name
-// while checking obsolete storiesOf and pipe-title findings remain untagged.
+// TestStorybookLegacyApiFindingsStayUntagged verifies obsolete storiesOf and
+// pipe-title findings carry no diagnostic tag.
 //
 // The public Deprecated tag requires still-working code. These rules do not
 // select an installed Storybook version, and storiesOf was removed in 8.0
@@ -22,8 +22,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual snapshots verify empty tags and exact ranges for the storiesOf import names and five raw pipe spellings; renderer-package findings stay untagged and the application import stays clean.
 // @evidence contracts/testing.md#independent-expectations Deprecated requires a still-working construct, which these version-independent predicates cannot establish after Storybook removed these legacy operations. Independent literal markers locate the obsolete spellings without certifying installed-runtime support.
 // @evidence contracts/testing.md#distinguishing-cases Ordinary/aliased imports and literal/four escaped pipe spellings pin distinct raw ranges; a same-named application import stays clean, and renderer-package misuse has its own untagged finding.
-// @evidence contracts/testing.md#execution-ownership TestStorybookLegacyApiFindingsTagDeprecated owns these explicit variants as one Go unit entry; actual parsed-source engine operations run in the shared Go process without an installed Storybook host.
-func TestStorybookLegacyApiFindingsTagDeprecated(t *testing.T) {
+// @evidence contracts/testing.md#execution-ownership TestStorybookLegacyApiFindingsStayUntagged owns these explicit variants as one Go unit entry; actual parsed-source engine operations run in the shared Go process without an installed Storybook host.
+func TestStorybookLegacyApiFindingsStayUntagged(t *testing.T) {
   cases := []struct {
     rule   string
     source string

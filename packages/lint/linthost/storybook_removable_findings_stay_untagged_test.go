@@ -5,8 +5,8 @@ import (
   "testing"
 )
 
-// TestStorybookDeletionFindingsTagUnnecessary keeps the historical entry name
-// while verifying title and redundant-name findings remain untagged.
+// TestStorybookRemovableFindingsStayUntagged verifies title and redundant-name
+// findings carry no diagnostic tag.
 //
 // Independent literal ranges and mechanically sliced remaining strings pin
 // first/last-property and standalone-statement boundaries. A syntax-shaped
@@ -23,8 +23,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The actual snapshot engine reports title and redundant story-name findings with empty tags and exact authored ranges; manual source slicing is compared with independent whole strings, not executed as a safe fix.
 // @evidence contracts/testing.md#independent-expectations Unnecessary requires safe-to-delete source, which these predicates do not establish for title evaluation or property assignment. Authored ranges and sliced strings independently fix the diagnostic boundaries; missing component information is also untagged.
 // @evidence contracts/testing.md#distinguishing-cases First/last properties and standalone assignments contrast with value-producing assignments, private locals and shadowed names. A call-valued title and setter-bearing assignment distinguish syntactic redundancy from a runtime deletion guarantee; their effects are not executed here.
-// @evidence contracts/testing.md#execution-ownership TestStorybookDeletionFindingsTagUnnecessary owns these explicit variants as one Go unit entry; actual parsed-source engine operations run in the shared Go process without an installed Storybook host.
-func TestStorybookDeletionFindingsTagUnnecessary(t *testing.T) {
+// @evidence contracts/testing.md#execution-ownership TestStorybookRemovableFindingsStayUntagged owns these explicit variants as one Go unit entry; actual parsed-source engine operations run in the shared Go process without an installed Storybook host.
+func TestStorybookRemovableFindingsStayUntagged(t *testing.T) {
   cases := []struct {
     rule      string
     source    string

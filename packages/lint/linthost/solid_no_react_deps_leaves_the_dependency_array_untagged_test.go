@@ -5,9 +5,9 @@ import (
   "testing"
 )
 
-// TestSolidNoReactDepsTagsDependencyArrayUnnecessary verifies
+// TestSolidNoReactDepsLeavesTheDependencyArrayUntagged verifies
 // `solid/no-react-deps` reports exactly the dependency array without promising
-// its evaluation can be safely deleted. The historical entry name is retained.
+// its evaluation can be safely deleted.
 //
 // The callback does not consume the array value, but array evaluation can call
 // functions, read getters or throw. The rule-wide Unnecessary classification
@@ -25,8 +25,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The actual engine reports the exact dependency-array span with no tags. Calls, getter reads, spread calls and throwing expressions retain that untagged range; React-specific prop reports also remain untagged.
 // @evidence contracts/testing.md#independent-expectations Array evaluation can have effects even when its resulting value is unused. The public safe-to-delete tag contract therefore requires no Unnecessary claim without an effect proof. Independent literal array markers determine the expected ranges; the expressions are parsed, not executed here.
 // @evidence contracts/testing.md#distinguishing-cases Named/aliased/namespace imports report; local, shadowed and similarly named custom APIs stay clean. Four effect-bearing array shapes expose the unsafe rule-wide deletion claim, while className/key reports have no tag.
-// @evidence contracts/testing.md#execution-ownership TestSolidNoReactDepsTagsDependencyArrayUnnecessary owns the explicit variants below as one discoverable Go unit entry; its parsed-source engine calls, with an in-process checker when required, execute in the shared process without a Solid installation or native product host.
-func TestSolidNoReactDepsTagsDependencyArrayUnnecessary(t *testing.T) {
+// @evidence contracts/testing.md#execution-ownership TestSolidNoReactDepsLeavesTheDependencyArrayUntagged owns the explicit variants below as one discoverable Go unit entry; its parsed-source engine calls, with an in-process checker when required, execute in the shared process without a Solid installation or native product host.
+func TestSolidNoReactDepsLeavesTheDependencyArrayUntagged(t *testing.T) {
   source := "import { createEffect } from \"solid-js\";\n\ncreateEffect(() => {}, [first, second]);\n"
   _, _, findings := runRuleFindingsSnapshot(t, "solid/no-react-deps", source, nil)
   if len(findings) != 1 {
