@@ -9,12 +9,13 @@
 // AST-only minimum-viable port: visit `IfStatement` and only fire on
 // the outermost `if` of a chain. Walk the else-chain and require THREE OR
 // MORE branches, the outermost `if` included, whose condition is a
-// `BinaryExpression` with `===` (or `==`) AND whose left operand is
-// textually identical to the outermost if's left operand AND whose
+// `BinaryExpression` with `===` AND whose left operand is the same
+// reference as the outermost if's left operand AND whose
 // right operand is a string-or-numeric literal. The outermost `if`
 // itself must satisfy the same shape. The shape constraint is
-// intentionally conservative — switch can only dispatch on equality
-// against literal labels.
+// intentionally conservative — switch can only dispatch on strict equality
+// against literal labels. `==` converts its operands, and `next() === 1` calls
+// once per branch where a switch calls once.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-switch.md
 package linthost
 
@@ -40,8 +41,8 @@ func (unicornPreferSwitch) Check(ctx *Context, node *shimast.Node) {
   if stmt == nil || stmt.Expression == nil {
     return
   }
-  discriminant, ok := unicornPreferSwitchDiscriminant(ctx, stmt.Expression)
-  if !ok {
+  discriminant := unicornPreferSwitchDiscriminant(stmt.Expression)
+  if discriminant == nil {
     return
   }
   // Count the outermost `if` plus every well-shaped `else if` that
@@ -53,8 +54,7 @@ func (unicornPreferSwitch) Check(ctx *Context, node *shimast.Node) {
     if inner == nil || inner.Expression == nil {
       return
     }
-    next, ok := unicornPreferSwitchDiscriminant(ctx, inner.Expression)
-    if !ok || next != discriminant {
+    if !sameReferenceExpression(unicornPreferSwitchDiscriminant(inner.Expression), discriminant) {
       return
     }
     branches++
@@ -65,37 +65,22 @@ func (unicornPreferSwitch) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// unicornPreferSwitchDiscriminant returns the textual form of the left
-// operand of an `===`/`==` comparison against a string-or-numeric
-// literal. Returns ok=false for any other shape.
-func unicornPreferSwitchDiscriminant(ctx *Context, expr *shimast.Node) (string, bool) {
+// unicornPreferSwitchDiscriminant returns the left operand of a `===`
+// comparison against a string-or-numeric literal, or nil for any other shape.
+func unicornPreferSwitchDiscriminant(expr *shimast.Node) *shimast.Node {
   expr = stripParens(expr)
-  if expr == nil || expr.Kind != shimast.KindBinaryExpression {
-    return "", false
+  if expr.Kind != shimast.KindBinaryExpression {
+    return nil
   }
-  bin := expr.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil {
-    return "", false
+  comparison := expr.AsBinaryExpression()
+  if comparison.OperatorToken.Kind != shimast.KindEqualsEqualsEqualsToken {
+    return nil
   }
-  switch bin.OperatorToken.Kind {
-  case shimast.KindEqualsEqualsEqualsToken, shimast.KindEqualsEqualsToken:
-  default:
-    return "", false
-  }
-  right := stripParens(bin.Right)
-  if right == nil {
-    return "", false
-  }
-  switch right.Kind {
+  switch stripParens(comparison.Right).Kind {
   case shimast.KindStringLiteral, shimast.KindNumericLiteral:
-  default:
-    return "", false
+    return comparison.Left
   }
-  left := stripParens(bin.Left)
-  if left == nil {
-    return "", false
-  }
-  return nodeText(ctx.File, left), true
+  return nil
 }
 
 func init() {

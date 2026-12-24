@@ -7,7 +7,9 @@
 //
 // AST-only: visit each `CallExpression`, accept only the property-access
 // `x.postMessage` shape, and report when the call carries exactly one
-// argument (the message payload, with no targetOrigin to follow).
+// argument (the message payload, with no targetOrigin to follow). A spread may
+// carry the origin itself, and an optional `postMessage?.()` passes as it does
+// upstream.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-post-message-target-origin.md
 package linthost
 
@@ -33,7 +35,8 @@ func (unicornRequirePostMessageTargetOrigin) Check(ctx *Context, node *shimast.N
   if identifierText(access.Name()) != "postMessage" {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  arguments := node.Arguments()
+  if len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement || hasQuestionDot(node) {
     return
   }
   ctx.Report(node, "Pass an explicit `targetOrigin` argument to `postMessage`.")

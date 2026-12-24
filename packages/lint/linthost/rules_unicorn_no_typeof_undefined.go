@@ -80,26 +80,27 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Upstream requires `binaryExpression.left` to be the `typeof` unary; the
-  // reversed operand order is one of its explicit valid cases.
-  if expr.Left.Kind != shimast.KindTypeOfExpression {
+  // reversed operand order is one of its explicit valid cases. ESTree has no
+  // node for the parentheses around either operand, and the fix keeps them.
+  left, right := stripParens(expr.Left), stripParens(expr.Right)
+  if left.Kind != shimast.KindTypeOfExpression {
     return
   }
   // `isLiteral(right, 'undefined')` matches an ESTree Literal only. A
   // NoSubstitutionTemplateLiteral is a TemplateLiteral, so it never matches.
-  if expr.Right.Kind != shimast.KindStringLiteral {
+  if right.Kind != shimast.KindStringLiteral {
     return
   }
-  if lit := expr.Right.AsStringLiteral(); lit == nil || lit.Text != "undefined" {
+  if lit := right.AsStringLiteral(); lit == nil || lit.Text != "undefined" {
     return
   }
 
-  typeofExpr := expr.Left.AsTypeOfExpression()
+  typeofExpr := left.AsTypeOfExpression()
   if typeofExpr == nil || typeofExpr.Expression == nil {
     return
   }
-  // Parentheses are elided in ESTree, so `typeof (foo)` reads through to `foo`
-  // for the global-identifier test. Any other operand, such as a member or a
-  // call, stays checked.
+  // `typeof (foo)` reads through to `foo` for the global-identifier test, too.
+  // Any other operand, such as a member or a call, stays checked.
   operand := stripParens(typeofExpr.Expression)
   isGlobal := operand.Kind == shimast.KindIdentifier && namesGlobal(ctx, operand)
   if isGlobal && !options.checkGlobalVariables {
@@ -107,7 +108,7 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   }
 
   text := ctx.File.Text()
-  typeofStart := shimscanner.SkipTrivia(text, expr.Left.Pos())
+  typeofStart := shimscanner.SkipTrivia(text, left.Pos())
   const typeofKeyword = "typeof"
   typeofEnd := typeofStart + len(typeofKeyword)
   if typeofStart < 0 || typeofEnd > len(text) || text[typeofStart:typeofEnd] != typeofKeyword {
@@ -186,7 +187,7 @@ func unicornNoTypeofUndefinedFix(
   for removeEnd < len(text) && (text[removeEnd] == ' ' || text[removeEnd] == '\t') {
     removeEnd++
   }
-  removal, ok := replaceExpression(text, expr.Left, typeofStart, removeEnd, "")
+  removal, ok := replaceExpression(text, stripParens(expr.Left), typeofStart, removeEnd, "")
   if !ok {
     return nil, false
   }
@@ -202,8 +203,9 @@ func unicornNoTypeofUndefinedFix(
     })
   }
 
-  literalStart := shimscanner.SkipTrivia(text, expr.Right.Pos())
-  edits = append(edits, TextEdit{Pos: literalStart, End: expr.Right.End(), Text: "undefined"})
+  literal := stripParens(expr.Right)
+  literalStart := shimscanner.SkipTrivia(text, literal.Pos())
+  edits = append(edits, TextEdit{Pos: literalStart, End: literal.End(), Text: "undefined"})
   return edits, true
 }
 

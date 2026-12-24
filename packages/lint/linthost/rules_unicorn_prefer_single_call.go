@@ -7,7 +7,8 @@
 // calls while preserving each group's internal order; this may reorder
 // evaluations. This report-only rule does not certify that transformation.
 //
-// AST-only: visit each `Block` AND `SourceFile`, scan the statement
+// AST-only: visit every node that holds statements (a file, a block, a
+// namespace body, a `case` or `default` clause), scan the statement
 // list for any pair of consecutive `ExpressionStatement`s whose
 // expressions are `CallExpression`s targeting
 // `PropertyAccess(<sameReceiverText>, <sameMethod>)` where the method
@@ -25,26 +26,13 @@ type unicornPreferSingleCall struct{}
 
 func (unicornPreferSingleCall) Name() string { return "unicorn/prefer-single-call" }
 func (unicornPreferSingleCall) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBlock, shimast.KindSourceFile}
+  return []shimast.Kind{
+    shimast.KindBlock, shimast.KindSourceFile, shimast.KindModuleBlock,
+    shimast.KindCaseClause, shimast.KindDefaultClause,
+  }
 }
 func (unicornPreferSingleCall) Check(ctx *Context, node *shimast.Node) {
-  var stmts []*shimast.Node
-  switch node.Kind {
-  case shimast.KindBlock:
-    block := node.AsBlock()
-    if block == nil || block.Statements == nil {
-      return
-    }
-    stmts = block.Statements.Nodes
-  case shimast.KindSourceFile:
-    file := node.AsSourceFile()
-    if file == nil || file.Statements == nil {
-      return
-    }
-    stmts = file.Statements.Nodes
-  default:
-    return
-  }
+  stmts := node.Statements()
   for i := 1; i < len(stmts); i++ {
     currReceiver, currMethod := unicornPreferSingleCallExtract(ctx, stmts[i])
     if currReceiver == nil {

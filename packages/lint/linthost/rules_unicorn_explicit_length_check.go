@@ -7,11 +7,13 @@
 // when a `.length`/`.size` property access sits in a boolean context.
 //
 // AST-only: visit `KindPropertyAccessExpression`, accept when the
-// property name is `length` or `size`, and check whether the (possibly
-// parenthesized) node sits as the test of an `if`/`while`/`for`/
-// conditional, as the operand of `!`, or as a side of a logical
-// `&&`/`||` chain. The boolean-context walk reuses the parent
-// traversal pattern from `rules_logic.go::isInBooleanContext`.
+// property name is `length` or `size`, and check whether the node is the
+// test of an `if`/`while`/`for`/conditional, the operand of `!` or the
+// argument of `Boolean()`, itself or through a `&&`/`||` chain. A side of
+// `&&` counts anywhere, because only its truth decides what the chain gives.
+// `text.length || 80` gives the number itself, so it passes. So do `this.length`,
+// which the class defines, and a length beside its own check, as in
+// `xs.length > 0 && xs.length`.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/explicit-length-check.md
 package linthost
@@ -25,59 +27,75 @@ func (unicornExplicitLengthCheck) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindPropertyAccessExpression}
 }
 func (unicornExplicitLengthCheck) Check(ctx *Context, node *shimast.Node) {
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
+  switch identifierText(node.Name()) {
+  case "length", "size":
+  default:
     return
   }
-  name := identifierText(access.Name())
-  if name != "length" && name != "size" {
+  if stripParens(node.Expression()).Kind == shimast.KindThisKeyword {
     return
   }
-  if !unicornExplicitLengthCheckIsBooleanContext(node) {
+  if outer := skipParents(node); unicornConjunction(outer.Parent) != nil {
+    if unicornLengthIsCheckedBeside(node, outer) {
+      return
+    }
+  } else if chain := unicornLogicalChainAround(node); !isInBooleanContext(chain) && !isBooleanCallArgument(ctx, chain) {
     return
   }
   ctx.Report(node, "Use an explicit comparison (`.length > 0` or `.length === 0`) instead of truthy coercion.")
 }
 
-// unicornExplicitLengthCheckIsBooleanContext walks the parent chain to
-// see whether the value of `node` is consumed as a boolean — the test
-// position of a control-flow statement / ternary, the operand of `!`,
-// or one side of a logical (`&&` / `||`) chain. `??` asks for a missing value,
-// not for zero.
-func unicornExplicitLengthCheckIsBooleanContext(node *shimast.Node) bool {
-  cur := node
-  for cur != nil && cur.Parent != nil && cur.Parent.Kind == shimast.KindParenthesizedExpression {
-    cur = cur.Parent
+// unicornConjunction returns node as a `&&` expression, or nil.
+func unicornConjunction(node *shimast.Node) *shimast.BinaryExpression {
+  if node == nil || node.Kind != shimast.KindBinaryExpression {
+    return nil
   }
-  if cur == nil {
-    return false
+  if expression := node.AsBinaryExpression(); expression.OperatorToken.Kind == shimast.KindAmpersandAmpersandToken {
+    return expression
   }
-  parent := cur.Parent
-  if parent == nil {
-    return false
-  }
-  switch parent.Kind {
-  case shimast.KindIfStatement:
-    return parent.AsIfStatement().Expression == cur
-  case shimast.KindWhileStatement:
-    return parent.AsWhileStatement().Expression == cur
-  case shimast.KindDoStatement:
-    return parent.AsDoStatement().Expression == cur
-  case shimast.KindForStatement:
-    return parent.AsForStatement().Condition == cur
-  case shimast.KindConditionalExpression:
-    return parent.AsConditionalExpression().Condition == cur
-  case shimast.KindPrefixUnaryExpression:
-    return parent.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
-  case shimast.KindBinaryExpression:
-    bin := parent.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil {
-      return false
+  return nil
+}
+
+// unicornLengthIsCheckedBeside reports whether another operand of the `&&` chain
+// around length says that it is not zero. Then its truth is no second check, and
+// the chain gives the number. operand is length with its parentheses.
+func unicornLengthIsCheckedBeside(length, operand *shimast.Node) bool {
+  for ; unicornConjunction(operand.Parent) != nil; operand = skipParents(operand.Parent) {
+    chain := unicornConjunction(operand.Parent)
+    beside := chain.Left
+    if beside == operand {
+      beside = chain.Right
     }
-    switch bin.OperatorToken.Kind {
-    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
+    if unicornConjunctsCheckLength(beside, length) {
       return true
     }
+  }
+  return false
+}
+
+// unicornConjunctsCheckLength reports whether one of the operands that `&&` joins
+// in node compares length with zero.
+func unicornConjunctsCheckLength(node, length *shimast.Node) bool {
+  node = stripParens(node)
+  if chain := unicornConjunction(node); chain != nil {
+    return unicornConjunctsCheckLength(chain.Left, length) || unicornConjunctsCheckLength(chain.Right, length)
+  }
+  if node.Kind != shimast.KindBinaryExpression {
+    return false
+  }
+  comparison := node.AsBinaryExpression()
+  value, limit, operator := comparison.Left, stripParens(comparison.Right), comparison.OperatorToken.Kind
+  if limit.Kind != shimast.KindNumericLiteral {
+    value, limit, operator = limit, stripParens(comparison.Left), preferIncludesFlipOperator(operator)
+  }
+  if limit.Kind != shimast.KindNumericLiteral {
+    return false
+  }
+  switch operator {
+  case shimast.KindGreaterThanToken, shimast.KindExclamationEqualsEqualsToken, shimast.KindExclamationEqualsToken:
+    return numericLiteralText(limit) == "0" && sameReferenceExpression(value, length)
+  case shimast.KindGreaterThanEqualsToken:
+    return numericLiteralText(limit) == "1" && sameReferenceExpression(value, length)
   }
   return false
 }

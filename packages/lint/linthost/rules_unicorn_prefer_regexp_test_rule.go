@@ -5,7 +5,8 @@
 //
 // AST-only: if/loop/ternary conditions and ! are boolean consumers. Parentheses
 // and &&/|| chains must reach such a consumer; assignments and returns can
-// retain captures. ?? distinguishes null from false and is excluded.
+// retain captures. ?? distinguishes null from false and is excluded. A call
+// written with ?. or without exactly one argument has no test counterpart.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-regexp-test.md
 package linthost
 
@@ -32,6 +33,12 @@ func (unicornPreferRegexpTest) Check(ctx *Context, node *shimast.Node) {
   default:
     return
   }
+  // `test` takes one text and always runs.
+  arguments := node.Arguments()
+  if len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement ||
+    hasQuestionDot(node) || hasQuestionDot(call.Expression) {
+    return
+  }
   if !unicornExpressionHasBooleanConsumer(node) {
     return
   }
@@ -43,19 +50,26 @@ func (unicornPreferRegexpTest) Check(ctx *Context, node *shimast.Node) {
 // `if`, loop or ternary, the operand of `!`, or a parenthesized &&/|| chain
 // ultimately consumed by one of those positions. Nullishness is not truthiness.
 func unicornExpressionHasBooleanConsumer(node *shimast.Node) bool {
-  for parent := node.Parent; parent != nil; parent = node.Parent {
-    if parent.Kind == shimast.KindBinaryExpression {
-      switch parent.AsBinaryExpression().OperatorToken.Kind {
-      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
-      default:
-        return false
+  return isInBooleanContext(unicornLogicalChainAround(node))
+}
+
+// unicornLogicalChainAround climbs the parentheses and the &&/|| chains around
+// node. It returns the outermost of them, or node.
+func unicornLogicalChainAround(node *shimast.Node) *shimast.Node {
+  for parent := node.Parent; parent != nil; parent = parent.Parent {
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression:
+    case shimast.KindBinaryExpression:
+      operator := parent.AsBinaryExpression().OperatorToken.Kind
+      if operator != shimast.KindAmpersandAmpersandToken && operator != shimast.KindBarBarToken {
+        return node
       }
-    } else if parent.Kind != shimast.KindParenthesizedExpression {
-      break
+    default:
+      return node
     }
     node = parent
   }
-  return isInBooleanContext(node)
+  return node
 }
 
 func init() {

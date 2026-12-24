@@ -7,11 +7,10 @@
 // AST-only minimum-viable port: visit `IfStatement` and match when both
 // branches contain a single `ExpressionStatement` of
 // `X.classList.add(arg)` and `X.classList.remove(arg)` (in either
-// order), with identical receiver text on `X.classList` and identical
-// argument text. Textual identity uses `nodeText` so this works without
-// the Checker; receivers that differ at the type level but share their
-// spelling will still match (the rule's signal is the syntactic shape
-// of the two-branch toggle).
+// order), with the same `X.classList` and the same argument. Both have to be
+// references that read the same twice, so the branches `next().classList.add(a)`
+// and `next().classList.remove(a)` pass. So do a spread, which `toggle` has no
+// place for, and an optional `classList?.add`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-classlist-toggle.md
 package linthost
 
@@ -44,10 +43,7 @@ func (unicornPreferClasslistToggle) Check(ctx *Context, node *shimast.Node) {
     (thenMethod == "remove" && elseMethod == "add")) {
     return
   }
-  if nodeText(ctx.File, thenReceiver) != nodeText(ctx.File, elseReceiver) {
-    return
-  }
-  if nodeText(ctx.File, thenArg) != nodeText(ctx.File, elseArg) {
+  if !sameReferenceExpression(thenReceiver, elseReceiver) || !sameReferenceExpression(thenArg, elseArg) {
     return
   }
   ctx.Report(node, "Prefer `classList.toggle(name, condition)` over manual `add`/`remove` branches.")
@@ -93,7 +89,8 @@ func classlistAddRemoveParts(call *shimast.Node) (string, *shimast.Node, *shimas
   if ce == nil || ce.Expression == nil || ce.Arguments == nil || len(ce.Arguments.Nodes) != 1 {
     return "", nil, nil
   }
-  if ce.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if ce.Expression.Kind != shimast.KindPropertyAccessExpression ||
+    hasQuestionDot(ce.Expression) || hasQuestionDot(call) {
     return "", nil, nil
   }
   access := ce.Expression.AsPropertyAccessExpression()
