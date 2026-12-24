@@ -66,7 +66,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer passing a `Date` directly to the `Date` constructor when cloning,
-   * not `+date` or `date.getTime()`.
+   * not `date.getTime()`. An optional `date?.getTime()` is ignored, since a
+   * `null` handed over directly gives another date.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-date-clone.md
    */
@@ -74,15 +75,17 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Once a property is destructured from an object, require subsequent reads to
-   * use the destructured binding.
+   * use the destructured binding. A property that is written, called or deleted
+   * through the object is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-destructuring.md
    */
   "unicorn/consistent-destructuring"?: TtscLintRuleSetting;
 
   /**
-   * Report ternary spreads inside array literals when exactly one branch is an
-   * array literal. The check does not infer either branch's array type.
+   * Report a ternary spread inside an array literal when one branch is an array
+   * literal and the other is visibly no array, such as a string, a number or an
+   * object literal. A name or a call is ignored, since it may be an array.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-empty-array-spread.md
    */
@@ -123,7 +126,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/custom-error-definition"?: TtscLintRuleSetting;
 
   /**
-   * Reject whitespace inside empty `{}` braces.
+   * Reject whitespace inside the empty `{}` braces of a block, an object
+   * literal or a class.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/empty-brace-spaces.md
    */
@@ -146,8 +150,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/escape-case"?: TtscLintRuleSetting;
 
   /**
-   * Report recognized `TODO`/`FIXME`/`XXX` comment markers unless the following
-   * text contains `[`. Dates and package-version expressions are not parsed.
+   * Report a comment with a `TODO`/`FIXME`/`XXX` marker that no `[` follows
+   * before the next marker. Dates and package-version expressions are not
+   * parsed.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/expiring-todo-comments.md
    */
@@ -156,6 +161,9 @@ export interface ITtscLintUnicornRules {
   /**
    * Require explicit comparison of `.length` / `.size` instead of relying on
    * truthy coercion.
+   *
+   * A side of `&&` counts anywhere. The number in `text.length || 80` is
+   * ignored, and so are `this.length` and a length beside its own check.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/explicit-length-check.md
    */
@@ -190,6 +198,10 @@ export interface ITtscLintUnicornRules {
    * Require `new` when calling builtin constructors like `Error`, `Map`, `Set`,
    * `Date` — and forbid `new` on primitive wrappers like `String`, `Number`,
    * `Boolean`.
+   *
+   * Members of `Intl`, `Temporal` and `WebAssembly` count, and so does a
+   * built-in read from `globalThis`. `Object(x) === x`, which asks whether `x`
+   * is an object, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/new-for-builtins.md
    */
@@ -262,7 +274,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Array#toSorted` over the mutating `Array#sort` where the result is
-   * used. A statement `xs.sort();` is not reported.
+   * used. A statement `xs.sort();` is not reported. Neither is a call whose
+   * argument is no comparator, as in `query.sort({ age: 1 })`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-sort.md
    */
@@ -285,8 +298,9 @@ export interface ITtscLintUnicornRules {
   "unicorn/no-await-in-promise-methods"?: TtscLintRuleSetting;
 
   /**
-   * Reject leading or trailing spaces in arguments to `console.log` and friends
-   * — `console` already inserts spaces between args.
+   * Reject a leading or trailing space in arguments to `console.log` and
+   * friends where it meets the one that `console` inserts. A space written as
+   * an escape is ignored. Unlike upstream, `console.trace` is checked too.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-console-spaces.md
    */
@@ -705,8 +719,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-add-event-listener"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#find` / `Array#findLast` over `filter(...)[0]` /
-   * `filter(...).at(-1)`.
+   * Prefer `Array#find` over `filter(...)[0]`. A `filter` of a library such as
+   * lodash, or with an argument that is no callback, is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-find.md
    */
@@ -721,7 +735,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-array-flat"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#flatMap` over `map(...).flat()`.
+   * Prefer `Array#flatMap` over `map(...).flat()`. `React.Children.map(...)` is
+   * ignored, since `Children` has no `flatMap`.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-flat-map.md
    */
@@ -737,14 +752,17 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Array#some` over `filter(...).length > 0` or a nonzero-length
-   * comparison. The always-true `length >= 0` is excluded.
+   * comparison. The always-true `length >= 0` is excluded. So is a `filter` of
+   * a library such as lodash, or with an argument that is no callback.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-some.md
    */
   "unicorn/prefer-array-some"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `Array#at` / `String#at` over index arithmetic and `charAt`.
+   * Prefer `Array#at` / `String#at` over index arithmetic from the end. A write
+   * and the lists without such a method, `arguments`, `children` and
+   * `childNodes`, are ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-at.md
    */
@@ -779,7 +797,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `Element#classList.toggle(name, condition)` over manual `add` /
-   * `remove` branches.
+   * `remove` branches. Both have to read the same element and class without a
+   * call.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-classlist-toggle.md
    */
@@ -804,8 +823,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-date-now"?: TtscLintRuleSetting;
 
   /**
-   * Prefer default parameter syntax over `x = x ?? default` reassignments
-   * inside the function body. The reported nullish assignment also handles
+   * Prefer default parameter syntax over an `x = x ?? literal` that starts a
+   * function body, where `x` is the last parameter. The assignment also handles
    * null, while a parameter default handles only undefined. No edit is
    * supplied.
    *
@@ -843,9 +862,10 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-dom-node-text-content"?: TtscLintRuleSetting;
 
   /**
-   * Report `new EventEmitter(...)` by its bare source name and suggest
-   * considering EventTarget. The check does not determine deployment targets or
-   * prove that the two event APIs are interchangeable.
+   * Report `new EventEmitter(...)` and `class A extends EventEmitter` by the
+   * bare name, and suggest considering EventTarget. The check does not
+   * determine deployment targets or prove that the two event APIs are
+   * interchangeable.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-event-target.md
    */
@@ -880,8 +900,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/prefer-import-meta-properties"?: TtscLintRuleSetting;
 
   /**
-   * Prefer `String#includes` / `Array#includes` over `indexOf(...) !== -1` and
-   * `some(x => x === target)`.
+   * Prefer `String#includes` / `Array#includes` over comparisons of
+   * `indexOf(...)` with `-1` or `0`. `_.indexOf(list, x)` is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-includes.md
    */
@@ -897,7 +917,7 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `KeyboardEvent#key` over the deprecated `KeyboardEvent#keyCode` /
-   * `charCode` / `which`.
+   * `charCode` / `which`. A method such as `shell.which("node")` is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-keyboard-event-key.md
    */
@@ -948,7 +968,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer ES modules (`import` / `export`) over CommonJS (`require` /
-   * `module.exports` / `__dirname` / `__filename`).
+   * `module.exports` / `__dirname` / `__filename`). A name that the file
+   * declares is ignored, and so are `.cjs` and `.cts` files.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-module.md
    */
@@ -1036,7 +1057,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `RegExp#test` over `String#match` / `RegExp#exec` when only a
-   * boolean is needed.
+   * boolean is needed. A call with `?.` or without exactly one argument is
+   * ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-regexp-test.md
    */
@@ -1145,7 +1167,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `switch` over chains of three or more `if` / `else if` branches
-   * comparing the same discriminant.
+   * comparing the same discriminant by `===` with a string or number literal.
+   * A discriminant with a call is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-switch.md
    */
@@ -1231,7 +1254,8 @@ export interface ITtscLintUnicornRules {
   "unicorn/require-number-to-fixed-digits-argument"?: TtscLintRuleSetting;
 
   /**
-   * Require an explicit `targetOrigin` argument to `window.postMessage`.
+   * Require an explicit `targetOrigin` argument to `window.postMessage`. A
+   * spread argument and an optional call are ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-post-message-target-origin.md
    */
