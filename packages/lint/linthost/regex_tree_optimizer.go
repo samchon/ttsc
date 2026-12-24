@@ -17,12 +17,14 @@
 //     presence and construction-site key order), so the same duplicates
 //     collapse and the same near-duplicates survive.
 //   - Deviations are safety fixes marked "SAFETY:"; each prevents a rewrite
-//     that would change what the regex matches.
+//     that would change what the regex matches. Every accepted text also
+//     passes regexTextMeans.
 package linthost
 
 import (
   "fmt"
   "math"
+  "slices"
   "sort"
   "strings"
   "unicode"
@@ -30,10 +32,26 @@ import (
 
 // regexOptimizeLiteral runs the full optimizer over a `/pattern/flags`
 // literal string and returns the optimized literal.
+//
+// Two kinds of literal come back as they are, because the tree holds one node
+// where the engine sees two characters. Without the `u` or `v` flag a character
+// beyond U+FFFF is a pair of code units, which `[...]` takes apart and a
+// quantifier does not take together. And a `\c` without its letter is a `\` and a
+// `c`, which are two members of a class.
 func regexOptimizeLiteral(literal string, blacklist map[string]bool) (string, error) {
   ast, err := regexParseLiteral(literal)
   if err != nil {
     return "", err
+  }
+  inseparable := !strings.ContainsAny(ast.Flags, "uv") &&
+    strings.ContainsFunc(literal, func(r rune) bool { return r > 0xffff })
+  regexWalk(ast, func(node regexNode, _ *regexSlot) {
+    if ch, ok := node.(*regexCharNode); ok && ch.Kind == "control" && ch.Value == "\\c" {
+      inseparable = true
+    }
+  })
+  if inseparable || !regexTextMeans(regexGenerate(ast), ast) {
+    return literal, nil
   }
   return regexOptimize(ast, blacklist), nil
 }
@@ -77,6 +95,11 @@ var regexTransformList = []regexTransform{
 // upstream TransformResult/ast aliasing, so a later rejection in the same
 // round clones the (already mutated) working tree — replicating upstream's
 // observable accept/reject sequence rather than an idealized one.
+//
+// SAFETY: upstream takes any text that is not longer. Here the text must also
+// mean the tree. When it does not, the transform runs again on the tree of the
+// last accepted text without the steps that caused it, so one bad neighbourhood
+// does not hold back the rest of the pattern.
 func regexOptimize(parsed *regexRegExpNode, blacklist map[string]bool) string {
   result := parsed
   resultStr := regexGenerate(result)
@@ -92,13 +115,21 @@ func regexOptimize(parsed *regexRegExpNode, blacklist map[string]bool) string {
       }
       t.run(ast)
       newStr := regexGenerate(ast)
-      if newStr != resultStr {
-        if regexUTF16Length(newStr) <= regexUTF16Length(resultStr) {
-          result = ast
-          resultStr = newStr
-        } else {
-          ast = regexCloneRegExp(result)
-        }
+      if newStr == resultStr {
+        continue
+      }
+      if !regexTextMeans(newStr, ast) {
+        // Both parse a text that was accepted, so they cannot fail.
+        judged, _ := regexRunJudged(resultStr, t.run)
+        result, _ = regexParseLiteral(resultStr)
+        ast = judged
+        newStr = regexGenerate(ast)
+      }
+      if newStr != resultStr && regexUTF16Length(newStr) <= regexUTF16Length(resultStr) {
+        result = ast
+        resultStr = newStr
+      } else {
+        ast = regexCloneRegExp(result)
       }
     }
     if resultStr == prev {
@@ -224,6 +255,9 @@ func regexListInsert(list *[]regexNode, iter *regexIterState, idx int, node rege
 // property order as regexp-tree's traversal. After the visitor runs, the
 // slot is re-read so a replacement's children are the ones descended into.
 func regexWalk(re *regexRegExpNode, visit func(node regexNode, slot *regexSlot)) {
+  if re.steps != nil {
+    visit = re.steps.wrap(re, visit)
+  }
   slot := &regexSlot{parent: re, single: &re.Body, index: -1}
   regexWalkSlot(slot, visit)
 }
@@ -342,41 +376,54 @@ func regexNeedsEscape(symbol, parentType string) bool {
 // /AaBb/i -> /aabb/i
 func regexTransformCaseInsensitiveLower(re *regexRegExpNode) {
   hasUFlag := strings.ContainsRune(re.Flags, 'u')
-  azRanges := map[*regexClassRangeNode]bool{}
   regexWalk(re, func(node regexNode, slot *regexSlot) {
-    ch, ok := node.(*regexCharNode)
-    if !ok || ch.codePointIsNaN() {
-      return
-    }
-    if !hasUFlag && ch.CodePoint >= 0x1000 {
-      // Case-insensitive matching without the u flag is unreliable
-      // above က in engines; upstream skips those too.
-      return
-    }
-    if cr, isRange := slot.parent.(*regexClassRangeNode); isRange {
-      if !azRanges[cr] && !regexIsAZClassRange(cr) {
-        return
+    switch n := node.(type) {
+    case *regexClassRangeNode:
+      // Both ends change in one step, as a range with one of them
+      // changed holds other characters.
+      if regexIsAZClassRange(n) {
+        regexLowerChar(n.From, hasUFlag)
+        regexLowerChar(n.To, hasUFlag)
       }
-      azRanges[cr] = true
+    case *regexCharNode:
+      if _, inRange := slot.parent.(*regexClassRangeNode); !inRange {
+        regexLowerChar(n, hasUFlag)
+      }
     }
-    r := rune(ch.CodePoint)
-    // SAFETY: U+0130 (İ) is the one uppercase letter whose full lowercase
-    // mapping is multi-character ("i" + combining dot). Upstream lowercases
-    // it through String#toLowerCase and then truncates to the first code
-    // point, silently dropping the combining mark; skip it instead.
-    if r == 0x130 {
-      return
-    }
-    lower := unicode.ToLower(r)
-    if lower == r {
-      return
-    }
-    ch.Value = regexDisplaySymbolAsValue(lower, ch)
-    ch.Symbol = string(lower)
-    ch.SymbolState = regexFieldValue
-    ch.CodePoint = int(lower)
-    ch.CodePointState = regexFieldValue
   })
+}
+
+func regexLowerChar(ch *regexCharNode, hasUFlag bool) {
+  if ch.codePointIsNaN() {
+    return
+  }
+  if !hasUFlag && ch.CodePoint >= 0x1000 {
+    // Case-insensitive matching without the u flag is unreliable
+    // above က in engines; upstream skips those too.
+    return
+  }
+  r := rune(ch.CodePoint)
+  // SAFETY: U+0130 (İ) is the one uppercase letter whose full lowercase
+  // mapping is multi-character ("i" + combining dot). Upstream lowercases
+  // it through String#toLowerCase and then truncates to the first code
+  // point, silently dropping the combining mark; skip it instead.
+  if r == 0x130 {
+    return
+  }
+  lower := unicode.ToLower(r)
+  if lower == r {
+    return
+  }
+  // SAFETY: without the u flag two characters are equal when their upper
+  // cases are. U+03F4 (ϴ) lowers to θ, whose upper case is another letter.
+  if !hasUFlag && unicode.ToUpper(lower) != unicode.ToUpper(r) {
+    return
+  }
+  ch.Value = regexDisplaySymbolAsValue(lower, ch)
+  ch.Symbol = string(lower)
+  ch.SymbolState = regexFieldValue
+  ch.CodePoint = int(lower)
+  ch.CodePointState = regexFieldValue
 }
 
 func regexIsAZClassRange(cr *regexClassRangeNode) bool {
@@ -1333,6 +1380,10 @@ func regexTransformDisjunctionRemoveDuplicates(re *regexRegExpNode) {
     if !ok {
       return
     }
+    if _, nested := slot.parent.(*regexDisjunctionNode); nested {
+      // The outermost disjunction has already settled all its alternatives.
+      return
+    }
     parts := regexDisjunctionToList(disjunction)
     seen := map[string]bool{}
     unique := parts[:0]
@@ -1384,12 +1435,15 @@ func regexListToDisjunction(list []regexNode) regexNode {
 // the slots it can reach (the RegExp body and each Group), which visits the
 // same parent set.
 func regexTransformGroupSingleCharsToClass(re *regexRegExpNode) {
-  if disjunction, ok := re.Body.(*regexDisjunctionNode); ok {
-    if class := regexSingleCharsClass(disjunction); class != nil {
-      re.Body = class
-    }
-  }
   regexWalk(re, func(node regexNode, slot *regexSlot) {
+    if disjunction, ok := node.(*regexDisjunctionNode); ok {
+      if _, isBody := slot.parent.(*regexRegExpNode); isBody {
+        if class := regexSingleCharsClass(disjunction); class != nil {
+          slot.set(class)
+        }
+      }
+      return
+    }
     group, ok := node.(*regexGroupNode)
     if !ok {
       return
@@ -1418,7 +1472,13 @@ func regexSingleCharsClass(disjunction *regexDisjunctionNode) *regexClassNode {
   if !regexCollectSingleChars(disjunction, charset, &order) || len(charset) == 0 {
     return nil
   }
-  sort.SliceStable(order, func(i, j int) bool { return regexUTF16Less(order[i], order[j]) })
+  sort.SliceStable(order, func(i, j int) bool {
+    // SAFETY: between two members a `-` would make them a range.
+    if order[i] == "-" || order[j] == "-" {
+      return order[i] != "-"
+    }
+    return regexUTF16Less(order[i], order[j])
+  })
   members := make([]regexNode, 0, len(order))
   for _, key := range order {
     members = append(members, charset[key])
@@ -1596,52 +1656,81 @@ func regexTransformCombineRepeating(re *regexRegExpNode) {
     if !ok {
       return
     }
+    same := regexIdentities{ids: map[regexNode]int{}, keys: map[string]int{}}
     index := 1
     for index < len(alt.Expressions) {
-      index = maxInt(1, regexCombineRepeatingPatternLeft(alt, index))
+      index = maxInt(1, regexCombineRepeatingPatternLeft(alt, index, same))
       if index >= len(alt.Expressions) {
         break
       }
-      index = maxInt(1, regexCombineWithPreviousRepetition(alt, index))
+      index = maxInt(1, regexCombineWithPreviousRepetition(alt, index, same))
       if index >= len(alt.Expressions) {
         break
       }
-      index = maxInt(1, regexCombineRepetitionWithPrevious(alt, index))
+      index = maxInt(1, regexCombineRepetitionWithPrevious(alt, index, same))
       index++
     }
   })
 }
 
+// regexIdentities numbers the terms of one sequence, equal ones alike.
+//
+// The combinations compare every run of terms with the run before it. Encoding
+// the runs each time takes the cube of the number of terms, so each term is
+// encoded once and the runs compare numbers.
+type regexIdentities struct {
+  ids  map[regexNode]int
+  keys map[string]int
+}
+
+func (s regexIdentities) of(node regexNode) int {
+  if id, ok := s.ids[node]; ok {
+    return id
+  }
+  key := regexEqualityKey(node)
+  id, ok := s.keys[key]
+  if !ok {
+    id = len(s.keys)
+    s.keys[key] = id
+  }
+  s.ids[node] = id
+  return id
+}
+
+// equal reports whether two runs hold equal terms.
+func (s regexIdentities) equal(left, right []regexNode) bool {
+  return slices.EqualFunc(left, right, func(a, b regexNode) bool { return s.of(a) == s.of(b) })
+}
+
+// repeatOnce adds one repetition to a term, which is another term afterwards.
+func (s regexIdentities) repeatOnce(rep *regexRepetitionNode) {
+  regexIncreaseQuantifierByOne(rep.Quantifier)
+  delete(s.ids, rep)
+}
+
 // abcabc -> (?:abc){2}
-func regexCombineRepeatingPatternLeft(alt *regexAlternativeNode, index int) int {
+func regexCombineRepeatingPatternLeft(alt *regexAlternativeNode, index int, same regexIdentities) int {
   exprs := alt.Expressions
   child := exprs[index]
   nbPossibleLengths := (index + 1) / 2
   for i := 0; i < nbPossibleLengths; i++ {
     startIndex := index - 2*i - 1
-    var leftKey, rightKey string
-    var rightNode regexNode
-    if i == 0 {
-      rightNode = child
-      leftKey = regexEqualityKey(exprs[startIndex])
-      rightKey = regexEqualityKey(child)
-    } else {
-      right := &regexAlternativeNode{
-        Expressions: append(append([]regexNode{}, exprs[index-i:index]...), child),
+    if same.equal(exprs[startIndex:index-i], exprs[index-i:index+1]) {
+      rightNode := child
+      if i > 0 {
+        rightNode = &regexAlternativeNode{
+          Expressions: append([]regexNode{}, exprs[index-i:index+1]...),
+        }
       }
-      left := &regexAlternativeNode{
-        Expressions: append([]regexNode{}, exprs[startIndex:index-i]...),
-      }
-      rightNode = right
-      leftKey = regexEqualityKey(left)
-      rightKey = regexEqualityKey(right)
-    }
-    if leftKey == rightKey {
       var expression regexNode
-      if _, isRep := rightNode.(*regexRepetitionNode); i == 0 && !isRep {
-        expression = rightNode
-      } else {
+      switch rightNode.(type) {
+      case *regexAssertionNode:
+        // SAFETY: no quantifier may follow an assertion.
+        continue
+      case *regexRepetitionNode, *regexAlternativeNode:
         expression = &regexGroupNode{Capturing: false, Expression: rightNode}
+      default:
+        expression = rightNode
       }
       replacement := &regexRepetitionNode{
         Expression: expression,
@@ -1660,9 +1749,8 @@ func regexCombineRepeatingPatternLeft(alt *regexAlternativeNode, index int) int 
 }
 
 // (?:abc){2}abc -> (?:abc){3}
-func regexCombineWithPreviousRepetition(alt *regexAlternativeNode, index int) int {
+func regexCombineWithPreviousRepetition(alt *regexAlternativeNode, index int, same regexIdentities) int {
   exprs := alt.Expressions
-  child := exprs[index]
   for i := 0; i < index; i++ {
     prevRep, isRep := exprs[i].(*regexRepetitionNode)
     if !isRep || !prevRep.Quantifier.Greedy {
@@ -1672,20 +1760,19 @@ func regexCombineWithPreviousRepetition(alt *regexAlternativeNode, index int) in
     if group, isGroup := left.(*regexGroupNode); isGroup && !group.Capturing {
       left = group.Expression
     }
-    var right regexNode
+    repeats := false
     if i+1 == index {
-      right = child
+      right := exprs[index]
       if group, isGroup := right.(*regexGroupNode); isGroup && !group.Capturing {
         right = group.Expression
       }
-    } else {
-      right = &regexAlternativeNode{
-        Expressions: append([]regexNode{}, exprs[i+1:index+1]...),
-      }
+      repeats = left != nil && right != nil && same.of(left) == same.of(right)
+    } else if leftAlt, isAlt := left.(*regexAlternativeNode); isAlt {
+      repeats = same.equal(leftAlt.Expressions, exprs[i+1:index+1])
     }
-    if left != nil && regexEqualityKey(left) == regexEqualityKey(right) {
+    if repeats {
       alt.Expressions = append(exprs[:i+1], exprs[index+1:]...)
-      regexIncreaseQuantifierByOne(prevRep.Quantifier)
+      same.repeatOnce(prevRep)
       return i
     }
   }
@@ -1693,7 +1780,7 @@ func regexCombineWithPreviousRepetition(alt *regexAlternativeNode, index int) in
 }
 
 // abc(?:abc){2} -> (?:abc){3}
-func regexCombineRepetitionWithPrevious(alt *regexAlternativeNode, index int) int {
+func regexCombineRepetitionWithPrevious(alt *regexAlternativeNode, index int, same regexIdentities) int {
   exprs := alt.Expressions
   childRep, isRep := exprs[index].(*regexRepetitionNode)
   if !isRep || !childRep.Quantifier.Greedy {
@@ -1703,26 +1790,23 @@ func regexCombineRepetitionWithPrevious(alt *regexAlternativeNode, index int) in
   if group, isGroup := right.(*regexGroupNode); isGroup && !group.Capturing {
     right = group.Expression
   }
-  var left regexNode
-  var rightLength int
+  rightLength, repeats := 1, false
   if rightAlt, isAlt := right.(*regexAlternativeNode); isAlt {
     rightLength = len(rightAlt.Expressions)
     if index-rightLength < 0 {
       return index
     }
-    left = &regexAlternativeNode{
-      Expressions: append([]regexNode{}, exprs[index-rightLength:index]...),
-    }
+    repeats = same.equal(exprs[index-rightLength:index], rightAlt.Expressions)
   } else {
-    rightLength = 1
-    left = exprs[index-1]
+    left := exprs[index-1]
     if group, isGroup := left.(*regexGroupNode); isGroup && !group.Capturing {
       left = group.Expression
     }
+    repeats = left != nil && right != nil && same.of(left) == same.of(right)
   }
-  if left != nil && right != nil && regexEqualityKey(left) == regexEqualityKey(right) {
+  if repeats {
     alt.Expressions = append(exprs[:index-rightLength], exprs[index:]...)
-    regexIncreaseQuantifierByOne(childRep.Quantifier)
+    same.repeatOnce(childRep)
     return index - rightLength
   }
   return index
