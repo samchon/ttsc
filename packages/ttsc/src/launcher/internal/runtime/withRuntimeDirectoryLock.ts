@@ -50,7 +50,7 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The wrapper follows the actual inspector state and generation fence rather than bypassing a recognized active owner. Missing valid ownership follows the shared stale-age policy; work errors retain precedence through runHoldingLock.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the sibling coordination point, acquisition timeout, unbounded peer-handle retirement and what lasting work must do; parameters identify native root spelling and synchronous work ownership.
  * @evidence contracts/portability.md#os-neutral-implementation The shared filesystem identity resolver selects the native physical root and path constructs its sibling lock; retirement isolates platform rename/handle behavior without assuming case policy from an OS name.
- * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use the shared growing pause, which sets held termination listeners aside and oversleeps a release by at most the time already waited, and each attempt avoids retired-history scans; the release collects history once. Work is caller-defined and retirement can wait independently; the wall-clock acquisition check does not bound blocking native calls or work.
+ * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use the shared growing pause, which sets held termination listeners aside and oversleeps a release by at most the time already waited, and each attempt avoids retired-history scans; the release collects history once. Work is caller-defined and retirement can wait independently; the acquisition check, on a clock no adjustment moves, does not bound blocking native calls or work.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Distinct claim and clean effects must serialize but cannot share a completed work result; each caller supplies its own synchronous effect.
  *
@@ -96,7 +96,7 @@ export function withRuntimeDirectoryLock<T>(
         throw new Error(`ttsx: unsafe system runtime lock: ${candidate}`);
     }
   };
-  const startedAt = Date.now();
+  const startedAt = performance.now();
   const pause = createLockPause(sleep);
   for (;;) {
     requireSystemLock();
@@ -120,12 +120,12 @@ export function withRuntimeDirectoryLock<T>(
         },
       );
     }
-    const now = Date.now();
-    const observed = inspectDependencyBuildLock(lockDir, now);
+    // The age of a lock is told by the clock of its file stamps.
+    const observed = inspectDependencyBuildLock(lockDir, Date.now());
     if (observed.state === "abandoned")
       reclaimDependencyBuildLock(lockDir, observed.fence);
     if (
-      Date.now() - startedAt >=
+      performance.now() - startedAt >=
       DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS
     ) {
       throw new Error(
