@@ -2464,6 +2464,7 @@ function buildDependency(
     DependencyBuildGeneration,
     EmitOwnershipIndex,
     RuntimeEmitProvenance,
+    dependencyBuildRejection,
     privateRuntimeRootDir,
     projectModuleOptions,
     runBuild,
@@ -2562,19 +2563,8 @@ function buildDependency(
       canChangeRuntimeBuild,
       onRuntimeCompile: () => reportDependencyCompile(tsconfig),
     });
-    // A project check failure applies to every reached source. Retrying
-    // individual roots would hide the diagnostic and repeat the failed check.
-    if (result.checkFailed)
-      throw new Error(
-        [
-          `ttsx: dependency check failed for ${tsconfig}`,
-          result.stdout,
-          result.stderr,
-        ]
-          .filter((line) => line.trim().length !== 0)
-          .join("\n"),
-        { cause: result },
-      );
+    const rejection = dependencyBuildRejection(tsconfig, result);
+    if (rejection !== undefined) throw rejection;
     // An emit can still produce usable JavaScript alongside diagnostics.
     const emittedProjectMarkers =
       canChangeRuntimeBuild === undefined

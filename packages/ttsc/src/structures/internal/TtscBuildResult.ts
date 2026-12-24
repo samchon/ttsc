@@ -142,6 +142,12 @@ export interface TtscBuildResult {
   checkFailed?: true;
 
   /**
+   * The project's plugins could not be loaded, so nothing was compiled. Another
+   * build under the same config loads the same plugins and fails the same way.
+   */
+  pluginSetupFailed?: true;
+
+  /**
    * Files semantically checked by this build when reported by an incremental
    * producer.
    */

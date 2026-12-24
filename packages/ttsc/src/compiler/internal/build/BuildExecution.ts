@@ -2843,6 +2843,7 @@ export namespace BuildExecution {
     } catch (error) {
       pluginSetupFailure = {
         diagnostics: [],
+        pluginSetupFailed: true,
         status: 2,
         stdout: "",
         stderr: `${error instanceof Error ? error.message : String(error)}\n`,

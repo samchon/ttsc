@@ -36,6 +36,7 @@ export { RuntimeIsolatedEmit } from "./RuntimeIsolatedEmit";
 export { RuntimeManifestRegistry } from "./RuntimeManifestRegistry";
 export { RuntimeModuleFormat } from "./RuntimeModuleFormat";
 export { RuntimeProjectOwnership } from "./RuntimeProjectOwnership";
+export { dependencyBuildRejection } from "./dependencyBuildRejection";
 export { dependencyCacheKey } from "./dependencyCacheKey";
 export { systemRuntimeRunCanChange } from "./systemRuntimeRunCanChange";
 export { projectConsumerRoots } from "../../../compiler/internal/project/projectConsumerRoots";
