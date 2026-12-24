@@ -700,13 +700,29 @@ jobs:
               } });
               return known.get(loaded);
             }
+            // Whether a folder has a stream of its own or joins one above it.
+            if (/[\\/]FseventsStreams$/.test(request) && !known.has(loaded)) {
+              known.set(loaded, loaded);
+              const { prototype } = loaded.FseventsStreams;
+              const open = prototype.open;
+              prototype.open = function (location, recursive, listener) {
+                const watcher = open.call(this, location, recursive, listener);
+                const roots = [...(this.streams?.keys() ?? [])].filter((root) => location === root || location.startsWith(`${root}/`));
+                tell(`watch ${location}, recursive ${recursive}, in the stream of ${roots.join(", ")}`);
+                const close = watcher.close;
+                watcher.close = function () { tell(`close ${location}`); return close.apply(this, arguments); };
+                return watcher;
+              };
+            }
             if (/[\\/]PlaceWatch$/.test(request) && !known.has(loaded)) {
               known.set(loaded, loaded);
               const { prototype } = loaded.PlaceWatch;
               for (const name of ["hear", "schedule", "settle"]) {
                 const call = prototype[name];
+                // Earlier versions need not have all of them.
+                if (typeof call !== "function") continue;
                 prototype[name] = function (...args) {
-                  const kinds = this.held.some(({ kind }) => kind !== undefined);
+                  const kinds = Array.isArray(this.held) && typeof this.owner?.moved === "function" && this.held.some(({ kind }) => kind !== undefined);
                   if (kinds) tell(`${name} ${args.join()} of ${this.held.length} places, moved: ${this.held.filter(this.owner.moved).map(({ kind, path }) => `${kind} ${path}`).join(", ")}`);
                   const result = call.apply(this, args);
                   if (kinds && name === "settle") tell(`settled with ${this.held.length} places, watching ${[...this.watchers.keys()].join(", ")}`);
@@ -747,8 +763,9 @@ jobs:
                 fs.symlinkSync(target, link, "junction");
                 fs.writeFileSync(path.join(project, "src", "main.ts"), 'import * as linked from "linked";\nimport * as scoped from "@scope/scoped";\nimport * as untyped from "untyped";\nexport const all = [linked, scoped, untyped];\n');
                 fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict }, include: ["src"] }));
-                // The other watch of this version runs as users run it.
-                const heard = name === "now" && !strict ? path.join(temp, "heard.txt") : undefined;
+                // The strict watch of this version runs as users run it. The
+                // earlier versions write theirs down on macOS, to be compared.
+                const heard = (name === "now" && !strict) || (name !== "now" && process.platform === "darwin") ? path.join(temp, `heard-${name}.txt`) : undefined;
                 const watching = watch(name, project, { TTSC_WATCH_DEBUG_INPUTS: "1", ...(heard === undefined ? {} : { HEARD: heard }) });
                 await watching.until(1);
                 const counts = {};
@@ -779,7 +796,9 @@ jobs:
                 }
                 await watching.stop();
                 console.log(`UNTYPED ${process.platform} ${name} strict=${strict}: ${started} at first, ${JSON.stringify(counts)}`);
-                if (name === "now" && (started !== 1 || missed !== 0)) { ++wrong; console.log(watching.text()); if (heard !== undefined) console.log(`HEARD\n${fs.readFileSync(heard, "utf8")}`); }
+                if (name === "now" && (started !== 1 || missed !== 0)) { ++wrong; console.log(watching.text()); }
+                // Two rounds of ten changes show what repeats.
+                if (heard !== undefined && missed !== 0) console.log(`HEARD ${name}\n${fs.readFileSync(heard, "utf8").split("=== ").slice(0, 21).join("=== ")}`);
               }));
             if (wrong !== 0) throw new Error(`${wrong} watches built another number of times`);
           });
