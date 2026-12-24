@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   # A group of its own, so that the earlier rounds run on.
-  group: ${{ github.workflow }}-repaired-${{ github.ref }}
+  group: ${{ github.workflow }}-waits-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -27,10 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The pushed commit, with the repair.
-          - { name: repaired-1, commit: "", beside: 1 }
-          - { name: repaired-2, commit: "", beside: 1 }
-          - { name: repaired-3, commit: "", beside: 2 }
+          # The repeated launches of the repaired commit run in 51547296467.
+          - { name: waits, commit: "", beside: 1 }
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ matrix.commit }}" }
@@ -52,7 +50,77 @@ jobs:
         working-directory: experimental/typia
       - run: pnpm run build
         working-directory: experimental/typia
+      # A real holder of the lock is killed, and a dependency needs that lock.
+      # The budget of a wait is 20 seconds here, so the time counts the waits.
+      - name: Count the waits of one launch
+        if: matrix.name == 'waits'
+        working-directory: experimental/typia/tests/test-typia-schema
+        run: |
+          cat > "$RUNNER_TEMP/waits.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const lib = path.join(path.dirname(fs.realpathSync("node_modules/ttsc/package.json")), "lib");
+          const source = (name) => path.join(lib, "plugin/internal/source", `${name}.js`);
+          const patch = (file, from, to) => {
+            const text = fs.readFileSync(file, "utf8");
+            if (text.split(from).length !== 2) throw new Error(`not found once in ${file}: ${from}`);
+            fs.writeFileSync(file, text.replace(from, () => to));
+          };
+          const paths = cp.spawnSync(process.execPath, [path.join(lib, "launcher/ttsc.js"), "cache", "paths", "--json"], { encoding: "utf8" });
+          const root = fs.mkdtempSync(path.join(process.cwd(), ".waits-"));
+          const write = (name, text) => { const file = path.join(root, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof text === "string" ? text : JSON.stringify(text)); };
+          const compilerOptions = { module: "node16", moduleResolution: "node16", target: "es2022", strict: true, skipLibCheck: true, types: [] };
+          write("package.json", { name: "waits-entry", private: true, type: "commonjs" });
+          write("tsconfig.json", { compilerOptions, include: ["src"] });
+          // The entry project does not see the dependency, so only the program builds it.
+          write("src/index.ts", 'declare const require: (name: string) => any;\nconsole.log("VALUE", require("@fixture/model").value);\nexport {};\n');
+          write("packages/model/package.json", { name: "@fixture/model", version: "1.0.0", type: "commonjs", exports: "./src/index.ts", dependencies: { typia: "*" } });
+          write("packages/model/tsconfig.json", { compilerOptions, include: ["src"] });
+          fs.mkdirSync(path.join(root, "node_modules/@fixture"), { recursive: true });
+          fs.symlinkSync(path.join(root, "packages/model"), path.join(root, "node_modules/@fixture/model"), "dir");
+          const cache = path.join(root, "cache/ttsc");
+          const env = { ...process.env, TTSC_CACHE_DIR: cache, TTSC_GO_CACHE_DIR: JSON.parse(paths.stdout).acceleratorRoots[0] };
+          let value = 0;
+          const launch = (title) => {
+            write("packages/model/src/index.ts", `export const value: number = ${++value};\n`);
+            const from = performance.now();
+            const ended = cp.spawnSync(process.execPath, [path.join(lib, "launcher/ttsx.js"), "src/index.ts"], { cwd: root, encoding: "utf8", env, timeout: 600_000 });
+            const seconds = (performance.now() - from) / 1000;
+            console.log(`WAITS ${title}: ${seconds.toFixed(1)} s, exit ${ended.status}, ${ended.stdout.trim()}\n${ended.stderr.slice(0, 1500)}`);
+            return { seconds, passed: ended.status === 0 && ended.stdout.includes(`VALUE ${value}`) };
+          };
+          if (!launch("first launch").passed) throw new Error("the fixture does not run");
+          const free = launch("free lock");
+          const plugins = path.join(cache, "plugins");
+          const keys = fs.readdirSync(plugins).filter((name) => name.endsWith(".lock.v3"));
+          console.log(`WAITS keys ${keys.join(" ")}`);
+          const killed = (title) => {
+            for (const key of keys) {
+              fs.rmSync(path.join(plugins, key, "current"), { recursive: true, force: true });
+              const holder = cp.spawnSync(process.execPath, ["-e", `if (require(${JSON.stringify(source("acquirePluginBuildLock"))}).acquirePluginBuildLock(${JSON.stringify(path.join(plugins, key.slice(0, -".v3".length)))}) === null) process.exit(3); process.kill(process.pid, "SIGKILL"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)`], { encoding: "utf8" });
+              if (holder.signal !== "SIGKILL" || !fs.existsSync(path.join(plugins, key, "current"))) throw new Error(`no killed holder: ${holder.status} ${holder.signal} ${holder.stderr}`);
+            }
+            return launch(title);
+          };
+          patch(source("PluginBuildLockProtocol"), /PLUGIN_BUILD_LOCK_WAIT_MS = 600_?000/, "PLUGIN_BUILD_LOCK_WAIT_MS = 20000");
+          const repaired = killed("killed holder, repaired");
+          patch(source("waitForPluginBinary"), "const lock = inspect(", 'if (published) return { outcome: "published" }; const lock = inspect(');
+          const once = killed("killed holder, former wait, plugins loaded once");
+          patch(path.join(lib, "launcher/internal/runtime/dependencyBuildRejection.js"), "result.pluginSetupFailed === true", "false");
+          const twice = killed("killed holder, former wait, former fallback");
+          const rows = [
+            [free.passed && free.seconds < 15, "a free lock"],
+            [repaired.passed && repaired.seconds < free.seconds + 5, "the repaired wait"],
+            [!once.passed && once.seconds >= 20 && once.seconds < 38, "one wait of the former code"],
+            [!twice.passed && twice.seconds >= 40, "two waits of the former code"],
+          ];
+          for (const [holds, title] of rows) console.log(`WAITS ${holds ? "as expected" : "NOT AS EXPECTED"}: ${title}`);
+          process.exit(rows.every(([holds]) => holds) ? 0 : 1);
+          SCRIPT
+          node "$RUNNER_TEMP/waits.cjs"
       - name: Repeat the failure and the recoveries of the case
+        if: matrix.name != 'waits'
         working-directory: experimental/typia/tests/test-typia-schema
         run: |
           cat > "$RUNNER_TEMP/repeat.cjs" <<\SCRIPT
@@ -180,7 +248,12 @@ jobs:
           test ! -e "$RUNNER_TEMP/hung"
   # Every new case has to fail where its repair is missing.
   unrepaired:
-    runs-on: ubuntu-latest
+    name: unrepaired (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-2025, macos-15]
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
@@ -198,6 +271,7 @@ jobs:
           pnpm --filter ttsc exec node build/pack.cjs
       - name: Cases without their repair
         run: |
+          if [ "$RUNNER_OS" = Windows ]; then export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"; fi
           failed=0
           expect_failure() {
             echo "=== UNREPAIRED $1"
@@ -207,19 +281,21 @@ jobs:
             git checkout --quiet HEAD -- packages
           }
           watch=packages/ttsc/src/launcher/internal/watch
-          cases="a_waiting_build_continues_from_what_its_holder_left,member_link_watch_tells_a_link_moved_during_a_build_once,watch_topology_follows_links_after_it_applied_the_report"
+          cases="a_waiting_build_continues_from_what_its_holder_left,member_link_watch_tells_a_link_moved_during_a_build_once,watch_topology_follows_links_after_it_applied_the_report,failed_plugin_load_of_a_dependency_is_not_repeated_per_file"
           echo "=== REPAIRED"
           pnpm run test:units --include="$cases,member_link,waitforpluginbinary,sourcenativeretirement,watch_topology" || failed=1
 
           git checkout 8726c0409~1 -- packages/ttsc/src/plugin/internal/source/waitForPluginBinary.ts
           expect_failure a_waiting_build_continues_from_what_its_holder_left
+          git checkout 9a2274800~1 -- packages/ttsc/src/compiler/internal/build/BuildExecution.ts
+          expect_failure failed_plugin_load_of_a_dependency_is_not_repeated_per_file
           for name in member_link_watch_tells_a_link_moved_during_a_build_once watch_topology_follows_links_after_it_applied_the_report; do
             git checkout 9b66b8064~1 -- $watch/MemberLinkWatch.ts
             expect_failure $name
           done
           exit $failed
       - name: The formatter's patch
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && runner.os == 'Linux' && steps.install.outcome == 'success' }}
         run: |
           changed=$(git diff --name-only --diff-filter=d 08222e526930579438e6c86b16e286c0069339d2 HEAD)
           echo "$changed" | grep -E '\.(ts|md|mdx)$' | grep -v '^website/' | xargs pnpm exec prettier --write --log-level warn
