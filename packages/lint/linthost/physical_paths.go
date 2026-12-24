@@ -85,6 +85,62 @@ func (p *physicalPaths) forget(absolute string) {
   }
 }
 
+// follow admits a report of what changed since the last use. Each named path
+// loses its own answer. A name other than a source file, and one that is or holds
+// a known directory, can move every path below it, so the next use confirms the
+// directories again and lists those the name covers. An incomplete report can
+// hide a known file that became a link. So can a source of an unknown directory,
+// which may be another path of a known one. The next use then lists them all.
+func (p *physicalPaths) follow(complete bool, changed []string) {
+  confirm, list := false, !complete
+  covered := make(map[string]bool, len(changed))
+  for _, location := range changed {
+    path, ok := residentCheckPath(location)
+    if !ok {
+      list = true
+      continue
+    }
+    covered[path] = true
+    p.forget(path)
+    if !isLintSourceFileName(path) {
+      confirm = true
+    } else if p.directories[filepath.Dir(path)] == nil {
+      list = true
+    }
+  }
+  if list {
+    p.advanceUnlisted()
+  } else if p.unlist(covered) || confirm {
+    p.advance()
+  }
+}
+
+// unlist drops the listing of each directory that a path of covered is or holds,
+// and reports whether there is one. It adds the paths it asked about to covered.
+func (p *physicalPaths) unlist(covered map[string]bool) bool {
+  if len(covered) == 0 {
+    return false
+  }
+  var below func(path string) bool
+  below = func(path string) bool {
+    answer, asked := covered[path]
+    if !asked {
+      parent := filepath.Dir(path)
+      answer = parent != path && below(parent)
+      covered[path] = answer
+    }
+    return answer
+  }
+  found := false
+  for path, directory := range p.directories {
+    if below(path) || below(directory.physical) {
+      directory.plain = nil
+      found = true
+    }
+  }
+  return found
+}
+
 // known returns the current generation's answer without any filesystem work.
 func (p *physicalPaths) known(absolute string) (string, bool) {
   if resolved, ok := p.files[absolute]; ok {
