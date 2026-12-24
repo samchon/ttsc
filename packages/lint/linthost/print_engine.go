@@ -11,8 +11,9 @@ import "strings"
 //  1. Walk a stack of (indent, mode, doc) frames.
 //  2. When a Group is popped in unknown mode, peek ahead to see whether
 //     its flat layout fits within the remaining columns on the current
-//     line. The peek uses a separate stack so the main walk is not
-//     disturbed.
+//     line, together with what follows it before the next line break,
+//     such as a comma. The peek uses a separate stack so the main walk
+//     is not disturbed.
 //  3. If it fits, the group renders flat: Lines collapse to single
 //     spaces, Softlines to nothing, IfBreak picks the flat side.
 //  4. If it does not fit, the group renders broken: Lines and Softlines
@@ -152,7 +153,7 @@ type printFrame struct {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The renderer follows explicit layout operations rather than reparsing expected strings or patching foreign formatter behavior.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains the algorithm, verbatim whitespace and requested breaks; option members document geometry and paragraphs and tags follow documentation guidance.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Print renders an in-memory document to a string and touches no filesystem path or process.
-// @evidence contracts/performance.md#efficient-algorithms The main renderer uses a frame stack, while width-dependent group/fill choices run additional fits walks and conditional first-line checks can recursively build flat temporary Docs. Work includes all rendering and measurement occurrences, text-width scans and emitted text/indent bytes, not just unique tree nodes. Fits short-circuits at overflow/forced breaks and uses the current column budget; nested fitting can revisit subtrees, so no globally linear node bound or unmeasured speedup is claimed. Temporary space includes live frames, measurement/flat trees and the growing output buffer.
+// @evidence contracts/performance.md#efficient-algorithms The main renderer uses a frame stack, while width-dependent group/fill choices run additional fits walks and conditional first-line checks can recursively build flat temporary Docs. Work includes all rendering and measurement occurrences, text-width scans and emitted text/indent bytes, not just unique tree nodes. Fits short-circuits at overflow/forced breaks and uses the current column budget; the walk behind a measured group ends at the first possible line break or at overflow. Nested fitting can revisit subtrees, so no globally linear node bound or unmeasured speedup is claimed. Temporary space includes live frames, measurement/flat trees and the growing output buffer.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Print owns one rendering computation and no cross-request coordinator. Input tree backing storage may change between calls, and options/starting geometry change valid output; the caller establishes equivalence for any result reuse. No persistent pointer-only or Doc-only memo is maintained here.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Per-call stacks and flat measurement trees are temporary and released after rendering. The returned string keeps builder backing storage reachable, including spare capacity, until its caller releases it. Retained output grows with emitted bytes; this operation imposes no hard output-size or nesting limit and keeps no historical print cache, handle or running task.
 func Print(doc Doc, opts PrintOptions) string {
@@ -213,9 +214,10 @@ func Print(doc Doc, opts PrintOptions) string {
       stack = append(stack, printFrame{indent: col, mode: top.mode, doc: child})
     case docGroup:
       // Try flat unless the group is forced broken or its flat form
-      // would overflow the remaining width.
+      // would overflow the remaining width. The group around a flat one
+      // was measured together with it.
       child := Concat(top.doc.Children...)
-      if !top.doc.Break && fits(child, opts.PrintWidth-col) {
+      if top.mode == modeFlat || !top.doc.Break && fits(child, opts.PrintWidth-col, stack...) {
         stack = append(stack, printFrame{indent: top.indent, mode: modeFlat, doc: child})
       } else {
         stack = append(stack, printFrame{indent: top.indent, mode: modeBreak, doc: child})
@@ -229,7 +231,8 @@ func Print(doc Doc, opts PrintOptions) string {
       if len(options) > 0 {
         chosen := options[len(options)-1]
         for i := 0; i < len(options)-1; i++ {
-          if fitsFirstLine(options[i], opts.PrintWidth-col) {
+          // A flat group around this one was measured with the first option.
+          if top.mode == modeFlat || fitsFirstLine(options[i], opts.PrintWidth-col, stack...) {
             chosen = options[i]
             break
           }
@@ -290,7 +293,10 @@ func Print(doc Doc, opts PrintOptions) string {
 //
 // A Line counts as a space and a Softline as nothing. Indentation never
 // matters: it is written behind a line break, and a flat doc has none.
-func fits(doc Doc, remaining int) bool {
+//
+// rest is what Print still has to render, the next frame last. Its first line
+// follows doc on the same line, so it has to fit as well.
+func fits(doc Doc, remaining int, rest ...printFrame) bool {
   if remaining < 0 {
     return false
   }
@@ -339,7 +345,71 @@ func fits(doc Doc, remaining int) bool {
       return false
     }
   }
-  return true
+  return restFits(rest, remaining)
+}
+
+// restFits reports whether the first line of the frames of rest, the next one
+// last, stands within `remaining` columns.
+func restFits(rest []printFrame, remaining int) bool {
+  ended := false
+  for i := len(rest) - 1; i >= 0 && !ended && remaining >= 0; i-- {
+    remaining, ended = measureRest(rest[i].doc, rest[i].mode, remaining)
+  }
+  return remaining >= 0
+}
+
+// measureRest takes the columns of `doc` off `remaining` until its line ends,
+// and reports whether it does. A Line of a broken frame ends the line, also
+// inside a Group that may turn out flat: that Group can still break there, so
+// nothing before it has to make room for more.
+//
+// It reads one child after the other, because a list behind a group may be long
+// and its first Line is enough.
+func measureRest(doc Doc, mode printMode, remaining int) (left int, ended bool) {
+  children := doc.Children
+  switch doc.Kind {
+  case docText:
+    text := doc.Text
+    if idx := lineBreakIndex(text); idx >= 0 {
+      text, ended = text[:idx], true
+    }
+    return remaining - displayWidth(text), ended
+  case docLine:
+    if mode == modeBreak {
+      return remaining, true
+    }
+    return remaining - 1, false
+  case docSoftline:
+    return remaining, mode == modeBreak
+  case docHardline, docLiteralline:
+    return remaining, true
+  case docIfBreak:
+    if mode == modeBreak {
+      children = children[:1]
+    } else {
+      children = children[1:]
+    }
+  case docConditionalGroup:
+    // The last option is the most expanded one, so its first line is the
+    // shortest.
+    if len(children) > 1 {
+      if mode == modeBreak {
+        children = children[len(children)-1:]
+      } else {
+        children = children[:1]
+      }
+    }
+  case docGroup:
+    if doc.Break {
+      mode = modeBreak
+    }
+  }
+  for _, child := range children {
+    if remaining, ended = measureRest(child, mode, remaining); ended || remaining < 0 {
+      break
+    }
+  }
+  return remaining, ended
 }
 
 // fitsFirstLine reports whether the first line of `doc` — every column
@@ -359,7 +429,9 @@ func fits(doc Doc, remaining int) bool {
 // rather than stopping at its first Line; only a Group that carries a
 // Hardline (flatten reports it cannot render flat) ends the first line
 // at its break.
-func fitsFirstLine(doc Doc, remaining int) bool {
+//
+// When doc has no line break at all, the first line goes on in rest, as in fits.
+func fitsFirstLine(doc Doc, remaining int, rest ...printFrame) bool {
   if remaining < 0 {
     return false
   }
@@ -405,7 +477,7 @@ func fitsFirstLine(doc Doc, remaining int) bool {
       return true
     }
   }
-  return true
+  return restFits(rest, remaining)
 }
 
 // flatten returns the all-flat rendering of `doc`: every Group rendered
