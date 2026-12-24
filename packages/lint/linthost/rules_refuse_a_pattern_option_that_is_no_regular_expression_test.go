@@ -31,6 +31,7 @@ func TestRulesRefuseAPatternOptionThatIsNoRegularExpression(t *testing.T) {
     })
   }
   for rule, option := range map[string]string{
+    "default-case":                           "commentPattern",
     "no-fallthrough":                         "commentPattern",
     "typescript/switch-exhaustiveness-check": "defaultCaseCommentPattern",
   } {

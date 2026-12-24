@@ -239,7 +239,7 @@ Options:
 
 - `commentPattern?: string`
 
-  Regular expression the opt-out marker comment must match. Replaces the default `/^no default$/i` pattern entirely.
+  Regular expression the opt-out marker comment must match, in Go's RE2 syntax. An invalid one is a configuration error. Replaces the default `/^no default$/i` pattern entirely.
 
 <a id="rule-default-case-last"></a>
 

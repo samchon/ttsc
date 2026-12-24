@@ -23,6 +23,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "regexp"
   "strings"
 
@@ -39,9 +40,8 @@ var defaultCaseDefaultCommentPattern = regexp.MustCompile(`(?i)^no default$`)
 type defaultCaseOptions struct {
   // CommentPattern replaces the default `no default` marker pattern when
   // non-empty. Upstream compiles it with the `u` flag and no `i`, so the
-  // custom pattern is case-sensitive unless it opts in. An uncompilable
-  // pattern falls back to the default marker (matching no-fallthrough) so a
-  // config typo cannot silently turn every marked switch into a finding.
+  // custom pattern is case-sensitive unless it opts in. Here it is an RE2
+  // expression, and ValidateOptions refuses an invalid one.
   CommentPattern string `json:"commentPattern"`
 }
 
@@ -51,6 +51,9 @@ type defaultCase struct{ optionsRule }
 
 func (defaultCase) Name() string           { return "default-case" }
 func (defaultCase) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
+func (defaultCase) ValidateOptions(raw json.RawMessage) error {
+  return validatePatternOptions(raw, "commentPattern")
+}
 func (defaultCase) Check(ctx *Context, node *shimast.Node) {
   sw := node.AsSwitchStatement()
   if sw == nil || sw.CaseBlock == nil || ctx.File == nil {
