@@ -1,0 +1,85 @@
+name: experiment-d
+
+on:
+  push:
+    branches: ["experiment/d-**"]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.name }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: peaks, runner: windows-2025, old: "peaks 20" }
+          - { name: peaks, runner: ubuntu-latest, old: "peaks 20" }
+          # Both variants are the published version, which shows the noise.
+          - { name: control, runner: windows-2025, old: "peaks 20" }
+          - { name: control, runner: ubuntu-latest, old: "peaks 20" }
+          - { name: inside, runner: windows-2025, new: "inside 15,cpu 15" }
+          - { name: inside, runner: ubuntu-latest, new: "inside 15,cpu 15" }
+          - { name: all, runner: macos-15, old: "peaks 15", new: "inside 10,cpu 10" }
+          - { name: heap, runner: ubuntu-latest, new: "heap 2" }
+          - { name: profile, runner: ubuntu-latest, old: "profile 30" }
+          - { name: entries, runner: windows-2025 }
+          - { name: entries, runner: ubuntu-latest }
+          - { name: entries, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build --host
+      - name: Take the earlier probe
+        if: matrix.old != ''
+        run: |
+          git fetch --depth=1 origin experiment/d-launch
+          git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
+      - name: Install the published version twice
+        if: matrix.name == 'control'
+        run: |
+          $file = "benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts"
+          $text = Get-Content $file -Raw
+          $next = $text.Replace('...(variant === "release" ? published : tarballs)', '...published')
+          if ($next -eq $text) { throw "nothing replaced" }
+          Set-Content $file $next -NoNewline
+      - name: Earlier probe
+        if: matrix.old != ''
+        working-directory: benchmarks/performance
+        run: |
+          $mode, $turns = "${{ matrix.old }}".Split(" ")
+          node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment/probe.ts $mode $turns
+          exit $LASTEXITCODE
+      - name: Probe
+        if: ${{ !cancelled() && matrix.new != '' }}
+        working-directory: benchmarks/performance
+        run: |
+          foreach ($entry in "${{ matrix.new }}".Split(",")) {
+            $mode, $turns = $entry.Split(" ")
+            node --experimental-strip-types --max-old-space-size=8192 --import ../../config/register-typescript-loader.mjs src/experiment-d/trace.ts $mode $turns
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Entries
+        if: matrix.name == 'entries'
+        run: node tests/test-ttsc/experiment-d/entries.mjs
