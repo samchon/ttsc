@@ -455,17 +455,18 @@ func answerProbe(directory string) {
 func probeStats() string {
   var memory runtime.MemStats
   runtime.ReadMemStats(&memory)
-  spent := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/cpu/classes/user:cpu-seconds"}}
+  spent := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/cpu/classes/user:cpu-seconds"}, {Name: "/cpu/classes/scavenge/total:cpu-seconds"}, {Name: "/gc/gogc:percent"}, {Name: "/gc/gomemlimit:bytes"}}
   metrics.Read(spent)
   counts := make([]int64, len(ProbeCounts))
   for index := range counts {
     counts[index] = ProbeCounts[index].Load()
   }
   const mebi = 1 << 20
-  return fmt.Sprintf("{\\"heap\\": %.1f, \\"spans\\": %.1f, \\"held\\": %.1f, \\"stacks\\": %.1f, \\"runtime\\": %.1f, \\"goal\\": %.1f, \\"allocated\\": %.1f, \\"collections\\": %d, \\"collecting\\": %.1f, \\"assisting\\": %.1f, \\"working\\": %.1f, \\"asks0\\": %d, \\"asks1\\": %d, \\"asks2\\": %d, \\"asks3\\": %d, \\"asks4\\": %d, \\"asks5\\": %d}",
+  return fmt.Sprintf("{\\"heap\\": %.1f, \\"spans\\": %.1f, \\"held\\": %.1f, \\"stacks\\": %.1f, \\"runtime\\": %.1f, \\"goal\\": %.1f, \\"allocated\\": %.1f, \\"collections\\": %d, \\"collecting\\": %.1f, \\"assisting\\": %.1f, \\"working\\": %.1f, \\"released\\": %.1f, \\"scavenging\\": %.1f, \\"percent\\": %d, \\"unlimited\\": %t, \\"go\\": %q, \\"asks0\\": %d, \\"asks1\\": %d, \\"asks2\\": %d, \\"asks3\\": %d, \\"asks4\\": %d, \\"asks5\\": %d}",
     float64(memory.HeapAlloc)/mebi, float64(memory.HeapInuse)/mebi, float64(memory.HeapSys-memory.HeapReleased)/mebi, float64(memory.StackSys)/mebi,
     float64(memory.MSpanSys+memory.MCacheSys+memory.BuckHashSys+memory.GCSys+memory.OtherSys)/mebi, float64(memory.NextGC)/mebi,
     float64(memory.TotalAlloc)/mebi, memory.NumGC, 1000*spent[0].Value.Float64(), 1000*spent[1].Value.Float64(), 1000*spent[2].Value.Float64(),
+    float64(memory.HeapReleased)/mebi, 1000*spent[3].Value.Float64(), spent[4].Value.Uint64(), spent[5].Value.Uint64() == 1<<63-1, runtime.Version(),
     counts[0], counts[1], counts[2], counts[3], counts[4], counts[5])
 }
 `;
@@ -819,13 +820,42 @@ async function rest(turns: number): Promise<void> {
             ),
           )}`,
         );
-        await sleep(60_000);
+        for (const [pause, when] of [
+          [5_000, "5 s later"],
+          [10_000, "15 s later"],
+          [15_000, "30 s later"],
+        ] as const) {
+          await sleep(pause);
+          sizes(when);
+          say(
+            `${turn} ${variant}, ${when}: host ${words(await ask(host(session), "stats"))}`,
+          );
+        }
+        await sleep(30_000);
         await show("a minute later");
         // What stays once nothing collectable and no free page is held.
         await every("collected", "collect");
         await ask(host(session), "release");
         await sleep(2_000);
         await show("collected");
+        // What an explicit release costs the edit after it.
+        const costs = new Map<string, number[]>();
+        for (let index = 12; index < 17; ++index)
+          for (const release of index % 2 === 0 ? [false, true] : [true, false]) {
+            await sleep(3_000);
+            if (release) await ask(host(session), "release");
+            await sleep(1_000);
+            const lines = await session.edit(round(2 * index + +release)[1]!);
+            const reply = lines.find((line) => replyOf(line.text))!;
+            const key = release ? "after a release" : "without a release";
+            costs.set(key, [...(costs.get(key) ?? []), Math.round(reply.at)]);
+            await session.settle(150);
+          }
+        for (const [when, times] of costs)
+          say(
+            `${turn} ${variant}, the host answers an edit ${when}: ${times.join(", ")}`,
+          );
+        await show("after more edits");
         if (turn !== 0) continue;
         await heap("at-the-end");
         for (const [thread, runs] of threads(launcher)) {
