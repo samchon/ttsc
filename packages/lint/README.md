@@ -223,7 +223,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`default-case`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/default-case.ts): require `switch` statements to include a `default` clause.
 - [`default-case-last`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/default-case-last.ts): require the `default` clause of a `switch` statement to appear last.
 - [`default-param-last`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/default-param-last.ts): keeps parameters with default values at the end of the list.
-- [`dot-notation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/dot-notation.ts): prefers dot property access when a string-literal key is a valid identifier.
+- [`dot-notation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/dot-notation.ts): prefers dot property access when a string-literal key is a valid identifier and the types let a dot read it.
 - [`eqeqeq`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/eqeqeq.ts): requires strict equality operators.
 - [`for-direction`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/for-direction.ts): catches loop counters updated in the wrong direction.
 - [`getter-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/getter-return.ts): require a `get` accessor or the `get` of a property descriptor to return a value on every reachable exit.

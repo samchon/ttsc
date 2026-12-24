@@ -1,18 +1,20 @@
-// Miscellaneous AST-only rules that cover the gap between the core ESLint
+// Miscellaneous rules that cover the gap between the core ESLint
 // "Possible Problems" list and the @typescript-eslint strict/stylistic
 // presets: empty static blocks, setter returns, unused labels, dynamic
 // delete, nullish-coalescing with non-null assertions, unnecessary type
 // constraints, unsafe built-in types, wrapper object types, non-literal enum
 // members, type-assertion style, type definition style, dot notation, and
-// unsafe declaration merging.
+// unsafe declaration merging. Only dot notation asks for types.
 // Each rule is registered in init() at the bottom of the file.
 package linthost
 
 import (
   "path/filepath"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -670,9 +672,13 @@ func (consistentTypeDefinitions) Check(ctx *Context, node *shimast.Node) {
 }
 
 // dotNotation: `obj["prop"]` should be `obj.prop` when the key is a valid
-// identifier.
+// identifier and the types let a dot read it.
 // ESLint canonical: https://eslint.org/docs/latest/rules/dot-notation
 type dotNotation struct{}
+
+// NeedsTypeChecker declares the rule type-aware: brackets reach a private member
+// and an index signature where a dot does not compile (#2966).
+func (dotNotation) NeedsTypeChecker() bool { return true }
 
 func (dotNotation) Name() string { return "dot-notation" }
 func (dotNotation) Visits() []shimast.Kind {
@@ -684,7 +690,8 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
     return
   }
   key := stringLiteralText(access.ArgumentExpression)
-  if key == "" || !isSimpleIdentifierName(key) {
+  // The types come last, so a file without such a key asks for none.
+  if key == "" || !isSimpleIdentifierName(key) || !dotReadsKey(ctx, node, key) {
     return
   }
   message := "Use dot notation instead of a string literal property access."
@@ -744,6 +751,47 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
   default:
     ctx.ReportFix(node, message, edit)
   }
+}
+
+// dotReadsKey reports whether the compiler accepts key behind a dot where the
+// element access node has it in brackets. Without a checker nothing speaks
+// against it.
+//
+// Unlike ESLint, which knows no types, and typescript-eslint, whose default
+// options ask for a dot that does not compile, the rule stays silent there.
+func dotReadsKey(ctx *Context, node *shimast.Node, key string) bool {
+  if ctx.Checker == nil {
+    return true
+  }
+  access := node.AsElementAccessExpression()
+  object := ctx.Checker.GetApparentType(ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(access.Expression)))
+  if object == nil || object.Flags()&shimchecker.TypeFlagsAny != 0 {
+    return true
+  }
+  // A union has the property when each part has it or an index signature for it.
+  if property := ctx.Checker.GetPropertyOfType(object, key); property != nil {
+    if !ctx.Checker.IsValidPropertyAccessForCompletions(node, object, property) {
+      return false
+    }
+    // That answer is about reading. A setter can be private beside a getter
+    // that is not.
+    return !isWrittenReference(node) || !slices.ContainsFunc(shimast.SymbolDeclarationsOf(property), func(declaration *shimast.Node) bool {
+      return declaration.Kind == shimast.KindSetAccessor &&
+        declaration.ModifierFlags()&(shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
+    })
+  }
+  if ctx.compiler.noPropertyAccessFromIndexSignature() {
+    return false
+  }
+  name := ctx.Checker.GetTypeAtLocation(access.ArgumentExpression)
+  for _, index := range ctx.Checker.GetIndexInfosOfType(object) {
+    if ctx.Checker.IsTypeAssignableTo(name, index.KeyType()) {
+      return true
+    }
+  }
+  // The type has no such key, which only the dot always calls an error. The
+  // compiler lets JavaScript add one later.
+  return node.Flags&shimast.NodeFlagsJavaScriptFile != 0
 }
 
 // isDecimalIntegerLiteralText reports whether raw is a numeric literal written

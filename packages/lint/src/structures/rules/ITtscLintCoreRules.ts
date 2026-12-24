@@ -125,6 +125,11 @@ export interface ITtscLintCoreRules {
    * comment-bearing bracket spans produce explicit suggestions instead of
    * automatic edits.
    *
+   * The rule reads the types and also leaves brackets where a dot does not
+   * compile: a `private` or `protected` member out of its reach, a key that only
+   * an index signature gives while `noPropertyAccessFromIndexSignature` is on,
+   * and a key that the type does not have.
+   *
    * @reference https://eslint.org/docs/latest/rules/dot-notation
    */
   "dot-notation"?: TtscLintRuleSetting;

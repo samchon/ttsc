@@ -382,6 +382,8 @@ Prefer dot access (`obj.value`) over bracket access (`obj["value"]`) when the st
 
 Bracket access remains accepted for dynamic keys or keys containing characters that cannot appear in an identifier.
 
+The rule reads the types and also accepts brackets where a dot does not compile: a `private` or `protected` member out of its reach, a key that only an index signature gives while `noPropertyAccessFromIndexSignature` is on, and a key that the type does not have.
+
 The autofix inserts a space after a bare decimal-integer receiver (`5["toString"]` becomes `5 .toString`) so the dot is not lexed as the number's decimal point.
 
 Two cases are reported without an autofix and offer the rewrite as an editor suggestion instead: a comment inside the bracket span (applying the suggestion deletes that comment), and a reserved-word key such as `box["class"]` (valid on modern targets, but bracket access is kept by default because minifiers and older engines can break on it).
