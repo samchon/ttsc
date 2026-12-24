@@ -36,7 +36,9 @@ export function test_filesystem_case_probe_stops_at_current_name_evidence(): voi
       nlink,
       isDirectory: () => directory,
     }) as unknown as fs.BigIntStats;
-  const unasked = (_location: string): string => {
+  // The context asks for the folder itself, and the probe for its entries.
+  const unasked = (location: string): string => {
+    if (location === "/root") return location;
     throw new Error("unnecessary physical path");
   };
   const failures: Error[] = [];
