@@ -1,18 +1,26 @@
-// Temporary experiment. Which process holds the peak of a plain `ttsc`, and
-// whether the peak follows the version of the launcher or the project directory.
+// Temporary experiment. Which process holds the peak of a launch in the plain
+// project.
 //
-// The benchmark compares two launchers in two directories. Here each launcher
-// also compiles the project of the other, with the same compiler, so a
-// difference belongs either to the launcher or to the place.
-import { spawn } from "node:child_process";
+// `places` asks whether the peak of `ttsc` follows the version of the launcher
+// or the project directory. The benchmark compares two launchers in two
+// directories, so here each launcher also compiles the project of the other.
+//
+// `packs` compares 0.41.2 with this checkout, once with the pack of an earlier
+// commit and once with its own. Both are the same installation: only the three
+// files that the packer writes for itself are exchanged.
+import { execFile, execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
+import { TtscBenchmarkConstant } from "../TtscBenchmarkConstant.ts";
 import { TtscBenchmarkPerformanceReleaseInstallation as Installation } from "../TtscBenchmarkPerformanceReleaseInstallation.ts";
 import { TtscBenchmarkPerformanceReleaseReport as Report } from "../TtscBenchmarkPerformanceReleaseReport.ts";
 
 type Variant = "release" | "candidate";
+type Tool = "ttsc" | "ttsx";
 
 /** One process in one table. */
 interface IProcess {
@@ -21,36 +29,87 @@ interface IProcess {
   name: string;
   /** Resident memory in MiB. */
   resident: number;
-  /** Largest resident memory so far in MiB, as the system keeps it. */
+  /** Largest resident memory so far in MiB, where the system keeps it. */
   highest: number;
 }
 
-/** What one command held. */
-interface IPeak {
-  sum: number;
-  launcherThen: number;
-  compilerThen: number;
-  othersThen: number;
-  launcherOwn: number;
-  compilerOwn: number;
-  collections: number;
-  lastGoal: number;
-  largestHeap: number;
-  tables: number;
-  wall: number;
+/** One way to launch, compared with the others of its mode. */
+interface IArm {
+  label: string;
+  launcher: Variant;
+  project: Variant;
+  /** The pack that the candidate runs with. */
+  pack?: "before" | "after";
 }
 
-const VARIANTS: readonly Variant[] = ["release", "candidate"];
-const ARMS = VARIANTS.flatMap((launcher) =>
-  VARIANTS.map((project) => ({ launcher, project })),
-);
-const STATES = [
-  "ttsc --noEmit, empty cache",
-  "ttsc, empty cache",
-  "ttsc, nothing changed",
+/** A difference between arms: what each arm counts in it. */
+interface IContrast {
+  label: string;
+  weights: readonly number[];
+}
+
+const FIELDS = [
+  "sum",
+  "launcherThen",
+  "compilerThen",
+  "othersThen",
+  "launcherOwn",
+  "compilerOwn",
+  "othersOwn",
+  "collections",
+  "lastGoal",
+  "largestHeap",
+  "tables",
+  "wall",
 ] as const;
-const turns: number = Number(process.argv[2] ?? 30);
+
+/**
+ * What one command held. The others are the program of `ttsx`, or a console
+ * host on Windows.
+ */
+type Peak = Record<(typeof FIELDS)[number], number>;
+
+const [mode, turnsText, before] = process.argv.slice(2);
+if (mode !== "places" && mode !== "packs") throw new Error(`no mode ${mode}`);
+const turns: number = Number(turnsText ?? 30);
 const installation = new Installation();
+
+const VARIANTS: readonly Variant[] = ["release", "candidate"];
+const ARMS: readonly IArm[] =
+  mode === "places"
+    ? VARIANTS.flatMap((launcher) =>
+        VARIANTS.map((project) => ({
+          label: `launcher ${launcher}, project ${project}`,
+          launcher,
+          project,
+        })),
+      )
+    : [
+        { label: "0.41.2", launcher: "release", project: "release" },
+        {
+          label: "now, old pack",
+          launcher: "candidate",
+          project: "candidate",
+          pack: "before",
+        },
+        {
+          label: "now",
+          launcher: "candidate",
+          project: "candidate",
+          pack: "after",
+        },
+      ];
+const CONTRASTS: readonly IContrast[] =
+  mode === "places"
+    ? [
+        { label: "by launcher", weights: [-0.5, -0.5, 0.5, 0.5] },
+        { label: "by project", weights: [-0.5, 0.5, -0.5, 0.5] },
+      ]
+    : [
+        { label: "now - 0.41.2", weights: [-1, 0, 1] },
+        { label: "old pack - 0.41.2", weights: [-1, 1, 0] },
+        { label: "now - old pack", weights: [0, -1, 1] },
+      ];
 
 let listen: ((table: IProcess[]) => void) | undefined;
 let members: Set<number> = new Set();
@@ -58,18 +117,20 @@ let running: boolean = true;
 
 /** Reads one table after another until the end of the experiment. */
 function follow(): { ready: Promise<void>; close: () => void } {
-  if (process.platform === "linux") {
+  if (process.platform !== "win32") {
+    const read = process.platform === "linux" ? linux : portable;
     const loop = async (): Promise<void> => {
       while (running) {
-        if (listen !== undefined) listen(linux());
+        if (listen !== undefined) {
+          const table = await read();
+          listen?.(table);
+        }
         await sleep(5);
       }
     };
     void loop();
     return { ready: Promise.resolve(), close: () => {} };
   }
-  if (process.platform !== "win32")
-    throw new Error(`no table on ${process.platform}`);
   const child: ChildProcess = spawn(
     "powershell",
     [
@@ -97,7 +158,8 @@ function follow(): { ready: Promise<void>; close: () => void } {
       for (const line of parts)
         if (line === ".") {
           resolve();
-          listen?.(windows(lines));
+          // The peak of this one system is in KiB.
+          listen?.(parse(lines, 1, 1024));
           lines = [];
         } else lines.push(line);
     });
@@ -105,7 +167,7 @@ function follow(): { ready: Promise<void>; close: () => void } {
   return { ready, close: () => void child.kill() };
 }
 
-function linux(): IProcess[] {
+async function linux(): Promise<IProcess[]> {
   const table: IProcess[] = [];
   for (const name of fs.readdirSync("/proc")) {
     if (!/^\d+$/.test(name)) continue;
@@ -133,18 +195,34 @@ function linux(): IProcess[] {
   return table;
 }
 
-function windows(lines: readonly string[]): IProcess[] {
+/** macOS keeps no peak that `ps` shows, so the highest value seen stands. */
+async function portable(): Promise<IProcess[]> {
+  const text: string = await new Promise((resolve, reject) => {
+    execFile(
+      "ps",
+      ["-A", "-o", "pid=,ppid=,rss=,rss=,comm="],
+      { maxBuffer: 1 << 26 },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    );
+  });
+  return parse(text.split("\n"), 1024, 1024);
+}
+
+function parse(
+  lines: readonly string[],
+  unit: number,
+  peakUnit: number,
+): IProcess[] {
   return lines.flatMap((line) => {
-    const match = /^(\d+) (\d+) (\d+) (\d+) (.*)$/.exec(line.trim());
+    const match = /^(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line.trim());
     return match === null
       ? []
       : [
           {
             pid: Number(match[1]),
             parent: Number(match[2]),
-            resident: Number(match[3]) / 1_048_576,
-            // This one property is in KiB.
-            highest: Number(match[4]) / 1024,
+            resident: (Number(match[3]) * unit) / 1_048_576,
+            highest: (Number(match[4]) * peakUnit) / 1_048_576,
             name: match[5]!,
           },
         ];
@@ -152,38 +230,31 @@ function windows(lines: readonly string[]): IProcess[] {
 }
 
 async function run(
-  launcher: Variant,
-  project: Variant,
+  arm: IArm,
+  tool: Tool,
   arguments_: readonly string[],
-): Promise<IPeak> {
+): Promise<Peak> {
   const started = performance.now();
   const child = spawn(
     process.execPath,
     [
-      installation.file(launcher, "ttsc", "lib/launcher/ttsc.js"),
+      installation.file(arm.launcher, "ttsc", `lib/launcher/${tool}.js`),
       ...arguments_,
-      "-p",
-      "tsconfig.json",
     ],
     {
-      cwd: installation.project(project, "plain"),
-      env: { ...installation.environment(project), GODEBUG: "gctrace=1" },
+      cwd: installation.project(arm.project, "plain"),
+      env: {
+        ...installation.environment(arm.project),
+        ...(mode === "places" ? { GODEBUG: "gctrace=1" } : {}),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
   const root = child.pid!;
   members = new Set([root]);
-  const peak = {
-    sum: 0,
-    launcherThen: 0,
-    compilerThen: 0,
-    othersThen: 0,
-    launcherOwn: 0,
-    compilerOwn: 0,
-    tables: 0,
-  };
+  const peak = Object.fromEntries(FIELDS.map((field) => [field, 0])) as Peak;
   const isCompiler = (entry: IProcess): boolean =>
-    entry.pid !== root && /^tsc(?:\.exe)?$/i.test(entry.name);
+    entry.pid !== root && /(?:^|\/)tsc(?:\.exe)?$/i.test(entry.name);
   listen = (table) => {
     for (let grown = true; grown; ) {
       grown = false;
@@ -193,17 +264,24 @@ async function run(
           grown = true;
         }
     }
-    const ours = table.filter((entry) => members.has(entry.pid));
+    const ours = table.filter(
+      (entry) =>
+        members.has(entry.pid) && !/(?:^|\/)ps$/.test(entry.name),
+    );
     if (ours.length === 0) return;
     ++peak.tables;
     const add = (keep: (entry: IProcess) => boolean): number =>
       ours.filter(keep).reduce((total, entry) => total + entry.resident, 0);
+    for (const entry of ours) {
+      const own =
+        entry.pid === root
+          ? "launcherOwn"
+          : isCompiler(entry)
+            ? "compilerOwn"
+            : "othersOwn";
+      peak[own] = Math.max(peak[own], entry.highest);
+    }
     const sum = add(() => true);
-    for (const entry of ours)
-      if (entry.pid === root)
-        peak.launcherOwn = Math.max(peak.launcherOwn, entry.highest);
-      else if (isCompiler(entry))
-        peak.compilerOwn = Math.max(peak.compilerOwn, entry.highest);
     if (sum <= peak.sum) return;
     peak.sum = sum;
     peak.launcherThen = add((entry) => entry.pid === root);
@@ -219,25 +297,85 @@ async function run(
     child.once("error", reject);
     child.once("close", (code, signal) => resolve(code ?? signal));
   });
-  const wall = performance.now() - started;
+  peak.wall = performance.now() - started;
   listen = undefined;
   if (status !== 0)
-    throw new Error(`${launcher} in ${project} ended with ${status}\n${text}`);
+    throw new Error(`${tool}, ${arm.label} ended with ${status}\n${text}`);
   const collections = [
     ...text.matchAll(
       /^gc \d+ @.* (\d+)->(\d+)->(\d+) MB, (\d+) MB goal,.*$/gm,
     ),
   ];
-  return {
-    ...peak,
-    wall,
-    collections: collections.length,
-    lastGoal: Number(collections.at(-1)?.[4] ?? 0),
-    largestHeap: Math.max(
-      0,
-      ...collections.map((collection) => Number(collection[2])),
-    ),
+  peak.collections = collections.length;
+  peak.lastGoal = Number(collections.at(-1)?.[4] ?? 0);
+  peak.largestHeap = Math.max(
+    0,
+    ...collections.map((collection) => Number(collection[2])),
+  );
+  return peak;
+}
+
+/** What the packer writes for itself, for each of the two packs. */
+const packs: Record<"before" | "after", Map<string, Buffer>> = {
+  before: new Map(),
+  after: new Map(),
+};
+
+/** Packs the installed candidate again, with the packer of an earlier commit. */
+function repack(commit: string): void {
+  const files = ["lib/contents.js", "lib/pack.js", "lib/pack.txt"];
+  const installed = installation.file("candidate", "ttsc", "");
+  const scratch = path.join(installation.root, "repacked");
+  fs.cpSync(installed, scratch, { recursive: true });
+  // The packer needs its parser, which it finds beside its own file.
+  const packer = path.join(
+    TtscBenchmarkConstant.REPOSITORY_ROOT,
+    "packages/ttsc/build/pack-before.cjs",
+  );
+  fs.writeFileSync(
+    packer,
+    execFileSync("git", ["show", `${commit}:packages/ttsc/build/pack.cjs`], {
+      cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
+    }),
+  );
+  const { ENTRIES, pack } = createRequire(import.meta.url)(packer) as {
+    ENTRIES: readonly string[];
+    pack(
+      root: string,
+      entries: readonly string[],
+      companions: readonly string[],
+    ): void;
   };
+  for (const entry of ENTRIES) {
+    const file = path.join(scratch, entry);
+    const text = fs.readFileSync(file, "utf8");
+    const plain = text.replace(/ require = require\("[^"]+"\)\(__filename\);/, "");
+    if (plain === text) throw new Error(`${entry} reads no pack`);
+    fs.writeFileSync(file, plain);
+  }
+  pack(scratch, ENTRIES, [
+    "driver/resolutioninputs/recorder.cjs",
+    "internal/pnpm-workspace.cjs",
+  ]);
+  for (const file of files) {
+    packs.before.set(file, fs.readFileSync(path.join(scratch, file)));
+    packs.after.set(file, fs.readFileSync(path.join(installed, file)));
+  }
+  if (packs.before.get(files[2]!)!.equals(packs.after.get(files[2]!)!))
+    throw new Error("both packs are the same");
+  if (!packs.before.get(files[0]!)!.includes("digestFile = (file) =>"))
+    throw new Error(`${commit} already has the repair`);
+  fs.rmSync(packer);
+  fs.rmSync(scratch, { recursive: true });
+}
+
+function usePack(arm: IArm): void {
+  if (arm.pack === undefined) return;
+  for (const [file, content] of packs[arm.pack])
+    fs.writeFileSync(
+      installation.file(arm.launcher, "ttsc", file),
+      content,
+    );
 }
 
 /** Mean of paired differences with its standard error. */
@@ -249,52 +387,39 @@ function paired(differences: readonly number[]): string {
   return `${mean.toFixed(2)} (SE ${Math.sqrt(variance / differences.length).toFixed(2)})`;
 }
 
-const results = new Map<string, IPeak[]>();
-const keyOf = (state: string, launcher: Variant, project: Variant): string =>
-  `${state} | ${launcher} | ${project}`;
+/** The runs of each state, by arm. */
+const results = new Map<string, Map<IArm, Peak[]>>();
 
 function print(): void {
-  const fields = [
-    "sum",
-    "launcherThen",
-    "compilerThen",
-    "othersThen",
-    "launcherOwn",
-    "compilerOwn",
-    "collections",
-    "lastGoal",
-    "largestHeap",
-    "tables",
-    "wall",
-  ] as const;
-  for (const state of STATES) {
-    process.stdout.write(`### ${state}, ${process.platform}\n\n`);
+  for (const [state, runs] of results) {
+    const count = runs.get(ARMS[0]!)!.length;
+    process.stdout.write(`### ${state}, ${process.platform}, n=${count}\n\n`);
     process.stdout.write(
-      `| | ${ARMS.map((arm) => `launcher ${arm.launcher}, project ${arm.project}`).join(" | ")} | launcher effect | project effect |\n`,
+      `| | ${[...ARMS, ...CONTRASTS].map(({ label }) => label).join(" | ")} |\n`,
     );
-    process.stdout.write(`| --- |${" --- |".repeat(ARMS.length + 2)}\n`);
-    for (const field of fields) {
-      const of = (launcher: Variant, project: Variant): number[] =>
-        results.get(keyOf(state, launcher, project))!.map((run) => run[field]);
-      const cells = ARMS.map((arm) => {
-        const { low, median, high } = Report.spread(
-          of(arm.launcher, arm.project),
-        );
+    process.stdout.write(
+      `| --- |${" --- |".repeat(ARMS.length + CONTRASTS.length)}\n`,
+    );
+    for (const field of FIELDS) {
+      const values = ARMS.map((arm) =>
+        runs.get(arm)!.map((peak) => peak[field]),
+      );
+      const cells = values.map((list) => {
+        const { low, median, high } = Report.spread(list);
         return `${median.toFixed(1)} [${low.toFixed(1)}, ${high.toFixed(1)}]`;
       });
-      const [oldOld, oldNew, newOld, newNew] = ARMS.map((arm) =>
-        of(arm.launcher, arm.project),
-      ) as [number[], number[], number[], number[]];
-      const byLauncher = oldOld.map(
-        (value, turn) =>
-          (newOld[turn]! - value + newNew[turn]! - oldNew[turn]!) / 2,
-      );
-      const byProject = oldOld.map(
-        (value, turn) =>
-          (oldNew[turn]! - value + newNew[turn]! - newOld[turn]!) / 2,
+      const differences = CONTRASTS.map(({ weights }) =>
+        paired(
+          values[0]!.map((_, index) =>
+            weights.reduce(
+              (total, weight, arm) => total + weight * values[arm]![index]!,
+              0,
+            ),
+          ),
+        ),
       );
       process.stdout.write(
-        `| ${field} | ${cells.join(" | ")} | ${paired(byLauncher)} | ${paired(byProject)} |\n`,
+        `| ${field} | ${[...cells, ...differences].join(" | ")} |\n`,
       );
     }
     process.stdout.write("\n");
@@ -305,29 +430,46 @@ const reader = follow();
 try {
   await reader.ready;
   installation.install();
+  if (mode === "packs") {
+    if (before === undefined) throw new Error("no commit to compare with");
+    repack(before);
+  }
   for (let turn = -1; turn < turns; ++turn) {
     const shift = (turn + ARMS.length) % ARMS.length;
-    const order = [...ARMS.slice(shift), ...ARMS.slice(0, shift)];
-    for (const { launcher, project } of order) {
+    for (const arm of [...ARMS.slice(shift), ...ARMS.slice(0, shift)]) {
       const measure = async (
-        state: (typeof STATES)[number],
+        state: string,
+        tool: Tool,
         arguments_: readonly string[],
       ): Promise<void> => {
-        const peak = await run(launcher, project, arguments_);
+        const peak = await run(arm, tool, arguments_);
         if (turn < 0) return;
-        const key = keyOf(state, launcher, project);
-        results.set(key, [...(results.get(key) ?? []), peak]);
-        process.stdout.write(`RUN ${turn} ${key} ${JSON.stringify(peak)}\n`);
+        const runs = results.get(state) ?? new Map<IArm, Peak[]>();
+        results.set(state, runs);
+        runs.set(arm, [...(runs.get(arm) ?? []), peak]);
+        process.stdout.write(
+          `RUN ${turn} ${state} | ${arm.label} ${JSON.stringify(peak)}\n`,
+        );
       };
       // The launcher keeps the contents of its own modules beside itself.
       const empty = (): void => {
         for (const variant of VARIANTS) installation.empty(variant);
       };
+      const project = ["-p", "tsconfig.json"];
+      usePack(arm);
       empty();
-      await measure("ttsc --noEmit, empty cache", ["--noEmit"]);
+      await measure("ttsc --noEmit, empty cache", "ttsc", [
+        "--noEmit",
+        ...project,
+      ]);
       empty();
-      await measure("ttsc, empty cache", []);
-      await measure("ttsc, nothing changed", []);
+      await measure("ttsc, empty cache", "ttsc", project);
+      await measure("ttsc, nothing changed", "ttsc", project);
+      if (mode === "places") continue;
+      empty();
+      await measure("ttsx, empty cache", "ttsx", ["src/entry.ts"]);
+      for (let again = 0; again < 3; ++again)
+        await measure("ttsx, nothing changed", "ttsx", ["src/entry.ts"]);
     }
   }
   print();

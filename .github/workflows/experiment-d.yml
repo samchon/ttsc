@@ -73,22 +73,32 @@ jobs:
       matrix:
         runner: [ubuntu-latest, windows-2025, macos-15]
 
-  # Which process holds the peak of a plain `ttsc`, and whether it follows the
-  # launcher's version or the project's directory (#2896). Earlier jobs: runs
+  # Which process holds the peak of a launch (#2896). `places`: whether that of a
+  # plain `ttsc` follows the launcher's version or the project's directory.
+  # `packs`: 0.41.2 against this checkout with the pack of an earlier commit and
+  # with its own, also for a plain `ttsx` with nothing changed, whose peak rose
+  # on macOS (jobs 159424702992 and 159451061825). Earlier jobs: runs
   # 51542611473 and 51546208827 (the unrepaired state of #2903), 51554414463
   # (the repaired reader), 51570861457 (the edits, the launcher's threads and
   # the lock renewal of #2896), 51581052507 (the size classes) and 51588834373
   # (the Contexts in blocks, and their tests without the repair).
   peaks:
-    name: peaks (${{ matrix.runner }})
+    name: ${{ matrix.mode }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, windows-2025]
+        include:
+          - { mode: places, runner: ubuntu-latest }
+          - { mode: places, runner: windows-2025 }
+          - { mode: packs, runner: ubuntu-latest }
+          - { mode: packs, runner: windows-2025 }
+          - { mode: packs, runner: macos-15 }
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: 10.6.4
@@ -109,4 +119,4 @@ jobs:
       - run: pnpm --dir benchmarks/performance run check
       - run: pnpm run build --host
       - working-directory: benchmarks/performance
-        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/peaks.ts 30
+        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/peaks.ts ${{ matrix.mode }} 30 c42762284
