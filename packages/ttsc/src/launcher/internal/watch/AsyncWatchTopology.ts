@@ -2,6 +2,7 @@ import path from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
@@ -150,6 +151,9 @@ export class AsyncWatchTopology {
           break;
         case "candidates":
           void this.answer(reply.question, reply.paths);
+          break;
+        case "lookups":
+          void this.answerLookups(reply.question);
           break;
         case "debug":
           if (this.callbacks.onDebug !== undefined)
@@ -453,6 +457,23 @@ export class AsyncWatchTopology {
     // A closing or failed worker waits for no answer.
     if (this.failed || this.closing !== undefined) return;
     await this.request({ method: "answerCandidates", question, answer }).catch(
+      () => {},
+    );
+  }
+
+  /**
+   * Put the worker's question about unresolved imports to the launcher. Without
+   * an answer the worker starts the compiler.
+   */
+  private async answerLookups(question: number): Promise<void> {
+    let answer: ResidentCheckLookups | undefined;
+    try {
+      answer = await this.callbacks.onUnresolvedLookups?.();
+    } catch {
+      // The compiler tells the places instead.
+    }
+    if (this.failed || this.closing !== undefined) return;
+    await this.request({ method: "answerLookups", question, answer }).catch(
       () => {},
     );
   }

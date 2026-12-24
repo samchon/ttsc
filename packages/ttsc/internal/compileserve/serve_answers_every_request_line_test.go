@@ -33,9 +33,12 @@ import (
 //  2. Ask whether a source reads as the Program holds it, with the held text on
 //     the disk, another one and the held one again, then without a Program:
 //     nothing is compiled (samchon/ttsc#2881).
-//  3. Send a request to a host of another compiler and to one that panics: both
+//  3. Ask where an import without a file is looked for, before a build and after
+//     one that left it: the second answer names the place and compiles nothing
+//     (samchon/ttsc#2895).
+//  4. Send a request to a host of another compiler and to one that panics: both
 //     decline, and only the panic is told on the error stream.
-//  4. Break the output and the input: the host ends with status two.
+//  5. Break the output and the input: the host ends with status two.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop reads lines and writes the answers this case decodes; the build's output file is read from disk.
 // @evidence contracts/testing.md#independent-expectations The protocol gives one answer per line, and the project holds one source, so the counts are zero or one.
@@ -147,6 +150,20 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   held = &state{options: options}
   if question(source) != "unknown" {
     t.Error("a host that compiled nothing answers")
+  }
+
+  const lookups = `{"lookups":true}`
+  if unknown, _ := ask(held, lookups); len(unknown) != 1 || !unknown[0].AnswersLookups || unknown[0].Lookups != nil {
+    t.Errorf("a host that compiled nothing names places: %+v", unknown)
+  }
+  write("tsconfig.json", `{"compilerOptions":{"noLib":true,"types":[],"outDir":"dist","rootDir":".","module":"esnext","moduleResolution":"bundler"},"files":["main.ts"]}`)
+  write("main.ts", library+"import \"./absent\";\n")
+  left, _ := ask(held, "{}", lookups)
+  if len(left) != 2 || !left[0].AnswersLookups || left[0].Lookups != nil || left[1].Lookups == nil || left[1].Telemetry.ProgramLoads != 1 {
+    t.Fatalf("the places of an import: %+v", left)
+  }
+  if text := strings.Join(left[1].Lookups.Lines, "\n"); !strings.Contains(text, "/absent.ts' does not exist.") || len(left[1].Lookups.Files) != 0 {
+    t.Errorf("the places of an import: %+v", left[1].Lookups)
   }
 
   foreign, told := ask(&state{foreign: true, options: options}, "{}")

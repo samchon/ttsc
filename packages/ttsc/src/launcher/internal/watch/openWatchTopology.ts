@@ -1,5 +1,6 @@
 import type { MessagePort } from "node:worker_threads";
 
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { serializeCompilerError } from "../../../internal/serializeCompilerError";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchTopology } from "./WatchTopology";
@@ -23,7 +24,7 @@ import { serveWatchTopologyWorker } from "./serveWatchTopologyWorker";
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Messages cross a Node port; the topology owns native paths.
  * @evidence contracts/performance.md#efficient-algorithms One message per callback.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The topology keeps its own observations.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only unanswered membership questions are kept, and each is dropped with its answer.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only unanswered questions are kept, and each is dropped with its answer.
  */
 export function openWatchTopology(
   options: WatchTopologyWorkerProtocol.Options,
@@ -44,6 +45,11 @@ export function openWatchTopology(
   };
   // Membership questions the launcher has not answered yet.
   const questions = new Map<number, (answer: WatchMembershipAnswer) => void>();
+  // What the launcher's hosts left unresolved, asked and not answered yet.
+  const lookups = new Map<
+    number,
+    (answer: ResidentCheckLookups | undefined) => void
+  >();
   let questionSequence = 0;
   const send = (reply: WatchTopologyWorkerProtocol.Reply): void =>
     port.postMessage(reply);
@@ -61,6 +67,12 @@ export function openWatchTopology(
         const question = ++questionSequence;
         questions.set(question, resolve);
         send({ event: "candidates", question, paths });
+      }),
+    onUnresolvedLookups: () =>
+      new Promise((resolve) => {
+        const question = ++questionSequence;
+        lookups.set(question, resolve);
+        send({ event: "lookups", question });
       }),
     onProjectInputWatchRoots: (roots) => send({ event: "roots", roots }),
     onProjectInputWatchUnavailable: (roots) =>
@@ -81,6 +93,10 @@ export function openWatchTopology(
     (question, answer) => {
       questions.get(question)?.(answer);
       questions.delete(question);
+    },
+    (question, answer) => {
+      lookups.get(question)?.(answer);
+      lookups.delete(question);
     },
   );
 }

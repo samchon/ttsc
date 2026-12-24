@@ -12,6 +12,7 @@ import (
   "slices"
   "strings"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
@@ -34,6 +35,9 @@ type checkServeRequest struct {
   // Candidates asks, in place of a cycle, whether the resident Program holds
   // other texts of these absolute paths than the disk (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
+  // Lookups asks, in place of a cycle, where the compiler looks for what the
+  // resident Program could not resolve (samchon/ttsc#2895).
+  Lookups bool `json:"lookups,omitempty"`
 }
 
 // checkServeTelemetry reports how the resident Program served the cycle.
@@ -63,6 +67,11 @@ type checkServeResponse struct {
   AnswersCandidates bool `json:"answersCandidates,omitempty"`
   // Membership answers Candidates: "moved", "same" or "unknown".
   Membership string `json:"membership,omitempty"`
+
+  // AnswersLookups tells the launcher that it may ask for Lookups.
+  AnswersLookups bool `json:"answersLookups,omitempty"`
+  // Lookups answers Lookups. A host without a resident Program leaves it out.
+  Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
 
   // ProgramFiles names the checked Program's files, default libraries under
   // their `bundled:///libs/` names, so the launcher needs no listing (#1865).
@@ -248,15 +257,28 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   if len(req.Candidates) != 0 {
     return checkServeResponse{AnswersCandidates: true, Membership: s.membership(req.Candidates)}
   }
+  if req.Lookups {
+    return checkServeResponse{AnswersLookups: true, Lookups: s.lookups()}
+  }
   reused := s.apply(req)
   response = s.check(reused)
-  response.AnswersCandidates = true
+  response.AnswersCandidates, response.AnswersLookups = true, true
   if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
     response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
   } else if response.ProgramFiles != nil {
     s.listed = response.ProgramFiles
   }
   return response
+}
+
+// lookups says where the compiler looks for what the resident Program left
+// unresolved, or nothing without a Program.
+func (s *checkServeState) lookups() *shimcompiler.UnresolvedLookups {
+  if s.session == nil || s.session.Program() == nil || s.session.Program().TSProgram == nil {
+    return nil
+  }
+  found := shimcompiler.UnresolvedLookupsOf(s.session.Program().TSProgram, driver.DefaultFS())
+  return &found
 }
 
 // membership compares what the resident Program was parsed from with the disk.

@@ -234,6 +234,7 @@ export namespace AuthoredWatchLoop {
         close: async () => void closed.push("session"),
         holdsOtherText: async () => false,
         membership: async () => "unknown",
+        unresolvedLookups: async () => undefined,
         run: async (request, change = {}) => {
           builds.push(change);
           emits.push(request.emit);

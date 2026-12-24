@@ -598,6 +598,7 @@ export function runWatch(
     onRepeatedRewrite: async (file) =>
       (await resident?.holdsOtherText(file)) ?? false,
     onTopologyChange: () => trigger(undefined, true),
+    onUnresolvedLookups: async () => resident?.unresolvedLookups(),
   });
   const start = async (): Promise<void> => {
     // This thread only waits for the registration, so the thread that will own
@@ -723,7 +724,7 @@ type WatchEdges = {
     pool: ResidentCheckProcessPool,
   ) => Pick<
     ResidentCheckWatchSession,
-    "close" | "holdsOtherText" | "membership" | "run"
+    "close" | "holdsOtherText" | "membership" | "run" | "unresolvedLookups"
   >;
 
   /** Hear the project's inputs. */

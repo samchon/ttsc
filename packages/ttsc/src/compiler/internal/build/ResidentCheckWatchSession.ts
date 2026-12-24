@@ -7,6 +7,7 @@ import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touc
 import type { ITtscLoadedNativePlugin } from "../../../structures/internal/ITtscLoadedNativePlugin";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
+import type { ResidentCheckLookups } from "../ResidentCheckLookups";
 import { ResidentCheckProcess } from "../ResidentCheckProcess";
 import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions";
 import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
@@ -140,6 +141,13 @@ export class ResidentCheckWatchSession {
    * membership, once one answered a check with its Program files.
    */
   private membershipHost: ResidentCheckProcessPool.Process | undefined;
+
+  /**
+   * The hosts that answered the last cycle's checks and emits and can tell
+   * where their Program's unresolved imports are looked for, the latest last.
+   * One that ended is not among them.
+   */
+  private lookupHosts: readonly ResidentCheckProcessPool.Process[] = [];
 
   /**
    * The hosts that answer `candidates` about the texts of their Program, each
@@ -378,6 +386,7 @@ export class ResidentCheckWatchSession {
       return BuildTiming.appendTimingOutput(withWorkspace, timing);
     }
     this.root = undefined;
+    this.lookupHosts = [];
     if (
       reusedExecution &&
       shouldRefreshProjectInputTopology({
@@ -759,6 +768,38 @@ export class ResidentCheckWatchSession {
   }
 
   /**
+   * Ask a host that answered the last cycle where the compiler looks for the
+   * imports its Program could not resolve, so the watch starts no compiler to
+   * load the same Program beside it (samchon/ttsc#2895).
+   *
+   * The latest host is asked first, and an earlier one when that holds no
+   * Program or its transport failed; the next cycle then retires and replaces
+   * it. Each question takes its place behind what its host is serving.
+   * Undefined when none can tell. That is so after a cycle in which only
+   * processes that ended read the sources: a host of an earlier cycle has yet
+   * to hear of the changes.
+   *
+   * @evidence contracts/common.md#principled-implementation Only a host that answered the last cycle holds the Program that left the imports unresolved.
+   * @evidence contracts/common.md#clear-and-simple-design The retained hosts are asked in turn until one tells; the host owns the resolution.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing or failed answer is told as none, never as nothing unresolved.
+   * @evidence contracts/common.md#meaningful-documentation Prose states which hosts answer, the order and the unknown cases.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The answer's paths pass through unchanged.
+   * @evidence contracts/performance.md#efficient-algorithms One request, and another only after a host that could not tell.
+   * @evidence contracts/performance.md#reuse-equivalent-work The loaded Program answers in place of another Program load.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the hosts already; a host's end, every cycle and reset drop these references.
+   */
+  public async unresolvedLookups(): Promise<ResidentCheckLookups | undefined> {
+    for (const host of [...this.lookupHosts].reverse()) {
+      const told = await host.request({ lookups: true }).then(
+        ({ lookups }) => lookups,
+        () => undefined,
+      );
+      if (told !== undefined) return told;
+    }
+    return undefined;
+  }
+
+  /**
    * Ask every resident host whether its Program holds another text of `file`
    * than the disk, so a build that read a text which stood only for a moment is
    * found (samchon/ttsc#2881).
@@ -878,6 +919,7 @@ export class ResidentCheckWatchSession {
     void this.retirement.catch(() => {});
     this.processes.clear();
     this.membershipHost = undefined;
+    this.lookupHosts = [];
     this.pendingChanges.clear();
     this.joining.forget();
     this.emitHostKey = undefined;
@@ -898,6 +940,7 @@ export class ResidentCheckWatchSession {
     child: ResidentCheckProcessPool.Process,
   ): Promise<void> {
     this.retiringProcesses.add(child);
+    this.lookupHosts = this.lookupHosts.filter((host) => host !== child);
     child.dispose();
     const joined = child.waitForExit();
     void joined.then(
@@ -1343,7 +1386,16 @@ export class ResidentCheckWatchSession {
     }
     if (reply.answersCandidates === true)
       this.textHosts.set(host, COMPILER_HOST_ENTRY);
+    if (reply.answersLookups === true) this.tellsLookups(host);
     return reply;
+  }
+
+  /** Take the host that answered last as the first to ask for its lookups. */
+  private tellsLookups(host: ResidentCheckProcessPool.Process): void {
+    this.lookupHosts = [
+      ...this.lookupHosts.filter((earlier) => earlier !== host),
+      host,
+    ];
   }
 
   /** Start a process only this session uses, by way of the pool if it has one. */
@@ -1449,6 +1501,7 @@ export class ResidentCheckWatchSession {
           plugin.capabilities?.residentCheckCandidates === true)
       )
         this.textHosts.set(resident, props.entryIndex);
+      if (reply.answersLookups === true) this.tellsLookups(resident);
       if (
         verb === "check-serve" &&
         plugin.capabilities?.residentCheckCandidates === true &&

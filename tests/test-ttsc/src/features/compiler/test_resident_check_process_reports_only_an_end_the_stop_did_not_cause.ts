@@ -125,6 +125,16 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
       { answersCandidates: true },
     ],
     ["an unproven comparison", { answersCandidates: 1 }, {}],
+    [
+      "a host that names lookups",
+      { answersLookups: true, lookups: { files: ["a"], lines: [] } },
+      { answersLookups: true, lookups: { files: ["a"], lines: [] } },
+    ],
+    [
+      "unproven lookups",
+      { answersLookups: 1, lookups: { files: [1], lines: [] } },
+      {},
+    ],
     ["unproven diagnostics", { typeScriptDiagnosticsReported: 1 }, {}],
   ] as const)
     await ledger.rowAsync(name, async () => {

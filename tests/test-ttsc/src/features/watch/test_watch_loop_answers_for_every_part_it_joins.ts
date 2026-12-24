@@ -256,7 +256,7 @@ function requests(root: string): Rows {
       },
     ],
     [
-      "who answers for the membership and the held texts",
+      "who answers for the membership, the held texts and the lookups",
       async () => {
         const project = open(root);
         await project.settle();
@@ -265,7 +265,11 @@ function requests(root: string): Rows {
           "same",
         );
         assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), true);
-        assert.deepEqual(project.asked, [["a.ts"], ["b.ts"]]);
+        assert.deepEqual(await project.hearing.onUnresolvedLookups!(), {
+          files: ["c.ts"],
+          lines: [],
+        });
+        assert.deepEqual(project.asked, [["a.ts"], ["b.ts"], []]);
         await project.stop();
         const file = open(root, { argv: ["src/main.ts"] });
         await file.settle();
@@ -274,6 +278,7 @@ function requests(root: string): Rows {
           "unknown",
         );
         assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), false);
+        assert.equal(await file.hearing.onUnresolvedLookups!(), undefined);
         await file.stop();
       },
     ],
@@ -774,6 +779,10 @@ function open(root: string, parts: Parts = {}) {
           membership: async (paths) => {
             asked.push(paths);
             return "same";
+          },
+          unresolvedLookups: async () => {
+            asked.push([]);
+            return { files: ["c.ts"], lines: [] };
           },
           run: async (request, change = {}) => {
             projects.push(request);

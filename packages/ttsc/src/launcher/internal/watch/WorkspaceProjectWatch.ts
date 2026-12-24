@@ -696,6 +696,7 @@ export class WorkspaceProjectWatch {
       onRepeatedRewrite: async (file) =>
         (await unit.session?.holdsOtherText?.(file)) ?? false,
       onTopologyChange: () => this.changed(unit, undefined, true),
+      onUnresolvedLookups: async () => unit.session?.unresolvedLookups?.(),
     };
   }
 
@@ -894,7 +895,12 @@ function createSharedTopologies(): WorkspaceProjectWatch.Operations["createTopol
 
 /** What a delegated project uses of its session; not every one is resident. */
 type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
-  Partial<Pick<ResidentCheckWatchSession, "holdsOtherText" | "membership">>;
+  Partial<
+    Pick<
+      ResidentCheckWatchSession,
+      "holdsOtherText" | "membership" | "unresolvedLookups"
+    >
+  >;
 
 /** Inputs one delegated check reported, awaiting publication. */
 interface Captured {

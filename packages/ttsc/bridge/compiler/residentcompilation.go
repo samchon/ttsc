@@ -355,6 +355,25 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   return true, ok && text == file.OriginalText()
 }
 
+// UnresolvedLookups says where the compiler looks now for the imports the held
+// Program could not resolve. known is false while no Program is held that
+// belongs to the present config.
+//
+// @evidence contracts/common.md#principled-implementation The held Program is the one the last answer reported, so the lookups are those of its unresolved imports.
+// @evidence contracts/common.md#clear-and-simple-design The method lends the held Program and the disk to UnresolvedLookupsOf.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Without a Program that stands for the config it says so and names nothing.
+// @evidence contracts/common.md#meaningful-documentation The prose states whose imports are meant and when nothing is known.
+// @evidence contracts/portability.md#os-neutral-implementation The compile's own filesystem answers.
+// @evidence contracts/performance.md#efficient-algorithms Each path is asked once for all imports of the call.
+// @evidence contracts/performance.md#reuse-equivalent-work The held Program saves the compiler process that would load it again (samchon/ttsc#2895).
+// @evidence contracts/performance.md#bound-retention-and-release-resources The cache of the disk ends with the call.
+func (c *ResidentCompilation) UnresolvedLookups() (lookups UnresolvedLookups, known bool) {
+  if c.program == nil || c.broken {
+    return UnresolvedLookups{}, false
+  }
+  return UnresolvedLookupsOf(c.program, cachedvfs.From(c.options.FS)), true
+}
+
 // Rest gives up the checkers of the held Program, which hold every type the last
 // compile resolved. An owner calls it when no request waits. The parsed files,
 // the resolutions and the incremental state stay, so the next compile answers

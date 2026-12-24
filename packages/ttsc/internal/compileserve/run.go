@@ -29,6 +29,9 @@ type request struct {
   // Candidates asks, in place of a compile, whether the held Program has other
   // texts of these absolute paths than the disk (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
+  // Lookups asks, in place of a compile, where the compiler looks for what the
+  // held Program could not resolve (samchon/ttsc#2895).
+  Lookups bool `json:"lookups,omitempty"`
 }
 
 // telemetry says how the resident Program served the cycle.
@@ -55,6 +58,10 @@ type response struct {
   AnswersCandidates bool `json:"answersCandidates,omitempty"`
   // Membership answers Candidates: "moved", "same" or "unknown".
   Membership string `json:"membership,omitempty"`
+  // AnswersLookups tells the launcher that it may ask for Lookups.
+  AnswersLookups bool `json:"answersLookups,omitempty"`
+  // Lookups answers Lookups. A host that holds no Program leaves it out.
+  Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
   // ProgramFiles names the files of a Program that was loaded. An update keeps
   // them, so its answer has ProgramFilesUnchanged instead.
   ProgramFiles          []string `json:"programFiles,omitempty"`
@@ -85,8 +92,10 @@ type state struct {
 // Every request is declined when this program holds the compiler of another
 // commit, and so is a command it cannot answer as the compiler would. A request
 // with candidates compiles nothing and compares the held texts of those paths
-// with the disk. Exit status 2 reports wrong arguments or a failed stream; a
-// failed compile travels in its answer.
+// with the disk. One with lookups compiles nothing either and says where the
+// compiler looks for what the last compile left unresolved. Exit status 2
+// reports wrong arguments or a failed stream; a failed compile travels in its
+// answer.
 //
 // @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
 // @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
@@ -221,6 +230,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   if len(asked.Candidates) != 0 {
     return response{AnswersCandidates: true, Membership: s.membership(asked.Candidates)}
   }
+  if asked.Lookups {
+    return response{AnswersLookups: true, Lookups: s.lookups()}
+  }
   if s.compilation == nil {
     s.compilation = shimcompiler.NewResidentCompilation(s.options)
   }
@@ -243,6 +255,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     Status:                result.Status,
     Stdout:                result.Output,
     AnswersCandidates:     true,
+    AnswersLookups:        true,
     ProgramFiles:          result.ProgramFiles,
     ProgramFilesUnchanged: !result.Loaded && s.named,
     Telemetry: telemetry{
@@ -269,4 +282,16 @@ func (s *state) membership(candidates []string) string {
     }
   }
   return answer
+}
+
+// lookups asks the held compilation what its Program left unresolved, or
+// answers nothing when it holds none.
+func (s *state) lookups() *shimcompiler.UnresolvedLookups {
+  if s.compilation == nil {
+    return nil
+  }
+  if found, known := s.compilation.UnresolvedLookups(); known {
+    return &found
+  }
+  return nil
 }

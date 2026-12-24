@@ -469,7 +469,7 @@ function owners(root: string): Rows {
       },
     ],
     [
-      "a question about the membership and one about a held text",
+      "questions about the membership, a held text and unresolved imports",
       async () => {
         for (const [lane, answer] of [
           ["resident", "moved"],
@@ -488,9 +488,13 @@ function owners(root: string): Rows {
             lane === "resident",
           );
           assert.deepEqual(
+            await watch.hearing("a").onUnresolvedLookups!(),
+            lane === "resident" ? { files: [], lines: [] } : undefined,
+          );
+          assert.deepEqual(
             watch.take(),
             lane === "resident"
-              ? ['a membership ["new.ts"]', "a holds index.ts"]
+              ? ['a membership ["new.ts"]', "a holds index.ts", "a lookups"]
               : [],
           );
         }
@@ -650,6 +654,10 @@ function open(
                 membership: async (paths: readonly string[]) => {
                   log.push(`${name} membership ${JSON.stringify(paths)}`);
                   return "moved" as const;
+                },
+                unresolvedLookups: async () => {
+                  log.push(`${name} lookups`);
+                  return { files: [], lines: [] };
                 },
                 run: async (given: RunBuildOptions, change = {}) => {
                   name = nameOf(given.tsconfig!);

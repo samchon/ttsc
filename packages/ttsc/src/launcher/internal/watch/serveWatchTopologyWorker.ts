@@ -1,5 +1,6 @@
 import type { MessagePort } from "node:worker_threads";
 
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { serializeCompilerError } from "../../../internal/serializeCompilerError";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopology } from "./WatchTopology";
@@ -14,8 +15,8 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * revision reader observes notifications sent even while the launcher is still
  * processing an older build, and the time it last moved, which a matching
  * report carries as a bound on its build's reads, beside the later time that
- * build itself began. The launcher's answer to a membership question arrives as
- * an operation too, so it keeps its order among the publications around it. The
+ * build itself began. The launcher's answer to a question arrives as an
+ * operation too, so it keeps its order among the publications around it. The
  * last reported list is kept here, so a build that moved no member sends none.
  *
  * @evidence contracts/common.md#principled-implementation FIFO requests invoke actual core operations in order. An expected membership revision must match the worker's notifications before a build can publish. Close releases subscriptions before outstanding idle barriers finish and the reply port retires.
@@ -32,6 +33,10 @@ export function serveWatchTopologyWorker(
   port: MessagePort,
   readMembershipRevision: () => { revision: number; since: number },
   answerCandidates: (question: number, answer: WatchMembershipAnswer) => void,
+  answerLookups: (
+    question: number,
+    answer: ResidentCheckLookups | undefined,
+  ) => void,
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
@@ -53,6 +58,7 @@ export function serveWatchTopologyWorker(
             reported,
             readMembershipRevision,
             answerCandidates,
+            answerLookups,
           )
     ).then(
       () => port.postMessage({ id: request.id, ok: true }),
@@ -80,6 +86,10 @@ async function execute(
   reported: readonly string[] | undefined,
   readMembershipRevision: () => { revision: number; since: number },
   answerCandidates: (question: number, answer: WatchMembershipAnswer) => void,
+  answerLookups: (
+    question: number,
+    answer: ResidentCheckLookups | undefined,
+  ) => void,
 ): Promise<void> {
   switch (request.method) {
     case "refresh": {
@@ -120,6 +130,9 @@ async function execute(
       break;
     case "answerCandidates":
       answerCandidates(request.question, request.answer);
+      break;
+    case "answerLookups":
+      answerLookups(request.question, request.answer);
       break;
     case "whenIdle":
       await topology.whenIdle();

@@ -1,5 +1,6 @@
 import type { MessagePort } from "node:worker_threads";
 
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
@@ -102,6 +103,12 @@ export namespace WatchTopologyWorkerProtocol {
         question: number;
         answer: WatchMembershipAnswer;
       }
+    | {
+        /** The launcher's answer to one `lookups` event; none without a host. */
+        method: "answerLookups";
+        question: number;
+        answer: ResidentCheckLookups | undefined;
+      }
     | { method: "whenIdle" }
     | { method: "close" };
 
@@ -139,6 +146,7 @@ export namespace WatchTopologyWorkerProtocol {
     | { event: "rewrite"; change: WatchInputChange; changedAt: number }
     | { event: "topology"; membershipRevision: number }
     | { event: "candidates"; question: number; paths: readonly string[] }
+    | { event: "lookups"; question: number }
     | { event: "debug"; text: string }
     | { event: "error"; location: string; error: unknown }
     /** The topology could not be opened; nothing else follows. */

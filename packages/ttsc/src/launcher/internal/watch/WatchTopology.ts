@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { ReloadDirectoryEntries } from "../../../compiler/internal/build/ReloadDirectoryEntries";
 import { compilerIncludeDirectories } from "../../../compiler/internal/input/compilerIncludeDirectories";
 import { CompilerProjectSelection } from "../../../compiler/internal/project/CompilerProjectSelection";
@@ -75,6 +76,7 @@ import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHo
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { syncWatchers } from "./syncWatchers";
+import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
 import { watchFilesystem } from "./watchFilesystem";
 
@@ -515,7 +517,8 @@ export class WatchTopology {
    *   when `onMembershipCandidates` cannot answer it; the default runs the
    *   native compiler on a thread of its own.
    * @param locateUnresolvedImports Where the compiler looked for the imports a
-   *   build left unresolved; the default asks it on a thread of its own.
+   *   build left unresolved, asked when `onUnresolvedLookups` cannot tell; the
+   *   default runs the compiler on a thread of its own.
    * @param backend Whose rules the opened watches follow: what a recursive one
    *   hears, which names arrive and what is lost without notice. It says
    *   nothing about paths, which follow the filesystem of this process.
@@ -615,7 +618,17 @@ export class WatchTopology {
           this.options,
           this.lexicalIdentities,
         );
-        return locateUnresolvedImports(selected.projects[0]!, selected.options);
+        const project = selected.projects[0]!;
+        const since = Date.now();
+        // A host that holds the Program knows it without a second compiler
+        // beside it (samchon/ttsc#2895).
+        const held = await this.callbacks.onUnresolvedLookups?.();
+        return held === undefined
+          ? locateUnresolvedImports(project, selected.options)
+          : {
+              files: held.files.map((file) => path.resolve(file)),
+              places: unresolvedImportPlaces(held.lines, project.root, since),
+            };
       },
       onAppear: (location) =>
         this.callbacks.onInputChange({
@@ -5823,6 +5836,11 @@ type WatchTopologyCallbacks = {
    */
   onRewrite?(change: WatchInputChange, changedAt: number): void;
   onTopologyChange(): void;
+  /**
+   * Ask the host that answered the last build where the compiler looks for what
+   * its Program could not resolve. Undefined when no host can tell.
+   */
+  onUnresolvedLookups?(): Promise<ResidentCheckLookups | undefined>;
 };
 
 /** The notification rules of the directory and file watches of a topology. */

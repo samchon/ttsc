@@ -55,6 +55,13 @@ export interface ResidentCheckRequest {
   candidates?: readonly string[];
 
   /**
+   * Ask, instead of checking, where the compiler looks for what the Program
+   * could not resolve. The reply carries `lookups`, or nothing when the host
+   * holds no Program. Sent only to a host whose reply had `answersLookups`.
+   */
+  lookups?: true;
+
+  /**
    * The `check` argv, without its subcommand, of the project this request
    * checks, sent only to a host that declares `residentCheckProjects`. Each
    * distinct argv names one project with its own resident state; absent names

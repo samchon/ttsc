@@ -38,6 +38,9 @@ type serveCheckRequest struct {
   // Candidates asks, in place of a check, whether these absolute paths outside
   // the Program could move its membership. The reply carries only Membership.
   Candidates []string `json:"candidates,omitempty"`
+  // Lookups asks, in place of a check, where the compiler looks for what the
+  // Program could not resolve (samchon/ttsc#2895).
+  Lookups bool `json:"lookups,omitempty"`
   // ProgramFilesHeld says that the client still holds the last file list this
   // host sent for the project, so an equal one need not be sent again
   // (samchon/ttsc#2771).
@@ -59,11 +62,15 @@ type serveCheckTelemetry struct {
 type serveCheckResponse struct {
   // Membership answers Candidates: `moved`, `same`, or `unknown` while no
   // Program is loaded.
-  Membership string              `json:"membership,omitempty"`
-  Status     int                 `json:"status"`
-  Stdout     string              `json:"stdout"`
-  Stderr     string              `json:"stderr"`
-  Telemetry  serveCheckTelemetry `json:"telemetry"`
+  Membership string `json:"membership,omitempty"`
+  // AnswersLookups tells the launcher that it may ask for Lookups.
+  AnswersLookups bool `json:"answersLookups,omitempty"`
+  // Lookups answers Lookups. A host without a loaded Program leaves it out.
+  Lookups   *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
+  Status    int                             `json:"status"`
+  Stdout    string                          `json:"stdout"`
+  Stderr    string                          `json:"stderr"`
+  Telemetry serveCheckTelemetry             `json:"telemetry"`
   // ProgramFiles names every file of the resident Program after this request,
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
@@ -488,6 +495,10 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     response = serveCheckResponse{Membership: state.membershipAnswer(req.Candidates)}
     return
   }
+  if req.Lookups {
+    response = serveCheckResponse{AnswersLookups: true, Lookups: state.lookups()}
+    return
+  }
   response = state.cycle(project.opts, req)
   return
 }
@@ -496,6 +507,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
 // client says it holds.
 func (s *residentCheckState) cycle(opts *subcommandOpts, req serveCheckRequest) serveCheckResponse {
   response := s.run(opts, s.apply(req))
+  response.AnswersLookups = true
   if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
     response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
   } else if response.ProgramFiles != nil {
@@ -653,6 +665,16 @@ func (s *residentCheckState) response(
     WorkspaceConfigs: s.workspaceConfigs(),
     WorkspaceInputs:  s.workspaceInputs(),
   }
+}
+
+// lookups says where the compiler looks for what the resident Program left
+// unresolved, or nothing without a Program.
+func (s *residentCheckState) lookups() *shimcompiler.UnresolvedLookups {
+  if s.program == nil || s.program.tsProgram == nil {
+    return nil
+  }
+  found := shimcompiler.UnresolvedLookupsOf(s.program.tsProgram, s.program.compilerHostFS())
+  return &found
 }
 
 func (s *residentCheckState) checkedFiles() int {

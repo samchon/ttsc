@@ -4,6 +4,7 @@ package compiler
 
 import (
   "slices"
+  "strings"
   "time"
 
   "github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -164,6 +165,11 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
       // here; keep the strict result comparison below so actual target,
       // package and link changes still invalidate the program.
       containingFile = program.BaseDirectory().ResolveFile(module.InferredTypesContainingFile)
+    } else if name := filePath.BaseName(); strings.HasPrefix(name, libraryReplacementPrefix) {
+      // The compiler looks for a package that replaces a default library from
+      // such a name in the same directory. Its case matters to a caller that
+      // compares the places looked at with the project's directory.
+      containingFile = program.BaseDirectory().ResolveFile(name)
     }
     if target != nil && target.ResolvedFileName != "" {
       if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
@@ -210,6 +216,10 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
   }, nil)
   return tasks
 }
+
+// libraryReplacementPrefix begins the file names that upstream's
+// getInferredLibraryNameResolveFrom makes up.
+const libraryReplacementPrefix = "__lib_node_modules_lookup_"
 
 // programResolutionContext mirrors projectReferenceFileMapper's containing
 // file substitution using the public Program maps. The selected source path is

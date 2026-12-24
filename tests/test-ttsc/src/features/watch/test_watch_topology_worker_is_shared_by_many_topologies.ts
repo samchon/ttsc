@@ -140,6 +140,7 @@ class ServingThread extends EventEmitter {
       port,
       () => ({ revision: 0, since: 0 }),
       () => undefined,
+      () => undefined,
     );
   }
 

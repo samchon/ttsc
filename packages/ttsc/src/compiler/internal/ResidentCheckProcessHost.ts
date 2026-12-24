@@ -558,7 +558,13 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
     ...(value.answersCandidates === true
       ? { answersCandidates: true as const }
       : {}),
+    ...(value.answersLookups === true ? { answersLookups: true as const } : {}),
     ...(value.declined === true ? { declined: true as const } : {}),
+    ...(isRecord(value.lookups) &&
+    isTextList(value.lookups.files) &&
+    isTextList(value.lookups.lines)
+      ? { lookups: { files: value.lookups.files, lines: value.lookups.lines } }
+      : {}),
     ...(value.membership === "moved" ||
     value.membership === "same" ||
     value.membership === "unknown"
@@ -623,6 +629,12 @@ const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isTextList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
 }
 
 function echoLine(line: string): string {

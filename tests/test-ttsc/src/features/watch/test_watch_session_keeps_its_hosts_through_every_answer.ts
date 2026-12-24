@@ -20,6 +20,9 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
  * 5. Ask who holds another text of a file: each host that answers is asked, but
  *    not one that has yet to hear of a change of that file.
+ * 6. Ask where unresolved imports are looked for: the latest host of the last cycle
+ *    is asked, an earlier one of that cycle only when it cannot tell, and a cycle
+ *    that no such host answered leaves none (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -118,6 +121,50 @@ export async function test_watch_session_keeps_its_hosts_through_every_answer():
     await watch.session.close().catch(() => {});
   }
   await asksWhoeverHoldsAText();
+  await asksWhoAnsweredLast();
+}
+
+/** Ask where the imports the last cycle left unresolved are looked for. */
+async function asksWhoAnsweredLast(): Promise<void> {
+  const { compile, lint, log, open, reported } = authorWatchHosts();
+  const answers = { ...reported, answersLookups: true as const };
+  const watch = open([lint, compile]);
+  const lookups = { files: [], lines: ["a step"] };
+  const ask = async (): Promise<[unknown, string[]]> => {
+    log.length = 0;
+    return [await watch.session.unresolvedLookups(), [...log]];
+  };
+  const emit = { emit: true };
+  try {
+    assert.deepEqual(await ask(), [undefined, []], "no host started");
+    watch.answer("lint", answers);
+    watch.answer("compile", answers);
+    await watch.cycle({}, emit);
+    watch.answer("compile", { lookups });
+    assert.deepEqual(await ask(), [lookups, ['compile {"lookups":true}']]);
+    for (const reply of [{}, new Error("pipe closed")]) {
+      watch.answer("compile", reply);
+      watch.answer("lint", { lookups });
+      assert.deepEqual(await ask(), [
+        lookups,
+        ['compile {"lookups":true}', 'lint {"lookups":true}'],
+      ]);
+    }
+
+    watch.answer("lint", { ...answers, status: 1 });
+    await watch.cycle({}, emit);
+    watch.answer("lint", { lookups });
+    assert.deepEqual(await ask(), [lookups, ['lint {"lookups":true}']]);
+    watch.answer("lint", new Error("pipe closed"));
+    assert.deepEqual(await ask(), [undefined, ['lint {"lookups":true}']]);
+
+    watch.answer("lint", { ...reported, status: 1 });
+    await watch.cycle({}, emit);
+    assert.deepEqual(await ask(), [undefined, []], "a host that cannot tell");
+  } finally {
+    await watch.session.close().catch(() => {});
+  }
+  assert.deepEqual(await ask(), [undefined, []], "no host is left");
 }
 
 /**

@@ -269,6 +269,12 @@ func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccom
   return tsccompiler.TargetedEmitOptions(p0, p1)
 }
 
+type UnresolvedLookups = tsccompiler.UnresolvedLookups
+
+func UnresolvedLookupsOf(p0 *tsccompiler.Program, p1 tscvfs.FS) tsccompiler.UnresolvedLookups {
+  return tsccompiler.UnresolvedLookupsOf(p0, p1)
+}
+
 func UpdateProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, *tscast.SourceFile, bool) {
   return tsccompiler.UpdateProgram(p0, p1, p2)
 }

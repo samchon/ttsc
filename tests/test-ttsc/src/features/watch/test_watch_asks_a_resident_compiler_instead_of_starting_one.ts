@@ -255,6 +255,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       holdsOtherText: (file: string) => session.holdsOtherText(file),
       index,
       log,
+      /** Where the last cycle's unresolved imports are looked for. */
+      lookups: () => session.unresolvedLookups(),
       other,
       /** Whether the last compiler run found a state of an earlier one. */
       resumed: () => resumed,
@@ -407,8 +409,13 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     assert.deepEqual(await save(), [edited]);
     const joined = member.at("packages", "engine", "index.ts");
     member.setProgram([joined, member.index]);
+    member.answer("tsc", { answersLookups: true });
     assert.deepEqual(await save(), [edited, "tsc ends"]);
     assert.ok(member.log.includes("engine starts"));
+    // A host that answered and ended in one cycle is not asked after it.
+    const steps = member.log.length;
+    assert.equal(await member.lookups(), undefined);
+    assert.equal(member.log.length, steps, member.log.join("\n"));
     assert.deepEqual(await save(), []);
     member.setProgram([member.index]);
     assert.deepEqual(await save(), []);
