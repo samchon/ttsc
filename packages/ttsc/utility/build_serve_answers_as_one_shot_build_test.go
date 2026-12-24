@@ -3,6 +3,7 @@ package utility
 import (
   "bytes"
   "encoding/json"
+  "io/fs"
   "maps"
   "os"
   "path/filepath"
@@ -66,10 +67,15 @@ func (buildServeProjectionProbe) SourceTransform(driver.PluginContext) (func(*sh
 // types that come through it become any, so a resident host must resolve in the
 // same order without checking every file again (samchon/ttsc#2312). A rewritten
 // specifier of a re-export must not turn into an error that noEmitOnError
-// answers by writing nothing (samchon/ttsc#2457).
+// answers by writing nothing (samchon/ttsc#2457). A declaration names a type
+// that its file does not import by the nearest module that exports it, unless
+// an import of the file already leads to it. A resident host that asked for
+// declarations before the rewrite chose by an import the one-shot build no
+// longer had (samchon/ttsc#2911).
 //
-//  1. Link a plugin that rewrites aliases and removes calls: as a projection, as
-//     an unknown mutation, as a projection under noEmitOnError, and none.
+//  1. Link a plugin that rewrites aliases and removes calls: as a projection with
+//     and without declarations, as an unknown mutation, as a projection under
+//     noEmitOnError, and none.
 //  2. Move the project through a body edit, a changed signature, a type error, a
 //     syntax error, a repair, a new file and a deletion.
 //  3. After each step compare status, both streams and every output with a
@@ -89,15 +95,20 @@ func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
     options      string
     checked      int
   }{
-    {name: "projection", registration: 2, checked: 1},
-    {name: "mutation", registration: 3, checked: 1 + 3},
-    {name: "projection under noEmitOnError", registration: 2, options: `"noEmitOnError":true,`, checked: 1 + 3},
-    {name: "no plugin", registration: -1, checked: 1},
+    {name: "projection", registration: 2, options: `,"declaration":true`, checked: 1},
+    {name: "projection without declarations", registration: 2, checked: 1},
+    {name: "mutation", registration: 3, options: `,"declaration":true`, checked: 1 + 7},
+    {name: "projection under noEmitOnError", registration: 2, options: `,"declaration":true,"noEmitOnError":true`, checked: 1 + 7},
+    {name: "no plugin", registration: -1, options: `,"declaration":true`, checked: 1},
   } {
     t.Run(test.name, func(t *testing.T) {
       root := t.TempDir()
       source := func(name string) string { return filepath.Join(root, "src", name) }
-      writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{`+test.options+`"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2020","module":"commonjs","rootDir":"src","outDir":"dist","declaration":true,"sourceMap":true,"paths":{"@/*":["./src/*"]}},"include":["src"]}`)
+      writeCheckServeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2020","module":"commonjs","rootDir":"src","outDir":"dist","sourceMap":true,"paths":{"@/*":["./src/*"]}`+test.options+`},"include":["src"]}`)
+      writeCheckServeFile(t, source("deep/inner/named.ts"), "export interface Named { id: number }\nexport const name = (): Named => ({ id: 1 });\n")
+      writeCheckServeFile(t, source("deep/names.ts"), "export { name, type Named } from \"./inner/named\";\n")
+      writeCheckServeFile(t, source("near.ts"), "export type { Named } from \"./deep/inner/named\";\n")
+      writeCheckServeFile(t, source("named.ts"), "import { name } from \"@/deep/names\";\nexport const named = name();\n")
       writeCheckServeFile(t, source("trace.ts"), "export function trace(value: unknown): void {}\n")
       dep := func(size string) string {
         return "export interface Shape { size: " + size + " }\nexport const make = () => ({}) as Shape;\n"
@@ -165,8 +176,13 @@ func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
         if !maps.Equal(written, fresh) {
           t.Errorf("%s: resident wrote\n%q\none-shot\n%q", step.name, written, fresh)
         }
-        if index == 0 && !strings.Contains(fresh["main.d.ts"], "size: number") {
-          t.Errorf("the one-shot build lost the type: %q", fresh["main.d.ts"])
+        if index == 0 && test.options != "" {
+          if !strings.Contains(fresh["main.d.ts"], "size: number") {
+            t.Errorf("the one-shot build lost the type: %q", fresh["main.d.ts"])
+          }
+          if test.registration >= 0 && !strings.Contains(fresh["named.d.ts"], "/near\").Named") {
+            t.Errorf("the one-shot build does not name the interface by its nearest module: %q", fresh["named.d.ts"])
+          }
         }
         if resident.Telemetry.ProgramLoads != step.loads {
           t.Errorf("%s: %d loads, want %d", step.name, resident.Telemetry.ProgramLoads, step.loads)
@@ -183,17 +199,18 @@ func TestBuildServeAnswersAsOneShotBuild(t *testing.T) {
 func takeBuildOutput(t *testing.T, root string) map[string]string {
   t.Helper()
   dist := filepath.Join(root, "dist")
-  entries, err := os.ReadDir(dist)
+  files := map[string]string{}
+  err := filepath.WalkDir(dist, func(file string, entry fs.DirEntry, err error) error {
+    if err != nil || entry.IsDir() {
+      return err
+    }
+    text, err := os.ReadFile(file)
+    name, _ := filepath.Rel(dist, file)
+    files[filepath.ToSlash(name)] = string(text)
+    return err
+  })
   if err != nil && !os.IsNotExist(err) {
     t.Fatal(err)
-  }
-  files := map[string]string{}
-  for _, entry := range entries {
-    text, err := os.ReadFile(filepath.Join(dist, entry.Name()))
-    if err != nil {
-      t.Fatal(err)
-    }
-    files[entry.Name()] = string(text)
   }
   if err := os.RemoveAll(dist); err != nil {
     t.Fatal(err)

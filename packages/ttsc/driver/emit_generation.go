@@ -28,21 +28,21 @@ var errReadOnlyProgram = errors.New("driver: linked plugins cannot change a Prog
 //
 // A one-shot build checks the whole Program before its plugins run, and its
 // emit then reads what that check resolved: a rewritten specifier no longer
-// names the module its import was resolved to. The generation therefore resolves
-// the same before it is returned. When every tree-changing plugin projects
-// source text, an emit whose output is dropped asks exactly those questions.
-// Any other plugin may ask more, as noEmitOnError and build information do, and
-// then the whole generation is checked; CheckedFiles counts those files.
+// names the module its import was resolved to. When every tree-changing plugin
+// projects source text, the imports are all that must be resolved first, and
+// resolveImports does so as in a build without a check. Any other plugin may ask
+// more, as noEmitOnError and build information do, and then the whole generation
+// is checked before it is returned; CheckedFiles counts those files.
 //
 // The caller takes the diagnostics from p, whose answer costs only the files an
 // edit affects.
 //
-// @evidence contracts/common.md#principled-implementation The compiler's own check or emit resolves the unmodified trees before any plugin changes them, the order of a one-shot build.
+// @evidence contracts/common.md#principled-implementation The compiler's own checker resolves the unmodified trees before any plugin changes them, the order of a one-shot build.
 // @evidence contracts/common.md#clear-and-simple-design One owner builds the disposable generation; the kept Program answers diagnostics and is never emitted.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Plugins qualify by the hooks they implement, not by name, and an unknown hook gets the whole check.
 // @evidence contracts/common.md#meaningful-documentation Native prose states ownership, what is shared, and why resolution precedes the plugins.
 // @evidence contracts/portability.md#os-neutral-implementation Files come from the kept Program, or through its filesystem and compiler host; no path is interpreted here.
-// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once without another disk read, and checked only where an emit cannot resolve what a check would.
+// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once without another disk read, and checked only where its imports alone cannot answer what a plugin or the emit asks.
 // @evidence contracts/performance.md#reuse-equivalent-work Declaration files, options and content mappers of the kept Program serve the generation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Close releases the generation's checker; the kept Program still owns the shared files and mapper processes.
 func (p *Program) EmitGeneration() (*Program, error) {
@@ -115,15 +115,26 @@ func (p *Program) resolveBeforePlugins() {
     p.markResolved()
     return
   }
+  // A declaration names a type by a module that its file imports, and the
+  // checker keeps that choice. Asked before the plugins, it chose by imports that
+  // a one-shot build no longer sees when it writes the same declaration.
+  if options.GetEmitDeclarations() {
+    return
+  }
   var files []*shimast.SourceFile
+  resolved := true
   for _, file := range shimcompiler.SourceFilesToEmit(&pluginEmitHost{program: p.TSProgram, checker: p.Checker}) {
     if !p.TSProgram.SkipTypeChecking(file, false) {
       files = append(files, file)
+      resolved = resolveFileImports(p.Checker, file) && resolved
     }
   }
-  if len(files) == 0 {
+  if resolved {
     return
   }
+  // resolveImports checks each file with an `import()` call for the type of that
+  // call. JavaScript needs no such type, and an emit whose output is dropped
+  // costs less than checking every lazily loaded page.
   p.TSProgram.Emit(ctx, shimcompiler.EmitOptions{
     TargetSourceFiles: files,
     WriteFile:         func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil },

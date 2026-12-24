@@ -96,6 +96,7 @@ func stripLoadStripConfigMap(pluginConfig map[string]any, cwd, tsconfigPath stri
 type stripRewriter struct {
   calls         []stripCallPattern
   stripDebugger bool
+  check         func()
 }
 
 type stripCallPattern struct {

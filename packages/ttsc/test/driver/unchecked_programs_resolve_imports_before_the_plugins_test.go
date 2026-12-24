@@ -36,6 +36,16 @@ func (aliasRewritePlugin) ApplyProgram(program *driver.Program, _ driver.PluginC
   return nil
 }
 
+// aliasProjectionPlugin declares its change a projection of source text, so a
+// resident generation resolves only the imports before it.
+type aliasProjectionPlugin struct{ aliasRewritePlugin }
+
+func (aliasProjectionPlugin) CheckProgram(*driver.Program, driver.PluginContext) error { return nil }
+
+func (aliasProjectionPlugin) SourceTransform(driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
+  panic("an emit of the whole project must apply the plugin to its Program")
+}
+
 func isCallOf(node *shimast.Node, name string) bool {
   if node.Kind != shimast.KindCallExpression {
     return false
@@ -105,6 +115,7 @@ export const lazy = async () => {
   }{
     {"no plugin", nil},
     {"a rewriting plugin", []any{aliasRewritePlugin{}}},
+    {"a projecting plugin", []any{aliasProjectionPlugin{}}},
   } {
     var first map[string]string
     for _, arguments := range [][]string{{}, {"--noCheck"}} {

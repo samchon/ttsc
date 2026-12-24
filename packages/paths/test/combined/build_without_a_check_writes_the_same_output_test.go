@@ -22,14 +22,15 @@ import (
 // resolved an alias only when it first needed it, which without a check is after
 // the paths plugin rewrote the specifier, so a type stayed in the JavaScript as
 // an export that no module has. An import whose only use the strip plugin
-// removes was kept or dropped by the same accident (samchon/ttsc#2911).
+// removes was kept or dropped by the same accident, and a generator whose only
+// yield it removes was declared to yield nothing (samchon/ttsc#2911).
 //
 //  1. Build one project with noCheck off and on: a type exported through a named
 //     import and through a re-export, a const enum, an inferred declaration, an
-//     import used only by a stripped statement, and a module under
+//     import and a yield used only by stripped statements, and a module under
 //     `// @ts-nocheck`, which no build checks.
-//  2. Require that the JavaScript exports no type, inlines the constant, keeps
-//     the import and declares the interface.
+//  2. Require that the JavaScript exports no type, inlines the constant and keeps
+//     the import, and that the declarations name the interface and the yield.
 //  3. Require every file of both builds equal.
 //
 // @evidence contracts/testing.md#behavioral-verification RunBuildWithIO builds one project twice through the registered plugins, and the files on disk are compared.
@@ -47,13 +48,13 @@ export const made = make();
   builds := []map[string]string{}
   for _, noCheck := range []string{"false", "true"} {
     root := shared.SeedProject(t, map[string]string{
-      "tsconfig.json":      `{"compilerOptions":{"noCheck":` + noCheck + `,"target":"ES2022","lib":["ES5"],"module":"ES2022","moduleResolution":"bundler","types":[],"strict":true,"declaration":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
+      "tsconfig.json":      `{"compilerOptions":{"noCheck":` + noCheck + `,"target":"ES2022","lib":["ES2015"],"module":"ES2022","moduleResolution":"bundler","types":[],"strict":true,"declaration":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
       "banner.config.json": `{"text":"Combined"}`,
       "strip.config.json":  `{"calls":["trace"],"statements":[]}`,
-      "src/lib/shop.ts":    "export interface Shop {\n  id: string;\n}\nexport const enum Level {\n  High = 3,\n}\nexport const shop: Shop = { id: \"a\" };\nexport const make = (): Shop => shop;\nexport const trace = (): void => {};\n",
+      "src/lib/shop.ts":    "export interface Shop {\n  id: string;\n}\nexport const enum Level {\n  High = 3,\n}\nexport const shop: Shop = { id: \"a\" };\nexport const make = (): Shop => shop;\nexport const trace = (_value?: unknown): void => {};\n",
       "src/reader.ts":      reader,
       "src/silent.ts":      "// @ts-nocheck\n" + reader,
-      "src/stripped.ts":    "import { trace } from \"@lib/shop\";\ntrace();\nexport const kept = 1;\n",
+      "src/stripped.ts":    "import { trace } from \"@lib/shop\";\ntrace();\nexport const kept = 1;\nexport function* steps() {\n  trace(yield 1);\n}\n",
     })
     manifest, err := json.Marshal([]map[string]any{
       {"name": "@ttsc/banner", "stage": "transform", "config": map[string]any{"transform": "@ttsc/banner", "configFile": filepath.Join(root, "banner.config.json")}},
@@ -93,7 +94,9 @@ export const made = make();
       {"silent.js", "level = 3", true},
       {"silent.d.ts", "made: Shop", true},
       {"stripped.js", "./lib/shop.js", true},
-      {"stripped.js", "trace()", false},
+      {"stripped.js", "trace(", false},
+      {"stripped.d.ts", "steps(): Generator<", true},
+      {"stripped.d.ts", "Generator<never", false},
     } {
       if strings.Contains(outputs[expected.output], expected.text) != expected.present {
         t.Errorf("noCheck %s: %s contains %q: %v, want %v\n%s", noCheck, expected.output, expected.text, !expected.present, expected.present, outputs[expected.output])
