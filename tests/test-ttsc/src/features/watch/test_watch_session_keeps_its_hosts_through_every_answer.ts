@@ -20,12 +20,13 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
  * 5. Ask whether the last cycle read a file as it is: each host that answers is
  *    asked, but not one that has yet to hear of a change of that file. Only a
- *    cycle whose readers all compared it is proved (samchon/ttsc#2884). A process
- *    that ran once, a host that cannot compare, ended or failed, a cycle that
- *    threw and a plugin's setup prove nothing, and a running cycle ends first.
+ *    cycle whose readers all compared it is proved (samchon/ttsc#2884). A
+ *    process that ran once, a host that cannot compare, ended or failed, a
+ *    cycle that threw and a plugin's setup prove nothing, and a running cycle
+ *    ends first.
  * 6. Ask where unresolved imports are looked for: the latest host of the last
- *    cycle is asked, an earlier one of that cycle only when it cannot tell, and a
- *    cycle that no such host answered leaves none (samchon/ttsc#2895).
+ *    cycle is asked, an earlier one of that cycle only when it cannot tell, and
+ *    a cycle that no such host answered leaves none (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.

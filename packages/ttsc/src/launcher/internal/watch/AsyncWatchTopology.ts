@@ -91,8 +91,8 @@ export class AsyncWatchTopology {
   /**
    * Capture data options and start the worker; callbacks remain caller-owned.
    * The optional factory supplies the worker transport, such as a connection to
-   * a thread other topologies share (`SharedWatchTopologyThread`). `delay` makes
-   * the later requests for builds that nobody knows to be needed.
+   * a thread other topologies share (`SharedWatchTopologyThread`). `delay`
+   * makes the later requests for builds that nobody knows to be needed.
    */
   public constructor(
     options: WatchTopologyWorkerProtocol.Options,

@@ -8,12 +8,12 @@ import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
  * Verifies where a watch finds the program that stands for the installed
  * compiler (samchon/ttsc#2902).
  *
- * The helper does not hold the compiler. A program of another installation could
- * hold another compiler, and a path that does not exist would fail to start in
- * every cycle instead of letting the compiler run.
+ * The helper does not hold the compiler. A program of another installation
+ * could hold another compiler, and a path that does not exist would fail to
+ * start in every cycle instead of letting the compiler run.
  *
- * 1. Select a helper by an override or by the installed package: the program beside
- *    it answers, by the file name its platform runs.
+ * 1. Select a helper by an override or by the installed package: the program
+ *    beside it answers, by the file name its platform runs.
  * 2. Leave the program out: there is none, whatever helper is selected.
  * 3. Leave the helper out: there is none, and no place is guessed.
  *

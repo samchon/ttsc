@@ -39,7 +39,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *    replaced in the next cycle, and the compiler's own state is dropped once a
  *    host was asked, whatever it answers (samchon/ttsc#2765). Select a compiler
  *    without a package or a declared commit, select a helper without a compile
- *    host beside it (samchon/ttsc#2902), or list emitted files: no host starts.
+ *    host beside it (samchon/ttsc#2902), or list emitted files: no host
+ *    starts.
  * 4. Install another compiler during the watch (samchon/ttsc#2729): the next edit
  *    ends the former host and starts one for the new compiler, or fails while
  *    none is installed. While no file that decided the compiler seems moved,

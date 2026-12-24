@@ -30,12 +30,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Change the text and restore it before the watch decides: require no edit but
  *    one rewrite, which requests one more build only when a build ran at that
  *    time and the build before saw none (samchon/ttsc#2306).
- * 5. Repeat it in the next builds: a reader that holds another text requests one at
- *    once, and the watch is not idle before that is known (samchon/ttsc#2881).
+ * 5. Repeat it in the next builds: a reader that holds another text requests one
+ *    at once, and the watch is not idle before that is known
+ *    (samchon/ttsc#2881).
  * 6. Let nobody tell, fail the question, or rewrite a config: one build follows
- *    after a delay, which doubles only when that build meets a rewrite. Builds of
- *    another reason leave the request alone, a build at once replaces it, a new
- *    series starts over, and closing or a lost thread drops it
+ *    after a delay, which doubles only when that build meets a rewrite. Builds
+ *    of another reason leave the request alone, a build at once replaces it, a
+ *    new series starts over, and closing or a lost thread drops it
  *    (samchon/ttsc#2884).
  *
  * @evidence contracts/testing.md#behavioral-verification Creation admits the new source with one named Program invalidation. A metadata-only notification stays quiet, and a later edit produces one content notification. Neither reloads selection.
@@ -395,10 +396,10 @@ async function dropsWhatWaitsWithItsThread(
       return () => void --waiting;
     },
   );
-  for (let count = 0; count < 2; ++count) {
+  for (const rewritten of [change, change]) {
     client.beginBuild();
     worker.emit("message", {
-      change,
+      change: rewritten,
       changedAt: Date.now() + 1,
       event: "rewrite",
     } satisfies WatchTopologyWorkerProtocol.Reply);

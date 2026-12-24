@@ -16,10 +16,10 @@ import (
 // the compiler makes each of them initialize the compiler's packages and hold
 // about three times the memory at rest (samchon/ttsc#2902).
 //
-// 1. Follow the imports of this command through ttsc's own packages, in the
-//    files of every operating system.
-// 2. Require both resting commands to be reached and no TypeScript-Go package.
-// 3. Follow those of the compile host the same way: the compiler is found.
+//  1. Follow the imports of this command through ttsc's own packages, in the
+//     files of every operating system.
+//  2. Require both resting commands to be reached and no TypeScript-Go package.
+//  3. Follow those of the compile host the same way: the compiler is found.
 //
 // @evidence contracts/testing.md#behavioral-verification The import declarations of the production sources are read, which decide what the linker takes into the program.
 // @evidence contracts/testing.md#independent-expectations Upstream's module path prefix is written out. No memory figure is asserted, since it depends on the machine.

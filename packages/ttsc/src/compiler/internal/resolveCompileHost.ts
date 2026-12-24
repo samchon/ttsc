@@ -27,8 +27,7 @@ export function resolveCompileHost(
 ): string | undefined {
   const helper = resolveBinary(opts);
   if (helper === null) return undefined;
-  const suffix =
-    (opts.platform ?? process.platform) === "win32" ? ".exe" : "";
+  const suffix = (opts.platform ?? process.platform) === "win32" ? ".exe" : "";
   const host = path.join(path.dirname(helper), `ttsc-compile${suffix}`);
   return (opts.exists ?? fs.existsSync)(host) ? host : undefined;
 }
