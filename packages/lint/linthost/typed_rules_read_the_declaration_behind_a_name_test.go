@@ -124,6 +124,11 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = {}>(): T;\nf<{ a?: string }>();\nf<{}>();", lines: []int{3}, texts: []string{"{}"}},
     {rule: "no-unnecessary-type-arguments", source: "declare function t<T = string>(a: TemplateStringsArray): T;\nt<string>`a`;\nt<number>`a`;", lines: []int{2}, texts: []string{"string"}},
     {rule: "no-unnecessary-type-arguments", source: "declare function Box<T = string>(p: { v?: T }): null;\nconst x = <Box<string> v=\"a\" />;\nconst y = <Box<string>></Box>;\nconst z = <Box<number> v={1} />;", lines: []int{2, 3}, texts: []string{"string", "string"}, tsx: true},
+    // A class without a constructor has the parameters of its base, but type
+    // parameters of its own.
+    {rule: "no-unnecessary-type-arguments", source: "declare const Base: { new <A = number>(): { a: A } };\nclass Own<T = string> extends Base<number> { value?: T; }\nnew Own<number>();\nnew Own<string>();", lines: []int{4}, texts: []string{"string"}},
+    {rule: "no-unnecessary-type-arguments", source: "class Registry<T = string> extends Set<T> {}\nnew Registry<any>();\nnew Registry<string>();\nclass Plain<T = string> { value?: T; }\nnew Plain<string>();\nclass Built<T = string> { constructor(value?: T) {} }\nnew Built<string>('a');", lines: []int{3, 5, 7}, texts: []string{"string", "string", "string"}},
+    {rule: "no-unnecessary-type-arguments", source: "declare class Component<P> { constructor(props: P); }\nclass List<T = string> extends Component<{ v?: T }> {}\nconst x = <List<string> v=\"a\" />;\nconst y = <List<number> v={1} />;", lines: []int{3}, texts: []string{"string"}, tsx: true},
     {rule: "no-unnecessary-type-arguments", source: "type Name = string;\ndeclare function f<T = string>(): T;\nf<Name>();", lines: []int{3}, texts: []string{"Name"}},
 
     {rule: "no-unnecessary-type-assertion", source: "declare const text: string;\nconst value = text as string;", lines: []int{2}},
