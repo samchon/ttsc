@@ -13,26 +13,6 @@ import (
 
 const swaggerCacheDocument = `{"openapi":"3.1.0","paths":{"/members":{"post":{}}}}`
 
-// isolateSwaggerCache gives one test empty local and remote caches and restores the
-// shared one afterwards.
-//
-// The cache outlives a Program cycle on purpose, so without this a test could
-// answer from an entry another test stored — and, worse, could silence an
-// existing case that proves the normalizer runs. Order dependence between tests
-// is exactly the failure a cross-cycle cache invites.
-func isolateSwaggerCache(t *testing.T) *swaggerCache {
-  t.Helper()
-  previous := swaggerDocuments
-  previousRemote := swaggerRemoteDocuments
-  swaggerDocuments = newSwaggerCache()
-  swaggerRemoteDocuments = newSwaggerCache()
-  t.Cleanup(func() {
-    swaggerDocuments = previous
-    swaggerRemoteDocuments = previousRemote
-  })
-  return swaggerDocuments
-}
-
 func swaggerCacheConfig(t *testing.T, sources ...string) graphConfig {
   t.Helper()
   references := make([]string, 0, len(sources))
@@ -71,7 +51,6 @@ func swaggerCacheConfig(t *testing.T, sources ...string) graphConfig {
  * @evidence contracts/testing.md#execution-ownership TestSwaggerReusesUnchangedDocuments is a Go unit entry in the native test process. The documents exist in memory, and the process is a function of the case.
  */
 func TestSwaggerReusesUnchangedDocuments(t *testing.T) {
-  isolateSwaggerCache(t)
   const remote = "https://example.com/openapi.json"
   project := newMemoryProject("", nil)
   path := func(source string) string { return filepath.Join(project.root, source) }
@@ -161,7 +140,7 @@ func TestSwaggerReusesUnchangedDocuments(t *testing.T) {
     }
     config := swaggerCacheConfig(t, step.sources...)
     resolveGraphSeverities(&config, step.level)
-    config.inputs, config.bridge = project.inputReader(), bridge
+    config.inputs, config.bridge, config.memory = project.inputReader(), bridge, project.memory
     asked = asked[:0]
     inventories, problems := loadSwaggerInventories(project.root, config)
     if !slices.Equal(asked, step.asked) {

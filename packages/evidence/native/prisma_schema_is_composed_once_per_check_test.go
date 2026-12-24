@@ -146,9 +146,6 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
       }},
   } {
     t.Run(c.name, func(t *testing.T) {
-      previousSchemas, previousScans := prismaSchemas, prismaScans
-      prismaSchemas, prismaScans = newPrismaCache(), newPrismaScanCache(0)
-      t.Cleanup(func() { prismaSchemas, prismaScans = previousSchemas, previousScans })
       g := newResidentGraph(t)
       reads := &schemaReads{ProjectInputReader: g.files}
       g.host = reads
@@ -206,12 +203,12 @@ func TestPrismaSchemaIsComposedOncePerCheck(t *testing.T) {
           step.edit(g)
         }
         reads.count, reads.listings, processes = 0, 0, 0
-        scans := prismaScans.scans.Load()
+        scans := g.memory.scans.scans.Load()
         reporter, _ := g.check()
         if !slices.Equal(reporter.messages, step.findings) {
           t.Errorf("%s: findings %q, want %q", step.name, reporter.messages, step.findings)
         }
-        if work := [3]int{processes, reads.count, int(prismaScans.scans.Load() - scans)}; work != step.work {
+        if work := [3]int{processes, reads.count, int(g.memory.scans.scans.Load() - scans)}; work != step.work {
           t.Errorf("%s: processes, reads and scans are %v, want %v", step.name, work, step.work)
         }
         if want := min(1, step.work[1]); reads.listings != want {

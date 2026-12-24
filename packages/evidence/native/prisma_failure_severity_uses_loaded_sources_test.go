@@ -22,9 +22,6 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestPrismaFailureSeverityUsesLoadedSources calls the native loader directly in the shared Go unit process over authored files and cache state. The bridge of the configuration has no program, so an attempt to ask the loader is visible as its diagnostic and starts nothing.
  */
 func TestPrismaFailureSeverityUsesLoadedSources(t *testing.T) {
-  previous := prismaSchemas
-  prismaSchemas = newPrismaCache()
-  t.Cleanup(func() { prismaSchemas = previous })
   project := newMemoryProject("", map[string]string{"schema.prisma": "model Item {\n  id Int @id\n}\n"})
   config := project.config(t, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[
     {"type":"prisma","files":["schema.prisma"],"severity":"warning"},

@@ -16,15 +16,6 @@ import (
 // than a tuning knob.
 const prismaCacheLimit = 16
 
-// prismaSchemas remembers parse outcomes by schema content.
-//
-// This is the rule's own state, not the project state the host publishes, for
-// the reason `swaggerDocuments` states at length: the contributor API exposes
-// no disposal hook, both resident hosts are line-protocol loops in one process,
-// and a project rule runs before any file rule so the parallel walk never
-// reaches it.
-var prismaSchemas = newPrismaCache()
-
 // prismaSetOutcome is what one schema set's bytes parsed to.
 //
 // Failure is remembered as deliberately as success. A schema the parser rejects
@@ -52,6 +43,7 @@ func newPrismaCache() *prismaCache {
   return &prismaCache{entries: map[string]prismaSetOutcome{}}
 }
 
+// prismaCache holds parse outcomes by schema content. A nil cache holds none.
 type prismaCache struct {
   mutex   sync.Mutex
   entries map[string]prismaSetOutcome
@@ -59,7 +51,7 @@ type prismaCache struct {
 }
 
 func (cache *prismaCache) lookup(digest string) (prismaSetOutcome, bool) {
-  if digest == "" {
+  if cache == nil || digest == "" {
     return prismaSetOutcome{}, false
   }
   cache.mutex.Lock()
@@ -71,8 +63,16 @@ func (cache *prismaCache) lookup(digest string) (prismaSetOutcome, bool) {
   return copyPrismaOutcome(outcome), true
 }
 
+// store records an outcome under the bytes it was produced from, as reported by
+// the process that produced it.
+//
+// The digest is the loader's own, never the one this process took beforehand.
+// The loader opens the files again, in another process, after this one read
+// them — so keying on the earlier digest would let a write landing inside that
+// window bind one schema's models to another schema's bytes, and that entry
+// would answer every later cycle with the wrong schema.
 func (cache *prismaCache) store(digest string, outcome prismaSetOutcome) {
-  if digest == "" {
+  if cache == nil || digest == "" {
     return
   }
   cache.mutex.Lock()
@@ -150,18 +150,6 @@ func prismaContentDigest(root string, sources []string, captures ...*prismaCaptu
     composite.Write([]byte("\n"))
   }
   return hex.EncodeToString(composite.Sum(nil))
-}
-
-// rememberPrismaSchema records an outcome under the bytes it was produced from,
-// as reported by the process that produced it.
-//
-// The digest is the loader's own, never the one this process took beforehand.
-// The loader opens the files again, in another process, after this one read
-// them — so keying on the earlier digest would let a write landing inside that
-// window bind one schema's models to another schema's bytes, and that entry
-// would answer every later cycle with the wrong schema.
-func rememberPrismaSchema(digest string, outcome prismaSetOutcome) {
-  prismaSchemas.store(digest, outcome)
 }
 
 // prismaUnitsFromOutcome rebuilds the set's units and files them into every

@@ -30,6 +30,8 @@ type residentGraph struct {
   reporter *capturedProjectReporter
   // bridge answers for Prisma and Swagger. The zero value cannot be asked.
   bridge evidenceBridgeEdge
+  // memory keeps what the bridge answered, for this graph alone.
+  memory evidenceMemory
   // host receives the reads below the trace; nil reads the project alone.
   host rule.ProjectInputReader
   // unresolved leaves the host without physical paths.
@@ -41,7 +43,7 @@ type residentGraph struct {
 // newResidentGraph starts a project whose files exist in memory only.
 func newResidentGraph(t *testing.T) *residentGraph {
   project := newMemoryProject("", nil)
-  return &residentGraph{t: t, root: project.root, files: project.inputs, sources: map[string]*shimast.SourceFile{}}
+  return &residentGraph{t: t, root: project.root, files: project.inputs, sources: map[string]*shimast.SourceFile{}, memory: project.memory}
 }
 
 // stored reads the project itself, below every host; nil means the disk.
@@ -148,7 +150,7 @@ func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTra
   if !g.unresolved {
     context.PhysicalSource = func(name string) (string, bool) { path, ok := names[name]; return path, ok }
   }
-  graphRule{bridge: g.bridge}.Check(context)
+  graphRule{bridge: g.bridge, memory: g.memory}.Check(context)
   return reporter, trace
 }
 

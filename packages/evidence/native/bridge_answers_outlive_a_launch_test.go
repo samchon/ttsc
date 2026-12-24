@@ -33,9 +33,6 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestBridgeAnswersOutliveALaunch owns one temporary installation and starts nothing. The clock is a variable of the case.
  */
 func TestBridgeAnswersOutliveALaunch(t *testing.T) {
-  isolateSwaggerCache(t)
-  previous := prismaSchemas
-  t.Cleanup(func() { prismaSchemas = previous })
   root := t.TempDir()
   write := func(files map[string]string) {
     t.Helper()
@@ -129,14 +126,14 @@ func TestBridgeAnswersOutliveALaunch(t *testing.T) {
 
   launch := func(step string, want ...string) {
     t.Helper()
-    swaggerDocuments, swaggerRemoteDocuments, prismaSchemas = newSwaggerCache(), newSwaggerCache(), newPrismaCache()
+    memory := newEvidenceMemory()
     asked = []string{}
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-    config.bridge = bridge
-    schemas, schemaProblems := loadPrismaInventories(root, config)
+    config.bridge, config.memory = bridge, memory
+    schemas,schemaProblems := loadPrismaInventories(root, config)
     config = swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge = bridge
-    documents, documentProblems := loadSwaggerInventories(root, config)
+    config.bridge, config.memory = bridge, memory
+    documents,documentProblems := loadSwaggerInventories(root, config)
     if !slices.Equal(asked, want) {
       t.Errorf("%s: asked for %q, want %q", step, asked, want)
     }

@@ -142,6 +142,8 @@ type memoryProject struct {
   sources []*shimast.SourceFile
   // reader answers instead of inputs when a case observes the questions.
   reader rule.ProjectInputReader
+  // memory is what the rule remembers between the Checks of this project.
+  memory evidenceMemory
 }
 
 var memoryProjects atomic.Int64
@@ -156,7 +158,7 @@ func newMemoryProject(project string, files map[string]string) memoryProject {
     "evidence-memory",
     strconv.FormatInt(memoryProjects.Add(1), 10),
   )
-  made := memoryProject{root: filepath.Join(workspace, project), inputs: memoryInputs{}}
+  made := memoryProject{root: filepath.Join(workspace, project), inputs: memoryInputs{}, memory: newEvidenceMemory()}
   made.inputs.directory(made.root)
   for _, relative := range slices.Sorted(maps.Keys(files)) {
     absolute := filepath.Join(workspace, filepath.FromSlash(relative))
@@ -185,18 +187,19 @@ func (project memoryProject) inputReader() evidenceInputReader {
   return evidenceInputReader{host: project.inputs}
 }
 
-// config decodes a graph configuration whose populations read the project.
+// config decodes a graph configuration whose populations read the project and
+// answer from its memory.
 func (project memoryProject) config(t *testing.T, raw string) graphConfig {
   t.Helper()
   config := decodeInventoryConfig(t, project.root, raw)
-  config.inputs = project.inputReader()
+  config.inputs, config.memory = project.inputReader(), project.memory
   resolveGraphBases(project.root, &config)
   return config
 }
 
 // check runs the graph rule over the project and returns what it reported.
 func (project memoryProject) check(config string, severity rule.Severity) *capturedProjectReporter {
-  return project.checkWith(graphRule{}, config, severity)
+  return project.checkWith(graphRule{memory: project.memory}, config, severity)
 }
 
 // checkWith is check for a rule whose bridge the case supplies.

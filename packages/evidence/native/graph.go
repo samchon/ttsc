@@ -12,6 +12,8 @@ import (
 type graphRule struct {
   // bridge asks the JavaScript loaders of a check.
   bridge evidenceBridgeEdge
+  // memory keeps their answers for the next check.
+  memory evidenceMemory
 }
 
 func (graphRule) Name() string { return graphRuleName }
@@ -55,6 +57,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   defer inputs.base.release()
   config.inputs = evidenceInputReader{host: inputs}
   config.bridge = graph.bridge
+  config.memory = graph.memory
   resolveGraphSeverities(&config, ctx.Severity)
   config = enabledGraphConfig(config)
   if len(config.Claims) == 0 {
@@ -108,6 +111,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
   settled := activeGraphConfig(withoutPrismaClaims(config), markdownClaims, nil, typescript)
   prismaConfig := prismaPopulationConfig(config, settled)
   prismaSnapshot := newPrismaCapture(config.inputs)
+  prismaSnapshot.scans = config.memory.scans
   prisma, prismaProblems := loadPrismaInventories(root, prismaConfig, prismaSnapshot)
   // A reference that failed may belong to a claim that turns out inactive, so
   // the claims are then judged by their own files. A refused schema costs a
@@ -211,7 +215,7 @@ func (graph graphRule) Check(ctx *rule.ProjectContext) {
 }
 
 func init() {
-  rule.RegisterProject(graphRule{bridge: nativeEvidenceBridgeEdge()})
+  rule.RegisterProject(graphRule{bridge: nativeEvidenceBridgeEdge(), memory: newEvidenceMemory()})
 }
 
 func evidenceProjectRoot(identity rule.ProjectIdentity) string {
@@ -250,7 +254,7 @@ func claimPopulationConfig(
     claim.References = nil
     claims = append(claims, claim)
   }
-  return graphConfig{Claims: claims, inputs: config.inputs, bridge: config.bridge}
+  return graphConfig{Claims: claims, inputs: config.inputs, bridge: config.bridge, memory: config.memory}
 }
 
 // localTypeScriptReferenceConfig extracts only non-package TypeScript

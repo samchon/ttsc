@@ -33,6 +33,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
     "weak.json":   `{"openapi":"3.1.0","paths":{}}`,
   }
   written := newMemoryProject("", documents)
+  memory := newEvidenceMemory()
   load := func(project memoryProject, bridge evidenceBridgeEdge) graphDiagnostics {
     t.Helper()
     config := project.config(t, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[
@@ -40,7 +41,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
       {"type":"swagger","file":"weak.json","severity":"warning"}
     ]}]}`)
     resolveGraphSeverities(&config, rule.SeverityError)
-    config.bridge = bridge
+    config.bridge, config.memory = bridge, memory
     _, problems := loadSwaggerInventories(project.root, config)
     return problems
   }
@@ -48,7 +49,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
     return strings.ReplaceAll(format, "SOURCE", "strong.json") + "," + strings.ReplaceAll(format, "SOURCE", "weak.json")
   }
   remember := func(source string, outcome swaggerDocumentOutcome) {
-    swaggerDocuments.store(swaggerDigestOf([]byte(documents[source])), outcome)
+    memory.documents.store(swaggerDigestOf([]byte(documents[source])), outcome)
   }
 
   for _, scenario := range []struct {
@@ -65,7 +66,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
     {"repeated documents", written, "more than once", false, answering(`{"documents":[` + each(`{"source":"SOURCE","digest":"","operations":[]},{"source":"SOURCE","digest":"","operations":[]}`) + `],"problems":[]}`)},
     {"forgotten documents", written, "returned no result", false, answering(`{"documents":[],"problems":[]}`)},
   } {
-    isolateSwaggerCache(t)
+    memory = newEvidenceMemory()
     if scenario.remembered {
       for source := range documents {
         remember(source, swaggerDocumentOutcome{Rejected: true, Problem: "no"})
@@ -93,7 +94,7 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
     "weak.json":   rule.SeverityError,
     "":            rule.SeverityError,
   } {
-    isolateSwaggerCache(t)
+    memory = newEvidenceMemory()
     if remembered != "" {
       remember(remembered, swaggerDocumentOutcome{})
     }
@@ -103,7 +104,6 @@ func TestSwaggerFailuresKeepTheLevelOfTheirSource(t *testing.T) {
   }
 
   const first, second = "https://first-user:first-password@one.invalid/schema?token=first-token", "https://second-user:second-password@two.invalid/schema?token=second-token"
-  isolateSwaggerCache(t)
   config := swaggerCacheConfig(t, first, second)
   config.bridge = ending("", "cannot fetch "+first+" nor "+second, errors.New("exit status 1"))
   _, problems := loadSwaggerInventories(written.root, config)

@@ -149,9 +149,9 @@ func loadSwaggerInventories(
       )
       continue
     }
-    outcome, hit := lookupSwaggerDocument(root, source, digests[source], config.inputs)
-    if !hit && digests[source] != "" && recallSwaggerDocument(kept(), root, source, digests[source]) {
-      outcome, hit = lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    outcome, hit := config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    if !hit && digests[source] != "" && config.memory.recallSwaggerDocument(kept(), root, source, digests[source]) {
+      outcome, hit = config.memory.lookupSwaggerDocument(root, source, digests[source], config.inputs)
     }
     if !hit {
       if trace != nil {
@@ -247,7 +247,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
+    config.memory.rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -268,7 +268,7 @@ func settleSwaggerAnswer(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
+    config.memory.rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {

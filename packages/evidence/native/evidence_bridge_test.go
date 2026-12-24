@@ -36,10 +36,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership The loaders run in the Go test process over temporary files. The process is a supplied function, and the last step names a program that no search finds, so nothing starts.
  */
 func TestEvidenceBridge(t *testing.T) {
-  isolateSwaggerCache(t)
-  previous := prismaSchemas
-  prismaSchemas = newPrismaCache()
-  t.Cleanup(func() { prismaSchemas = previous })
+  memory := newEvidenceMemory()
   root := t.TempDir()
   writeMarkdownCaptureFiles(t, root, map[string]string{
     "prisma/a.prisma": "model A {\n  id Int @id\n}\n",
@@ -60,12 +57,12 @@ func TestEvidenceBridge(t *testing.T) {
     t.Helper()
     if kind == "prisma" {
       config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":{"type":"prisma","files":["prisma/*.prisma"],"symbol":"model"}}]}`)
-      config.bridge = bridge
+      config.bridge, config.memory = bridge, memory
       inventories, problems := loadPrismaInventories(root, config)
       return inventories, problemMessages(problems)
     }
     config := swaggerCacheConfig(t, "a.json", "b.json")
-    config.bridge = bridge
+    config.bridge, config.memory = bridge, memory
     inventories, problems := loadSwaggerInventories(root, config)
     return inventories, problemMessages(problems)
   }
@@ -131,8 +128,7 @@ func TestEvidenceBridge(t *testing.T) {
     }
 
     for _, node := range []string{"node-of-the-host", ""} {
-      isolateSwaggerCache(t)
-      prismaSchemas = newPrismaCache()
+      memory = newEvidenceMemory()
       t.Setenv("TTSC_NODE_BINARY", node)
       found := node
       if node == "" {
@@ -224,8 +220,6 @@ func TestEvidenceBridge(t *testing.T) {
   }
 
   // The rule hands its bridge to both loaders of a check.
-  isolateSwaggerCache(t)
-  prismaSchemas = newPrismaCache()
   asked := []string{}
   messages := newMemoryProject("", map[string]string{
     "src/sale.ts":     "export interface ISale {}\n",
@@ -243,11 +237,14 @@ func TestEvidenceBridge(t *testing.T) {
     t.Errorf("one check asked %q and reported %q", asked, messages)
   }
 
-  // The registered rule starts a process and waits for its end.
+  // The registered rule starts a process, waits for its end and remembers.
   native := evidenceBridgeEdge{}
   for _, registered := range rule.RegisteredProjects() {
     if graph, ok := registered.(graphRule); ok {
       native = graph.bridge
+      if kept := graph.memory; kept.schemas == nil || kept.scans == nil || kept.documents == nil || kept.remotes == nil {
+        t.Errorf("the registered rule forgets an answer after each check: %+v", kept)
+      }
     }
   }
   if reflect.ValueOf(native.run).Pointer() != reflect.ValueOf((*exec.Cmd).Run).Pointer() {

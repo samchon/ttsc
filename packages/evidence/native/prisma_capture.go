@@ -14,7 +14,9 @@ import (
 // parsed takes its models from that parse.
 type prismaCapture struct {
   inputs evidenceInputReader
-  files  map[string]prismaCapturedFile
+  // scans remembers the scans of earlier Checks; nil remembers none.
+  scans *prismaScanCache
+  files map[string]prismaCapturedFile
   // parsed holds the files of the accepted schema, which outcome describes.
   parsed  []string
   outcome prismaSetOutcome
@@ -71,7 +73,7 @@ func (capture *prismaCapture) provesClaims(claims graphConfig, inventories map[s
     if !claim.Symbols.contains("model") || !slices.ContainsFunc(matchingInventoryPaths(inventories, claim.Base, claim.Files), func(key string) bool {
       source := inventories[key].Path
       file, captured := capture.files[source]
-      return captured && file.err == nil && prismaScans.scan(source, file).publishesModel()
+      return captured && file.err == nil && capture.scans.scan(source, file).publishesModel()
     }) {
       return false
     }
@@ -151,10 +153,6 @@ func (capture *prismaCapture) covers(sources []string) bool {
 // prismaScanCacheLimit bounds the schema files whose scan a resident host keeps.
 const prismaScanCacheLimit = 512
 
-// prismaScans remembers what the locator found in one text of one file, so an
-// edit elsewhere scans no schema again.
-var prismaScans = newPrismaScanCache(prismaScanCacheLimit)
-
 type prismaScanKey struct {
   source string
   digest [32]byte
@@ -181,6 +179,9 @@ func newPrismaScanCache(limit int) *prismaScanCache {
 
 // scan returns the immutable scan of one captured file.
 func (cache *prismaScanCache) scan(source string, file prismaCapturedFile) prismaFileScan {
+  if cache == nil {
+    return scanPrismaFile(source, string(file.content), map[string]prismaLocation{})
+  }
   key := prismaScanKey{source: source, digest: file.digest}
   if entry, hit := cache.get(key); hit {
     return entry.scan

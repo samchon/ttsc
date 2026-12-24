@@ -23,7 +23,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A file that stays missing, appears, stays and changes are separate. Equal bytes elsewhere refer to other files and must miss. A URL answers from memory and still leaves the question open. A refusal that rests on a file alone is remembered, and one that read a URL is not.
 // @evidence contracts/testing.md#execution-ownership In-process rule that writes nothing to the disk. The process is a function of the case.
 func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
-  isolateSwaggerCache(t)
   g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["src/*.ts"],"symbol":"function","reference":{"type":"swagger","file":"api/main.yaml"}}]}`)
   g.source("src/run.ts", "/** @evidence GET:/orders Calls it. */\nexport function run(): void {}\n")
@@ -77,7 +76,7 @@ func TestSwaggerFollowsTheFilesADocumentRefersTo(t *testing.T) {
 
   digest := g.documentDigest("api/main.yaml")
   for source, want := range map[string]bool{"api/main.yaml": true, "copy/main.yaml": false} {
-    if _, hit := lookupSwaggerDocument(g.root, source, digest, g.reader()); hit != want {
+    if _, hit := g.memory.lookupSwaggerDocument(g.root, source, digest, g.reader()); hit != want {
       t.Errorf("%s was answered from memory = %t, want %t", source, hit, want)
     }
   }
