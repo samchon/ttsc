@@ -32,6 +32,7 @@ const childProcess = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  *    unhandled-event stack before releasing the fixture server.
  * 3. Launch the viewer on port zero and request every served asset. Prove it
  *    remains alive until the test explicitly stops it.
+ * 4. Require the license text of the bundled packages beside the viewer script.
  *
  * @evidence contracts/testing.md#behavioral-verification The workspace-built viewer rejects an occupied localhost port with one owned diagnostic, then a separate port-zero viewer stays alive while index, viewer script and graph JSON return correct statuses and content types.
  * @evidence contracts/testing.md#independent-expectations An actual occupying server and literal HTTP/status/content-type/diagnostic assertions independently require real binding behavior; script length checks asset delivery without asserting its complete contents.
@@ -190,6 +191,19 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
             else if (index === 1) {
               assert.match(result.contentType, /^application\/javascript\b/iu);
               assert.ok(result.body.length > 1_000);
+              const notices = fs.readFileSync(
+                path.join(
+                  path.dirname(launcher),
+                  "viewer",
+                  "THIRD_PARTY_NOTICES.txt",
+                ),
+                "utf8",
+              );
+              for (const name of ["d3-force-3d", "three", "three-forcegraph"])
+                assert.match(
+                  notices,
+                  new RegExp(`^${name} \\d[^]*?Permission is hereby granted`, "mu"),
+                );
             } else {
               assert.match(result.contentType, /^application\/json\b/iu);
               const payload = JSON.parse(result.body) as {
