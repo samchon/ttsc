@@ -780,13 +780,10 @@ func dotReadsKey(ctx *Context, node *shimast.Node, key string) bool {
         declaration.ModifierFlags()&(shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
     })
   }
-  if ctx.compiler.noPropertyAccessFromIndexSignature() {
-    return false
-  }
   name := ctx.Checker.GetTypeAtLocation(access.ArgumentExpression)
   for _, index := range ctx.Checker.GetIndexInfosOfType(object) {
     if ctx.Checker.IsTypeAssignableTo(name, index.KeyType()) {
-      return true
+      return !ctx.compiler.noPropertyAccessFromIndexSignature()
     }
   }
   // The type has no such key, which only the dot always calls an error. The
