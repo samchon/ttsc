@@ -48,7 +48,7 @@ export class SilentImportScan {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing now and is read again.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per member.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member, which allocates nothing for an installed one.
    * @evidence contracts/performance.md#reuse-equivalent-work Unchanged fingerprints keep their specifiers.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
@@ -61,7 +61,7 @@ export class SilentImportScan {
     const sources = new Map<string, Source>();
     const imports = new Set<string>();
     for (const [key, file] of files) {
-      if (!SOURCE.test(file) || isInstalled(file)) continue;
+      if (!SOURCE.test(file) || file.includes(INSTALLED)) continue;
       const fingerprint = fingerprintOf(key);
       let source = this.sources.get(key);
       if (source === undefined || source.fingerprint !== fingerprint)
@@ -91,6 +91,5 @@ type Source = ReturnType<typeof SourceImports.read> & {
 
 const SOURCE = /\.[cm]?[jt]sx?$/i;
 
-function isInstalled(file: string): boolean {
-  return file.split(path.sep).includes("node_modules");
-}
+/** A folder in the middle of a native path, compared without splitting it. */
+const INSTALLED = `${path.sep}node_modules${path.sep}`;

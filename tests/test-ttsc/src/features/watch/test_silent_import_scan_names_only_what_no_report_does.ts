@@ -45,6 +45,8 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
     ["effect.mjs", effect, true, undefined, "library"],
     ["effect.json", effect, true, undefined, ""],
     ["node_modules/other/effect.ts", effect, true, undefined, ""],
+    ["my_node_modules/other/effect.ts", effect, true, undefined, "library"],
+    ["node_modules_old/other/effect.ts", effect, true, undefined, "library"],
     ["checked.ts", binding, true, undefined, ""],
     ["unchecked.ts", binding, false, undefined, "library"],
     ["ignored.ts", `// @ts-ignore\n${binding}`, true, undefined, "library"],
