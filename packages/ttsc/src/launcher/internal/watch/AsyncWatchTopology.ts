@@ -1,12 +1,11 @@
 import path from "node:path";
-import { Worker } from "node:worker_threads";
 
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { afterDelay } from "../../../internal/afterDelay";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
-import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { startResidentWorker } from "../../../internal/startResidentWorker";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -100,13 +99,8 @@ export class AsyncWatchTopology {
     createWorker: (
       options: WatchTopologyWorkerProtocol.Options,
     ) => WatchTopologyWorkerProtocol.Endpoint = (selected) =>
-      new Worker(
-        workerModuleUrl(
-          path.join(
-            __dirname,
-            `watchTopologyWorker${path.extname(__filename)}`,
-          ),
-        ),
+      startResidentWorker(
+        path.join(__dirname, `watchTopologyWorker${path.extname(__filename)}`),
         {
           env: SidecarEnvironment.merge(process.env, selected.env),
           workerData: HostProcessStart.handOn({ options: selected }),

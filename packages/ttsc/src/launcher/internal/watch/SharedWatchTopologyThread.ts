@@ -1,9 +1,13 @@
 import { EventEmitter } from "node:events";
 import path from "node:path";
-import { MessageChannel, type MessagePort, Worker } from "node:worker_threads";
+import {
+  MessageChannel,
+  type MessagePort,
+  type Worker,
+} from "node:worker_threads";
 
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
-import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { startResidentWorker } from "../../../internal/startResidentWorker";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
 
 /**
@@ -34,13 +38,8 @@ export class SharedWatchTopologyThread {
   /** The optional factory observes the thread without replacing globals. */
   public constructor(
     private readonly createWorker: () => Worker = () =>
-      new Worker(
-        workerModuleUrl(
-          path.join(
-            __dirname,
-            `watchTopologyWorker${path.extname(__filename)}`,
-          ),
-        ),
+      startResidentWorker(
+        path.join(__dirname, `watchTopologyWorker${path.extname(__filename)}`),
         { workerData: HostProcessStart.handOn({}) },
       ),
   ) {}

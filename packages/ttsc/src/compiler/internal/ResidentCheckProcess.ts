@@ -1,7 +1,7 @@
 import path from "node:path";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 
-import { workerModuleUrl } from "../../internal/workerModuleUrl";
+import { startResidentWorker } from "../../internal/startResidentWorker";
 import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
@@ -145,12 +145,10 @@ export class ResidentCheckProcess {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The thread belongs to the caller, which hands it to a client or retires it.
    */
   public static open(): OwnerThread {
-    return new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          `ResidentCheckProcessHost${path.extname(__filename)}`,
-        ),
+    return startResidentWorker(
+      path.join(
+        __dirname,
+        `ResidentCheckProcessHost${path.extname(__filename)}`,
       ),
       { workerData: HostProcessStart.handOn({}) },
     );
