@@ -1103,14 +1103,14 @@ export interface ITtscLintCoreRules {
   "no-unneeded-ternary"?: TtscLintRuleSetting;
 
   /**
-   * Reject statements that follow an unconditional `return`, `throw`, `break`,
-   * or `continue` in the same block — control flow has already left the block,
-   * so any later statement is dead code.
+   * Reject statements that no path reaches. The statement before them ends every
+   * path: a `return`, `throw`, `break` or `continue`, a branch or `switch` that
+   * leaves on every path, or an endless loop.
    *
-   * The conservative baseline scans the immediate statement list of a block (or
-   * the top-level source / module body) only; hoistable function declarations
-   * following the terminator are exempt because they are hoisted above the
-   * unreachable point.
+   * The rule reads the statement lists of files, namespaces, blocks and `switch`
+   * clauses, and reports each dead region once. Hoistable function declarations
+   * following the end are exempt because they are hoisted above the unreachable
+   * point.
    *
    * @reference https://eslint.org/docs/latest/rules/no-unreachable
    */
@@ -1179,7 +1179,9 @@ export interface ITtscLintCoreRules {
    * conservative baseline only fires on two syntactically adjacent `x =
    * <expr>;` statements where the left-hand sides are the same bare identifier
    * and the second statement's right-hand side does not reference `x` itself —
-   * almost always a leftover from refactoring.
+   * almost always a leftover from refactoring. If that side calls or awaits, `x`
+   * must also be a variable of the same function that no nested function uses,
+   * outside any `try`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-assignment
    */
@@ -1221,9 +1223,11 @@ export interface ITtscLintCoreRules {
    * Reject empty constructor bodies (`class X { constructor() {} }`) that add
    * nothing over the implicit constructor.
    *
-   * Derived constructors are candidates only when a single rest parameter is
-   * passed unchanged as the single super spread. Zero or fixed-prefix calls
-   * filter caller arguments and remain meaningful.
+   * A derived constructor is reported only when it passes every argument on
+   * unchanged, by `super(...args)` with the single rest parameter or by
+   * `super(...arguments)`. Zero or fixed-prefix calls filter caller arguments
+   * and remain meaningful, and so does a `public` that reopens the constructor
+   * of the base.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-constructor
    */

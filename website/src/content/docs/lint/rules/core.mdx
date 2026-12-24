@@ -2629,6 +2629,8 @@ const s = "a" + "b";
 
 Reject empty constructor bodies (`class X { constructor() {} }`) that add nothing over the implicit constructor.
 
+A derived constructor is reported only when it passes every argument on unchanged, by `super(...args)` with the single rest parameter or by `super(...arguments)`. Zero or fixed-prefix calls filter caller arguments and remain meaningful, and so does a `public` that reopens the constructor of the base.
+
 Example:
 
 ```ts
