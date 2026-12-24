@@ -30,9 +30,11 @@ interface Witness {
  * they have no snapshot witness to adjudicate.
  *
  * Marked UTF-16 files follow the compiler's Unicode scalar decoding: valid
- * surrogate pairs remain intact and unpaired surrogates become U+FFFD.
+ * surrogate pairs remain intact and unpaired surrogates become U+FFFD. In any
+ * other file the compiler keeps bytes that are no UTF-8, so its digest covers
+ * those bytes. The lines show U+FFFD in their place (samchon/ttsc#2990).
  *
- * @evidence contracts/common.md#principled-implementation Raw-byte SHA-256 establishes disk identity before compiler-equivalent BOM removal and Unicode scalar decoding; decoded-text SHA-256 then establishes checker identity.
+ * @evidence contracts/common.md#principled-implementation Raw-byte SHA-256 establishes disk identity before compiler-equivalent BOM removal and UTF-16 scalar decoding; SHA-256 of the text as the compiler holds it, before invalid UTF-8 is replaced for display, then establishes checker identity.
  * @evidence contracts/common.md#clear-and-simple-design One snapshot reader owns provenance selection, decoding and per-file adjudication rather than letting consumers read disk independently.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing provenance or digest mismatch yields absence instead of mixing current source into old checker facts.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the dual witnesses, immutable lines and cached failure behavior.
@@ -109,7 +111,7 @@ export class TtscGraphSourceReader {
    * and digest mismatch are cached absences rather than reasons to mix current
    * disk text into old graph facts.
    *
-   * @evidence contracts/common.md#principled-implementation Normalized file lookup, raw hash, BOM-aware decoding with the compiler's unpaired-surrogate replacement and checker-text hash establish both byte and semantic snapshot identity before freezing lines.
+   * @evidence contracts/common.md#principled-implementation Normalized file lookup, raw hash, BOM-aware decoding with the compiler's unpaired-surrogate replacement and the hash of the compiler's own text, invalid UTF-8 included, establish both byte and semantic snapshot identity before freezing lines.
    * @evidence contracts/common.md#clear-and-simple-design One path adjudicates all source display reads, with decoding/hash helpers isolated from cache ownership.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing witnesses return absence without disk access; changed bytes remain a cached absence rather than a fallback to unverified live text.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes uncached unknown names from cached adjudications of manifest members.
@@ -141,14 +143,14 @@ export class TtscGraphSourceReader {
       return undefined;
     }
 
-    const text = decodeSource(bytes);
-    if (sha256(text) !== expected.checker) {
+    const source = decodeSource(bytes);
+    if (sha256(source) !== expected.checker) {
       this.cache.set(key, undefined);
       return undefined;
     }
 
     const lines: readonly string[] = Object.freeze(
-      text.split(/\r\n|[\n\r\u2028\u2029]/u),
+      source.toString().split(/\r\n|[\n\r\u2028\u2029]/u),
     );
     this.cache.set(key, lines);
     return lines;
@@ -171,8 +173,12 @@ function normalize(file: string): string {
   return file.replace(/\\/g, "/");
 }
 
-/** Decode complete UTF-16 units to compiler scalars; ignore a trailing byte. */
-function decodeSource(bytes: Buffer): string {
+/**
+ * The text the compiler holds for a file. Complete UTF-16 units become scalars,
+ * without a trailing byte. Any other file stays bytes, because the compiler
+ * replaces none of them, as a string would.
+ */
+function decodeSource(bytes: Buffer): string | Buffer {
   if (bytes.length >= 2) {
     const body = bytes.subarray(2, bytes.length - ((bytes.length - 2) % 2));
     if (bytes[0] === 0xff && bytes[1] === 0xfe)
@@ -186,8 +192,8 @@ function decodeSource(bytes: Buffer): string {
     bytes[1] === 0xbb &&
     bytes[2] === 0xbf
   )
-    return bytes.subarray(3).toString("utf8");
-  return bytes.toString("utf8");
+    return bytes.subarray(3);
+  return bytes;
 }
 
 function sha256(value: string | Buffer): string {

@@ -23,10 +23,13 @@ const digest = (value: string | Buffer): string =>
  *    retain valid pairs, BMP characters and an inner BOM.
  * 4. Require replacement text to retain ECMAScript line coordinates and docOf to
  *    return the actual replacement character from an adjacent JSDoc.
+ * 5. Read a Latin-1 file, with and without a UTF-8 mark, under the digest of its
+ *    own bytes, which the compiler keeps, and refuse the digest of the text a
+ *    replacement makes of them (samchon/ttsc#2990).
  *
- * @evidence contracts/testing.md#behavioral-verification TtscGraphSourceReader.lines must return ["const café = '日本';", "export {};", ""] for the plain UTF-8, UTF-8 BOM and both complete and odd-tail UTF-16LE/BE BOM encodings of the authored text, and undefined when the checker digest keeps the BOM. Both marked UTF-16 byte orders must return empty text, U+FFFD for unpaired high/low surrogates and U+1F600 for its valid pair. docOf at the declaration after an LS-terminated malformed JSDoc must return U+FFFD.
- * @evidence contracts/testing.md#independent-expectations The byte sequences are assembled in the test from literal BOM bytes and Node's own encoders and the expected lines are the authored text; the checker digest follows the pinned upstream VFS decodeBytes/decodeUtf16 contract: BOM stripping and len(s)/2 complete units decoded by Go unicode/utf16.Decode, which replaces unpaired surrogates with U+FFFD, and both digests are computed with node:crypto rather than the reader's helper.
- * @evidence contracts/testing.md#distinguishing-cases Four complete encodings and two odd-tail encodings give identical lines, contrasted with digests keeping the BOM and BOM-less UTF-16 bytes. Both UTF-16 byte orders ignore an incomplete final unit, replace an unpaired high or low surrogate with U+FFFD, preserve a valid astral pair and decode an empty BOM-only body. Adjacent high/low sequences, invalid-to-valid pair boundaries and BMP characters between invalid units distinguish scalar replacement from blanket surrogate removal. Inner BOM content and LS/PS line positions remain intact. Literal returned lines detect lone-surrogate text even when its UTF-8 digest equals the replacement character's digest.
+ * @evidence contracts/testing.md#behavioral-verification TtscGraphSourceReader.lines must return ["const café = '日本';", "export {};", ""] for the plain UTF-8, UTF-8 BOM and both complete and odd-tail UTF-16LE/BE BOM encodings of the authored text, and undefined when the checker digest keeps the BOM. Both marked UTF-16 byte orders must return empty text, U+FFFD for unpaired high/low surrogates and U+1F600 for its valid pair. docOf at the declaration after an LS-terminated malformed JSDoc must return U+FFFD, and after a Latin-1 JSDoc its sentence with U+FFFD for each foreign byte.
+ * @evidence contracts/testing.md#independent-expectations The byte sequences are assembled in the test from literal BOM bytes and Node's own encoders and the expected lines are the authored text; the checker digest follows the pinned upstream VFS decodeBytes/decodeUtf16 contract: BOM stripping and len(s)/2 complete units decoded by Go unicode/utf16.Decode, which replaces unpaired surrogates with U+FFFD. decodeBytes returns every other file's bytes unchanged, so a Latin-1 file's checker digest is that of its bytes. Both digests are computed with node:crypto rather than the reader's helper.
+ * @evidence contracts/testing.md#distinguishing-cases Four complete encodings and two odd-tail encodings give identical lines, contrasted with digests keeping the BOM and BOM-less UTF-16 bytes. Both UTF-16 byte orders ignore an incomplete final unit, replace an unpaired high or low surrogate with U+FFFD, preserve a valid astral pair and decode an empty BOM-only body. Adjacent high/low sequences, invalid-to-valid pair boundaries and BMP characters between invalid units distinguish scalar replacement from blanket surrogate removal. Inner BOM content and LS/PS line positions remain intact. Literal returned lines detect lone-surrogate text even when its UTF-8 digest equals the replacement character's digest. The two digests of a Latin-1 file separate a reader that hashes the compiler's bytes from one that hashes its own replacement.
  * @evidence contracts/testing.md#execution-ownership The src/features export calls the reader over in-memory bytes in the unit process; docOf consumes a graph-shaped input containing only that actual reader and authored declaration coordinates; no producer, session or filesystem is used.
  */
 export function test_ttscgraph_source_reader_decodes_the_byte_order_marks_the_checker_strips(): void {
@@ -71,7 +74,7 @@ export function test_ttscgraph_source_reader_decodes_the_byte_order_marks_the_ch
   const failures: unknown[] = [];
   const readerOf = (
     bytes: Buffer,
-    checkerText: string,
+    checkerText: string | Buffer,
   ): TtscGraphSourceReader =>
     new TtscGraphSourceReader(
       "/project",
@@ -187,6 +190,43 @@ export function test_ttscgraph_source_reader_decodes_the_byte_order_marks_the_ch
         }),
         "\uFFFD",
         `${order} JSDoc retains checker-decoded text`,
+      );
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  const latin = Buffer.from(
+    "/** Größe */\nexport const value = 1;\n",
+    "latin1",
+  );
+  const replaced = "/** Gr\uFFFD\uFFFDe */\nexport const value = 1;\n";
+  for (const [label, bytes] of [
+    ["latin1", latin],
+    ["latin1 bom", Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), latin])],
+  ] as const) {
+    try {
+      const reader = readerOf(bytes, latin);
+      assert.deepEqual(
+        reader.lines("src/a.ts"),
+        ["/** Gr\uFFFD\uFFFDe */", "export const value = 1;", ""],
+        label,
+      );
+      assert.equal(
+        docOf({ source: reader } as never, {
+          id: "src/a.ts#value:variable",
+          name: "value",
+          kind: "variable",
+          file: "src/a.ts",
+          external: false,
+          evidence: { file: "src/a.ts", startLine: 2, endLine: 2 },
+        }),
+        "Gr\uFFFD\uFFFDe",
+        `${label} JSDoc`,
+      );
+      assert.equal(
+        readerOf(bytes, replaced).lines("src/a.ts"),
+        undefined,
+        `${label} replaced text`,
       );
     } catch (error) {
       failures.push(error);
