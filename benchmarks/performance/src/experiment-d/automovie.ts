@@ -8,7 +8,8 @@ import { TtscBenchmarkPerformanceReleaseInstallation } from "../TtscBenchmarkPer
 import type { ITtscBenchmarkPerformanceRelease } from "../structures/ITtscBenchmarkPerformanceRelease.ts";
 
 // Temporary, not for merging. Takes the edits of the automovie lane apart
-// (samchon/ttsc#2903). Modes: phases, cpu, calls, profile, rest, files.
+// (samchon/ttsc#2903). Modes: phases, cpu, calls, profile, rest, files,
+// collided.
 
 type Variant = ITtscBenchmarkPerformanceRelease.Variant;
 
@@ -907,6 +908,72 @@ async function rest(turns: number): Promise<void> {
   }
 }
 
+/** Each edit's time beside the collections of the host that fell on it. */
+async function collided(turns: number): Promise<void> {
+  const samples = new Map<string, Map<Variant, number[]>>();
+  const record = (variant: Variant, name: string, value: number): void => {
+    const both = samples.get(name) ?? new Map<Variant, number[]>();
+    samples.set(name, both);
+    both.set(variant, [...(both.get(variant) ?? []), value]);
+  };
+  for (let turn = 0; turn < turns; ++turn)
+    for (const variant of turn % 2 === 0 ? VARIANTS : [...VARIANTS].reverse()) {
+      installation.empty(variant);
+      const session = new Session(variant, { TTSC_PROBE_DIR: probes });
+      try {
+        await session.first();
+        await session.settle(500);
+        let before = await ask(host(session), "stats");
+        say(`${turn} ${variant}, first build: ${words(before)}`);
+        for (let index = 0; index < 6; ++index)
+          for (const edit of round(index)) {
+            const lines = await session.edit(edit);
+            await session.settle(150);
+            const after = await ask(host(session), "stats");
+            const spent = (name: string): number =>
+              after[name]! - before[name]!;
+            const at = (name: string): number =>
+              lines.find((line) => milestone(line.text) === name)?.at ?? NaN;
+            const answered = lines.find((line) => replyOf(line.text))!.at;
+            const collections = spent("collections");
+            say(
+              `${turn} ${variant} ${index} ${edit.name}: started ${at("build started").toFixed(0)}, answered ${answered.toFixed(0)}, reported ${at("marker").toFixed(0)}, collections ${collections}, collecting ${spent("collecting").toFixed(0)}, assisting ${spent("assisting").toFixed(0)}, working ${spent("working").toFixed(0)}, allocated ${spent("allocated").toFixed(0)}, heap ${after.heap}, goal ${after.goal}`,
+            );
+            before = after;
+            // The first edit is a row of its own.
+            if (index === 0 && edit.name === "entry") continue;
+            const group = collections === 0 ? "no collection" : "collections";
+            const part = index < 3 ? "rounds 1-3" : "rounds 4-6";
+            for (const name of [
+              "all",
+              part,
+              group,
+              `${group}, ${part}`,
+              `${group}, ${edit.name}`,
+            ]) {
+              record(variant, `${name} | reported`, at("marker"));
+              record(variant, `${name} | answered`, answered);
+              record(variant, `${name} | working`, spent("working"));
+              record(variant, `${name} | collecting`, spent("collecting"));
+              record(variant, `${name} | assisting`, spent("assisting"));
+            }
+          }
+      } finally {
+        await session.close();
+      }
+    }
+  say("=== edits after the first, mean, median [middle half] (n)");
+  for (const [name, both] of [...samples].sort(([a], [b]) => (a < b ? -1 : 1)))
+    say(
+      `${name}: ${VARIANTS.map((variant) => {
+        const values = both.get(variant);
+        return values === undefined
+          ? `${variant} none`
+          : `${variant} ${(values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(1)}, ${median(values).toFixed(1)} [${quarter(values, 0.25).toFixed(1)}, ${quarter(values, 0.75).toFixed(1)}] (${values.length})`;
+      }).join("  ->  ")}`,
+    );
+}
+
 function pprof(...arguments_: string[]): string {
   return execFileSync("go", ["tool", "pprof", ...arguments_], {
     encoding: "utf8",
@@ -1135,12 +1202,13 @@ const [mode, amount] = process.argv.slice(2);
 const turns: number = Number(amount ?? 1);
 try {
   installation.installAutomovie();
-  if (mode === "rest" || mode === "cpu") plant();
+  if (mode === "rest" || mode === "cpu" || mode === "collided") plant();
   await installation.prepare("automovie");
   if (mode === "phases") await phases(turns);
   else if (mode === "profile") await profile();
   else if (mode === "rest") await rest(turns);
   else if (mode === "cpu") await cpu();
+  else if (mode === "collided") await collided(turns);
   else if (mode === "calls") await calls();
   else if (mode === "files") await files();
   else throw new Error(`unknown mode ${mode}`);

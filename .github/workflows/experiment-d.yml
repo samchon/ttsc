@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   # What each thread of the launcher allocates and keeps in the automovie watch,
-  # and what the typia host holds beside its live heap (#2903).
+  # and what the typia host holds beside its live heap (#2903). Also each edit's
+  # time beside the collections that fell on it, and the repaired host's profile.
   # Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired state) and
   # 51554414463 (the repaired state, and the reader's tests without its repair).
   automovie:
@@ -23,6 +24,8 @@ jobs:
       matrix:
         include:
           - { mode: rest 3, runner: ubuntu-latest }
+          - { mode: collided 10, runner: ubuntu-latest }
+          - { mode: cpu, runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
