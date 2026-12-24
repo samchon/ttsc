@@ -61,7 +61,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
-- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 reaches the default one, reports `EMFILE` and then misses an edit. `benchmark.yml` raises `kern.maxfilesperproc` for both variants and prints the limit.
+- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit. `benchmark.yml` raises `kern.maxfilesperproc` for both variants and prints the limit.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
