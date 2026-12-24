@@ -14,6 +14,7 @@ import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 
 /**
  * Verifies lock admission: a live generation denies a second acquisition until
@@ -29,8 +30,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    require the successor. An id that stays invalid is refused. Then let the
  *    generation, or the whole root, vanish while an observer writes its record:
  *    the lock is released, and no candidate stays.
- * 4. In both protocols, let a blocked holder's signs be renewed by one thread,
- *    then require a holder whose pid runs again as another process to be
+ * 4. In both protocols, end the interval of a holder that lets its event loop run:
+ *    its signs are renewed without a thread (samchon/ttsc#2896), and the
+ *    release ends the interval. Let a blocked holder's signs be renewed by one
+ *    thread, then require a holder whose pid runs again as another process to be
  *    abandoned (samchon/ttsc#2245), and its file not to stay open. A holder
  *    without a thread withdraws the promise of signs. In both protocols, empty
  *    the records of a held generation as a power loss does. Two observers must
@@ -42,8 +45,34 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases Both protocols cover occupied and released current. Plugin-only rows cover two captured fences, stale finalizer/reclaimer denial, normal successor release and legacy disappearance before v3 acquisition. A holder file that is held, missing or free, with one live pid, separates the holder from a later process. Either record or both are emptied, without contents or with NUL bytes. These ordered same-process rows do not prove two-process contention, departed-owner classification, worker barriers/close or single artifact publication/reuse. The source classifier unit separately owns errno distinctions.
  * @evidence contracts/testing.md#execution-ownership This named source unit imports the authored plugin/dependency lock owners and exercises admission/release directly over distinct temporary paths. No child process, native producer or consumer installation runs; both initial and control leases are released in finally.
  */
-export function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): void {
+export async function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-lock-contended-rename-");
+  // 4. This row comes first, because the oldest interval is the one that ends:
+  // the second lock gets its turn only once the release ended the first one's.
+  for (const protocol of ["plugin", "dependency"] as const) {
+    const lock = path.join(root, `idle-${protocol}.lock`);
+    const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
+    const lease = plugin ?? acquireDependencyBuildLock(lock);
+    assert.ok(lease);
+    const directory = plugin === null ? lock : `${lock}.v3`;
+    const signs = path.join(directory, `holder-${lease.generation}`);
+    fs.utimesSync(signs, new Date(0), new Date(0));
+    await expireTimer(5_000);
+    assert.ok(fs.statSync(signs).mtimeMs > 1_000, protocol);
+    let threads = 0;
+    LockHolder.sustain(directory, lease.generation, () => {
+      ++threads;
+      return () => undefined;
+    });
+    assert.equal(threads, 1, "no thread renewed the lock before");
+    assert.equal(
+      plugin === null
+        ? releaseDependencyBuildLock(lock, lease)
+        : releasePluginBuildLock(lock, plugin),
+      true,
+    );
+  }
+
   const pluginLock = path.join(root, "plugin.lock");
   const dependencyLock = path.join(root, "dependency.lock");
   const pluginHolder = acquirePluginBuildLock(pluginLock);

@@ -1,6 +1,5 @@
 import path from "node:path";
 
-import { LockHolder } from "../../../internal/LockHolder";
 import { createLockPause } from "../../../internal/createLockPause";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
@@ -50,6 +49,13 @@ export namespace DependencyBuildAdmission {
    * budget is checked across attempts and peer turnover, not as a hard deadline
    * for native calls, building or retirement.
    *
+   * The build blocks this process and shows no sign of life meanwhile, because
+   * the thread for it would take about 14 MiB in every run that builds. When two
+   * containers share the cache, ask for the same build at once and it takes over
+   * two minutes, the second one therefore takes the lock and builds it as well.
+   * Each publishes a generation of its own and releases only its own lease, so
+   * either build may end last.
+   *
    * @evidence contracts/common.md#principled-implementation Cache validation precedes acquisition and repeats after ownership; retirement receives only an inspected abandoned generation and release receives only this contender's acquired lease.
    * @evidence contracts/common.md#clear-and-simple-design This operation owns admission, budget, cache rechecks and lease lifecycle; wait owns passive observation and runHoldingLock owns release error handling.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Contender expiration throws rather than authorizing retirement; acquisition exceptions invoke the actual build fallback instead of fabricating a hit, while inspected abandonment still follows the inspector's stale-record policy.
@@ -98,9 +104,7 @@ export namespace DependencyBuildAdmission {
       return runHoldingLock(
         () => {
           const built = readDependencyCache(cacheDir, metaPath, canChange);
-          if (built !== null) return built;
-          LockHolder.sustain(lockDir, held.generation);
-          return build();
+          return built ?? build();
         },
         () =>
           lockCanChange(lockDir, canChange) &&

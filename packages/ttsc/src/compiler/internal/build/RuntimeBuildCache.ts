@@ -1372,7 +1372,6 @@ export namespace RuntimeBuildCache {
     }
     let handed = false;
     try {
-      admission?.compiling();
       const previousParked =
         props.canChange === undefined ||
         (props.defer === undefined && props.parkIn === undefined)

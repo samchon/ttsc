@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
-import { LockHolder } from "../../../internal/LockHolder";
 import { createLockPause } from "../../../internal/createLockPause";
 import { DependencyBuildLockProtocol } from "../../../launcher/internal/runtime/DependencyBuildLockProtocol";
 import { acquireDependencyBuildLock } from "../../../launcher/internal/runtime/acquireDependencyBuildLock";
@@ -28,6 +27,13 @@ import { releaseDependencyBuildLock } from "../../../launcher/internal/runtime/r
  * process never waits for a lock it holds itself: a second request of the same
  * build before its publication settled builds without admission.
  *
+ * A compile blocks its process and shows no sign of life meanwhile, because the
+ * thread for it would take about 14 MiB in every run that compiles. When two
+ * containers share the store, ask for the same build at once and it takes over
+ * two minutes, the second one therefore takes the lock and compiles it as well.
+ * Each publishes files of its own by a rename and releases only its own
+ * generation, so either build may end last.
+ *
  * @evidence contracts/common.md#principled-implementation The lock is held exactly from the miss to the moment the build becomes findable, so a waiter that looks again after the release finds it or is the next producer; recovery of a dead producer uses the protocol's own fenced reclamation.
  * @evidence contracts/common.md#clear-and-simple-design Two entries, one blocking for a miss and one non-blocking for an adoption, return the same held handle; the cache owns what happens between taking and releasing it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A wait never grants retirement authority by elapsed time; it ends in a lookup, a recovery the inspector authorized, or a build without admission.
@@ -43,7 +49,7 @@ export namespace RuntimeBuildAdmission {
    * The lock of one request, held by this process until its build is findable.
    *
    * @evidence contracts/common.md#principled-implementation The handle carries the acquired lease, so release retires exactly that generation once.
-   * @evidence contracts/common.md#clear-and-simple-design Three members: ask whether anyone waits, announce the compile, and release.
+   * @evidence contracts/common.md#clear-and-simple-design Two members: ask whether anyone waits, and release.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Release is idempotent so every path that ends a publication can call it without retiring a successor.
    * @evidence contracts/common.md#meaningful-documentation Member comments state when to call them.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
@@ -65,21 +71,6 @@ export namespace RuntimeBuildAdmission {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The listing holds no handle.
      */
     waited(): boolean;
-
-    /**
-     * Announce that this process now compiles, which blocks it: waiters on
-     * another process table see it alive until the release.
-     *
-     * @evidence contracts/common.md#principled-implementation The shared holder renews its signs from its own thread, which a blocked compile cannot stop.
-     * @evidence contracts/common.md#clear-and-simple-design One call at the point where the compile starts; an adoption never pays for it.
-     * @evidence contracts/common.md#prohibited-implementation-shortcuts A renewal that cannot start withdraws the holder's promise instead of failing the build.
-     * @evidence contracts/common.md#meaningful-documentation The summary states when to call it and who needs it.
-     * @evidenceExclude contracts/portability.md#os-neutral-implementation The shared holder owns the native operations.
-     * @evidence contracts/performance.md#efficient-algorithms One thread start for each compiled request.
-     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Showing signs is an effect.
-     * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal ends with the release or the process.
-     */
-    compiling(): void;
 
     /**
      * Release the lock; later calls do nothing.
@@ -252,7 +243,6 @@ function hold(
         return false;
       }
     },
-    compiling: () => LockHolder.sustain(lockDir, lease.generation),
     release: () => {
       if (released) return;
       released = true;

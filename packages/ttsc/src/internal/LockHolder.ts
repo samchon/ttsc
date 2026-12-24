@@ -18,21 +18,28 @@ import { ProcessIdentity } from "./ProcessIdentity";
  *   is free belongs to another process. On Linux the owner record's start time
  *   shows the same.
  * - A waiter on another process table, such as another container on the same
- *   volume, watches the file's modification time. A holder that works for long
- *   renews it from a thread of its own, because a build blocks the main one
- *   ({@link sustain}). The waiter takes the lock only after it has itself seen
- *   no change for {@link SILENCE_MS}. It compares no clocks, and only time
- *   during which it looked counts, so a machine that slept does not end a live
- *   holder.
+ *   volume, watches the file's modification time. The holder's event loop
+ *   renews it. Work that blocks the loop for long renews it from a thread of
+ *   its own if its lock must not be lost ({@link sustain}). The waiter takes the
+ *   lock only after it has itself seen no change for {@link SILENCE_MS}. It
+ *   compares no clocks, and only time during which it looked counts, so a
+ *   machine that slept does not end a live holder.
  *
  * An empty or missing file promises no signs: the holder is an earlier version,
  * or it could not start its thread. Its lock is given up on another process
  * table only once its last trace is {@link UNSIGNED_AGE_MS} old by the clock of
  * the filesystem that holds it.
  *
- * A stopped holder on another process table cannot be told from an ended one.
- * If it continues after its lock was taken, the lock's own fence keeps it from
- * retiring its successor.
+ * A stopped or blocked holder on another process table cannot be told from an
+ * ended one. If it continues after its lock was taken, the lock's own fence
+ * keeps it from retiring its successor.
+ *
+ * A Go plugin build and the deletion of a tree start the thread. The compile of
+ * a `ttsx` run does not, because the thread would take about 14 MiB in every
+ * run that compiles. The price is one duplicate compile, when two containers
+ * share the cache, ask for the same build at once and it takes over
+ * {@link SILENCE_MS}. Both builds are valid, because each run writes files of
+ * its own and publishes them by a rename.
  *
  * @evidence contracts/common.md#principled-implementation Within a process table the kernel answers, by start time or by an exclusively opened file it frees with the process; across tables only the holder's own signs, watched by the waiter itself, end a wait.
  * @evidence contracts/common.md#clear-and-simple-design One file per held generation carries both proofs, and one namespace owns its creation, renewal, observation and removal for the plugin and the dependency lock.
@@ -65,20 +72,20 @@ export namespace LockHolder {
       : {};
 
   /**
-   * Show the first sign for a generation this process has just taken. It
-   * suffices for brief work, so an uncontended lock costs no thread. A holder
-   * that returns to its event loop and keeps the lock is sustained by itself
-   * after {@link SUSTAIN_AFTER_MS}. Failures leave the lock without signs, which
-   * only makes waiters on other process tables wait longer.
+   * Show the first sign for a generation this process has just taken, and renew
+   * it from this thread's event loop until {@link drop}. That suffices for brief
+   * work and for a holder that keeps the lock beside other work, so neither
+   * costs a thread. Failures leave the lock without signs, which only makes
+   * waiters on other process tables wait longer.
    *
    * @param lockDir The lock's directory.
    * @param generation The generation this process holds.
-   * @evidence contracts/common.md#principled-implementation The first sign covers all work shorter than the silence that ends a holder; longer work is sustained by its caller or, with a running event loop, by the timer.
+   * @evidence contracts/common.md#principled-implementation The first sign covers all work shorter than the silence that ends a holder, and the event loop covers a holder that lets it run; work that blocks the loop longer is sustained by its caller or accepts to lose the lock.
    * @evidence contracts/common.md#clear-and-simple-design Create the file, promise signs, and arrange their renewal.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused file leaves no promise behind instead of an unkept one.
-   * @evidence contracts/common.md#meaningful-documentation The prose states what the sign covers, when renewal starts and what a failure costs.
-   * @evidence contracts/portability.md#os-neutral-implementation The exclusive flag is added where the platform has it; creation is exclusive by name everywhere.
-   * @evidence contracts/performance.md#efficient-algorithms One small file and one timer.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what the signs cover, who renews them and what a failure costs.
+   * @evidence contracts/portability.md#os-neutral-implementation The exclusive flag is added where the platform has it; creation is exclusive by name everywhere, and the renewal uses the open descriptor, which no exclusive opening refuses.
+   * @evidence contracts/performance.md#efficient-algorithms One small file, and one change of its times at each interval.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each generation needs its own signs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One descriptor and one unreferenced timer stay until {@link drop}, and end with the process otherwise.
    */
@@ -95,12 +102,16 @@ export namespace LockHolder {
     } catch {
       return;
     }
-    const timer = setTimeout(
-      () => sustain(lockDir, generation),
-      SUSTAIN_AFTER_MS,
-    );
+    const timer = setInterval(() => {
+      try {
+        const now = new Date();
+        fs.futimesSync(descriptor, now, now);
+      } catch {
+        // The next interval tries again.
+      }
+    }, RENEWAL_MS);
     timer.unref();
-    held.set(generation, { descriptor, stop: () => clearTimeout(timer) });
+    held.set(generation, { descriptor, stop: () => clearInterval(timer) });
     try {
       fs.writeSync(descriptor, "signs\n");
     } catch {
@@ -109,16 +120,17 @@ export namespace LockHolder {
   }
 
   /**
-   * Renew the signs of a held generation until {@link drop}. Call it before work
-   * that may block this thread for minutes, such as a build or deleting a large
-   * tree. Does nothing when they are renewed already or were never shown.
+   * Renew the signs of a held generation from a thread of its own until
+   * {@link drop}. Call it before work that may block this thread for minutes and
+   * must not lose its lock, such as a Go plugin build or deleting a large tree.
+   * Does nothing when a thread renews them already or none were shown.
    *
    * @param lockDir The lock's directory.
    * @param generation The generation this process holds.
    * @param start Starts the renewal of a file and returns what ends it, or
    *   `undefined` when no thread may start.
    * @evidence contracts/common.md#principled-implementation Lasting work keeps the promise its file makes; when no thread can start, the promise is withdrawn before the work begins.
-   * @evidence contracts/common.md#clear-and-simple-design The caller that knows its work lasts says so at that place; the renewal replaces the pending timer.
+   * @evidence contracts/common.md#clear-and-simple-design The caller that knows its work lasts says so at that place; the thread replaces the timer.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed start withdraws the promise instead of leaving waiters to misread the silence.
    * @evidence contracts/common.md#meaningful-documentation The prose names the callers and the calls that do nothing.
    * @evidence contracts/portability.md#os-neutral-implementation The renewal and the truncation use Node's own operations.
@@ -211,9 +223,6 @@ export namespace LockHolder {
       : undefined;
   }
 }
-
-/** How long a lock is held before its signs are renewed without being asked. */
-const SUSTAIN_AFTER_MS = 30_000;
 
 /** Renewals a waiter may miss before the silence ends its holder: 24. */
 const RENEWAL_MS = 5_000;
