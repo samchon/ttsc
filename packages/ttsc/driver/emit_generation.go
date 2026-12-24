@@ -89,15 +89,16 @@ func (p *Program) EmitGeneration() (*Program, error) {
 }
 
 // resolveBeforePlugins has the checker resolve on the parsed trees what an emit
-// after the plugins reads.
+// after the plugins reads. Files that no check covers are left to
+// resolveImports, which every emit runs before the plugins.
 func (p *Program) resolveBeforePlugins() {
   options := p.TSProgram.Options()
   if options.NoEmit.IsTrue() || !p.plugins.changesTrees() {
     return
   }
   ctx := context.Background()
-  // A report that ends before the semantic stage checks no file, and the
-  // plugins of a one-shot build then run over unresolved trees too.
+  // A report that ends before the semantic stage checks no file, and a one-shot
+  // build then resolves only what resolveImports does.
   if len(p.TSProgram.GetConfigFileParsingDiagnostics()) != 0 ||
     len(p.TSProgram.GetSyntacticDiagnostics(ctx, nil)) != 0 ||
     len(p.TSProgram.GetProgramDiagnostics()) != 0 ||
@@ -111,6 +112,7 @@ func (p *Program) resolveBeforePlugins() {
       }
     }
     p.TSProgram.GetSemanticDiagnostics(ctx, nil)
+    p.markResolved()
     return
   }
   var files []*shimast.SourceFile
@@ -126,6 +128,7 @@ func (p *Program) resolveBeforePlugins() {
     TargetSourceFiles: files,
     WriteFile:         func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil },
   })
+  p.markResolved()
 }
 
 // resolveReexports has the declaration emitter mark what every re-export names

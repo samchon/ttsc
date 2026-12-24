@@ -212,6 +212,8 @@ Among the first-party utility plugins, `@ttsc/banner` and `@ttsc/strip` declare 
 
 The driver runs these hooks itself; the host binary needs no list of linked packages. `SourcePreamble` applies inside `LoadProgram`. `ApplyProgram` runs once per Program, triggered by the first call to `SourceFiles()` / `SourceFile()` or by any driver emit lane. This includes `EmitWithPluginTransformers`, so hosts using their own transforms still honor linked plugins.
 
+The `Checker` has resolved every import of the project's sources before the first `ApplyProgram` runs, also under `--noCheck`. A hook may therefore rewrite the text of a module specifier in place, and later transforms still read the imported types. Other types are computed when they are first asked for, so a hook that replaces type annotations changes what later transforms see.
+
 `EmitTransform` transforms join the per-file chain after the host's own transforms, in registration order by default. With a file-scoped plan, configured positions set the order. Several positions can use one registration with separate project options and input observations. Calling `ApplyLinkedPlugins()` explicitly remains valid and idempotent.
 
 For a [workspace source](/docs/ttsc/compile#workspace-sources-in-your-output), read `ctx.Cwd`, `ctx.Tsconfig` and `ctx.Entry.Config` in the transform factory. They belong to the selected project. The original source file selects the chain even if an earlier transform replaces its tree. A plugin that also implements `ApplyProgram` or `SourcePreamble` stays on the project-wide path.

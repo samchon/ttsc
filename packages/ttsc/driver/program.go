@@ -388,6 +388,9 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // resolved names the generation whose checked files have their imports
+  // resolved, so that resolveImports skips them. It keeps no Program alive.
+  resolved weak.Pointer[shimcompiler.Program]
   // Linked checks also read external inputs outside the AST generation.
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
@@ -1394,13 +1397,16 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // the half-applied program as if nothing failed.
 // A generation that borrowed trees for read-only checks rejects mutating hooks.
 // Calls from linked analysis hooks return without starting the apply pass.
+// The checker resolves every import of the sources before the first hook runs,
+// so a hook that rewrites a specifier leaves the same types with a check and
+// without one (samchon/ttsc#2911).
 //
 // @evidence contracts/common.md#principled-implementation Completed dispatch success or failure is latched for later serial consumers of that Program; setting applied before callbacks prevents reentrant redispatch without pretending reentry waits for the final outcome.
 // @evidence contracts/common.md#clear-and-simple-design One applied bit and stored error define the once-only transition. A separate analysis guard defers it until an apply consumer asks outside analysis.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. Imports are resolved only for a ProgramPlugin and only in files that no check of this generation covered.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
 func (p *Program) ApplyLinkedPlugins() error {
@@ -1425,6 +1431,9 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
+    if p.plugins.hasProgramPlugins() {
+      p.resolveImports()
+    }
     finish := p.resolveReexports()
     if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
       finish()
@@ -1436,7 +1445,8 @@ func (p *Program) ApplyLinkedPlugins() error {
 // CheckLinkedPlugins runs the linked plugins' analysis outcome for this
 // generation, in order, stopping at the first missing registration or error.
 // A CheckingProgramPlugin answers through CheckProgram and leaves the Program
-// untouched; any other ProgramPlugin runs ApplyProgram. Unlike
+// untouched; any other ProgramPlugin runs ApplyProgram, over sources whose
+// imports the checker resolved before, as ApplyLinkedPlugins has them. Unlike
 // ApplyLinkedPlugins nothing is latched, so a resident host can call it once
 // per watch cycle. When HasMutatingLinkedCheckPlugins is false the Program
 // stays reusable afterwards. A hook can use the Program's source accessors
@@ -1454,8 +1464,11 @@ func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
   }
-  if p.readOnly && p.plugins.hasMutatingCheckPlugins() {
-    return errReadOnlyProgram
+  if p.plugins.hasMutatingCheckPlugins() {
+    if p.readOnly {
+      return errReadOnlyProgram
+    }
+    p.resolveImports()
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -1847,13 +1860,18 @@ func (p *Program) Diagnostics() []Diagnostic {
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
   } else {
+    semantics := reportedSemantics(p.TSProgram)
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
       nil,
       false,
       p.TSProgram.GetBindDiagnostics,
-      reportedSemantics(p.TSProgram),
+      func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
+        // Only a report without an earlier finding gets here.
+        p.markResolved()
+        return semantics(ctx, file)
+      },
     )
   }
   if p.wholeDiagnosticsOf != p.TSProgram {
