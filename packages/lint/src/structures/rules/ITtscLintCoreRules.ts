@@ -197,8 +197,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Require var/let declarations in variable statements to have initializers.
-   * Const declarations and declaration lists in loop headers are outside this
-   * native visit scope.
+   * Ambient declarations and the variables of a loop header are exempt.
    *
    * @reference https://eslint.org/docs/latest/rules/init-declarations
    */
@@ -246,9 +245,10 @@ export interface ITtscLintCoreRules {
    * the names and lets callers pass a subset.
    *
    * Every function-like declaration is checked: function declarations, function
-   * expressions, arrow functions, methods, accessors, and constructors. The
-   * threshold is fixed at three to match the ESLint default; rule options are
-   * deferred.
+   * expressions, arrow functions, methods, accessors, and constructors.
+   * Function types are checked too. A `this: void` parameter does not count.
+   * The threshold is fixed at three to match the ESLint default; rule options
+   * are deferred.
    *
    * @reference https://eslint.org/docs/latest/rules/max-params
    */
@@ -380,11 +380,12 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject conditions whose value can be determined statically, such as `while
-   * (true)` or `if (false)`, in `if`, `while`, `do/while`, `for`, and ternary
+   * (1)` or `if (false)`, in `if`, `while`, `do/while`, `for`, and ternary
    * expressions.
    *
-   * This severity-only native policy exempts literal `while (true)` and omitted
-   * for conditions; it does not expose upstream's checkLoops option.
+   * This severity-only native policy exempts literal `while (true)`, omitted
+   * for conditions and loops that yield; it does not expose upstream's
+   * checkLoops option.
    *
    * @reference https://eslint.org/docs/latest/rules/no-constant-condition
    */
@@ -1116,8 +1117,9 @@ export interface ITtscLintCoreRules {
   "no-unreachable"?: TtscLintRuleSetting;
 
   /**
-   * Reject `return` and `throw` inside a `finally` block, which override any
-   * earlier `return`/`throw` from the corresponding `try`/`catch`.
+   * Reject `return`, `throw`, `break` and `continue` that leave a `finally`
+   * block, which override any earlier `return`/`throw` from the corresponding
+   * `try`/`catch`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-unsafe-finally
    */
@@ -1208,8 +1210,8 @@ export interface ITtscLintCoreRules {
   "no-useless-computed-key"?: TtscLintRuleSetting;
 
   /**
-   * Reject `"a" + "b"` and similar concatenations where every operand is a
-   * literal string.
+   * Reject `"a" + "b"` and similar concatenations where two string or template
+   * literals stand beside one `+` on the same line.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-concat
    */
@@ -1229,7 +1231,8 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject unnecessary escape sequences in strings and regex literals, such as
-   * `"\."` or `/\,/`. Autofixable.
+   * `"\."` or `/\,/`. Autofixable, except where the text without the backslash
+   * would mean something else.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-escape
    */
@@ -1317,6 +1320,9 @@ export interface ITtscLintCoreRules {
    * Reject single-property and single-index variable declarations and
    * assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would
    * replace verbatim.
+   *
+   * Unlike upstream, a string key (`obj["a"]`) and a member of a call result
+   * (`load().a`) are accepted.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-destructuring
    */
@@ -1442,9 +1448,10 @@ export interface ITtscLintCoreRules {
   "sort-keys"?: TtscLintRuleSetting;
 
   /**
-   * Reject direct equality or ordering comparisons against the identifier
-   * `NaN`; use `Number.isNaN` / `isNaN` instead. `valid-typeof` separately
-   * checks the string vocabulary of `typeof` comparisons.
+   * Reject equality or ordering comparisons against `NaN` or `Number.NaN`, also
+   * as `switch (NaN)` and `case NaN`; use `Number.isNaN` / `isNaN` instead.
+   * `valid-typeof` separately checks the string vocabulary of `typeof`
+   * comparisons.
    *
    * @reference https://eslint.org/docs/latest/rules/use-isnan
    */

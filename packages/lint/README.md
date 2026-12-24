@@ -236,7 +236,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`max-lines`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-lines.ts): reject a source file whose total line count exceeds three hundred.
 - [`max-lines-per-function`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-lines-per-function.ts): reject a function that spans more than fifty lines.
 - [`max-nested-callbacks`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-nested-callbacks.ts): reject callback nesting deeper than ten inside a single function.
-- [`max-params`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-params.ts): reject function declarations with more than three parameters.
+- [`max-params`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-params.ts): reject functions and function types with more than three parameters.
 - [`max-statements`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/max-statements.ts): reject function bodies whose statement count exceeds ten.
 - [`no-alert`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-alert.ts): rejects `alert`, `confirm`, and `prompt`.
 - [`no-array-constructor`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-array-constructor.ts): rejects `Array` constructor calls.

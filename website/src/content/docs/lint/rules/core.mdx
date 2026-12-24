@@ -109,7 +109,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-undefined`](#rule-no-undefined): Reject use of the global `undefined` identifier.
 - [`no-unneeded-ternary`](#rule-no-unneeded-ternary): Reject `cond ? true : false` and similar ternaries.
 - [`no-unreachable`](#rule-no-unreachable): Reject statements that no path reaches, such as code after a `return`, an endless loop or a branch that always leaves.
-- [`no-unsafe-finally`](#rule-no-unsafe-finally): Reject `return` and `throw` inside a `finally` block.
+- [`no-unsafe-finally`](#rule-no-unsafe-finally): Reject `return`, `throw`, `break` and `continue` that leave a `finally` block.
 - [`no-unsafe-negation`](#rule-no-unsafe-negation): Reject `!key in obj` and `!a instanceof B`.
 - [`no-unsafe-optional-chaining`](#rule-no-unsafe-optional-chaining): Reject member access or call expressions that chain off an optional chain.
 - [`no-unused-expressions`](#rule-no-unused-expressions): Reject expression statements with no observable effect, like a bare `x;`, `a === b;`, or a tagged template literal statement.
@@ -176,7 +176,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`max-lines`](#rule-max-lines): Reject a source file whose total line count exceeds three hundred.
 - [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function that spans more than fifty lines.
 - [`max-nested-callbacks`](#rule-max-nested-callbacks): Reject callback nesting deeper than ten inside a single function.
-- [`max-params`](#rule-max-params): Reject function declarations whose parameter list grows beyond three.
+- [`max-params`](#rule-max-params): Reject functions and function types whose parameter list grows beyond three.
 - [`max-statements`](#rule-max-statements): Reject function bodies whose statement count exceeds ten.
 - [`object-shorthand`](#rule-object-shorthand): Reject `{ foo: foo }` and similar object-literal shorthand candidates.
 - [`operator-assignment`](#rule-operator-assignment): Prefer compound assignment over the long form.
@@ -421,6 +421,8 @@ function f(left: number | string, right: number | string) {
 
 Reject `for` statements whose update clause moves the counter away from the termination condition, such as `for (let i = 0; i < 10; i--)`. Such loops either never run or never terminate.
 
+The direction of `i += step` is known only when the step is a number literal, signed or not. Unlike upstream, a constant that holds the number is not looked up.
+
 Example:
 
 ```ts
@@ -535,7 +537,7 @@ function take(
 
 ### `init-declarations`
 
-Require every `var` / `let` declaration to be initialized at its declaration site. Ambient declarations and the variables of `for...in` and `for...of` are exempt.
+Require every `var` / `let` declaration to be initialized at its declaration site. Ambient declarations and the variables of a loop header are exempt.
 
 Example:
 
@@ -695,7 +697,7 @@ Reject function declarations whose parameter list grows beyond three.
 
 Long parameter lists are hard to read at the call site because positional arguments lose their names; folding them into an options object recovers the names and lets callers pass a subset.
 
-Every function-like declaration is checked: function declarations, function expressions, arrow functions, methods, accessors, and constructors.
+Every function-like declaration is checked: function declarations, function expressions, arrow functions, methods, accessors, and constructors. Function types are checked too. A `this: void` parameter does not count, because no caller passes it.
 
 The threshold is fixed at three to match the ESLint default; rule options are deferred.
 
@@ -754,7 +756,7 @@ alert("hi");
 
 Reject `Array(...)` and `new Array(...)` constructor calls in favor of array literals.
 
-`Array(n)` and `[n]` behave differently for a single numeric argument, and the array literal is uniformly clearer.
+A call with a single argument is left alone, because `Array(n)` makes `n` empty places while `[n]` holds one number. So is a call with type arguments, such as `new Array<string>()`.
 
 Example:
 
@@ -926,9 +928,9 @@ console.log("hi");
 
 ### `no-constant-condition`
 
-Reject conditions whose value can be determined statically, such as `while (true)` or `if (false)`, in `if`, `while`, `do/while`, `for`, and ternary expressions.
+Reject conditions whose value can be determined statically, such as `while (1)` or `if (false)`, in `if`, `while`, `do/while`, `for`, and ternary expressions.
 
-The default `checkLoops` configuration still permits intentional infinite loops in a few forms; see upstream for the matrix.
+Intentional endless loops stay allowed: `while (true)`, `for (;;)`, and any loop of a generator that yields on its way around.
 
 Example:
 
@@ -1113,7 +1115,7 @@ const o = {
 
 ### `no-duplicate-case`
 
-Reject the same `case` label appearing twice in a `switch`, later duplicates are unreachable.
+Reject the same `case` label appearing twice in a `switch`, later duplicates are unreachable. Labels are compared by their tokens, so spaces, comments and parentheses make no difference.
 
 Example:
 
@@ -2190,7 +2192,7 @@ function f() {
 
 ### `no-script-url`
 
-Reject `javascript:` URLs in string literals, they execute their body as code on browser navigation, and security scanners treat them as an `eval` equivalent.
+Reject `javascript:` URLs in string literals, they execute their body as code on browser navigation, and security scanners treat them as an `eval` equivalent. The text of a tagged template is not checked, since its tag decides what becomes of it.
 
 Example:
 
@@ -2426,7 +2428,7 @@ function afterReturn(): number {
 
 ### `no-unsafe-finally`
 
-Reject `return` and `throw` inside a `finally` block, which override any earlier `return`/`throw` from the corresponding `try`/`catch`.
+Reject `return`, `throw`, `break` and `continue` that leave a `finally` block, which override any earlier `return`/`throw` from the corresponding `try`/`catch`. A `break` or `continue` of a loop inside the block is accepted.
 
 Example:
 
@@ -2640,7 +2642,9 @@ class Empty {
 
 ### `no-useless-escape`
 
-Reject unnecessary escape sequences in strings and regex literals, such as `"\."` or `/\,/`. Autofixable.
+Reject unnecessary escape sequences in strings and regex literals, such as `"\."` or `/\,/`.
+
+The autofix deletes the backslash. It is left out where the rest would read as something else: in a directive such as `"use \strict"`, and in a regex where the freed character would complete a quantifier or an escape, as in `/a{1\,2}/` and `/\x4\a/`.
 
 Example:
 
@@ -2784,7 +2788,7 @@ console.log(x);
 
 ### `prefer-arrow-callback`
 
-Reject `function() { ... }` expressions passed as callback arguments, prefer the arrow form.
+Reject `function() { ... }` expressions passed as callback arguments, prefer the arrow form. A function that reads its own `this`, `arguments`, `new.target` or name is left alone, because an arrow has none of them.
 
 Example:
 
@@ -2840,6 +2844,8 @@ first += 1;
 ### `prefer-destructuring`
 
 Reject single-property and single-index variable declarations and assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would replace verbatim.
+
+Unlike upstream, a string key (`obj["a"]`) and a member of a call result (`load().a`) are accepted.
 
 Example:
 
@@ -2995,7 +3001,7 @@ const s = "hi " + name + "!";
 
 Require an explicit radix argument for `parseInt(str, radix)`. A radix written as a literal must be an integer from 2 to 36.
 
-Without it, `"0123"` parses as decimal or octal depending on the engine.
+Without it, the text decides the base: `"10"` is read as decimal and `"0x10"` as hexadecimal.
 
 Example:
 
@@ -3029,7 +3035,7 @@ Example:
 
 ```ts
 // reports: sort-imports (error)
-import { a, b } from "first";
+import { b, a } from "first";
 ```
 
 <a id="rule-sort-keys"></a>
@@ -3054,7 +3060,7 @@ const unsorted = {
 
 ### `use-isnan`
 
-Require `Number.isNaN` / `isNaN` for `NaN` checks; restrict `typeof` comparisons to the documented strings.
+Require `Number.isNaN` / `isNaN` for `NaN` checks. A comparison with `NaN` or `Number.NaN` has one result for every value, and `switch (NaN)` and `case NaN` never match.
 
 Example:
 
