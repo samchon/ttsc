@@ -11,7 +11,7 @@ import (
 // TestContributorReportRelatedReachesFinding verifies a contributor's
 // ctx.ReportRelated travels through public Context, the contextReporter
 // bridge and engine Context onto Finding.RelatedInformation, and that
-// findingToLSPDiagnostic then renders it as an LSP relatedInformation entry
+// lspPositions.diagnostic then renders it as an LSP relatedInformation entry
 // carrying the finding's own file URI.
 //
 // The adapter bridge is the fragile link: it hides the RelatedReporter extension
@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real public related reporting bounds authored -5..12 coordinates to 0..12, preserves its original message after caller mutation and survives contributor adaptation into one warning finding; LSP rendering preserves file:///virtual/test.ts and line-zero 0..12 related coordinates.
 // @evidence contracts/testing.md#independent-expectations Authored const source, flagged/defined over here messages and manually specified statement byte bounds define expected data independently of both adapters. A literal URI and LSP coordinates strengthen the existing same-file helper comparison.
 // @evidence contracts/testing.md#distinguishing-cases Authored negative start and changed caller location distinguish normalization and copied storage from forwarding aliases; one related entry and literal same-file LSP coordinates distinguish lost enrichment, while semantic guards reject recovered engine errors.
-// @evidence contracts/testing.md#execution-ownership Actual inspected contributor adapter, Engine.Run and findingToLSPDiagnostic run in-process with a registry of the test; no native plugin build, installed CLI, language-server transport or editor participates.
+// @evidence contracts/testing.md#execution-ownership Actual inspected contributor adapter, Engine.Run and lspPositions.diagnostic run in-process with a registry of the test; no native plugin build, installed CLI, language-server transport or editor participates.
 func TestContributorReportRelatedReachesFinding(t *testing.T) {
   contributor := relatedContributor{locations: []rule.RelatedInformation{{Pos: -5, End: 12, Message: "defined over here"}}}
   file := parseTS(t, "const x = 1;\n")
@@ -57,7 +57,7 @@ func TestContributorReportRelatedReachesFinding(t *testing.T) {
     t.Fatalf("related diagnostic or source bounds changed: %+v", findings[0])
   }
 
-  diag := findingToLSPDiagnostic(findings[0])
+  diag := lspPositions{}.diagnostic(findings[0])
   if len(diag.RelatedInformation) != 1 {
     t.Fatalf("render dropped the related location: %+v", diag.RelatedInformation)
   }

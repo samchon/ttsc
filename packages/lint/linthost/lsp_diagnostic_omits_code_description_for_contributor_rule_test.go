@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The test requires the installation to preserve the fixture's explicit AST-only metadata, then the contributor adapter reports its literal ordinary SeverityError finding under the retired name without codeDescription, rejecting recovered failures; the built-in no-alert mapping remains present.
 // @evidence contracts/testing.md#independent-expectations The fixture reports only a constant range, so its metadata must require no checker. A contributor does not own the retired built-in documentation; nil description and the positive built-in URL follow this distinction independently of ledger lookup.
 // @evidence contracts/testing.md#distinguishing-cases A contributor adapter registered under the retired built-in name solid/jsx-uses-vars is run through the Engine; its converted diagnostic must keep that name as its code and have a nil codeDescription, the registry that holds it must link nothing for it, and its link for no-alert must stay non-empty so a globally dead field cannot satisfy the test. The built-in href value itself is asserted elsewhere.
-// @evidence contracts/testing.md#execution-ownership Installs an explicitly AST-only contributor in a registry of the case, runs its engine over a parsed virtual file and converts the finding with findingToLSPDiagnostic; no command dispatch or host process is started.
+// @evidence contracts/testing.md#execution-ownership Installs an explicitly AST-only contributor in a registry of the case, runs its engine over a parsed virtual file and converts the finding with lspPositions.diagnostic; no command dispatch or host process is started.
 func TestLSPDiagnosticOmitsCodeDescriptionForContributorRule(t *testing.T) {
   file := parseTSFile(t, "/virtual/contributor.ts", "export const value = 1;\n")
   contributor := &undocumentedContributorRule{}
@@ -43,7 +43,7 @@ func TestLSPDiagnosticOmitsCodeDescriptionForContributorRule(t *testing.T) {
     t.Fatalf("expected the authored ordinary contributor finding: %+v", finding)
   }
 
-  diagnostic := findingToLSPDiagnostic(findings[0])
+  diagnostic := lspPositions{}.diagnostic(findings[0])
   if diagnostic.Code != contributor.Name() {
     t.Fatalf("diagnostic code = %q, want %q", diagnostic.Code, contributor.Name())
   }

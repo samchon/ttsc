@@ -71,7 +71,7 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
         finding.File.FileName(), finding.Pos, finding.End, want[0], want[1])
     }
 
-    lspRange := lspRangeForFinding(finding)
+    lspRange := lspPositions{}.diagnostic(finding).Range
     if lspRange.Start.Line < 0 || lspRange.Start.Character < 0 ||
       lspRange.End.Line < 0 || lspRange.End.Character < 0 {
       t.Fatalf("negative LSP range for %s: %+v", finding.File.FileName(), lspRange)

@@ -12,6 +12,7 @@ import (
   "net/url"
   "os"
   "path/filepath"
+  "sort"
   "strings"
   "unicode/utf16"
   "unicode/utf8"
@@ -321,11 +322,9 @@ func computeLSPProjectDiagnostics(opts *lspCommandOptions) (*lspProjectDiagnosti
     URI:         fileURL(prog.identity.LogicalConfigPath),
     Diagnostics: []lspDiagnostic{},
   }
+  positions := lspPositions{}
   for _, finding := range prog.runProjectCycle(engine).finalize() {
-    publication.Diagnostics = append(
-      publication.Diagnostics,
-      findingToLSPDiagnostic(finding),
-    )
+    publication.Diagnostics = append(publication.Diagnostics, positions.diagnostic(finding))
   }
   return publication, 0
 }
@@ -342,8 +341,9 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
     return lspDiagnosticsResult{}, code
   }
   result := lspDiagnosticsResult{Document: []lspDiagnostic{}}
+  positions := lspPositions{}
   for _, finding := range filterFindingsForPath(found.lint, mustFilePathFromURI(opts.uri)) {
-    result.Document = append(result.Document, findingToLSPDiagnostic(finding))
+    result.Document = append(result.Document, positions.diagnostic(finding))
   }
   if prog != nil && prog.projectCycle != nil && len(prog.projectCycle.results.byName) > 0 {
     publication := &lspProjectDiagnostics{
@@ -351,7 +351,7 @@ func computeLSPDiagnostics(opts *lspCommandOptions) (lspDiagnosticsResult, int) 
       Diagnostics: []lspDiagnostic{},
     }
     for _, finding := range prog.projectCycle.findings {
-      publication.Diagnostics = append(publication.Diagnostics, findingToLSPDiagnostic(finding))
+      publication.Diagnostics = append(publication.Diagnostics, positions.diagnostic(finding))
     }
     result.Project = publication
   }
@@ -702,25 +702,25 @@ func filterFindingsForPath(findings []*Finding, target string) []*Finding {
   return out
 }
 
-func findingToLSPDiagnostic(finding *Finding) lspDiagnostic {
+func (p lspPositions) diagnostic(finding *Finding) lspDiagnostic {
   return lspDiagnostic{
-    Range:              lspRangeForFinding(finding),
+    Range:              p.span(finding.File, finding.Pos, finding.End),
     Severity:           lspSeverity(finding.Severity),
     Code:               finding.Rule,
     CodeDescription:    lspCodeDescriptionForRule(finding.Rule),
     Source:             "@ttsc/lint",
     Message:            finding.Message,
     Tags:               lspDiagnosticTags(finding.Tags),
-    RelatedInformation: lspRelatedInformationForFinding(finding),
+    RelatedInformation: p.relatedInformation(finding),
   }
 }
 
-// lspRelatedInformationForFinding renders the finding's related locations. Each
-// location lives in the finding's own file, so it resolves the byte ranges
-// against that file's text and stamps the file's URI onto every entry. Returns
-// nil for a finding with no related locations, keeping the omitempty field
-// absent rather than an empty array.
-func lspRelatedInformationForFinding(finding *Finding) []lspRelatedInformation {
+// relatedInformation renders the finding's related locations. Each location
+// lives in the finding's own file, so it resolves the byte ranges against that
+// file's text and stamps the file's URI onto every entry. Returns nil for a
+// finding with no related locations, keeping the omitempty field absent rather
+// than an empty array.
+func (p lspPositions) relatedInformation(finding *Finding) []lspRelatedInformation {
   if finding == nil || len(finding.RelatedInformation) == 0 || finding.File == nil {
     return nil
   }
@@ -729,11 +729,8 @@ func lspRelatedInformationForFinding(finding *Finding) []lspRelatedInformation {
   for _, item := range finding.RelatedInformation {
     out = append(out, lspRelatedInformation{
       Location: lspLocation{
-        URI: uri,
-        Range: lspRange{
-          Start: sourceFileLSPPosition(finding.File, item.Pos),
-          End:   sourceFileLSPPosition(finding.File, item.End),
-        },
+        URI:   uri,
+        Range: p.span(finding.File, item.Pos, item.End),
       },
       Message: item.Message,
     })
@@ -760,13 +757,6 @@ func lspDiagnosticTags(tags []publicrule.DiagnosticTag) []int {
     return nil
   }
   return out
-}
-
-func lspRangeForFinding(finding *Finding) lspRange {
-  return lspRange{
-    Start: sourceFileLSPPosition(finding.File, finding.Pos),
-    End:   sourceFileLSPPosition(finding.File, finding.End),
-  }
 }
 
 func lspSeverity(severity Severity) int {
@@ -824,11 +814,12 @@ func lspSuggestionCodeActions(
 ) []lspCodeAction {
   actions := make([]lspCodeAction, 0)
   sourceHashes := make(map[*shimast.SourceFile]string)
+  positions := lspPositions{}
   for _, finding := range findings {
     if finding == nil || finding.File == nil || len(finding.Suggestions) == 0 {
       continue
     }
-    if !lspRangesOverlap(requestedRange, lspRangeForFinding(finding)) {
+    if !lspRangesOverlap(requestedRange, positions.span(finding.File, finding.Pos, finding.End)) {
       continue
     }
     sourceHash, ok := sourceHashes[finding.File]
@@ -993,12 +984,10 @@ func lspWorkspaceEditForSuggestion(opts *lspCommandOptions) (*lspWorkspaceEdit, 
       return nil, 0
     }
     edits := make([]lspTextEdit, 0, len(selected))
+    positions := lspPositions{}
     for _, edit := range selected {
       edits = append(edits, lspTextEdit{
-        Range: lspRange{
-          Start: sourceFileLSPPosition(finding.File, edit.Pos),
-          End:   sourceFileLSPPosition(finding.File, edit.End),
-        },
+        Range:   positions.span(finding.File, edit.Pos, edit.End),
         NewText: edit.Text,
       })
     }
@@ -1793,27 +1782,39 @@ func byteOffsetToLSPPosition(text string, offset int) lspPosition {
   return lspPosition{Line: line, Character: character}
 }
 
-// sourceFileLSPPosition reuses the compiler's immutable line map across a
-// finding's primary/related ranges and suggestion edits. Nil source identity
-// keeps the existing project-wide zero position.
+// lspPositions converts the offsets of findings for one request, by where the
+// editor's lines of each file start.
 //
-// That map also breaks lines at U+2028 and U+2029, so text with one of them before
-// the offset is walked instead. Such text is rare, and looking for it costs less
-// than a walk of every text.
-func sourceFileLSPPosition(file *shimast.SourceFile, offset int) lspPosition {
+// The compiler's line map also breaks lines at U+2028 and U+2029, so the starts
+// behind those are left out. That is asked once per file, because a request
+// converts several offsets for every finding.
+type lspPositions map[*shimast.SourceFile][]int
+
+// at answers as byteOffsetToLSPPosition does for the whole text, and reads the
+// line of offset alone. A finding without a file stays at the zero position.
+func (p lspPositions) at(file *shimast.SourceFile, offset int) lspPosition {
   if file == nil {
     return lspPosition{}
   }
-  if offset < 0 {
-    offset = 0
-  } else if offset > len(file.Text()) {
-    offset = len(file.Text())
+  text := file.Text()
+  offset = min(max(offset, 0), len(text))
+  starts, known := p[file]
+  if !known {
+    for _, start := range shimscanner.GetECMALineStarts(file) {
+      if before := text[:start]; !strings.HasSuffix(before, "\u2028") && !strings.HasSuffix(before, "\u2029") {
+        starts = append(starts, int(start))
+      }
+    }
+    p[file] = starts
   }
-  if before := file.Text()[:offset]; strings.Contains(before, "\u2028") || strings.Contains(before, "\u2029") {
-    return byteOffsetToLSPPosition(file.Text(), offset)
-  }
-  line, character := shimscanner.GetECMALineAndUTF16CharacterOfPosition(file, offset)
-  return lspPosition{Line: line, Character: int(character)}
+  line := sort.SearchInts(starts, offset+1) - 1
+  position := byteOffsetToLSPPosition(text[starts[line]:], offset-starts[line])
+  position.Line += line
+  return position
+}
+
+func (p lspPositions) span(file *shimast.SourceFile, pos, end int) lspRange {
+  return lspRange{Start: p.at(file, pos), End: p.at(file, end)}
 }
 
 func writeJSONWithIO(stdout, stderr io.Writer, value any) int {
