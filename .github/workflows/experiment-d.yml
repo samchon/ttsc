@@ -1,0 +1,156 @@
+name: experiment-d
+
+# Temporary, not for merging. It runs only when a push changes this file.
+on:
+  push:
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-d.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # Which process and which change raised the peak of `ttsx` with the strip
+  # plugin and nothing changed on Linux: 216.5 MiB at 1dc7bbf25 (job
+  # 159451061542, n=3) and 221.2 at de05ee625 (job 159509451665, n=9). Of what
+  # this command runs, only the packer and the paths changed between them.
+  strip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TTSC_BENCH_RELEASE: 0.41.2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      # Before the build, so that a wrong probe costs none.
+      - run: pnpm --dir benchmarks/performance run check
+      - run: pnpm run build --host
+      - name: Build the launcher of each state
+        run: |
+          paths=packages/ttsc/src/internal/pathIdentity/resolveFilesystemPath.ts
+          packer=packages/ttsc/build/pack.cjs
+          keep() { cp -a packages/ttsc/lib "$RUNNER_TEMP/lib-$1"; git checkout HEAD -- packages/ttsc/src packages/ttsc/build; }
+          keep now
+          git show 88f01cb84^:"$paths" > "$paths"
+          pnpm --filter ttsc run build
+          keep paths
+          git show 1dc7bbf25:"$packer" > "$packer"
+          pnpm --filter ttsc run build
+          keep pack
+          git rm -rq --cached packages/ttsc/src packages/ttsc/build
+          rm -rf packages/ttsc/src packages/ttsc/build
+          git checkout 1dc7bbf25 -- packages/ttsc/src packages/ttsc/build
+          pnpm --filter ttsc run build
+          cp -a packages/ttsc/lib "$RUNNER_TEMP/lib-before"
+          # The installation packs the current state and measures its sources.
+          git reset -q --hard HEAD
+          rm -rf packages/ttsc/lib
+          cp -a "$RUNNER_TEMP/lib-now" packages/ttsc/lib
+          git status --short
+          for state in paths pack before; do
+            if diff -rq "$RUNNER_TEMP/lib-now" "$RUNNER_TEMP/lib-$state"; then echo "$state is the current state"; exit 1; fi
+          done
+      - working-directory: benchmarks/performance
+        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/strip.ts "$RUNNER_TEMP" 30 10
+
+  # The follower of the benchmark's memory on macOS (#2910): it counts no page
+  # that a process returned, knows when each process started, and costs the
+  # measured command no more than the one that started `ps` for each table.
+  footprint:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      READER: benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.macos.c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir benchmarks/performance run check
+      - name: Follow a process that returned its memory
+        run: node --experimental-strip-types --import ./config/register-typescript-loader.mjs benchmarks/performance/src/experiment-d/footprint.ts returned
+      - name: Refuse the resident memory in place of the footprint
+        run: |
+          cp "$READER" "$RUNNER_TEMP/reader.c"
+          sed -i '' 's/usage\.ri_phys_footprint/usage.ri_resident_size/' "$READER"
+          if cmp -s "$READER" "$RUNNER_TEMP/reader.c"; then echo "the fault changed nothing"; exit 1; fi
+          if node --experimental-strip-types --import ./config/register-typescript-loader.mjs benchmarks/performance/src/experiment-d/footprint.ts returned > "$RUNNER_TEMP/log" 2>&1; then echo "the probe accepts it"; exit 1; fi
+          cat "$RUNNER_TEMP/log"
+          grep -q "does not count the footprint" "$RUNNER_TEMP/log"
+          cp "$RUNNER_TEMP/reader.c" "$READER"
+      - name: What following costs a command
+        if: ${{ !cancelled() }}
+        run: |
+          git show 661b41525:benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts > benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemoryBefore.ts
+          node --experimental-strip-types --import ./config/register-typescript-loader.mjs benchmarks/performance/src/experiment-d/footprint.ts cost packages/ttsc/node_modules/.bin/tsc packages/ttsc/tsconfig.json
+
+  # The test of the tables fails without each part of their reader.
+  tables:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FOLLOWER: benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter ttsc run build
+      - name: Run the test on the repair and on each fault
+        run: |
+          cp "$FOLLOWER" "$RUNNER_TEMP/follower.ts"
+          run() { pnpm --filter @ttsc/test-ttsc start --include=benchmark_memory > "$RUNNER_TEMP/log" 2>&1; }
+          refuse() {
+            echo "=== $1"
+            if cmp -s "$FOLLOWER" "$RUNNER_TEMP/follower.ts"; then echo "the fault changed nothing"; exit 1; fi
+            if run; then echo "the test accepts it"; exit 1; fi
+            cat "$RUNNER_TEMP/log"
+            # A file that does not load proves nothing.
+            grep -q "strictly deep-equal" "$RUNNER_TEMP/log"
+            cp "$RUNNER_TEMP/follower.ts" "$FOLLOWER"
+          }
+          echo "=== repaired"
+          run || { cat "$RUNNER_TEMP/log"; exit 1; }
+          cat "$RUNNER_TEMP/log"
+          sed -i 's/^          started: started!,$/          started: 0,/' "$FOLLOWER"
+          refuse "no start, as with ps"
+          sed -i 's/^      const lines: string\[\] = (rest + chunk)/      const lines: string[] = chunk/' "$FOLLOWER"
+          refuse "a forgotten beginning of a line"
+          sed -i '/^          table = \[\];$/d' "$FOLLOWER"
+          refuse "a table that holds the last one too"
+          sed -i 's/if (line\.trim() === "\.")/if (line === ".")/' "$FOLLOWER"
+          refuse "no end of a table on Windows"
+      - name: Print what the formatter would change
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm exec prettier --write "tests/test-ttsc/src/features/utility/test_benchmark_memory*.ts" "benchmarks/performance/src/TtscBenchmarkPerformanceRelease*.ts" benchmarks/performance/src/structures/ITtscBenchmarkPerformanceRelease.ts benchmarks/performance/README.md
+          git --no-pager diff --exit-code
