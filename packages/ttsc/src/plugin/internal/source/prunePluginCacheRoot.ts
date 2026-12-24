@@ -535,6 +535,10 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
  * process killed after the rename leaves has the name of an unpublished
  * candidate and ends as one (`removeLockLeftovers`).
  *
+ * The file that proves this holder alive stays open until the root is aside.
+ * Closed earlier, it told a build that the holder had ended, and the build took
+ * the key over right before the rename moved it away (samchon/ttsc#2909).
+ *
  * Two checks follow the acquisition, and neither covers the other. The first
  * sees a build that took and released the key since the look before it. The
  * second sees that the key itself was lost. While this process can be proven
@@ -577,13 +581,16 @@ function removeUnusedLockRoot(
       ) !== lease.generation
     )
       return;
-    // Windows moves no directory with an open file in it, and a scoped task
-    // cannot forget a root that is gone.
-    LockHolder.drop(protocolRoot, lease.generation);
-    SourceNativeRetirement.forget(protocolRoot, lease.generation);
-    const aside = `${protocolRoot}.candidate-${lease.generation}`;
+    const { generation } = lease;
+    const aside = `${protocolRoot}.candidate-${generation}`;
+    // Windows moves no directory with an open file in it. There the open file
+    // of a build that took the key over refuses the rename.
+    if (process.platform === "win32") LockHolder.drop(protocolRoot, generation);
+    // A scoped task cannot forget a root that is gone.
+    SourceNativeRetirement.forget(protocolRoot, generation);
     fs.renameSync(protocolRoot, aside);
     lease = null;
+    LockHolder.drop(aside, generation);
     fs.rmSync(aside, { force: true, recursive: true });
   } catch {
     // Left for a later pass.
