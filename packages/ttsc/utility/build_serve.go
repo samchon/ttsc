@@ -5,6 +5,7 @@ import (
   "io"
   "os"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
@@ -42,6 +43,8 @@ func (s *checkServeState) emit(opts hostOptions, prog *driver.Program, diags []d
     return 2
   }
   defer generation.Close()
+  // The generation resolved the imports again, over the disk as it is by now.
+  s.missed = shimcompiler.TargetsMissedBy(prog.TSProgram, generation.TSProgram)
   response.Telemetry.CheckedFiles += generation.CheckedFiles()
   status := emitProgram(opts, generation, s.entries, diags)
   response.reportHostInputs(generation)

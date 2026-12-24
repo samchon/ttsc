@@ -353,6 +353,9 @@ type residentDisk struct {
   asked []string
   // overtaken holds the text a file gets right after it was read next.
   overtaken map[string]string
+  // missing is a file that is listed and read, and gone whenever a resolution
+  // asks for it.
+  missing string
 }
 
 func (d *residentDisk) note(act, name string) {
@@ -399,7 +402,7 @@ func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity {
 func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
   d.note("ask", file.AsString())
   _, ok := d.find(file.AsString())
-  return ok
+  return ok && file.AsString() != d.missing
 }
 
 func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {

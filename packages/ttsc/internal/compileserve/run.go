@@ -26,8 +26,8 @@ type request struct {
   Changed    []string `json:"changed,omitempty"`
   External   []string `json:"external,omitempty"`
   Complete   bool     `json:"complete,omitempty"`
-  // Candidates asks, in place of a compile, whether the held Program has other
-  // texts of these absolute paths than the disk (samchon/ttsc#2881).
+  // Candidates asks, in place of a compile, whether the held Program read these
+  // absolute paths otherwise than the disk has them (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
   // Lookups asks, in place of a compile, where the compiler looks for what the
   // held Program could not resolve (samchon/ttsc#2895).
@@ -102,9 +102,10 @@ type state struct {
 // It reads one JSON request per line and writes one JSON answer per request.
 // Every request is declined when this program holds the compiler of another
 // commit, and so is a command it cannot answer as the compiler would. A request
-// with candidates compiles nothing and compares the held texts of those paths
-// with the disk. One with lookups compiles nothing either and says where the
-// compiler looks for what the last compile left unresolved. One with leave
+// with candidates compiles nothing and compares the held texts of those paths,
+// and the imports of them, with the disk. One with lookups compiles nothing
+// either and says where the compiler looks for what the last compile left
+// unresolved. One with leave
 // answers the held state, which the first compile of another process takes, so
 // that this one can end. Exit status 2 reports wrong arguments or a failed
 // stream; a failed compile travels in its answer.
@@ -283,9 +284,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   }
 }
 
-// membership answers moved when the held Program has another text of a candidate
-// than the disk, and same when it has none. A path outside the Program is
-// unknown: this host cannot say whether another load would have it.
+// membership answers moved when the held Program read a candidate otherwise than
+// the disk has it, and same when it read all of them so. A path outside the
+// Program is unknown: this host cannot say whether another load would have it.
 func (s *state) membership(candidates []string) string {
   if s.compilation == nil {
     return "unknown"

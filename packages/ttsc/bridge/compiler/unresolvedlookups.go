@@ -60,31 +60,16 @@ func UnresolvedLookupsOf(program *Program, disk innervfs.FS) UnresolvedLookups {
       // Every task of one Program shares its options and its references.
       options := task.compilerOptions.Clone()
       options.TraceResolution = innercore.TSTrue
-      resolver = module.NewResolver(module.ResolverOptions{
-        Host:            resolutionHost{filesystem: task.projectReferences.filesystem(disk), currentDirectory: task.currentDirectory},
-        CompilerOptions: options,
-        ContentMappers:  task.contentMappers,
-      })
+      resolver = task.resolver(disk, options)
     }
-    var trace []module.DiagAndArgs
-    var resolved string
-    if task.Kind == ProgramResolutionKindTypeReference {
-      resolution, steps := resolver.ResolveTypeReferenceDirective(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
-      trace, resolved = steps, resolution.ResolvedFileName.AsString()
-    } else {
-      resolution, steps, _ := resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
-      trace = steps
-      if resolution != nil {
-        resolved = resolution.ResolvedFileName.AsString()
-      }
-    }
+    resolved, trace := task.resolve(resolver)
     for _, step := range trace {
       found.Lines = append(found.Lines, step.Message.Localize(locale.Default, step.Args...))
     }
     // An import whose JavaScript file is gone finds nothing. The place it was
     // looked for in is among the lines.
-    if resolved != "" && resolved != task.ResolvedFile.AsString() {
-      found.Files = append(found.Files, resolved)
+    if resolved != nil && resolved.ResolvedFileName != task.ResolvedFile {
+      found.Files = append(found.Files, resolved.ResolvedFileName.AsString())
     }
   }
   missing := func(reported []*innerast.Diagnostic) {
