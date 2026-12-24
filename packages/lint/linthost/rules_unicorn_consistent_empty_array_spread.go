@@ -10,8 +10,8 @@
 // when one of the two branches is an array literal and the other one is
 // visibly no array, such as a string, a number or an object literal. A name
 // or a call may well be an array, so `cond ? [x] : xs` passes. Upstream reports
-// only `''` beside an array and `[]` beside a string. The diagnostic anchors on
-// the spread so the editor highlights both the `...` and the ternary.
+// only an empty string beside an array and `[]` beside a string. The diagnostic
+// anchors on the spread so the editor highlights both the `...` and the ternary.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-empty-array-spread.md
 package linthost
 

@@ -88,8 +88,9 @@ export function notifyWatchInputs(
   }
   const spell = hostSpelling(state.project, file);
   const local: TtscWatchInput[] = [];
-  const membership =
-    hooks.membership ? projectMembershipInput(cached) : undefined;
+  const membership = hooks.membership
+    ? projectMembershipInput(cached)
+    : undefined;
   if (membership !== undefined) local.push(membership);
   for (const input of routedInputs)
     local.push({ ...input, file: spell(input.file) });

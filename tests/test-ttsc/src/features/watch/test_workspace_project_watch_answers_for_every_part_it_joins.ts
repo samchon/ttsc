@@ -26,9 +26,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    differs only in its files refreshes the watch alone.
  * 4. A part that may have missed a change withdraws the completeness of every
  *    later batch, and the project is checked in every later cycle, also in one
- *    without a change of it (samchon/ttsc#2991). Closing, waiting, the questions for a resident session and a
- *    terminal failure reach the part or the owner they are for. A session is
- *    asked nothing after a check that ran once in its place.
+ *    without a change of it (samchon/ttsc#2991). Closing, waiting, the
+ *    questions for a resident session and a terminal failure reach the part or
+ *    the owner they are for. A session is asked nothing after a check that ran
+ *    once in its place.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.

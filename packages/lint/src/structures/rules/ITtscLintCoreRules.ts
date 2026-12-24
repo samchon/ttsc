@@ -126,9 +126,9 @@ export interface ITtscLintCoreRules {
    * automatic edits.
    *
    * The rule reads the types and also leaves brackets where a dot does not
-   * compile: a `private` or `protected` member out of its reach, a key that only
-   * an index signature gives while `noPropertyAccessFromIndexSignature` is on,
-   * and a key that the type does not have.
+   * compile: a `private` or `protected` member out of its reach, a key that
+   * only an index signature gives while `noPropertyAccessFromIndexSignature` is
+   * on, and a key that the type does not have.
    *
    * @reference https://eslint.org/docs/latest/rules/dot-notation
    */
@@ -773,8 +773,8 @@ export interface ITtscLintCoreRules {
   "no-magic-numbers"?: TtscLintRuleSetting;
 
   /**
-   * Reject regex character classes that spell one visible character with several
-   * code points, because the class matches each part alone.
+   * Reject regex character classes that spell one visible character with
+   * several code points, because the class matches each part alone.
    *
    * The rule finds a character beyond U+FFFF without the `u` or `v` flag, a
    * letter with a combining accent, an emoji with a skin tone, a national flag,
@@ -1121,14 +1121,14 @@ export interface ITtscLintCoreRules {
   "no-unneeded-ternary"?: TtscLintRuleSetting;
 
   /**
-   * Reject statements that no path reaches. The statement before them ends every
-   * path: a `return`, `throw`, `break` or `continue`, a branch or `switch` that
-   * leaves on every path, or an endless loop.
+   * Reject statements that no path reaches. The statement before them ends
+   * every path: a `return`, `throw`, `break` or `continue`, a branch or
+   * `switch` that leaves on every path, or an endless loop.
    *
-   * The rule reads the statement lists of files, namespaces, blocks and `switch`
-   * clauses, and reports each dead region once. Hoistable function declarations
-   * following the end are exempt because they are hoisted above the unreachable
-   * point.
+   * The rule reads the statement lists of files, namespaces, blocks and
+   * `switch` clauses, and reports each dead region once. Hoistable function
+   * declarations following the end are exempt because they are hoisted above
+   * the unreachable point.
    *
    * @reference https://eslint.org/docs/latest/rules/no-unreachable
    */
@@ -1201,9 +1201,9 @@ export interface ITtscLintCoreRules {
    * conservative baseline only fires on two syntactically adjacent `x =
    * <expr>;` statements where the left-hand sides are the same bare identifier
    * and the second statement's right-hand side does not reference `x` itself —
-   * almost always a leftover from refactoring. If that side calls or awaits, `x`
-   * must also be a variable of the same function that no nested function uses,
-   * outside any `try`.
+   * almost always a leftover from refactoring. If that side calls or awaits,
+   * `x` must also be a variable of the same function that no nested function
+   * uses, outside any `try`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-assignment
    */
@@ -1226,8 +1226,8 @@ export interface ITtscLintCoreRules {
   "no-useless-catch"?: TtscLintRuleSetting;
 
   /**
-   * Reject computed property keys whose expression is a string or number literal
-   * (`{ ["foo"]: 1 }`).
+   * Reject computed property keys whose expression is a string or number
+   * literal (`{ ["foo"]: 1 }`).
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-computed-key
    */
@@ -1312,8 +1312,8 @@ export interface ITtscLintCoreRules {
    * favor of `{ foo }`. Autofixable except for comment loss, which is offered
    * as a suggestion. The colon-form `__proto__` prototype setter is excluded.
    *
-   * `{ foo: function () {} }` is rejected in favor of the method `{ foo() {} }`,
-   * as a suggestion only, because `new` cannot call a method.
+   * The method `{ foo() {} }` is preferred to `{ foo: function () {} }`, but
+   * only as a suggestion, because `new` cannot call a method.
    *
    * @reference https://eslint.org/docs/latest/rules/object-shorthand
    */

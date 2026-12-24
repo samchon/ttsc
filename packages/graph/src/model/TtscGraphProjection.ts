@@ -68,7 +68,8 @@ export namespace TtscGraphProjection {
    * Synthesis borrows nested facts synchronously and changes only new outer
    * records. Final recursive copying detaches those facts before freezing or
    * exposing the result, because a caller can still change its dump. The rows
-   * of the resident store are frozen, so create and advance share them instead.
+   * of the resident store are frozen, so create and advance share them
+   * instead.
    *
    * @evidence contracts/common.md#principled-implementation Readonly borrowed synthesis inputs preserve caller ownership; only fresh outer records change, and final recursive copying isolates every nested record before freezing and publication.
    * @evidence contracts/common.md#clear-and-simple-design Cold models and invalidated components use the same synthesis implementation.

@@ -22,9 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Read a source with many relative imports: each located name takes less than
  *    twice its characters, since a path the runtime joined refers to every
  *    folder it was joined of (samchon/ttsc#2903).
- * 4. Scan a checked source with 1,000 imports, each of which the compiler
- *    reports: nothing of them stays, and they are named once no check reports
- *    them any more (samchon/ttsc#2895).
+ * 4. Scan a checked source with 1,000 imports, each of which the compiler reports:
+ *    nothing of them stays, and they are named once no check reports them any
+ *    more (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limits follow from the size of one text and from the length of one path.

@@ -730,8 +730,8 @@ export namespace WorkspaceProjectWatch {
     /**
      * A delegated project changed; run another cycle.
      *
-     * @param change What its watch heard, when that asks for the cycle. It tells
-     *   when the wait of the batch began.
+     * @param change What its watch heard, when that asks for the cycle. It
+     *   tells when the wait of the batch began.
      * @evidence contracts/common.md#principled-implementation Called for a project watch's notification, a stale workspace-ownership input a resident check reported, or a differing second check.
      * @evidence contracts/common.md#clear-and-simple-design The launcher's trigger already coalesces requests into one cycle.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Every observed change is forwarded; none is dropped as redundant here.

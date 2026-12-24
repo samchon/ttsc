@@ -222,10 +222,10 @@ type Proxy struct {
   // the notification upstream, and must never wait on a publication.
   diagnosticsMu sync.Mutex
 
-  upstreamDiagnostics         map[string]cachedDiagnostics
-  pluginDiagnostics           map[string]cachedDiagnostics
-  projectDiagnostics          cachedDiagnostics
-  projectDiagnosticsURI       string
+  upstreamDiagnostics   map[string]cachedDiagnostics
+  pluginDiagnostics     map[string]cachedDiagnostics
+  projectDiagnostics    cachedDiagnostics
+  projectDiagnosticsURI string
   // upstreamSpellings holds the address the editor knows each configuration by
   // that upstream names in another way. See shownURILocked.
   upstreamSpellings           map[string]string

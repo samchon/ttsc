@@ -10,15 +10,16 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * retries; one that arrives second sees the lease and yields. That ordering
  * closes the scan/start race without serializing independent Go builds.
  *
- * A cache the caller selected is never collected, so its builds publish nothing.
+ * A cache the caller selected is never collected, so its builds publish
+ * nothing.
  *
  * The protection assumes the coordination heartbeat stays within its freshness
- * grace; a later suspension or refresh failure is not process-absence proof. The
- * lease covers the synchronous callback invocation, not later asynchronous work
- * it might return. Finish requests refresher shutdown and record cleanup; this
- * synchronous function does not join termination or guarantee native removal.
- * An opted-in asynchronous owner joins tracked heartbeat exit/close and
- * receives termination failures after this operation unwinds. Scoped
+ * grace; a later suspension or refresh failure is not process-absence proof.
+ * The lease covers the synchronous callback invocation, not later asynchronous
+ * work it might return. Finish requests refresher shutdown and record cleanup;
+ * this synchronous function does not join termination or guarantee native
+ * removal. An opted-in asynchronous owner joins tracked heartbeat exit/close
+ * and receives termination failures after this operation unwinds. Scoped
  * cancellation checks admission and callback completion and interrupts
  * contention sleeps. Every acquired record still requests finish before
  * cancellation leaves this operation.

@@ -16,10 +16,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * program was never recorded (samchon/ttsc#2897). Only a recorded `ttsx` build
  * reads that order, so a plain `ttsc` launch must not wait for it.
  *
- * 1. Open the first store of a project without a cache, as a plain launch does.
- *    It creates the folders and waits for none.
- * 2. Open an ordered store. It waits once, for the folders of the first store
- *    and before it minted anything of its own.
+ * 1. Open the first store of a project without a cache, as a plain launch does. It
+ *    creates the folders and waits for none.
+ * 2. Open an ordered store. It waits once, for the folders of the first store and
+ *    before it minted anything of its own.
  * 3. Compare the stamps of the project's folder with the reference of its device.
  * 4. Open both kinds again: they find their folders and wait for none.
  * 5. In a second project, let the ordered store create the folders itself. It

@@ -50,11 +50,11 @@ export namespace DependencyBuildAdmission {
    * for native calls, building or retirement.
    *
    * The build blocks this process and shows no sign of life meanwhile, because
-   * the thread for it would take about 14 MiB in every run that builds. When two
-   * containers share the cache, ask for the same build at once and it takes over
-   * two minutes, the second one therefore takes the lock and builds it as well.
-   * Each publishes a generation of its own and releases only its own lease, so
-   * either build may end last.
+   * the thread for it would take about 14 MiB in every run that builds. When
+   * two containers share the cache, ask for the same build at once and it takes
+   * over two minutes, the second one therefore takes the lock and builds it as
+   * well. Each publishes a generation of its own and releases only its own
+   * lease, so either build may end last.
    *
    * @evidence contracts/common.md#principled-implementation Cache validation precedes acquisition and repeats after ownership; retirement receives only an inspected abandoned generation and release receives only this contender's acquired lease.
    * @evidence contracts/common.md#clear-and-simple-design This operation owns admission, budget, cache rechecks and lease lifecycle; wait owns passive observation and runHoldingLock owns release error handling.

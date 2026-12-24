@@ -1167,8 +1167,8 @@ export interface ITtscLintUnicornRules {
 
   /**
    * Prefer `switch` over chains of three or more `if` / `else if` branches
-   * comparing the same discriminant by `===` with a string or number literal.
-   * A discriminant with a call is ignored.
+   * comparing the same discriminant by `===` with a string or number literal. A
+   * discriminant with a call is ignored.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-switch.md
    */

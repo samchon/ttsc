@@ -23,8 +23,8 @@ import { FakeRecursiveWatch } from "../../internal/FakeRecursiveWatch";
  * 4. End the native watch with an error: every watch hears it once. Each opens its
  *    directory again from there, and a second native watch serves them.
  * 5. Close the watches that failed and deliver an event on the ended native watch:
- *    the new watches stay open and hear nothing. The announced loss reaches each
- *    of them.
+ *    the new watches stay open and hear nothing. The announced loss reaches
+ *    each of them.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual registry and binding serve real subscriptions over an injected native watch, and what each one hears is compared.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes which directories an event concerns, and the injected watch counts what was opened and closed.

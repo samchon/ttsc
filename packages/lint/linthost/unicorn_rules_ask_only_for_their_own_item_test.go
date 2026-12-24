@@ -145,8 +145,8 @@ func TestUnicornRulesAskOnlyForTheirOwnItem(t *testing.T) {
   }
 
   for source, want := range map[string]string{
-    "function outer(curr) { return function inner(cur) { return [curr, cur]; }; }\n":                          "function outer(current) { return function inner(current_) { return [current, current_]; }; }\n",
-    "function outer(curr) { f(curr); return function inner(cur) { return cur; }; }\n":                         "function outer(current) { f(current); return function inner(current) { return current; }; }\n",
+    "function outer(curr) { return function inner(cur) { return [curr, cur]; }; }\n":                           "function outer(current) { return function inner(current_) { return [current, current_]; }; }\n",
+    "function outer(curr) { f(curr); return function inner(cur) { return cur; }; }\n":                          "function outer(current) { f(current); return function inner(current) { return current; }; }\n",
     "function outer() { function inner(cur) { return [cur, curr]; } const curr = 1; return [inner, curr]; }\n": "function outer() { function inner(current) { return [current, current_]; } const current_ = 1; return [inner, current_]; }\n",
   } {
     assertFixSnapshot(t, unicornPreventAbbreviationsRuleName, source, want)

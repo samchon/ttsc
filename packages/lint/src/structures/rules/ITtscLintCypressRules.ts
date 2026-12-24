@@ -108,7 +108,8 @@ export interface ITtscLintCypressRules {
   /**
    * Reject numeric `cy.wait(ms)` sleeps — they create flaky tests. Wait on a
    * Cypress retry-aware assertion (`should`, `findBy*`, intercepted requests)
-   * instead. A constant of the same file that holds the number is reported too.
+   * instead. A constant of the same file that holds the number is reported
+   * too.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-unnecessary-waiting.md
    */

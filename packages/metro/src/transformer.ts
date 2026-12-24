@@ -340,12 +340,12 @@ export async function transform(
  *   (samchon/ttsc#2138).
  *
  * Adding or removing an included root file or editing a config source still
- * re-keys every transformed file, because either can affect any module. A result
- * stored after such a change in a running server carries the root files it was
- * compiled with, so a later run that restores the old set does not reuse it.
- * Resolving the upstream is deliberately non-fatal here: a missing peer must
- * not crash cache-key computation, but a failed upstream key withdraws reuse
- * with a nonce. See the README "Caveats" and samchon/ttsc#721.
+ * re-keys every transformed file, because either can affect any module. A
+ * result stored after such a change in a running server carries the root files
+ * it was compiled with, so a later run that restores the old set does not reuse
+ * it. Resolving the upstream is deliberately non-fatal here: a missing peer
+ * must not crash cache-key computation, but a failed upstream key withdraws
+ * reuse with a nonce. See the README "Caveats" and samchon/ttsc#721.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node sha256 combines package identity, stable resolved options, forwarded

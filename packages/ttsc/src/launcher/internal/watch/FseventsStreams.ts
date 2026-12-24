@@ -103,9 +103,9 @@ export class FseventsStreams {
    * A watch of the disk's root for its own entries opens none and stays silent.
    * Its stream would carry every change on the disk and take over all others,
    * and a plugin named through a link such as `/var` has that root watched.
-   * Without the `fsevents` package, `fs.watch` would tell nobody what the system
-   * drops from such a stream. macOS seals the volume those entries stand on, so
-   * none of them moves while a watch runs.
+   * Without the `fsevents` package, `fs.watch` would tell nobody what the
+   * system drops from such a stream. macOS seals the volume those entries stand
+   * on, so none of them moves while a watch runs.
    *
    * @param location The physical directory to watch.
    * @param recursive Whether to receive events below immediate children.

@@ -32,8 +32,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    no consumer `plugins`, `pluginConfigDir` or `passthrough` leaked, and that
  *    `pkg-b` registers its watch before its single check.
  * 3. Emit a `lint.config.ts` config change on `pkg-b` and verify only `pkg-b`'s
- *    session reloads (`{ reload: true }`). `pkg-c`, whose watch refused once, is
- *    checked again but not reloaded.
+ *    session reloads (`{ reload: true }`). `pkg-c`, whose watch refused once,
+ *    is checked again but not reloaded.
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
  *    reloads instead of replaying a stale passing result, and that settle hands
  *    a thrown sync check's watch the failed report; verify refused initial

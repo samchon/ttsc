@@ -39,8 +39,8 @@ type Watch = ReturnType<typeof open>;
  *    memory of its Program; their arguments and promises pass unchanged. The
  *    topology hears which build may only repeat the last result. What a change
  *    waited before it was heard counts toward the 60 ms of its batch.
- * 3. A part that may have missed a change is reported. No later batch claims to
- *    be complete, and each asks for a whole Program load.
+ * 3. A part that may have missed a change is reported. No later batch claims to be
+ *    complete, and each asks for a whole Program load.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.

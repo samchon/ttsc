@@ -37,8 +37,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    every searched config consulted.
  * 4. Select files that one reference includes and excludes, by a directory and by
  *    each form of wildcard, and assert the reference that includes them wins
- *    unless the first lists the file. The first had kept every file an `exclude`
- *    wildcard names (samchon/ttsc#2920).
+ *    unless the first lists the file. The first had kept every file an
+ *    `exclude` wildcard names (samchon/ttsc#2920).
  *
  * @evidence contracts/testing.md#behavioral-verification selectReferencedProject selects the admitting referenced config and returns every earlier routing candidate, including content changes whose size/mtime remain fixed. Actual resolveProjectSelection rejects a directory-shaped nearest tsconfig candidate, selects its ancestor, and contrasts default empty plugins with explicit absolute/relative alternate config selection. Actual findDeclaredCompilerOption reads each selected plugins declaration.
  * @evidence contracts/testing.md#independent-expectations Literal tsconfig references/include/files/exclude and expected consulted arrays independently define depth-first routing, rather than replaying resolver output. Native directory kind and independent realpath identify supported candidates. Literal empty versus SELECTED plugin lists and consulted arrays distinguish config routing without certifying plugin execution.

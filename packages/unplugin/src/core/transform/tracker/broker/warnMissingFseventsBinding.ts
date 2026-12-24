@@ -11,10 +11,10 @@ let warned = false;
  * binding is an optional dependency. npm drops it from a first install, because
  * the registry names an install script that fails, and keeps it once a lockfile
  * stands (samchon/ttsc#2962). So the cause is named with its remedy, as a Node
- * process warning, code `TTSC_FSEVENTS_MISSING`. Resolution
- * failure need not mean the package was never installed, and actual child
- * loading is checked later. The flag is set before emission and is not reset;
- * host warning listeners and display policy own delivery, not this operation.
+ * process warning, code `TTSC_FSEVENTS_MISSING`. Resolution failure need not
+ * mean the package was never installed, and actual child loading is checked
+ * later. The flag is set before emission and is not reset; host warning
+ * listeners and display policy own delivery, not this operation.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A stable process warning names failed optional binding resolution without

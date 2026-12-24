@@ -13,7 +13,8 @@ import path from "node:path";
  *
  * Nearly every path a watch asks about is in its normal form already, and Node
  * writes such a path anew, one segment after the other. It is returned as it is
- * instead, so whoever keeps the result keeps no second text (samchon/ttsc#2895).
+ * instead, so whoever keeps the result keeps no second text
+ * (samchon/ttsc#2895).
  *
  * @param platform Path semantics; defaults to the host platform.
  * @evidence contracts/common.md#principled-implementation Native path resolution removes only recognized drive and UNC extended-length aliases; it normalizes lexical spelling without pretending to establish filesystem identity.

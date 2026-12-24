@@ -7,9 +7,9 @@ import { secondSourceMembers } from "../../../../../packages/ttsc/src/launcher/i
  * Verifies the watches of single files stay few enough for a build to open its
  * own files.
  *
- * Without the `fsevents` package, each member of the Program held one open file.
- * A project of ten thousand members reached the limit of the process, and its
- * builds failed (samchon/ttsc#2962).
+ * Without the `fsevents` package, each member of the Program held one open
+ * file. A project of ten thousand members reached the limit of the process, and
+ * its builds failed (samchon/ttsc#2962).
  *
  * 1. Select from installed and own files: the installed ones are left out, and a
  *    name that only contains `node_modules` is not one of them.

@@ -304,13 +304,13 @@ export interface ITtscLintTypeScriptRules {
    * identifier, property access, call, `new`, `super()`, JSX tag, or
    * destructured name, follows its imports, and reports the reference with the
    * reason the tag gives. A key of an object literal or a JSX attribute names a
-   * property of the type that takes it, and a key in brackets is read when it is
-   * a literal. An assignment pattern, as in `({ old } = box)`, reads the value it
-   * takes apart.
+   * property of the type that takes it, and a key in brackets is read when it
+   * is a literal. An assignment pattern, as in `({ old } = box)`, reads the
+   * value it takes apart.
    *
-   * A call is judged by the overload it resolves to, and a function that is only
-   * named by all of its overloads. The names of import and export specifiers and
-   * the declaration itself are skipped.
+   * A call is judged by the overload it resolves to, and a function that is
+   * only named by all of its overloads. The names of import and export
+   * specifiers and the declaration itself are skipped.
    *
    * @reference https://typescript-eslint.io/rules/no-deprecated
    */
@@ -599,8 +599,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Skipped when the value side carries `null` /
    * `undefined` — the literal compare is also stripping nullability there, and
-   * the rewrite would lose information. Without `strictNullChecks` no type tells
-   * that, so the rule reports nothing.
+   * the rewrite would lose information. Without `strictNullChecks` no type
+   * tells that, so the rule reports nothing.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-boolean-literal-compare
    */
@@ -619,8 +619,8 @@ export interface ITtscLintTypeScriptRules {
    * statically decidable — only the provably always-truthy / always-falsy
    * positions are flagged. An entry read through an array index or an index
    * signature may be absent, so it is never called always truthy. The literals
-   * `true` and `false` are accepted. Without `strictNullChecks` any value may be
-   * `null`, so only an object literal is reported.
+   * `true` and `false` are accepted. Without `strictNullChecks` any value may
+   * be `null`, so only an object literal is reported.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-condition
    */
@@ -671,11 +671,11 @@ export interface ITtscLintTypeScriptRules {
    * same as the parameter's default — the argument adds nothing.
    *
    * Type-aware via the Checker. Walks the resolved type parameters of the
-   * signature that a call, a tagged template or a JSX element selects, or of the
-   * type that a reference names, and compares each explicit argument against the
-   * parameter's declared default. Only the contiguous trailing run of
-   * default-equal arguments is reported — TypeScript can only omit a suffix of
-   * the type-argument list.
+   * signature that a call, a tagged template or a JSX element selects, or of
+   * the type that a reference names, and compares each explicit argument
+   * against the parameter's declared default. Only the contiguous trailing run
+   * of default-equal arguments is reported — TypeScript can only omit a suffix
+   * of the type-argument list.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-type-arguments
    */
@@ -1142,11 +1142,11 @@ export interface ITtscLintTypeScriptRules {
   "typescript/promise-function-async"?: TtscLintRuleSetting;
 
   /**
-   * Reject a `get` accessor whose declared return type cannot be assigned to the
-   * parameter type of its companion `set` accessor in the same class, interface
-   * or object type. The accessor pair presents a single conceptual field to
-   * callers, so `obj.x = obj.x` should hold, but TypeScript lets the two
-   * accessors carry independent annotations.
+   * Reject a `get` accessor whose declared return type cannot be assigned to
+   * the parameter type of its companion `set` accessor in the same class,
+   * interface or object type. The accessor pair presents a single conceptual
+   * field to callers, so `obj.x = obj.x` should hold, but TypeScript lets the
+   * two accessors carry independent annotations.
    *
    * Type-aware. A setter that accepts more than the getter returns passes. The
    * Checker decides assignability, so type aliases, generic parameters, and

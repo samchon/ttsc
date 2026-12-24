@@ -222,8 +222,8 @@ export class AsyncWatchTopology {
    * have read what stood between (samchon/ttsc#2305, samchon/ttsc#2306).
    *
    * @param mayRepeat Whether the build may answer with an earlier result and
-   *   read nothing. The start of the last build that surely read then stands, or
-   *   a file restored since would count as read (samchon/ttsc#2924).
+   *   read nothing. The start of the last build that surely read then stands,
+   *   or a file restored since would count as read (samchon/ttsc#2924).
    * @returns The membership revision the build's report has to match.
    * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; a build that may read nothing does not move it. The revision is the one delivered at that moment.
    * @evidence contracts/common.md#clear-and-simple-design One call pairs the two facts every report needs.

@@ -5,9 +5,9 @@ import path from "node:path";
  * events without notice, as on macOS without the `fsevents` package.
  *
  * Each such watch holds an open file for as long as the session lasts. One for
- * every member of a large Program used up the files a process may open, and then
- * the build could open none either (samchon/ttsc#2962). So the project's own
- * files get one, up to a limit that leaves room for the build. An installed
+ * every member of a large Program used up the files a process may open, and
+ * then the build could open none either (samchon/ttsc#2962). So the project's
+ * own files get one, up to a limit that leaves room for the build. An installed
  * package is not edited in place; an install moves its directories.
  *
  * @param members The Program's members by path key.

@@ -179,9 +179,9 @@ export async function test_watch_topology_hears_edits_before_the_streams_deliver
 
       // 5.
       const [project] = active().filter(({ location }) => location === root);
-      failures[
-        early.watchers.findIndex((watcher) => watcher === project)
-      ]!(new Error("ended"));
+      failures[early.watchers.findIndex((watcher) => watcher === project)]!(
+        new Error("ended"),
+      );
       assert.ok(!project!.active);
       fs.writeFileSync(main, "export const b = 1;\n");
       deliver(main, "change");

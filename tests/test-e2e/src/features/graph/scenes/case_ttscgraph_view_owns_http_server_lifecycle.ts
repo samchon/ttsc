@@ -202,7 +202,10 @@ export const case_ttscgraph_view_owns_http_server_lifecycle =
               for (const name of ["d3-force-3d", "three", "three-forcegraph"])
                 assert.match(
                   notices,
-                  new RegExp(`^${name} \\d[^]*?Permission is hereby granted`, "mu"),
+                  new RegExp(
+                    `^${name} \\d[^]*?Permission is hereby granted`,
+                    "mu",
+                  ),
                 );
             } else {
               assert.match(result.contentType, /^application\/json\b/iu);

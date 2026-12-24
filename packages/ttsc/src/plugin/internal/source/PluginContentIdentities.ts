@@ -142,8 +142,8 @@ export namespace PluginContentIdentities {
    * project. Only a recorded `ttsx` build asks whether the project's own folder
    * is older than the reference (samchon/ttsc#2897). Its store, the `ordered`
    * one, is minted once the clock tick of those folders has ended, or after 50
-   * ms on a coarser clock. Every other store judges files and waits for nothing,
-   * so a plain `ttsc` launch does not pay for that order.
+   * ms on a coarser clock. Every other store judges files and waits for
+   * nothing, so a plain `ttsc` launch does not pay for that order.
    *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
@@ -817,10 +817,10 @@ export namespace PluginContentIdentities {
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   /**
-   * Physical roots whose folders this process created before any ordered store of
-   * theirs. A `ttsx` launch opens plain stores first, so part of the tick has
-   * ended when its ordered store asks. That store names its root by the runtime
-   * directory, which spells a linked installation in another way.
+   * Physical roots whose folders this process created before any ordered store
+   * of theirs. A `ttsx` launch opens plain stores first, so part of the tick
+   * has ended when its ordered store asks. That store names its root by the
+   * runtime directory, which spells a linked installation in another way.
    */
   const createdRoots = new Set<string>();
 

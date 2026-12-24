@@ -33,8 +33,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  * 4. In both protocols, end the interval of a holder that lets its event loop run:
  *    its signs are renewed without a thread (samchon/ttsc#2896), and the
  *    release ends the interval. Let a blocked holder's signs be renewed by one
- *    thread, then require a holder whose pid runs again as another process to be
- *    abandoned (samchon/ttsc#2245), and its file not to stay open. A holder
+ *    thread, then require a holder whose pid runs again as another process to
+ *    be abandoned (samchon/ttsc#2245), and its file not to stay open. A holder
  *    without a thread withdraws the promise of signs. In both protocols, empty
  *    the records of a held generation as a power loss does. Two observers must
  *    agree on its fence, the key must be free after one reclamation, and the

@@ -104,8 +104,8 @@ export namespace SourceNativeRetirement {
    * Release a resource, unless a lost command may still read it. Then it stays
    * as it is until this process ends.
    *
-   * A release that fails reaches the owner of the request even where a caller in
-   * between turns the error into an answer.
+   * A release that fails reaches the owner of the request even where a caller
+   * in between turns the error into an answer.
    *
    * @param cleanup Removes or hands over the resource.
    * @param taskFailure Why the work before failed, if it did. It is an object
