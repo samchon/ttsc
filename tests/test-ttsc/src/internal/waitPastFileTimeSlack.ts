@@ -4,10 +4,19 @@ import path from "node:path";
 import type * as Plan from "../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
 import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
 
+const require = createRequire(import.meta.url);
+
 // The instance the watch sources require, whose exports they look up per call.
-const plan = createRequire(import.meta.url)(
-  "../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent",
-) as { -readonly [Name in keyof typeof Plan]: (typeof Plan)[Name] };
+const plan =
+  require("../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent") as {
+    -readonly [Name in keyof typeof Plan]: (typeof Plan)[Name];
+  };
+
+// The pool preloaded this very module.
+const guard =
+  require("../../../utils/src/internal/installUnitProcessGuard.cjs") as {
+    undoAfterCase(undo: () => void): void;
+  };
 
 /** The first file time after the last settled write, and when it was reached. */
 let settled: { at: number; stamp: number } | undefined;
@@ -25,6 +34,9 @@ let settled: { at: number; stamp: number } | undefined;
  * before a later read is a fact, and the product's comparison is told so. Every
  * other time, one written later or set by the case included, keeps the rule.
  *
+ * The fact belongs to the writes of this case. The next case of the worker may
+ * name a time just before the present one, so it gets the rule alone.
+ *
  * @param root The fixture, whose parent directory lies on the same device.
  */
 export async function waitPastFileTimeSlack(root: string): Promise<void> {
@@ -35,6 +47,10 @@ export async function waitPastFileTimeSlack(root: string): Promise<void> {
 
 function install(): void {
   const { changedBeforeRead, planCompilerDirectoryWatchEvent } = plan;
+  guard.undoAfterCase(() => {
+    Object.assign(plan, { changedBeforeRead, planCompilerDirectoryWatchEvent });
+    settled = undefined;
+  });
   const before = (changedAt: number | undefined, since: number): boolean =>
     changedAt !== undefined &&
     settled !== undefined &&

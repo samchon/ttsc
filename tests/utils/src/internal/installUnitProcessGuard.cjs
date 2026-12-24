@@ -20,14 +20,17 @@
  * several can use one thread. A write waits while the worker reads the pipe on
  * Windows, which is short: the pool answers each report of a file at once.
  *
+ * A helper that replaces a part of the product for its case hands the way back
+ * to `undoAfterCase`, and the next case finds the product as it is.
+ *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net, node:dgram, node:dns and node:fs, and the prototypes of every emitter, for ESM and CommonJS importers alike, and its shared globals.
- * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer and every one with expireAllTimers, through the helpers of those names, and the unit loader's own guard refuses with refuse.
+ * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer and every one with expireAllTimers, through the helpers of those names, a helper has its change undone with undoAfterCase, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case. A refusal in any thread, and before the first case, reaches the pool.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload, what a thread gets and how a deed without a case is told.
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; guardUnitWrites adds the physical name of each folder it is given.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The module chooses no algorithm.
  * @evidence contracts/performance.md#reuse-equivalent-work The guard is installed once per thread, and threads reuse the folders of their process.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread; createUnitRefusals bounds the records.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread; createUnitRefusals bounds the records, and each entered case empties the list of undoings.
  */
 const { AsyncLocalStorage } = require("node:async_hooks");
 const childProcess = require("node:child_process");
@@ -180,8 +183,11 @@ AsyncLocalStorage.snapshot()(() => {
     throw new Error("The unit guard is not active");
 });
 
+const undoings = [];
+const undoAfterCase = (undo) => void undoings.push(undo);
 const enterCase = (name, onRefused) => {
   forgetTimers();
+  for (const undo of undoings.splice(0)) undo();
   return enter(name, onRefused);
 };
 module.exports = {
@@ -191,5 +197,6 @@ module.exports = {
   forgetTimers,
   refuse,
   startTimer,
+  undoAfterCase,
   write,
 };
