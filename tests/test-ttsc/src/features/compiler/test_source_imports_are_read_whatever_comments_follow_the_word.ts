@@ -19,6 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    comments between its parts, and texts that name nothing.
  * 2. Read sources whose word is followed by a long run of comments or blanks and
  *    by no name, within a limit that a repeated reading cannot keep.
+ * 3. Ask the bytes alone whether a check reports every import: each import for
+ *    effects, each suppression and each source beyond the buffer is denied.
  *
  * @evidence contracts/testing.md#behavioral-verification SourceImports.read answers for real files, and the long sources end it only when it finishes within the limit.
  * @evidence contracts/testing.md#independent-expectations Every list is authored beside its text from the syntax of TypeScript.
@@ -79,5 +81,39 @@ export function test_source_imports_are_read_whatever_comments_follow_the_word()
           { bindings: [], effects: [], references: [] },
         ),
       );
+
+  // 3. Which bytes prove that a check reports every import.
+  const buffer = Buffer.alloc(256);
+  for (const [text, plain] of [
+    ["", true],
+    ['import a from "name";\nexport * from "name";', true],
+    ['import("name"); require("name"); import.meta;', true],
+    ["// an import, important", true],
+    ["import", true],
+    ['import "name";', false],
+    ["import'name';", false],
+    ["import\r\n\t`name`;", false],
+    ['import /* a */ "name";', false],
+    ['import\u00a0"name";', false],
+    ['import a from "name";\nimport "name";', false],
+    ['// @ts-ignore\nimport a from "name";', false],
+    ["/* @ts-nocheck */", false],
+    [`${" ".repeat(240)}import "name"`, false],
+    [" ".repeat(255), true],
+    [" ".repeat(256), false],
+    [`${" ".repeat(300)}import "name"`, false],
+  ] as const)
+    ledger.row(`plain, ${text.length}: ${JSON.stringify(text.trim())}`, () => {
+      // What the source before it left behind the end is not part of it.
+      buffer.fill('import "name";');
+      fs.writeFileSync(file, text);
+      assert.equal(SourceImports.plain(file, buffer), plain);
+    });
+  ledger.row("plain: a missing source", () =>
+    assert.equal(
+      SourceImports.plain(path.join(root, "missing.ts"), buffer),
+      false,
+    ),
+  );
   ledger.throwIfFailed("Imports were read wrongly");
 }

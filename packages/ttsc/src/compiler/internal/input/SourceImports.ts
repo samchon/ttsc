@@ -80,6 +80,62 @@ export namespace SourceImports {
   }
 
   /**
+   * Whether every import of a source is one that a check reports: none is for
+   * its effects alone, and no comment can hide a report.
+   *
+   * Nearly every source is so. A watch asks this about all of them after its
+   * first build, when the compiler still holds what it needed, and reading them
+   * as texts let the launcher grow by several MiB just then
+   * (samchon/ttsc#2895). The bytes answer it in one buffer.
+   *
+   * @param buffer Where the bytes are read to. A source that fills it is not
+   *   searched and counts as not plain.
+   * @returns False also where only the text of the source could tell.
+   * @evidence contracts/common.md#principled-implementation An import for effects has a name or a comment behind its word, and every suppression begins with the same bytes; whatever else may match is left to `read`.
+   * @evidence contracts/common.md#clear-and-simple-design One question beside `read`, which alone names the imports.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No extension and no size decides: a source that does not fit is read in full.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what the answer spares, and the return value which side a doubt falls on.
+   * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path; the searched words are ASCII in every encoding the compiler reads as UTF-8.
+   * @evidence contracts/performance.md#efficient-algorithms Native searches pass over the bytes once each, and only what follows an import's word is looked at.
+   * @evidence contracts/performance.md#reuse-equivalent-work One buffer serves every source of a caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally, and no text is made.
+   */
+  export function plain(file: string, buffer: Buffer): boolean {
+    let length = 0;
+    try {
+      const descriptor = fs.openSync(file, "r");
+      try {
+        for (let count = -1; count !== 0; length += count)
+          count = fs.readSync(
+            descriptor,
+            buffer,
+            length,
+            buffer.length - length,
+            null,
+          );
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    } catch {
+      // `read` tells what an unreadable source names.
+      return false;
+    }
+    if (length === buffer.length) return false;
+    const bytes = buffer.subarray(0, length);
+    if (bytes.includes(SUPPRESSION_START)) return false;
+    for (
+      let at = bytes.indexOf(IMPORT_WORD);
+      at !== -1;
+      at = bytes.indexOf(IMPORT_WORD, at + IMPORT_WORD.length)
+    ) {
+      let next = at + IMPORT_WORD.length;
+      while (next < length && isBlank(bytes[next]!)) ++next;
+      if (next < length && mayBeginName(bytes[next]!)) return false;
+    }
+    return true;
+  }
+
+  /**
    * Index the members of one membership for `answered`.
    *
    * @evidence contracts/common.md#principled-implementation Members answer by their own path, and by the package folder they lie in.
@@ -178,6 +234,30 @@ const REFERENCE =
 const JSX_SOURCE = /@jsxImportSource\s+([^\s*]+)/g;
 
 const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
+
+const SUPPRESSION_START = Buffer.from("@ts-");
+
+const IMPORT_WORD = Buffer.from("import");
+
+/** White space of one byte, as `\s` of `IMPORT` has it. */
+function isBlank(byte: number): boolean {
+  return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
+}
+
+/**
+ * Whether the name of an import for effects, or a comment before it, can begin
+ * with a byte: a quote, a slash, or part of a longer character, which can be
+ * white space.
+ */
+function mayBeginName(byte: number): boolean {
+  return (
+    byte === 0x22 ||
+    byte === 0x27 ||
+    byte === 0x60 ||
+    byte === 0x2f ||
+    byte >= 0x80
+  );
+}
 
 function entryStands(answers: Answers, specifier: string): boolean {
   let answer = answers.entries.get(specifier);

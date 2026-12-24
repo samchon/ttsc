@@ -6,6 +6,7 @@ import { runInNewContext } from "node:vm";
 
 import { SourceImports } from "../../../../../packages/ttsc/src/compiler/internal/input/SourceImports";
 import { InstalledNames } from "../../../../../packages/ttsc/src/launcher/internal/watch/InstalledNames";
+import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/internal/watch/SilentImportScan";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -21,6 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Read a source with many relative imports: each located name takes less than
  *    twice its characters, since a path the runtime joined refers to every
  *    folder it was joined of (samchon/ttsc#2903).
+ * 4. Scan a checked source with 1,000 imports, each of which the compiler
+ *    reports: nothing of them stays, and they are named once no check reports
+ *    them any more (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
  * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limits follow from the size of one text and from the length of one path.
@@ -113,6 +117,32 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
   assert.deepEqual(
     effects,
     located.map((name) => path.join(folder, name)),
+  );
+
+  // 4.
+  const few = located.slice(0, 1_000);
+  const checked = path.join(folder, "checked.ts");
+  fs.writeFileSync(
+    checked,
+    few.map((name) => `import { a } from "./${name}";\n`).join(""),
+  );
+  const scan = new SilentImportScan();
+  const scanned = (unchecked: boolean): string =>
+    scan.read(
+      new Map([["checked", checked]]),
+      () => "1",
+      () => unchecked,
+    );
+  const empty = used();
+  assert.equal(scanned(false), "");
+  const left = used() - empty;
+  assert.ok(
+    left < (few.length * length) / 2,
+    `${left} bytes stayed of ${few.length} imports`,
+  );
+  assert.deepEqual(
+    scanned(true).split("\n"),
+    few.map((name) => path.join(folder, name)).sort(),
   );
 }
 

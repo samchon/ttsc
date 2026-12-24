@@ -19,7 +19,8 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * It runs after every build, and an edit moves one source of thousands. So the
  * members are visited only when they moved, each source keeps which of its
  * imports no member answers, and the text stands until a source names others
- * (samchon/ttsc#2903).
+ * (samchon/ttsc#2903). Of a checked source whose imports are all reported
+ * nothing is kept, and its text is never made (samchon/ttsc#2895).
  *
  * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
@@ -28,9 +29,11 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * @evidence contracts/portability.md#os-neutral-implementation Members are native paths, and `SourceImports` resolves the specifiers.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text and one answer per import of a moved source.
  * @evidence contracts/performance.md#reuse-equivalent-work A source is read again only when its fingerprint moved, and its imports are answered again only then or for other members.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members are kept, not their text.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members that can have a silent import are kept, not their text, and one buffer.
  */
 export class SilentImportScan {
+  /** Where each source is read to; nearly every one fits. */
+  private readonly buffer = Buffer.allocUnsafeSlow(64 * 1024);
   private files: ReadonlyMap<string, string> | undefined;
   private index: ReturnType<typeof SourceImports.index> | undefined;
   private jsx: string | undefined;
@@ -80,21 +83,30 @@ export class SilentImportScan {
     unchecked: (file: string) => boolean,
   ): boolean {
     const { file, names, silent } = source;
+    const asked = unchecked(file);
     const moved =
-      source.imports === undefined ||
+      source.plain === undefined ||
       fingerprint === undefined ||
       source.fingerprint !== fingerprint;
     if (moved) {
       source.fingerprint = fingerprint;
-      source.imports = SourceImports.read(file);
+      source.imports = undefined;
       source.names = undefined;
-    }
-    const { bindings, effects, suppressed } = source.imports!;
-    source.silent = suppressed || unchecked(file);
+      source.plain = !asked && SourceImports.plain(file, this.buffer);
+    } else if (asked) source.plain = false;
+    const imports = source.plain
+      ? undefined
+      : (source.imports ??= SourceImports.read(file));
+    source.silent = asked || imports?.suppressed === true;
     if (!moved && names !== undefined && silent === source.silent) return false;
-    source.names = this.unanswered(
-      source.silent ? [...effects, ...bindings] : effects,
-    );
+    source.names =
+      imports === undefined
+        ? NOTHING
+        : this.unanswered(
+            source.silent
+              ? [...imports.effects, ...imports.bindings]
+              : imports.effects,
+          );
     return (
       silent !== source.silent ||
       names?.length !== source.names.length ||
@@ -129,6 +141,7 @@ export class SilentImportScan {
               fingerprint: known.fingerprint,
               imports: known.imports,
               key,
+              plain: known.plain,
             }
           : { file, key },
       );
@@ -154,17 +167,22 @@ type Source = {
   file: string;
   /** What stood for its bytes when it was read. */
   fingerprint?: string;
-  /** What it named, once it was read. */
+  /** What it names, once its text was needed. */
   imports?: ReturnType<typeof SourceImports.read>;
   /** Its member's key. */
   key: string;
   /** Its silent imports no member answers, once they were asked for. */
   names?: readonly string[];
+  /** Whether a check reports each of its imports, once it was read. */
+  plain?: boolean;
   /** Whether its bindings are silent as well as its imports for effects. */
   silent?: boolean;
 };
 
 const MARKUP = /x$/i;
+
+/** What every plain source leaves unanswered. */
+const NOTHING: readonly string[] = [];
 
 const SOURCE = /\.[cm]?[jt]sx?$/i;
 
