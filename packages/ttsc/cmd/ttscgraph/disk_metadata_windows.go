@@ -6,6 +6,7 @@ import (
   "errors"
   "path/filepath"
   "strings"
+  "time"
   "unsafe"
 
   "golang.org/x/sys/windows"
@@ -15,6 +16,16 @@ import (
 // links. os.FileInfo carries no ChangeTime on Windows, and an ordinary write
 // cannot restore it, so the opened handle supplies it.
 func readDiskMetadata(path string) diskMetadata {
+  return openDiskMetadata(path, 0)
+}
+
+// readLinkMetadata reads the metadata of path itself, also when it is a link or
+// a junction.
+func readLinkMetadata(path string) diskMetadata {
+  return openDiskMetadata(path, windows.FILE_FLAG_OPEN_REPARSE_POINT)
+}
+
+func openDiskMetadata(path string, flags uint32) diskMetadata {
   pointer, err := windows.UTF16PtrFromString(extendedPath(path))
   if err != nil {
     return diskMetadata{status: diskMissing}
@@ -25,7 +36,7 @@ func readDiskMetadata(path string) diskMetadata {
     windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
     nil,
     windows.OPEN_EXISTING,
-    windows.FILE_FLAG_BACKUP_SEMANTICS,
+    windows.FILE_FLAG_BACKUP_SEMANTICS|flags,
     0,
   )
   if err != nil {
@@ -68,6 +79,13 @@ func readDiskMetadata(path string) diskMetadata {
     modified: basic.modified,
     changed:  basic.changed,
   }
+}
+
+// diskTime is a wall clock time as the stamps of diskMetadata count it, in 100
+// nanoseconds since 1601.
+func diskTime(at time.Time) int64 {
+  stamp := windows.NsecToFiletime(at.UnixNano())
+  return int64(stamp.HighDateTime)<<32 | int64(stamp.LowDateTime)
 }
 
 // extendedPath is the extended-length form of a path too long for an ordinary

@@ -7,6 +7,7 @@ import type { TtscTransformFilesystemOperations } from "../../../../../packages/
 import { WatchInputWitnesses } from "../../../../../packages/unplugin/src/core/transform/watch/WatchInputWitnesses";
 import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments";
 
 /**
@@ -22,8 +23,9 @@ import { supplyBuildEnvironments } from "../../internal/supplyBuildEnvironments"
  *    make its metadata unreadable. Move the directory link above a missing
  *    input and above a hard link of the same inode, and move the target an
  *    input's own name resolves to.
- * 2. Set the clock reference back to the input's stamp, before a baseline is kept
- *    and after.
+ * 2. Set the clock reference to either stamp of the input and between the two,
+ *    before a baseline is kept, and back to the later one after. A copied file
+ *    keeps its old modification time (samchon/ttsc#2917).
  * 3. Move the metadata, the real path or the existence of an input while it is
  *    read, and refuse its content.
  * 4. Ask one round for every set of facts, in both orders.
@@ -88,11 +90,15 @@ function open(
   };
 }
 
-/** Write a file whose stamps lie the given hours in the past. */
+/**
+ * Write a file last modified the given hours ago, as a copy of an old one is,
+ * and let the clock leave the tick of its change.
+ */
 function write(file: string, content: string, hours: number): void {
   fs.writeFileSync(file, content);
   const past = new Date(Date.now() - hours * 3_600_000);
   fs.utimesSync(file, past, past);
+  nextFilesystemTick();
 }
 
 function link(target: string, location: string): void {
@@ -160,6 +166,7 @@ function assertMovedNamesAreRead(root: string): void {
   fs.mkdirSync(two);
   write(path.join(one, "shared.ts"), "shared\n", 2);
   fs.linkSync(path.join(one, "shared.ts"), path.join(two, "shared.ts"));
+  nextFilesystemTick();
 
   for (const name of ["missing.ts", "shared.ts"]) {
     const file = path.join(parent, name);
@@ -196,12 +203,18 @@ function assertUnseparableStampsAreRead(root: string): void {
   });
   const file = path.join(scene.directory, "input.ts");
   write(file, "input\n", 1);
-  const stamp = NATIVE.lstat(file).mtimeNs;
-  clock = stamp;
+  const { ctimeNs: stamp, mtimeNs: modified } = NATIVE.lstat(file);
+  assert.ok(modified < stamp);
+  clock = modified;
   scene.ask(file, 2, "a stamp inside the reference's tick");
+  // The modification is old, but the file came here within the tick.
+  clock = modified + 1n;
+  scene.ask(file, 2, "a change after the reference");
+  clock = stamp;
+  scene.ask(file, 2, "a change inside the reference's tick");
   scene.ask(file, 2, "nothing was kept");
   clock = stamp + 1n;
-  scene.ask(file, 1, "the reference passed the stamp");
+  scene.ask(file, 1, "the reference passed both stamps");
   scene.ask(file, 0, "kept");
   clock = stamp;
   scene.ask(file, 2, "a kept baseline after the clock went back");

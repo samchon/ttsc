@@ -5,6 +5,7 @@ import { refreshFilesystemClockReference } from "../../../../../packages/unplugi
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { supplyBuildEnvironments } from "../supplyBuildEnvironments";
 
 /**
@@ -70,6 +71,7 @@ export function createClockRollbackUnitFixture() {
     settle: () => {
       const past = new Date(Date.now() - 3_600_000);
       for (const file of files()) fs.utimesSync(file, past, past);
+      nextFilesystemTick();
     },
     mintEarlier: () =>
       refreshFilesystemClockReference(

@@ -15,6 +15,7 @@ import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/t
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { matchesNarrowPersistentInputs } from "../../../../../packages/unplugin/src/core/transform/validation/matchesNarrowPersistentInputs";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
@@ -65,6 +66,7 @@ export async function test_retained_failure_is_proven_without_a_walk(): Promise<
   });
   for (const file of [main, second, external])
     fs.utimesSync(file, new Date(0), new Date(0));
+  nextFilesystemTick();
   let walks = 0;
   let overlaps = 0;
   const filesystem = transformFilesystem(

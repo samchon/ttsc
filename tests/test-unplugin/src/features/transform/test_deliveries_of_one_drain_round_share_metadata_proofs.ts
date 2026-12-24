@@ -13,6 +13,7 @@ import { settleProjectMutationEvents } from "../../../../../packages/unplugin/sr
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -59,6 +60,7 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
   fs.writeFileSync(descriptor, "export default {};\n");
   for (const file of [fixture.file, second, external, descriptor])
     fs.utimesSync(file, new Date(0), new Date(0));
+  nextFilesystemTick();
   const probes = TestProject.tmpdir("ttsc-drain-round-clock-");
   let reads = 0;
   let walks = 0;

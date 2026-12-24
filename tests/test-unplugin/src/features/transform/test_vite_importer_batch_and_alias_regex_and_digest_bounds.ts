@@ -18,6 +18,7 @@ import type { ViteModuleNodeLike } from "../../../../../packages/unplugin/src/co
 import { invalidateImporters } from "../../../../../packages/unplugin/src/core/vite/invalidateImporters";
 import { reloadImporters } from "../../../../../packages/unplugin/src/core/vite/reloadImporters";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -237,6 +238,7 @@ export async function test_vite_importer_batch_and_alias_regex_and_digest_bounds
     }
     pluginDirs.push(dir);
   }
+  nextFilesystemTick();
   const heldStats = new Map<string, fs.BigIntStats>();
   const digestFs: TtscTransformFilesystemOperations = {
     ...DEFAULT_FILESYSTEM_OPERATIONS,

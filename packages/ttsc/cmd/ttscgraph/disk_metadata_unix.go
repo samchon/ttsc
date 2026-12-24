@@ -6,6 +6,7 @@ import (
   "errors"
   "os"
   "strconv"
+  "time"
 
   "golang.org/x/sys/unix"
 )
@@ -13,8 +14,17 @@ import (
 // readDiskMetadata reads the metadata of the object path reaches, following
 // links.
 func readDiskMetadata(path string) diskMetadata {
+  return statDiskMetadata(path, unix.Stat)
+}
+
+// readLinkMetadata reads the metadata of path itself, also when it is a link.
+func readLinkMetadata(path string) diskMetadata {
+  return statDiskMetadata(path, unix.Lstat)
+}
+
+func statDiskMetadata(path string, read func(string, *unix.Stat_t) error) diskMetadata {
   var stat unix.Stat_t
-  if err := unix.Stat(path, &stat); err != nil {
+  if err := read(path, &stat); err != nil {
     if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) {
       return diskMetadata{status: diskMissing}
     }
@@ -38,6 +48,9 @@ func readDiskMetadata(path string) diskMetadata {
     changed:  stat.Ctim.Nano(),
   }
 }
+
+// diskTime is a wall clock time as the stamps of diskMetadata count it.
+func diskTime(at time.Time) int64 { return at.UnixNano() }
 
 // clockOwnerSuffix separates users that share one temporary directory.
 func clockOwnerSuffix() string {

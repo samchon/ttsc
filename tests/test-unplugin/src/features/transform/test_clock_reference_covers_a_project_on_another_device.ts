@@ -14,6 +14,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { brokeredTrackerSink } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/brokeredTrackerSink";
 import { ProcessOwner } from "../../../../../packages/unplugin/src/core/transform/utils/ProcessOwner";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observerWaves } from "../../internal/observerWaves";
 
 /**
@@ -48,6 +49,7 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   fs.mkdirSync(path.dirname(input), { recursive: true });
   fs.writeFileSync(input, "export {};\n");
   fs.utimesSync(input, new Date(0), new Date(0));
+  nextFilesystemTick();
   fs.writeFileSync(
     path.join(root, "tsconfig.json"),
     JSON.stringify({ include: ["src"] }),

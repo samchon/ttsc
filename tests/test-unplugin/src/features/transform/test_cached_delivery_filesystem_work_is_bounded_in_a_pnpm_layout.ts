@@ -14,6 +14,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/validation/captureExternalInputSnapshot";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -63,6 +64,7 @@ export async function test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_
   );
   for (const file of [fixture.file, second, declaration])
     fs.utimesSync(file, new Date(0), new Date(0));
+  nextFilesystemTick();
   const probes = TestProject.tmpdir("ttsc-pnpm-layout-clock-");
 
   const external = [declaration, candidate];
