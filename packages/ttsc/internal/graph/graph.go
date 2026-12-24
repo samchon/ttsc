@@ -476,10 +476,12 @@ func parseNodeID(id string) (nodeIDParts, bool) {
   if colon <= 0 || colon == len(tail)-1 {
     return nodeIDParts{}, false
   }
+  kind := NodeKind(tail[colon+1:])
   return nodeIDParts{
-    path: unescapeNodeIDPart(id[:hash], false),
-    name: unescapeNodeIDPart(tail[:colon], true),
-    kind: NodeKind(tail[colon+1:]),
+    path: unescapeNodeIDPart(id[:hash], false, true),
+    // The name of a module is the path of its file.
+    name: unescapeNodeIDPart(tail[:colon], true, kind == NodeModule),
+    kind: kind,
   }, true
 }
 
@@ -515,8 +517,10 @@ func escapeNodeIDPart(value string) string {
 }
 
 // unescapeNodeIDPart undoes escapeNodeIDPart and, in a name, the quoted bytes.
-// A path has none: `\xE9` there is a folder of an older id.
-func unescapeNodeIDPart(value string, isName bool) string {
+// A path has none: `\xE9` there is a folder of an older id. Only a path can start
+// like an older UNC path. Any other name that starts so has a backslash of its
+// own, as the member `"\\xE9"` does.
+func unescapeNodeIDPart(value string, isName bool, isPath bool) string {
   var out strings.Builder
   out.Grow(len(value))
   for i := 0; i < len(value); i++ {
@@ -527,7 +531,7 @@ func unescapeNodeIDPart(value string, isName bool) string {
         i += 3
         continue
       }
-      if next == '\\' && legacyUNCStart(value, i) {
+      if next == '\\' && isPath && legacyUNCStart(value, i) {
         // Both are raw, so the second one quotes nothing.
         out.WriteByte('\\')
         i++
