@@ -5,7 +5,6 @@ package linthost
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "regexp"
   "slices"
@@ -118,8 +117,8 @@ func (storybookHierarchySeparator) Check(ctx *Context, node *shimast.Node) {
 }
 
 // storybookLiteralPipeRange returns the raw source range of one `|` that the
-// parser decoded from a title literal. The tagged diagnostic must cover the
-// deprecated separator itself, not the still-live title property around it.
+// parser decoded from a title literal. The diagnostic covers the separator
+// itself, not the title property around it.
 //
 // A pipe can be written directly or as an active `\\|`, `\\x7C`, `\\u007C`, or
 // `\\u{7C}` escape. Every spelling below evaluates to the same separator, and
@@ -262,13 +261,10 @@ func (storybookNoRedundantStoryName) Check(ctx *Context, node *shimast.Node) {
 // storybookRemovablePropertyRange returns the complete removable grain of an
 // object property. A PropertyAssignment node stops before its trailing comma;
 // when one is present, include it (and any trivia before it) so deleting
-// exactly the faded `Unnecessary` range leaves valid object syntax.
+// exactly the reported range leaves valid object syntax.
 //
-// A comment sitting between the property and its comma is therefore faded with
-// them. That is deliberate, not an oversight: the alternative — stopping at the
-// comment and leaving the comma behind — produces `{ /* note */, }`, which does
-// not parse. Only one of the two can hold, and a range whose deletion always
-// leaves valid syntax is the contract the Unnecessary tag makes.
+// A comment between the property and its comma is therefore part of the range.
+// Stopping at the comment would leave `{ /* note */, }`, which does not parse.
 func storybookRemovablePropertyRange(file *shimast.SourceFile, property *shimast.Node) (int, int, bool) {
   pos, end := tokenRange(file, property)
   if pos < 0 {
@@ -443,12 +439,12 @@ func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
     dir:      filepath.Dir(string(ctx.File.FileName())),
     explicit: opts.PackageJSONLocation,
   }
-  ctx.readsUnwatchedState()
+  inputs := ctx.unwatchedInputs()
   var installed map[string]struct{}
   if cached, ok := ctx.cycleValue(key); ok {
     installed = cached.(map[string]struct{})
   } else {
-    installed = storybookInstalledPackages(ctx.File, opts.PackageJSONLocation)
+    installed = storybookInstalledPackages(inputs, ctx.File, opts.PackageJSONLocation)
     ctx.setCycleValue(key, installed)
   }
   if len(installed) == 0 {
@@ -1322,15 +1318,18 @@ func storybookAddonEntriesFromArray(node *shimast.Node) []storybookAddonEntry {
   return entries
 }
 
-func storybookInstalledPackages(file *shimast.SourceFile, explicit string) map[string]struct{} {
+// storybookInstalledPackages names the dependencies of the manifest at explicit,
+// or of the nearest one above the file. Every read goes through inputs, so a
+// stored check is refused after the manifest changed (samchon/ttsc#2981).
+func storybookInstalledPackages(inputs ruleInputs, file *shimast.SourceFile, explicit string) map[string]struct{} {
   location := explicit
   if location == "" {
-    location = storybookFindPackageJSON(file)
+    location = storybookFindPackageJSON(inputs, file)
   }
   if location == "" {
     return nil
   }
-  data, err := os.ReadFile(location)
+  data, err := inputs.ReadFile(location)
   if err != nil {
     return nil
   }
@@ -1351,14 +1350,16 @@ func storybookInstalledPackages(file *shimast.SourceFile, explicit string) map[s
   return installed
 }
 
-func storybookFindPackageJSON(file *shimast.SourceFile) string {
+// storybookFindPackageJSON returns the nearest package.json above the file. Each
+// nearer folder without one is part of the answer too.
+func storybookFindPackageJSON(inputs ruleInputs, file *shimast.SourceFile) string {
   if file == nil {
     return ""
   }
   dir := filepath.Dir(string(file.FileName()))
   for {
     candidate := filepath.Join(dir, "package.json")
-    if _, err := os.Stat(candidate); err == nil {
+    if _, err := inputs.Stat(candidate); err == nil {
       return candidate
     }
     parent := filepath.Dir(dir)
