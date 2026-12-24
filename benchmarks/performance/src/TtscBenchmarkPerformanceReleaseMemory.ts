@@ -10,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
  * are counted alike. A process stays followed when its parent ends before it.
  */
 export class TtscBenchmarkPerformanceReleaseMemory {
-  private readonly members: Set<number> = new Set();
+  private readonly members: Map<number, number> = new Map();
   private root: number = 0;
   private running: boolean = true;
   private failure: unknown;
@@ -42,7 +42,6 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    */
   public follow(root: number): void {
     this.root = root;
-    this.members.add(root);
     this.loop = this.repeat().catch((error: unknown): void => {
       // Closing the source ends the read that waits for it.
       if (this.running) this.failure = error;
@@ -93,7 +92,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
         await this.source.read();
       if (!this.running) return;
-      this.current = this.followed(table);
+      this.current = TtscBenchmarkPerformanceReleaseMemory.followed(
+        this.root,
+        this.members,
+        table,
+      );
       this.largest = Math.max(
         this.largest,
         TtscBenchmarkPerformanceReleaseMemory.sum(this.current),
@@ -103,21 +106,51 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     }
   }
 
-  private followed(
+  /**
+   * Returns the entries of a table that belong to a process and everything it
+   * started.
+   *
+   * Windows leaves the identifier of an ended parent in its children and gives
+   * it to a later process, which would then count them all. So a child must
+   * have started after its parent, and a member is known by its start too.
+   *
+   * @param root Identifier of the process at the top of the tree.
+   * @param members Start of each process of the tree by its identifier, as the
+   *   last table left it. It is brought up to date.
+   * @param table Every process of the system.
+   */
+  public static followed(
+    root: number,
+    members: Map<number, number>,
     table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
   ): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
-    const alive: Set<number> = new Set(table.map((entry) => entry.pid));
-    for (const pid of this.members)
-      if (pid !== this.root && !alive.has(pid)) this.members.delete(pid);
+    const alive: Map<number, number> = new Map(
+      table.map((entry) => [entry.pid, entry.started]),
+    );
+    // The root stays, because it may start a process right before it ends.
+    for (const [pid, started] of members)
+      if (pid !== root && alive.get(pid) !== started) members.delete(pid);
+    if (!members.has(root)) {
+      const started: number | undefined = alive.get(root);
+      if (started === undefined) return [];
+      members.set(root, started);
+    }
     for (let grown: boolean = true; grown; ) {
       grown = false;
-      for (const entry of table)
-        if (this.members.has(entry.parent) && !this.members.has(entry.pid)) {
-          this.members.add(entry.pid);
+      for (const entry of table) {
+        const since: number | undefined = members.get(entry.parent);
+        if (
+          since !== undefined &&
+          (alive.get(entry.parent) ?? since) === since &&
+          entry.started >= since &&
+          !members.has(entry.pid)
+        ) {
+          members.set(entry.pid, entry.started);
           grown = true;
         }
+      }
     }
-    return table.filter((entry) => this.members.has(entry.pid));
+    return table.filter((entry) => members.get(entry.pid) === entry.started);
   }
 
   private static sum(
@@ -146,11 +179,13 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         continue;
       }
       // The name in parentheses may hold spaces, so the fields start after it:
-      // the state, the parent, and 20 fields later the resident pages.
+      // the state, the parent, 18 fields later the start, and two fields later
+      // the resident pages.
       const fields: string[] = text.slice(text.lastIndexOf(")") + 2).split(" ");
       table.push({
         pid: Number(name),
         parent: Number(fields[1]),
+        started: Number(fields[19]),
         resident: (Number(fields[21]) * 4096) / 1_048_576,
       });
     }
@@ -180,8 +215,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         "-NonInteractive",
         "-Command",
         "while ($true) { " +
-          "$rows = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize | " +
-          'ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize)" }; ' +
+          "$rows = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate | " +
+          'ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize) $($_.CreationDate.Ticks)" }; ' +
           '[Console]::Out.WriteLine(($rows -join "`n") + "`n."); ' +
           "Start-Sleep -Milliseconds 20 }",
       ],
@@ -222,13 +257,17 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     unit: number,
   ): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
     return lines.flatMap((line) => {
-      const [pid, parent, resident] = line.trim().split(/\s+/).map(Number);
+      const [pid, parent, resident, started] = line
+        .trim()
+        .split(/\s+/)
+        .map(Number);
       return resident === undefined
         ? []
         : [
             {
               pid: pid!,
               parent: parent!,
+              started: started ?? 0,
               resident: (resident * unit) / 1_048_576,
             },
           ];
@@ -245,6 +284,13 @@ export namespace TtscBenchmarkPerformanceReleaseMemory {
 
     /** Identifier of the process that started it. */
     parent: number;
+
+    /**
+     * When it started, in a unit of the system that only grows, or 0 when the
+     * table does not say. `ps` of macOS does not, and there an ended process is
+     * the parent of none.
+     */
+    started: number;
 
     /** Resident memory in MiB. */
     resident: number;

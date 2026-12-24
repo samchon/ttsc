@@ -38,7 +38,12 @@ export class TtscBenchmarkPerformanceRelease {
     watch: 11,
   };
 
-  /** Turns that read the memory, whose spread is far smaller than a time's. */
+  /**
+   * Turns that read the memory of each variant, where one takes minutes. The
+   * lanes of short commands read it in as many turns as the time: the peak of
+   * one `ttsc` moves by 35 MiB between equal runs, so two lists of three samples
+   * often lie apart by chance.
+   */
   private static readonly MEMORY_TURNS: number = 3;
 
   private readonly installation: TtscBenchmarkPerformanceReleaseInstallation =
@@ -134,8 +139,11 @@ export class TtscBenchmarkPerformanceRelease {
       record: TtscBenchmarkPerformanceRelease.Recorder,
       observed: boolean,
     ) => Promise<void>,
-    memoryTurns: number = TtscBenchmarkPerformanceRelease.MEMORY_TURNS,
   ): Promise<void> {
+    const memoryTurns: number =
+      this.lane === "launch" || this.lane === "lint"
+        ? this.turns
+        : TtscBenchmarkPerformanceRelease.MEMORY_TURNS;
     for (const observed of [false, true]) {
       const first: number = observed ? 0 : -1;
       const count: number = observed ? memoryTurns : this.turns;
