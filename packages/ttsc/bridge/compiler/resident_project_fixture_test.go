@@ -353,8 +353,9 @@ type residentDisk struct {
   asked []string
   // overtaken holds the text a file gets right after it was read next.
   overtaken map[string]string
-  // missing is a file or a directory that is listed and read, and gone whenever
-  // a resolution asks for it or for something below it.
+  // missing is a path that no question for a file or a directory finds, although
+  // it is listed and read. It counts as the compiler spells it, so the same file
+  // stays there under another name.
   missing string
   // links maps directories that are links to where they lead.
   links map[string]string
@@ -368,13 +369,6 @@ func (d *residentDisk) follow(name string) string {
     }
   }
   return name
-}
-
-// gone reports whether a resolution that asks for name is told that it is not
-// there.
-func (d *residentDisk) gone(name string) bool {
-  below, inside := strings.CutPrefix(d.follow(name), d.missing)
-  return d.missing != "" && inside && (below == "" || below[0] == '/')
 }
 
 func (d *residentDisk) note(act, name string) {
@@ -423,7 +417,7 @@ func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity {
 func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
   d.note("ask", file.AsString())
   _, ok := d.find(file.AsString())
-  return ok && !d.gone(file.AsString())
+  return ok && file.AsString() != d.missing
 }
 
 func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {
@@ -475,7 +469,7 @@ func (d *residentDisk) Chtimes(name tspath.RootedPath, _ time.Time, modified tim
 
 func (d *residentDisk) DirectoryExists(directory tspath.RootedDirectoryPath) bool {
   entries := d.GetAccessibleEntries(directory)
-  return len(entries.Files)+len(entries.Directories) != 0 && !d.gone(directory.AsString())
+  return len(entries.Files)+len(entries.Directories) != 0 && directory.AsString() != d.missing
 }
 
 func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath) innervfs.Entries {

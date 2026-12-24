@@ -122,9 +122,8 @@ func (s *Session) rememberMissed() {
   observer := s.prog.inputObserver
   observer.mu.Lock()
   for _, key := range observer.observationOrder {
-    proof := observer.observations[key].proof
-    file, directory := proof.FileExists, proof.DirectoryExists
-    if (file == nil || *file) && (directory == nil || *directory) {
+    observed := observer.observations[key]
+    if !observed.noFile && !observed.noDirectory {
       continue
     }
     // A key is spelled in lower case only where the disk ignores case.
@@ -132,10 +131,10 @@ func (s *Session) rememberMissed() {
     if !ok {
       continue
     }
-    if file != nil && !*file {
+    if observed.noFile {
       missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
     }
-    if directory != nil && !*directory {
+    if observed.noDirectory {
       missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
     }
   }

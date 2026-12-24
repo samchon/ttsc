@@ -350,7 +350,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     parsedFiles:       options.parsedFiles,
     lookups:           lookups,
     missed:            missed,
-    sourceFS:         options.fs,
+    sourceFS:          options.fs,
   }, nil, nil
 }
 

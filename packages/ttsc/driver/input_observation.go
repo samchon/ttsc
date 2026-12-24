@@ -185,6 +185,9 @@ type NativeInputPredicate struct {
 type observedInput struct {
   failure inputProofFailure
   proof   TransformInputObservation
+  // noFile and noDirectory say that a question for one was answered with no,
+  // whatever another question about the path was told.
+  noFile, noDirectory bool
 }
 
 // inputObservationFS records the exact disk state returned through the
@@ -219,7 +222,7 @@ func (fs *inputObservationFS) FileExists(file shimtspath.RootedFilePath) bool {
     // resolver probe with an eager file read.
     proof.Realpath = fs.currentRealpath(path)
   }
-  fs.observe(path, observedInput{proof: proof})
+  fs.observe(path, observedInput{proof: proof, noFile: !exists})
   return exists
 }
 
@@ -259,7 +262,7 @@ func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirecto
   if exists {
     proof.Realpath = fs.currentRealpath(path)
   }
-  fs.observe(path, observedInput{proof: proof})
+  fs.observe(path, observedInput{proof: proof, noDirectory: !exists})
   return exists
 }
 
@@ -479,15 +482,18 @@ func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
     fs.observations[key] = next
     return
   }
+  previous.noFile = previous.noFile || next.noFile
+  previous.noDirectory = previous.noDirectory || next.noDirectory
   if previous.failure != "" {
+    fs.observations[key] = previous
     return
   }
   if next.failure != "" {
     fs.failObservation(key, previous, next.failure)
     return
   }
-  proof, failure := mergeInputObservation(previous.proof, next.proof)
-  fs.observations[key] = observedInput{proof: proof, failure: failure}
+  previous.proof, previous.failure = mergeInputObservation(previous.proof, next.proof)
+  fs.observations[key] = previous
 }
 
 func mergeInputObservation(previous, next TransformInputObservation) (TransformInputObservation, inputProofFailure) {

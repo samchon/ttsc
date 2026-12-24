@@ -6,8 +6,8 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 )
 
-// hidingDisk is a memoryFS on which a resolution does not find one file that a
-// listing and a read do.
+// hidingDisk is a memoryFS on which no question for a file or a directory finds
+// one path, although a listing shows it. The path counts as it is spelled.
 type hidingDisk struct {
   *memoryFS
   hidden *string
@@ -17,76 +17,95 @@ func (d hidingDisk) FileExists(path shimtspath.RootedFilePath) bool {
   return string(path) != *d.hidden && d.memoryFS.FileExists(path)
 }
 
-// TestSessionLoadsAgainForAMemberItsImportsMissed verifies a file that was gone
-// while a resident Program resolved its imports is not taken for unchanged
-// because its text is (samchon/ttsc#2884).
+func (d hidingDisk) DirectoryExists(path shimtspath.RootedDirectoryPath) bool {
+  return string(path) != *d.hidden && d.memoryFS.DirectoryExists(path)
+}
+
+// TestSessionLoadsAgainForAMemberItsImportsMissed verifies a file whose name an
+// import asked for was gone while a resident Program resolved it is not taken
+// for unchanged because its text is (samchon/ttsc#2884).
 //
 // An update in place keeps every resolution. So the import of such a file stays
 // unresolved, and each later answer repeats an error that the disk disproves.
 //
-//  1. Load a project while the resolver does not find one member. While that
-//     lasts, the session follows an edit of the member and holds its text.
+//  1. Load a project whose resolver does not find the directory of one member, or
+//     the spelling an import has of it on a disk that ignores case. The config
+//     lists the member, so the Program holds it. While the directory is gone, the
+//     session follows an edit of the member and holds its text.
 //  2. Let the resolver find it: the session refuses the edit and says that it
 //     does not hold the file. A file beside it is not affected.
 //  3. Reconstruct the Program by an edit that adds an import: the member is as
 //     any other again.
-//  4. Reconstruct it once more while the member is hidden: the session knows
-//     that from the reconstruction too.
+//  4. Reconstruct it once more while the name is hidden: the session knows that
+//     from the reconstruction too.
 //
 // @evidence contracts/testing.md#behavioral-verification Session.Accepts, Holds and ApplyAll run on loaded Programs, and the import's error is read from the compiler.
 // @evidence contracts/testing.md#independent-expectations The authored disk says when the member can be found, and TypeScript's code for a missing module says what the Program resolved.
-// @evidence contracts/testing.md#distinguishing-cases A hidden, a returned and an unaffected member, after a load and after a reconstruction.
+// @evidence contracts/testing.md#distinguishing-cases A directory that was gone, and a spelling that was gone after the member's own was found; a hidden, a returned and an unaffected member, after a load and after a reconstruction.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a project in memory.
 func TestSessionLoadsAgainForAMemberItsImportsMissed(t *testing.T) {
   t.Parallel()
   const cannotFindModule = 2307
-  root := newMemoryProject(t)
-  write := residentFixtureWriter(t, root)
-  write("tsconfig.json", memoryConfig)
   const text = "export const value: number = 1;\n"
-  value, beside := write("src/value.ts", text), write("src/beside.ts", "export {};\n")
-  reader := write("src/reader.ts", "import { value } from \"./value\";\nexport const read: number = value;\n")
+  for _, c := range []struct {
+    name, member, gone, spelled string
+    folds                       bool
+  }{
+    {"directory", "src/nested/index.ts", "/src/nested", "./nested", false},
+    {"spelling", "src/value.ts", "/src/Value.ts", "./Value", true},
+  } {
+    root := newMemoryProject(t)
+    memoryDisk(root).folds = c.folds
+    write := residentFixtureWriter(t, root)
+    write("tsconfig.json", memoryConfig)
+    value, beside := write(c.member, text), write("src/beside.ts", "export {};\n")
+    imports := "import { value } from \"" + c.spelled + "\";\n"
+    const reads = "export const read: number = value;\n"
+    reader := write("src/reader.ts", imports+reads)
 
-  hidden := value
-  overlay := NewOverlayFS(compilerFS(hidingDisk{memoryDisk(root), &hidden}))
-  program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: overlay, LinkedPlugins: &[]PluginEntry{}})
-  if err != nil || program == nil {
-    t.Fatalf("load: %v %v", diagnostics, err)
-  }
-  session := NewSessionFromProgram(root, overlay, program)
-  defer session.Close()
-  expect := func(step string, resolved, current bool) {
-    t.Helper()
-    if missing := containsCode(session.Program().Diagnostics(), cannotFindModule); missing == resolved {
-      t.Errorf("%s: the import is resolved: %t, want %t", step, !missing, resolved)
+    hidden := root + c.gone
+    overlay := NewOverlayFS(compilerFS(hidingDisk{memoryDisk(root), &hidden}))
+    program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: overlay, LinkedPlugins: &[]PluginEntry{}})
+    if err != nil || program == nil {
+      t.Fatalf("%s: load: %v %v", c.name, diagnostics, err)
     }
-    if accepted := session.Accepts(value); accepted != current {
-      t.Errorf("%s: an edit of the member is accepted: %t, want %t", step, accepted, current)
+    session := NewSessionFromProgram(root, overlay, program)
+    t.Cleanup(func() { session.Close() })
+    expect := func(step string, resolved, current bool) {
+      t.Helper()
+      if missing := containsCode(session.Program().Diagnostics(), cannotFindModule); missing == resolved {
+        t.Errorf("%s: %s: the import is resolved: %t, want %t", c.name, step, !missing, resolved)
+      }
+      if accepted := session.Accepts(value); accepted != current {
+        t.Errorf("%s: %s: an edit of the member is accepted: %t, want %t", c.name, step, accepted, current)
+      }
+      if member, same := session.Holds(value, text); !member || same != current {
+        t.Errorf("%s: %s: member %t, same %t, want %t", c.name, step, member, same, current)
+      }
+      if member, same := session.Holds(beside, "export {};\n"); !member || !same || !session.Accepts(beside) {
+        t.Errorf("%s: %s: the file beside it is affected: member %t, same %t", c.name, step, member, same)
+      }
     }
-    if member, same := session.Holds(value, text); !member || same != current {
-      t.Errorf("%s: member %t, same %t, want %t", step, member, same, current)
-    }
-    if member, same := session.Holds(beside, "export {};\n"); !member || !same || !session.Accepts(beside) {
-      t.Errorf("%s: the file beside it is affected: member %t, same %t", step, member, same)
-    }
-  }
-  expect("hidden", false, true)
-  hidden = ""
-  expect("returned", false, false)
+    // Where the disk ignores case, the member's own name answers for the hidden
+    // spelling as soon as the load is over.
+    expect("hidden", false, !c.folds)
+    hidden = ""
+    expect("returned", false, false)
 
-  // reconstruct edits the reader in a way that no update in place can follow.
-  reconstruct := func(source string) {
-    t.Helper()
-    write("src/reader.ts", source)
-    if _, loads := session.ApplyAll([]SessionEdit{{Path: reader, Content: source}}); loads != 1 {
-      t.Fatalf("%d reconstructions, want 1", loads)
+    // reconstruct edits the reader in a way that no update in place can follow.
+    reconstruct := func(source string) {
+      t.Helper()
+      write("src/reader.ts", source)
+      if _, loads := session.ApplyAll([]SessionEdit{{Path: reader, Content: source}}); loads != 1 {
+        t.Fatalf("%s: %d reconstructions, want 1", c.name, loads)
+      }
     }
+    reconstruct(imports + "import \"./beside\";\n" + reads)
+    expect("reconstructed", true, true)
+    hidden = root + c.gone
+    reconstruct(imports + reads)
+    expect("hidden during a reconstruction", false, !c.folds)
+    hidden = ""
+    expect("returned after a reconstruction", false, false)
   }
-  reconstruct("import { value } from \"./value\";\nimport \"./beside\";\nexport const read: number = value;\n")
-  expect("reconstructed", true, true)
-  hidden = value
-  reconstruct("import { value } from \"./value\";\nexport const read: number = value;\n")
-  expect("hidden during a reconstruction", false, true)
-  hidden = ""
-  expect("returned after a reconstruction", false, false)
 }
