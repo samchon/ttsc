@@ -21,39 +21,43 @@ var (
   date    = "unknown"
 )
 
-// Package-level streams so command tests can capture I/O without patching the
-// os globals.
-var (
-  stdout io.Writer = os.Stdout
-  stderr io.Writer = os.Stderr
-)
-
-// getwd is the seam command tests use to simulate a working-directory failure.
-var getwd = os.Getwd
+// command holds what one invocation reaches outside its own logic. main passes
+// the streams and the folder of the process.
+type command struct {
+  stdin  io.Reader
+  stdout io.Writer
+  stderr io.Writer
+  getwd  func() (string, error)
+}
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(command{
+    stdin:  os.Stdin,
+    stdout: os.Stdout,
+    stderr: os.Stderr,
+    getwd:  os.Getwd,
+  }.run(os.Args[1:]))
 }
 
 // run dispatches the top-level command and returns an exit code. Anything that
 // is not help, version, dump, or the internal serve protocol prints usage and
 // exits 2; serving MCP itself remains the launcher's job.
-func run(args []string) int {
+func (c command) run(args []string) int {
   if len(args) > 0 {
     switch args[0] {
     case "-h", "--help", "help":
-      printHelp(stdout)
+      printHelp(c.stdout)
       return 0
     case "-v", "--version", "version":
-      printVersion(stdout)
+      printVersion(c.stdout)
       return 0
     case "dump":
-      return runDump(args[1:], graph.RunGit)
+      return c.runDump(args[1:], graph.RunGit)
     case "serve":
-      return runServe(args[1:], os.Stdin, nativeServeHost())
+      return c.runServe(args[1:], nativeServeHost())
     }
   }
-  printHelp(stderr)
+  printHelp(c.stderr)
   return 2
 }
 

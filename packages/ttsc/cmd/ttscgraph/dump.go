@@ -28,20 +28,20 @@ type preparedDumpCommand struct {
 // Host ignore acquisition belongs to this default command adapter. The prepared
 // command owns grammar, compiler loading, origin claims and streaming encoding.
 // Returns 0 on success, 1 on a load or serialize error, 2 on invalid invocation.
-func runDump(args []string, git graph.GitCommand) int {
-  prepared, code := prepareDumpCommand(args)
+func (c command) runDump(args []string, git graph.GitCommand) int {
+  prepared, code := c.prepareDumpCommand(args)
   if prepared == nil {
     return code
   }
   defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(graph.GitIgnoredFiles(prepared.cwd, prepared.built, git))
+  return c.encodeDump(prepared, graph.GitIgnoredFiles(prepared.cwd, prepared.built, git))
 }
 
 // prepareDumpCommand owns the shipped grammar and producer claims. It releases
 // the Program on preparation failure; a successful caller owns its final close.
-func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
+func (c command) prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   fs := flag.NewFlagSet("ttscgraph dump", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   cwdFlag := fs.String("cwd", "", "project root (defaults to process cwd)")
   tsconfigFlag := fs.String("tsconfig", "tsconfig.json", "project tsconfig path")
   prettyFlag := fs.Bool("pretty", false, "indent the JSON output")
@@ -56,15 +56,15 @@ func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     return nil, 2
   }
 
   cwd := strings.TrimSpace(*cwdFlag)
   if cwd == "" {
-    resolved, err := getwd()
+    resolved, err := c.getwd()
     if err != nil {
-      fmt.Fprintf(stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
       return nil, 2
     }
     cwd = resolved
@@ -80,11 +80,11 @@ func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
 
   prog, diags, err := driver.LoadProgram(cwd, tsconfig, options)
   if err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, err)
+    fmt.Fprintf(c.stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, err)
     return nil, 1
   }
   if prog == nil {
-    fmt.Fprintf(stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, invalidProjectError(diags))
+    fmt.Fprintf(c.stderr, "ttscgraph: could not load %s/%s: %v\n", cwd, tsconfig, invalidProjectError(diags))
     return nil, 1
   }
 
@@ -96,7 +96,7 @@ func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   // token into a relation.
   artifacts, err := graph.LoadArtifacts(strings.TrimSpace(*artifactsFlag))
   if err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: could not read the published artifacts: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscgraph: could not read the published artifacts: %v\n", err)
     _ = prog.Close()
     return nil, 1
   }
@@ -104,20 +104,20 @@ func prepareDumpCommand(args []string) (*preparedDumpCommand, int) {
   texts := graph.SourceTexts(prog)
   origin, err := dumpOrigin(prog, texts, strings.TrimSpace(*artifactsFlag) != "")
   if err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     _ = prog.Close()
     return nil, 1
   }
   return &preparedDumpCommand{program: prog, built: g, cwd: cwd, tsconfig: tsconfig, texts: texts, origin: origin, pretty: *prettyFlag}, 0
 }
 
-// encode projects an actual prepared command with evaluated ignore membership.
-// It preserves stdout streaming and reports the same serialization diagnostics.
-// Buffered streaming avoids retaining another complete JSON byte slice and
-// string, which matters for large raw graph documents.
-func (prepared *preparedDumpCommand) encode(ignored map[string]bool) int {
-  if err := graph.EncodeDump(stdout, prepared.built, prepared.cwd, prepared.tsconfig, ignored, prepared.texts, prepared.origin, prepared.pretty); err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: %v\n", err)
+// encodeDump projects an actual prepared command with evaluated ignore
+// membership. It preserves stdout streaming and reports the same serialization
+// diagnostics. Buffered streaming avoids retaining another complete JSON byte
+// slice and string, which matters for large raw graph documents.
+func (c command) encodeDump(prepared *preparedDumpCommand, ignored map[string]bool) int {
+  if err := graph.EncodeDump(c.stdout, prepared.built, prepared.cwd, prepared.tsconfig, ignored, prepared.texts, prepared.origin, prepared.pretty); err != nil {
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     return 1
   }
   return 0

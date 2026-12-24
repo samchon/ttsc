@@ -66,9 +66,9 @@ func TestBuildPreservesEmitAndDiagnosticModes(t *testing.T) {
         forwarded = []byte("[]")
       }
       args := []string{"--cwd", root, "--manifest", manifest, "--emit-provenance-json", provenance, "--tsgo-args=" + string(forwarded)}
-      status := runBuild(append(args, row.args...))
+      status, _, report := captureCommand(t, func(c command) int { return c.runBuild(append(args, row.args...)) })
       if status != row.status {
-        t.Fatalf("build status = %d, want %d", status, row.status)
+        t.Fatalf("build status = %d, want %d: %s", status, row.status, report)
       }
       for _, filename := range []string{"dist/main.js", "dist/main.js.map", "dist/main.d.ts", "products/main.js", "products/main.js.map", "products/main.d.ts", "dist/bundle.js", "main.js"} {
         content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(filename)))

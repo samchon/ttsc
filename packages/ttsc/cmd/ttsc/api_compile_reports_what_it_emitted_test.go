@@ -63,8 +63,8 @@ func TestAPICompileReportsWhatItEmitted(t *testing.T) {
     if state != "" {
       writeCommandProjectFile(t, root, stateFile, state)
     }
-    status, out, report := captureCommand(t, func() int {
-      return runAPICompile([]string{"--cwd", root, "--incremental-emit"})
+    status, out, report := captureCommand(t, func(cmd command) int {
+      return cmd.runAPICompile([]string{"--cwd", root, "--incremental-emit"})
     })
     var result apiCompileResult
     if err := json.Unmarshal([]byte(out), &result); err != nil {

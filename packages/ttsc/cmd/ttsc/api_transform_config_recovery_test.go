@@ -24,8 +24,8 @@ func TestAPITransformConfigFailureRetainsRecoveryInputs(t *testing.T) {
   writeCommandProjectFile(t, root, "tsconfig.json", `{"extends":"./missing.json","files":["main.ts"]}`)
   writeCommandProjectFile(t, root, "main.ts", "export const value = 1;\n")
   writeCommandProjectFile(t, root, "main.rsp", "--strict\n")
-  code, output, stderr := captureCommand(t, func() int {
-    return runAPITransform([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--tsgo-args", `["@main.rsp"]`})
+  code, output, stderr := captureCommand(t, func(c command) int {
+    return c.runAPITransform([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--tsgo-args", `["@main.rsp"]`})
   })
   var result apiTransformResult
   if err := json.Unmarshal([]byte(output), &result); err != nil {

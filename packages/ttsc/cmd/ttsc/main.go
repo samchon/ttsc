@@ -11,6 +11,7 @@ import (
   "runtime"
   "strings"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
@@ -22,13 +23,18 @@ var (
   date    = "unknown"
 )
 
-// stdout / stderr are package-level to keep the CLI testable.
-var (
-  stdin  io.Reader = os.Stdin
-  stdout io.Writer = os.Stdout
-  stderr io.Writer = os.Stderr
-  getwd            = os.Getwd
-)
+// command holds what one invocation takes from outside its arguments. main
+// passes the streams and the working directory of the process.
+type command struct {
+  stdin  io.Reader
+  stdout io.Writer
+  stderr io.Writer
+  getwd  func() (string, error)
+
+  // plugins are the linked plugins of a build or of an API request. nil selects
+  // those that the launcher named in the environment.
+  plugins *[]driver.PluginEntry
+}
 
 // main runs the actual argv dispatcher and passes its returned status to
 // os.Exit.
@@ -37,7 +43,8 @@ var (
 // before run returns. Process termination owns the status transport; this
 // entry does not reinterpret the command result.
 func main() {
-  os.Exit(run(os.Args[1:]))
+  c := command{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr, getwd: os.Getwd}
+  os.Exit(c.run(os.Args[1:]))
 }
 
 // cliCommandKind carries only the actual preparation branch selected by run.
@@ -66,29 +73,29 @@ const (
 //
 // A preparation error is returned immediately with its original diagnostic.
 // Successful build/API kinds delegate the prepared argv to their owning
-// adapters; help and version write through the supplied package stream and
+// adapters; help and version write to the command's stream and
 // return zero. The dispatcher returns the actual operation status rather than
 // owning a compiler lease itself.
-func run(args []string) int {
-  command, values, code := prepareCommandInvocation(args)
+func (c command) run(args []string) int {
+  kind, values, code := c.prepareCommandInvocation(args)
   if code != 0 {
     return code
   }
-  switch command {
+  switch kind {
   case commandHelp:
-    printHelp(stdout)
+    printHelp(c.stdout)
     return 0
   case commandVersion:
-    printVersion(stdout)
+    printVersion(c.stdout)
     return 0
   case commandAPICompile:
-    return runAPICompile(values)
+    return c.runAPICompile(values)
   case commandTransformServe:
-    return utility.RunSourceTransformServe(stdin, stdout, stderr, values, writeTransformedProgramResponse)
+    return utility.RunSourceTransformServe(c.stdin, c.stdout, c.stderr, values, c.writeTransformedProgramResponse)
   case commandAPITransform:
-    return runAPITransform(values)
+    return c.runAPITransform(values)
   default:
-    return runBuild(values)
+    return c.runBuild(values)
   }
 }
 
@@ -106,7 +113,7 @@ func run(args []string) int {
 // Performance: Efficient algorithms: One verb gate and existing argument normalization perform constant branch work plus copied alias/check tail length.
 // Performance: Reuse equivalent work: Equal independently observed normalized arguments may feed one separately named real build; preparation stores no command response.
 // Performance: Bound retention and release resources: Values are synchronous caller-owned arguments; no checker lease, child, filesystem fixture or global cache is acquired.
-func prepareCommandInvocation(args []string) (cliCommandKind, []string, int) {
+func (c command) prepareCommandInvocation(args []string) (cliCommandKind, []string, int) {
   if len(args) == 0 {
     return commandBuild, nil, 0
   }
@@ -131,7 +138,7 @@ func prepareCommandInvocation(args []string) (cliCommandKind, []string, int) {
   case "-p", "--project":
     normalized, ok := normalizeProjectAliasArguments(args)
     if !ok {
-      fmt.Fprintln(stderr, "ttsc: -p/--project requires a path argument")
+      fmt.Fprintln(c.stderr, "ttsc: -p/--project requires a path argument")
       return commandBuild, nil, 2
     }
     return commandBuild, normalized, 0
@@ -139,8 +146,8 @@ func prepareCommandInvocation(args []string) (cliCommandKind, []string, int) {
     if isBuildAlias(args[0]) {
       return commandBuild, args, 0
     }
-    fmt.Fprintf(stderr, "ttsc: unknown command %q\n", args[0])
-    fmt.Fprintln(stderr, `ttsc: run "ttsc --help" to see supported commands`)
+    fmt.Fprintf(c.stderr, "ttsc: unknown command %q\n", args[0])
+    fmt.Fprintln(c.stderr, `ttsc: run "ttsc --help" to see supported commands`)
     return commandBuild, nil, 2
   }
 }

@@ -39,47 +39,42 @@ var (
   date    = "unknown"
 )
 
-// Package-level writers so command tests can capture output without
-// patching os.Stdout / os.Stderr globally.
-var (
-  stdout io.Writer = os.Stdout
-  stderr io.Writer = os.Stderr
-  stdin  io.Reader = os.Stdin
-)
-
-// runLSPServer is the seam command tests use to substitute a fake LSP
-// host. Production wires it to lspserver.RunLSPServer.
-var runLSPServer = lspserver.RunLSPServer
-
-// notifyContext is the seam command tests use to substitute a
-// deterministic context (no signal hookup) for the signal-aware default.
-var notifyContext = signal.NotifyContext
-
-// getwd is the seam command tests use to simulate os.Getwd failures
-// (deleted working directory, sandbox restrictions, etc.) without
-// modifying the test process cwd.
-var getwd = os.Getwd
+// command holds what one invocation reaches outside its own logic. main passes
+// the streams, folder and signals of the process and the real host.
+type command struct {
+  stdin         io.Reader
+  stdout        io.Writer
+  stderr        io.Writer
+  getwd         func() (string, error)
+  notifyContext func(context.Context, ...os.Signal) (context.Context, context.CancelFunc)
+  runLSPServer  func(context.Context, lspserver.LSPServerOptions) error
+}
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(command{
+    stdin:         os.Stdin,
+    stdout:        os.Stdout,
+    stderr:        os.Stderr,
+    getwd:         os.Getwd,
+    notifyContext: signal.NotifyContext,
+    runLSPServer:  lspserver.RunLSPServer,
+  }.run(os.Args[1:]))
 }
 
 // run dispatches top-level subcommands/flags and returns an exit code.
-// Called by main with os.Args[1:] and overridden in tests with a synthetic
-// argument slice to avoid spawning a real tsgo process.
-func run(args []string) int {
+func (c command) run(args []string) int {
   if len(args) != 0 && args[0] == "--ttsc-resolve-launch" {
-    return resolveLaunch(args[1:])
+    return c.resolveLaunch(args[1:])
   }
   switch metaCommand(args) {
   case "help":
-    printHelp(stdout)
+    printHelp(c.stdout)
     return 0
   case "version":
-    printVersion(stdout)
+    printVersion(c.stdout)
     return 0
   }
-  return runLSP(args)
+  return c.runLSP(args)
 }
 
 // metaCommand is shared by normal dispatch and the launcher's private query so
@@ -115,17 +110,17 @@ type lspLaunchOptions struct {
 // resolveLaunch is a private launcher/native protocol. It uses the same parser
 // as runLSP without reading a manifest, creating a plugin source, or starting
 // signal handling. The original argv is still used by the eventual host.
-func resolveLaunch(args []string) int {
+func (c command) resolveLaunch(args []string) int {
   options := &lspLaunchOptions{}
   if metaCommand(args) == "" {
     var code int
-    options, code = parseLSPLaunch(args)
+    options, code = c.parseLSPLaunch(args)
     if code != 0 {
       return code
     }
   }
-  if err := json.NewEncoder(stdout).Encode(options); err != nil {
-    fmt.Fprintf(stderr, "ttscserver: write launch options: %v\n", err)
+  if err := json.NewEncoder(c.stdout).Encode(options); err != nil {
+    fmt.Fprintf(c.stderr, "ttscserver: write launch options: %v\n", err)
     return 1
   }
   return 0
@@ -134,20 +129,20 @@ func resolveLaunch(args []string) int {
 // runLSP parses LSP-mode flags and starts the proxy. It returns 0 on clean
 // shutdown, 1 on a runtime error from the LSP host, and 2 on invalid
 // invocation (missing --stdio, unresolvable cwd, unknown flags).
-func runLSP(args []string) int {
-  options, code := parseLSPLaunch(args)
+func (c command) runLSP(args []string) int {
+  options, code := c.parseLSPLaunch(args)
   if code != 0 {
     return code
   }
-  return startLSP(options)
+  return c.startLSP(options)
 }
 
 // parseLSPLaunch owns all native flag definitions, spelling, ordering and
 // termination rules for both launcher preparation and actual server startup.
 // It resolves only process defaults, leaving project-dependent work to callers.
-func parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
+func (c command) parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
   fs := flag.NewFlagSet("ttscserver", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   stdioFlag := fs.Bool("stdio", false, "communicate with the editor over stdin/stdout")
   cwdFlag := fs.String("cwd", "", "project root (defaults to process cwd)")
   tsconfigFlag := fs.String("tsconfig", "tsconfig.json", "project tsconfig path")
@@ -165,15 +160,15 @@ func parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
     return nil, 2
   }
   if !*stdioFlag {
-    fmt.Fprintln(stderr, "ttscserver: only --stdio transport is supported")
+    fmt.Fprintln(c.stderr, "ttscserver: only --stdio transport is supported")
     return nil, 2
   }
 
   cwd := strings.TrimSpace(*cwdFlag)
   if cwd == "" {
-    resolved, err := getwd()
+    resolved, err := c.getwd()
     if err != nil {
-      fmt.Fprintf(stderr, "ttscserver: could not resolve working directory: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttscserver: could not resolve working directory: %v\n", err)
       return nil, 2
     }
     cwd = resolved
@@ -205,10 +200,10 @@ func parseLSPLaunch(args []string) (*lspLaunchOptions, int) {
 }
 
 // pluginSource names the project that the plugin sidecars of this server serve.
-func (options *lspLaunchOptions) pluginSource(manifestJSON string) lspserver.NativePluginSourceOptions {
+func (c command) pluginSource(options *lspLaunchOptions, manifestJSON string) lspserver.NativePluginSourceOptions {
   return lspserver.NativePluginSourceOptions{
     Cwd:          options.Cwd,
-    Err:          stderr,
+    Err:          c.stderr,
     ManifestJSON: manifestJSON,
     Tsconfig:     options.Tsconfig,
   }
@@ -216,25 +211,25 @@ func (options *lspLaunchOptions) pluginSource(manifestJSON string) lspserver.Nat
 
 // startLSP owns manifest consumption and the actual signal-aware server
 // lifetime after the native argument parser accepted the invocation.
-func startLSP(options *lspLaunchOptions) int {
-  ctx, stop := notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+func (c command) startLSP(options *lspLaunchOptions) int {
+  ctx, stop := c.notifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
   defer stop()
 
   manifestJSON, err := lspPluginManifestJSON(options.PluginsFile)
   if err != nil {
-    fmt.Fprintf(stderr, "ttscserver: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscserver: %v\n", err)
     return 2
   }
-  source, err := lspserver.NewNativePluginSource(options.pluginSource(manifestJSON))
+  source, err := lspserver.NewNativePluginSource(c.pluginSource(options, manifestJSON))
   if err != nil {
-    fmt.Fprintf(stderr, "ttscserver: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscserver: %v\n", err)
     return 2
   }
 
-  err = runLSPServer(ctx, lspserver.LSPServerOptions{
-    In:                             stdin,
-    Out:                            stdout,
-    Err:                            stderr,
+  err = c.runLSPServer(ctx, lspserver.LSPServerOptions{
+    In:                             c.stdin,
+    Out:                            c.stdout,
+    Err:                            c.stderr,
     Cwd:                            options.Cwd,
     TsgoBinary:                     options.TsgoBinary,
     Source:                         source,
@@ -244,7 +239,7 @@ func startLSP(options *lspLaunchOptions) int {
     ProgressDelay:                  options.ProgressDelay,
   })
   if err != nil && !errors.Is(err, context.Canceled) {
-    fmt.Fprintf(stderr, "ttscserver: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscserver: %v\n", err)
     return 1
   }
   return 0

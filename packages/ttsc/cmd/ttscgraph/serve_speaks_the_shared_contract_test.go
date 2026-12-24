@@ -57,9 +57,8 @@ type contractStep struct {
 // @evidence contracts/testing.md#behavioral-verification The real serve and dump commands parse their arguments, load the project with TypeScript-Go and write their own output; only Git and the build's own name are supplied.
 // @evidence contracts/testing.md#independent-expectations The recorded answers are data shared with the client's test, which derives each graph from them and compares it with the recorded dump of the same step. The mode of each step is asserted by its name's meaning in the file, not computed here.
 // @evidence contracts/testing.md#distinguishing-cases Every answer mode, an error and both artifact states occur in one session, so state carried wrongly between them changes a later answer.
-// @evidence contracts/testing.md#execution-ownership The commands run in this process over pipes and a temporary project; no program is started. The test ends the input, joins the server and restores the package streams.
+// @evidence contracts/testing.md#execution-ownership The commands run in this process over pipes and a temporary project; no program is started. The test ends the input and joins the server.
 func TestServeSpeaksTheSharedContract(t *testing.T) {
-  runAlone(t)
   content, err := os.ReadFile(contractFile)
   if err != nil {
     t.Fatal(err)
@@ -120,12 +119,10 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
     return nil, nil
   }
 
-  priorOut, priorErr := stdout, stderr
-  defer func() { stdout, stderr = priorOut, priorErr }()
   input, requests := io.Pipe()
   answers, output := io.Pipe()
   var diagnostics bytes.Buffer
-  stdout, stderr = output, &diagnostics
+  server := command{stdin: input, stdout: output, stderr: &diagnostics}
   exited := make(chan int, 1)
   consulted := false
   environment := func(string) string {
@@ -133,7 +130,7 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
     return ""
   }
   go func() {
-    exited <- runServe(arguments(contract.Serve), input, serveHost{git: git, environment: environment, producer: contract.Producer})
+    exited <- server.runServe(arguments(contract.Serve), serveHost{git: git, environment: environment, producer: contract.Producer})
     _ = output.Close()
   }()
   lines := bufio.NewReader(answers)
@@ -161,18 +158,14 @@ func TestServeSpeaksTheSharedContract(t *testing.T) {
     if step.Dump == nil {
       continue
     }
-    // The commands share the package's output stream, and the server is
-    // waiting for its next request here.
-    var printed bytes.Buffer
-    stdout = &printed
+    var printed, refused bytes.Buffer
     options := arguments(contract.Dump)
     if stated := regexp.MustCompile(`"artifacts":"([^"]+)"`).FindStringSubmatch(actual(step.Request)); stated != nil {
       options = append(options, "--artifacts", stated[1])
     }
-    if code := runDump(options, git); code != 0 {
-      t.Fatalf("%s: dump status=%d: %s", step.Name, code, diagnostics.String())
+    if code := (command{stdout: &printed, stderr: &refused}).runDump(options, git); code != 0 || refused.Len() != 0 {
+      t.Fatalf("%s: dump status=%d: %s", step.Name, code, refused.String())
     }
-    stdout = output
     build, buildErr := json.Marshal(serveProducer())
     name, nameErr := json.Marshal(contract.Producer)
     if buildErr != nil || nameErr != nil {

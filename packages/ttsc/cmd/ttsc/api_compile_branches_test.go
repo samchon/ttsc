@@ -12,22 +12,22 @@ import (
 
 // apiCompileApplyErrorPlugin is the independently failing linked Program hook fixture.
 //
-// The owning branch test registers this actual implementation and declares
-// one transform manifest entry. The zero-field value carries no expected
+// The owning branch test hands this actual implementation over with one
+// transform entry. The zero-field value carries no expected
 // response or compiler state; ApplyProgram owns its literal fixture error.
 //
 // Native private fixture grounds remain with the test; no fake public API
 // or unsupported exported-host Evidence annotation is added.
-// Common: Principled implementation: The actual driver registry receives this ProgramPlugin implementation for the command's real linked apply/emit failure branch.
+// Common: Principled implementation: The driver receives this ProgramPlugin implementation for the command's real linked apply/emit failure branch.
 // Common: Clear and simple design: A zero-field type supplies only the failing hook method and retains no auxiliary fixture state.
-// Common: Prohibited implementation shortcuts: The test exercises a real registered hook rather than injecting a cached status or manufactured command stderr.
-// Common: Meaningful documentation: Native prose identifies registration, manifest pairing and the separate literal error owner.
-// Applicability: This empty carrier owns no processing algorithm, native OS boundary, reusable work or resource lease; the branch test owns registry/environment cleanup.
+// Common: Prohibited implementation shortcuts: The test exercises a real linked hook rather than injecting a cached status or manufactured command stderr.
+// Common: Meaningful documentation: Native prose identifies the entry and the separate literal error owner.
+// Applicability: This empty carrier owns no processing algorithm, native OS boundary, reusable work or resource lease.
 type apiCompileApplyErrorPlugin struct{}
 
 // ApplyProgram returns the literal api compile apply boom fixture cause.
 //
-// The real command's emission path invokes the registered hook. This fixture
+// The real command's emission path invokes the linked hook. This fixture
 // fails without altering its borrowed Program; the wrapper must propagate
 // its independently authored cause and returned failure status.
 //
@@ -45,37 +45,37 @@ func (apiCompileApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginCon
 //
 // The real wrapper returns usage/setup status two. One independently invalid
 // assignment is prepared through the real compile loader policy; its single
-// Program supplies both actual compile and transform JSON writers. A registered
+// Program supplies both actual compile and transform JSON writers. A linked
 // ApplyProgram hook supplies a separate actual emission failure.
 //
 // 1. Exercise incomplete flags and an injected failing cwd reader.
 // 2. Load missing and invalid-type fixture configurations, and check warning conversion.
-// 3. Register an actual failing linked hook and assert status three with its literal cause.
+// 3. Link an actual failing hook and assert status three with its literal cause.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct runAPICompile observes setup status two, cwd/config causes and linked emit status three. Actual compile preparation/load and response writers retain TS2322 failure status/diagnostics and publish the failed Program's source, type-only graph edge and completeness; toAPICompileDiagnostic separately returns literal warning category.
 // @evidence contracts/testing.md#independent-expectations Literal statuses, cwd boom, tsconfig not found, warning and api compile apply boom come from independent malformed inputs and authored hook errors. The incomplete-flag check only observes status, and JSON diagnostics presence does not certify every diagnostic.
 // @evidence contracts/testing.md#distinguishing-cases Incomplete argv, cwd reader error, missing config, invalid assignment, warning category and linked apply failure distinguish separate wrapper branches; valid API emission is owned by the aggregate command-operation family.
-// @evidence contracts/testing.md#execution-ownership Owning-private command adapters and real driver Programs execute synchronously in this Go test, with no child or native artifact build. The invalid-type Program is loaded once, borrowed by two actual JSON writers and closed before the linked-failure state; cleanup also closes it on early failure. This does not certify transform's distinct ForceNoEmit loader policy. captureCommand restores streams/cwd seam; other wrappers close their acquired Programs; TempDir and Setenv restore fixtures/environment. A cleanup reset clears the test-registered entry after all consumers; it does not restore an inherited registry snapshot.
+// @evidence contracts/testing.md#execution-ownership Owning-private command adapters and real driver Programs execute synchronously in this Go test, with no child or native artifact build. The invalid-type Program is loaded once, borrowed by two actual JSON writers and closed before the linked-failure state; cleanup also closes it on early failure. This does not certify transform's distinct ForceNoEmit loader policy. Each call has a command of its own, and the failing hook comes with its entry; other wrappers close their acquired Programs; TempDir and Setenv restore fixtures/environment.
 func TestAPICompileBranches(t *testing.T) {
   t.Setenv(driver.LinkedPluginsEnv, "")
-  code, _, _ := captureCommand(t, func() int {
-    return runAPICompile([]string{"--cwd"})
+  code, _, _ := captureCommand(t, func(c command) int {
+    return c.runAPICompile([]string{"--cwd"})
   })
   if code != 2 {
     t.Fatalf("bad flag status mismatch: %d", code)
   }
 
-  code, _, errText := captureCommand(t, func() int {
-    getwd = failGetwd
-    return runAPICompile(nil)
+  code, _, errText := captureCommand(t, func(c command) int {
+    c.getwd = failGetwd
+    return c.runAPICompile(nil)
   })
   if code != 2 || !strings.Contains(errText, "cwd boom") {
     t.Fatalf("cwd error mismatch: code=%d stderr=%q", code, errText)
   }
 
   root := t.TempDir()
-  code, _, errText = captureCommand(t, func() int {
-    return runAPICompile([]string{"--cwd", root, "--tsconfig", "missing.json"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runAPICompile([]string{"--cwd", root, "--tsconfig", "missing.json"})
   })
   if code != 2 || !strings.Contains(errText, "tsconfig not found") {
     t.Fatalf("missing config mismatch: code=%d stderr=%q", code, errText)
@@ -101,8 +101,8 @@ export const typed: MyType = { id: "x" };
       }
     }
   })
-  code, out, _ := captureCommand(t, func() int {
-    request, status := prepareAPICompileInvocation([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
+  code, out, _ := captureCommand(t, func(c command) int {
+    request, status := c.prepareAPICompileInvocation([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
     if status != 0 {
       return status
     }
@@ -114,13 +114,13 @@ export const typed: MyType = { id: "x" };
     if failedProgram == nil {
       t.Fatal("semantic failure must retain its actual Program")
     }
-    return writeCompiledProgramResponse(failedProgram, failedInitial, request.cwd)
+    return c.writeCompiledProgramResponse(failedProgram, failedInitial, request.cwd)
   })
   if code != 2 || !strings.Contains(out, `"diagnostics"`) {
     t.Fatalf("diagnostic compile mismatch: code=%d stdout=%q", code, out)
   }
-  transformCode, transformedOutput, _ := captureCommand(t, func() int {
-    return writeTransformedProgramResponse(failedProgram, failedInitial, root)
+  transformCode, transformedOutput, _ := captureCommand(t, func(c command) int {
+    return c.writeTransformedProgramResponse(failedProgram, failedInitial, root)
   })
   if transformCode != 2 {
     t.Errorf("failed Program transform response status = %d, want 2", transformCode)
@@ -151,14 +151,11 @@ export const typed: MyType = { id: "x" };
     t.Fatalf("warning category mismatch: %q", got)
   }
 
-  resetCommandLinkedPluginRegistry()
-  t.Cleanup(resetCommandLinkedPluginRegistry)
-  driver.RegisterPlugin(apiCompileApplyErrorPlugin{})
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"error","stage":"transform","config":{}}]`)
   writeCommandProjectFile(t, root, "index.ts", `export const value = 1;
 `)
-  code, _, errText = captureCommand(t, func() int {
-    return runAPICompile([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    c.plugins = &[]driver.PluginEntry{{Name: "error", Stage: "transform", Plugin: apiCompileApplyErrorPlugin{}}}
+    return c.runAPICompile([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
   })
   if code != 3 || !strings.Contains(errText, "api compile apply boom") {
     t.Fatalf("emit error mismatch: code=%d stderr=%q", code, errText)

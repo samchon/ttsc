@@ -110,12 +110,12 @@ func TestServeShardsMatchFullDumpOracle(t *testing.T) {
       t.Fatalf("%s: missing global type %v and wrong assignment %v, want both %v: %+v", name, global, assignment, !withheld, diagnostics)
     }
   }
-  command, code := prepareDumpCommand([]string{"--cwd", root})
-  if command == nil {
+  prepared, code := command{stderr: os.Stderr}.prepareDumpCommand([]string{"--cwd", root})
+  if prepared == nil {
     t.Fatalf("dump command exited %d", code)
   }
-  requireStandingFindings("one-shot dump", command.origin.Diagnostics, false)
-  _ = command.program.Close()
+  requireStandingFindings("one-shot dump", prepared.origin.Diagnostics, false)
+  _ = prepared.program.Close()
 
   // A partial generation has to keep what a plugin published, and the edge of
   // the edited file into it.

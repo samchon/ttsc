@@ -1,27 +1,26 @@
 package main
 
 import (
-  "io"
-  "testing"
+  "bytes"
+  "context"
+  "os"
+  "os/signal"
+  "strings"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/lspserver"
 )
 
-// withIO swaps the package-level stdin/stdout/stderr around fn and
-// restores them on exit. Internal cmd tests use it to capture writer
-// output without touching os.Stdout/os.Stderr.
-func withIO(t *testing.T, out io.Writer, err io.Writer, in io.Reader, fn func()) {
-  t.Helper()
-  prevOut, prevErr, prevIn := stdout, stderr, stdin
-  defer func() {
-    stdout, stderr, stdin = prevOut, prevErr, prevIn
-  }()
-  if out != nil {
-    stdout = out
-  }
-  if err != nil {
-    stderr = err
-  }
-  if in != nil {
-    stdin = in
-  }
-  fn()
+// newCommand returns a command whose input has ended, with the buffers it
+// writes to. It reads the folder and the signals of the process as main does,
+// and `host` takes the place of the server.
+func newCommand(host func(context.Context, lspserver.LSPServerOptions) error) (c command, out, report *bytes.Buffer) {
+  out, report = &bytes.Buffer{}, &bytes.Buffer{}
+  return command{
+    stdin:         strings.NewReader(""),
+    stdout:        out,
+    stderr:        report,
+    getwd:         os.Getwd,
+    notifyContext: signal.NotifyContext,
+    runLSPServer:  host,
+  }, out, report
 }

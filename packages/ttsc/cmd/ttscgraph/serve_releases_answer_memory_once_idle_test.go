@@ -3,6 +3,7 @@ package main
 import (
   "bufio"
   "io"
+  "os"
   "sync/atomic"
   "testing"
   "testing/synctest"
@@ -37,7 +38,8 @@ func verifyIdleServer(t *testing.T, root string) {
     input, requests := io.Pipe()
     exited := make(chan int, 1)
     go func() {
-      exited <- serveSnapshotRequests(input, output, root, tsconfig, nil, sourceServeHost(), driver.LoadProgramOptions{}, memory)
+      server := command{stdin: input, stdout: output, stderr: os.Stderr}
+      exited <- server.serveSnapshotRequests(root, tsconfig, nil, sourceServeHost(), driver.LoadProgramOptions{}, memory)
     }()
     return requests, exited
   }

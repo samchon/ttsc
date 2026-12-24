@@ -38,11 +38,20 @@ func TestCompilerArgumentCwdPreparation(t *testing.T) {
       if c.explicit != "" {
         args = append(args, "--tsgo-args", c.explicit)
       }
-      build, buildStatus := prepareBuildInvocation(args)
-      compile, compileStatus := prepareAPICompileInvocation(args)
-      transform, transformStatus := prepareAPITransformInvocation(args)
-      if buildStatus != 0 || compileStatus != 0 || transformStatus != 0 {
-        t.Fatalf("preparation statuses: %d/%d/%d", buildStatus, compileStatus, transformStatus)
+      var build buildCommandRequest
+      var compile, transform apiCommandRequest
+      _, _, report := captureCommand(t, func(cmd command) int {
+        var buildStatus, compileStatus, transformStatus int
+        build, buildStatus = cmd.prepareBuildInvocation(args)
+        compile, compileStatus = cmd.prepareAPICompileInvocation(args)
+        transform, transformStatus = cmd.prepareAPITransformInvocation(args)
+        if buildStatus != 0 || compileStatus != 0 || transformStatus != 0 {
+          t.Errorf("preparation statuses: %d/%d/%d", buildStatus, compileStatus, transformStatus)
+        }
+        return 0
+      })
+      if report != "" {
+        t.Fatal(report)
       }
       if build.options.ForceEmit || build.options.ForceNoEmit || !compile.options.ForceEmit || compile.options.ForceNoEmit || transform.options.ForceEmit || !transform.options.ForceNoEmit {
         t.Fatal("command preparation changed its original emit policy")

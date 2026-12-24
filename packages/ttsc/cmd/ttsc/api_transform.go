@@ -79,8 +79,8 @@ type apiTransformResult struct {
 // config/argument parsing retains its actual recovery graph without a Program.
 // It asks for no OnFailurePluginInputs: the launcher runs this command only for
 // a project without native plugins, so nothing could report one.
-func runAPITransform(args []string) int {
-  request, code := prepareAPITransformInvocation(args)
+func (c command) runAPITransform(args []string) int {
+  request, code := c.prepareAPITransformInvocation(args)
   if code != 0 {
     return code
   }
@@ -89,13 +89,13 @@ func runAPITransform(args []string) int {
   request.options.OnFailureInputs = func(graph *driver.TransformGraph) { recovery = graph }
   prog, diags, err := driver.LoadProgram(cwd, request.tsconfigPath, request.options)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc api-transform: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc api-transform: %v\n", err)
     return 2
   }
   if prog != nil {
     defer prog.Close()
   }
-  return writeTransformedProgramResponse(prog, diags, cwd, recovery)
+  return c.writeTransformedProgramResponse(prog, diags, cwd, recovery)
 }
 
 // writeTransformedProgramResponse borrows the loaded generation for the actual
@@ -113,7 +113,7 @@ func runAPITransform(args []string) int {
 // Performance: Efficient algorithms: The original graph, resident-file enumeration and one JSON encoding remain; work scales with actual graph/source/envelope bytes.
 // Performance: Reuse equivalent work: An immutable no-plugin generation already emitted to memory can supply its original source text and graph without a second load. This is operation-level reuse, not a claim of equal compile/transform loader policies.
 // Performance: Bound retention and release resources: The caller retains the checker lease across borrowing and closes it once after the final consumer; this operation creates invocation-local envelope collections and does not own the lease or a retained cache.
-func writeTransformedProgramResponse(prog *driver.Program, diags []driver.Diagnostic, cwd string, recovery ...*driver.TransformGraph) int {
+func (c command) writeTransformedProgramResponse(prog *driver.Program, diags []driver.Diagnostic, cwd string, recovery ...*driver.TransformGraph) int {
   typescript := map[string]string{}
   var dependencies driver.TransformDependencies
   var graph *driver.TransformGraph
@@ -166,8 +166,8 @@ func writeTransformedProgramResponse(prog *driver.Program, diags []driver.Diagno
     result.Diagnostics = append(result.Diagnostics, toAPICompileDiagnostic(diag))
   }
 
-  if err := json.NewEncoder(stdout).Encode(result); err != nil {
-    fmt.Fprintf(stderr, "ttsc api-transform: write result: %v\n", err)
+  if err := json.NewEncoder(c.stdout).Encode(result); err != nil {
+    fmt.Fprintf(c.stderr, "ttsc api-transform: write result: %v\n", err)
     return 3
   }
   if driver.CountErrors(diags) > 0 {
@@ -208,9 +208,9 @@ func prepareAPITransformLoadOptions(semanticConfigPath string, singleThreaded bo
 // Performance: Efficient algorithms: Native flag parsing scales with argv; loaded compiler/output work remains in the existing driver and JSON/emit owners.
 // Performance: Reuse equivalent work: No request or command-result cache is retained. Immutable input sharing belongs to a local test family with separately declared selected configurations and load modes.
 // Performance: Bound retention and release resources: One FlagSet and decoded argv/options value transfer to the synchronous caller; no Program lease or process is acquired during preparation.
-func prepareAPITransformInvocation(args []string) (apiCommandRequest, int) {
+func (c command) prepareAPITransformInvocation(args []string) (apiCommandRequest, int) {
   fs := flag.NewFlagSet("api-transform", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   tsconfigPath := fs.String("tsconfig", "tsconfig.json", "path to tsconfig.json")
   cwdOverride := fs.String("cwd", "", "override the working directory")
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
@@ -221,17 +221,19 @@ func prepareAPITransformInvocation(args []string) (apiCommandRequest, int) {
     return apiCommandRequest{}, 2
   }
 
-  cwd, err := cwdutil.Resolve(*cwdOverride, getwd)
+  cwd, err := cwdutil.Resolve(*cwdOverride, c.getwd)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return apiCommandRequest{}, 2
   }
 
   tsgoArgs, err := decodeTsgoArgs(*tsgoArgsRaw)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return apiCommandRequest{}, 2
   }
 
-  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: prepareAPITransformLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs)}, 0
+  options := prepareAPITransformLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs)
+  options.LinkedPlugins = c.plugins
+  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: options}, 0
 }

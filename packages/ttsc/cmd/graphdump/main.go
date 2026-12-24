@@ -19,21 +19,21 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
 
-// Package-level streams so command tests can capture I/O without patching the
-// os globals, and argv arrives as a parameter for the same reason. Both mirror
-// the shipped sibling in cmd/ttscgraph.
-var (
-  stdout io.Writer = os.Stdout
-  stderr io.Writer = os.Stderr
-)
+// command holds the streams of one invocation. main passes those of the process,
+// as the shipped sibling in cmd/ttscgraph does.
+type command struct {
+  stdout io.Writer
+  stderr io.Writer
+}
 
 func main() {
-  os.Exit(run(os.Args[1:], graph.RunGit))
+  os.Exit(command{stdout: os.Stdout, stderr: os.Stderr}.run(os.Args[1:], graph.RunGit))
 }
 
 // preparedCommand owns one loaded Program and the sibling command's deliberately
 // limited producer claims.
 type preparedCommand struct {
+  command
   program  *driver.Program
   built    *graph.Graph
   root     string
@@ -45,8 +45,8 @@ type preparedCommand struct {
 
 // run joins the membership git answers with this command's prepared graph and owns
 // its Program until streaming serialization has completed or failed.
-func run(args []string, git graph.GitCommand) int {
-  prepared, code := prepareCommand(args)
+func (c command) run(args []string, git graph.GitCommand) int {
+  prepared, code := c.prepare(args)
   if prepared == nil {
     return code
   }
@@ -54,11 +54,11 @@ func run(args []string, git graph.GitCommand) int {
   return prepared.encode(graph.GitIgnoredFiles(prepared.root, prepared.built, git))
 }
 
-// prepareCommand parses the real grammar and constructs the capability origin
-// from this actual compiler consumer. Successful callers own the Program close.
-func prepareCommand(args []string) (*preparedCommand, int) {
+// prepare parses the real grammar and constructs the capability origin from this
+// actual compiler consumer. Successful callers own the Program close.
+func (c command) prepare(args []string) (*preparedCommand, int) {
   fs := flag.NewFlagSet("graphdump", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   cwd := fs.String("cwd", ".", "project root")
   tsconfig := fs.String("tsconfig", "tsconfig.json", "tsconfig path, relative to cwd")
   pretty := fs.Bool("pretty", false, "indent the JSON output")
@@ -82,11 +82,11 @@ func prepareCommand(args []string) (*preparedCommand, int) {
 
   prog, _, err := driver.LoadProgram(root, *tsconfig, driver.LoadProgramOptions{})
   if err != nil {
-    fmt.Fprintf(stderr, "graphdump: could not load %s/%s: %v\n", root, *tsconfig, err)
+    fmt.Fprintf(c.stderr, "graphdump: could not load %s/%s: %v\n", root, *tsconfig, err)
     return nil, 1
   }
   if prog == nil {
-    fmt.Fprintf(stderr, "graphdump: could not load %s/%s\n", root, *tsconfig)
+    fmt.Fprintf(c.stderr, "graphdump: could not load %s/%s\n", root, *tsconfig)
     return nil, 1
   }
 
@@ -115,14 +115,14 @@ func prepareCommand(args []string) (*preparedCommand, int) {
       nil,
     ),
   }
-  return &preparedCommand{program: prog, built: g, root: root, tsconfig: *tsconfig, texts: texts, origin: origin, pretty: *pretty}, 0
+  return &preparedCommand{command: c, program: prog, built: g, root: root, tsconfig: *tsconfig, texts: texts, origin: origin, pretty: *pretty}, 0
 }
 
 // encode consumes evaluated membership while preserving this command's actual
 // producer capability authority and streaming serialization diagnostics.
 func (prepared *preparedCommand) encode(ignored map[string]bool) int {
-  if err := graph.EncodeDump(stdout, prepared.built, prepared.root, prepared.tsconfig, ignored, prepared.texts, prepared.origin, prepared.pretty); err != nil {
-    fmt.Fprintf(stderr, "graphdump: %v\n", err)
+  if err := graph.EncodeDump(prepared.stdout, prepared.built, prepared.root, prepared.tsconfig, ignored, prepared.texts, prepared.origin, prepared.pretty); err != nil {
+    fmt.Fprintf(prepared.stderr, "graphdump: %v\n", err)
     return 1
   }
   return 0

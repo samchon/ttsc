@@ -37,20 +37,20 @@ import (
 // diagnostic/emit/artifact response finishes; deferred Close then releases its
 // checker lease. Preparation, native loading and output publication retain
 // separate owners and their original returned statuses.
-func runBuild(args []string) int {
-  request, code := prepareBuildInvocation(args)
+func (c command) runBuild(args []string) int {
+  request, code := c.prepareBuildInvocation(args)
   if code != 0 {
     return code
   }
   prog, diags, err := driver.LoadProgram(request.cwd, request.tsconfigPath, request.options)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return 2
   }
   if prog != nil {
     defer prog.Close()
   }
-  return writeBuildProgramResponse(prog, diags, request)
+  return c.writeBuildProgramResponse(prog, diags, request)
 }
 
 // writeBuildProgramResponse borrows the real loaded Program for the original diagnostics, optional disk emit, provenance and manifest result.
@@ -67,13 +67,13 @@ func runBuild(args []string) int {
 // Performance: Efficient algorithms: Diagnostics and emitted outputs retain their original traversals; compiler work remains in the driver and each requested artifact is serialized once.
 // Performance: Reuse equivalent work: The operation borrows the actual generation and request without replaying status or output. Callers must preserve selected configuration, options and publication-state prerequisites when sharing input.
 // Performance: Bound retention and release resources: The calling wrapper/load owner holds the Program checker lease and closes once after the final borrowed consumer; this operation owns only its original invocation-local collections and stream writes.
-func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, request buildCommandRequest) int {
+func (c command) writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, request buildCommandRequest) int {
   if len(diags) > 0 {
-    driver.WritePrettyDiagnostics(stderr, diags, request.cwd)
+    driver.WritePrettyDiagnostics(c.stderr, diags, request.cwd)
     return 2
   }
   if diags := prog.Diagnostics(); len(diags) > 0 {
-    driver.WritePrettyDiagnostics(stderr, diags, request.cwd)
+    driver.WritePrettyDiagnostics(c.stderr,diags, request.cwd)
     if driver.CountErrors(diags) > 0 {
       return 2
     }
@@ -85,7 +85,7 @@ func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, 
   // tsconfig object structure verbatim, with a tri-state bool per option.
   shouldEmit := !prog.ParsedConfig.ParsedConfig.CompilerOptions.NoEmit.IsTrue()
   if !request.quiet {
-    fmt.Fprintf(stdout, "// ttsc: tsconfig=%s cwd=%s sites=%d emit=%v\n", request.tsconfigPath, request.cwd, 0, shouldEmit)
+    fmt.Fprintf(c.stdout, "// ttsc: tsconfig=%s cwd=%s sites=%d emit=%v\n", request.tsconfigPath, request.cwd, 0, shouldEmit)
   }
 
   if shouldEmit {
@@ -102,13 +102,13 @@ func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, 
       var err error
       writeFile, snapshot, err = prog.NewEmitProvenanceRecorder(writeFile)
       if err != nil {
-        fmt.Fprintf(stderr, "ttsc: provenance failed: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttsc: provenance failed: %v\n", err)
         return 3
       }
     }
     res, eDiags, err := prog.EmitAll(rewrites, writeFile)
     if err != nil {
-      fmt.Fprintf(stderr, "ttsc: emit failed: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttsc: emit failed: %v\n", err)
       return 3
     }
     // Successful writes remain actual even when another output produced an emit
@@ -117,27 +117,27 @@ func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, 
     if snapshot != nil {
       provenanceErr = driver.WriteEmitProvenanceJSON(request.provenancePath, snapshot())
     }
-    driver.WritePrettyDiagnostics(stderr, eDiags, request.cwd)
+    driver.WritePrettyDiagnostics(c.stderr, eDiags, request.cwd)
     if provenanceErr != nil {
-      fmt.Fprintf(stderr, "ttsc: provenance write failed: %v\n", provenanceErr)
+      fmt.Fprintf(c.stderr, "ttsc: provenance write failed: %v\n", provenanceErr)
     }
     if driver.CountErrors(eDiags) > 0 {
-      fmt.Fprintln(stderr, "ttsc: emit failed; build output is incomplete")
+      fmt.Fprintln(c.stderr, "ttsc: emit failed; build output is incomplete")
       return 2
     }
     if provenanceErr != nil {
       return 3
     }
     if !request.quiet {
-      fmt.Fprintf(stdout, "// ttsc: emitted=%d files\n", len(res.EmittedFiles))
+      fmt.Fprintf(c.stdout, "// ttsc: emitted=%d files\n", len(res.EmittedFiles))
       for _, f := range res.EmittedFiles {
         rel := string(f)
         if abs, err := filepath.Rel(request.cwd, string(f)); err == nil {
           rel = abs
         }
-        fmt.Fprintln(stdout, "  +", rel)
+        fmt.Fprintln(c.stdout, "  +", rel)
       }
-      driver.WriteEnvironmentInputsSummary(stdout, "// ttsc: ", prog)
+      driver.WriteEnvironmentInputsSummary(c.stdout, "// ttsc: ", prog)
     }
     if request.manifestPath != "" {
       // The manifest is intentionally just the emitted file list. Higher
@@ -145,11 +145,11 @@ func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, 
       // array as the build contract.
       data, _ := json.Marshal(res.EmittedFiles)
       if err := os.MkdirAll(filepath.Dir(request.manifestPath), 0o755); err != nil {
-        fmt.Fprintf(stderr, "ttsc: manifest mkdir failed: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttsc: manifest mkdir failed: %v\n", err)
         return 3
       }
       if err := os.WriteFile(request.manifestPath, data, 0o644); err != nil {
-        fmt.Fprintf(stderr, "ttsc: manifest write failed: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttsc: manifest write failed: %v\n", err)
         return 3
       }
     }
@@ -157,13 +157,13 @@ func writeBuildProgramResponse(prog *driver.Program, diags []driver.Diagnostic, 
 
   if request.provenancePath != "" && !shouldEmit {
     if err := driver.WriteEmitProvenanceJSON(request.provenancePath, map[string][]string{}); err != nil {
-      fmt.Fprintf(stderr, "ttsc: provenance write failed: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttsc: provenance write failed: %v\n", err)
       return 3
     }
   }
 
   if !request.quiet {
-    fmt.Fprintf(stdout, "// ttsc: recognized=%d total=%d rewrites=%d\n", 0, 0, rewrites.Len())
+    fmt.Fprintf(c.stdout, "// ttsc: recognized=%d total=%d rewrites=%d\n", 0, 0, rewrites.Len())
   }
   return 0
 }
@@ -202,9 +202,9 @@ func decodeTsgoArgs(raw string) ([]string, error) {
 // Performance: Efficient algorithms: Native flag parsing scales with argv; loaded compiler/output work remains in the existing driver and JSON/emit owners.
 // Performance: Reuse equivalent work: No request or command-result cache is retained. Immutable input sharing belongs to a local test family with separately declared selected configurations and load modes.
 // Performance: Bound retention and release resources: One FlagSet and decoded argv/options value transfer to the synchronous caller; no Program lease or process is acquired during preparation.
-func prepareBuildInvocation(args []string) (buildCommandRequest, int) {
+func (c command) prepareBuildInvocation(args []string) (buildCommandRequest, int) {
   fs := flag.NewFlagSet("build", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   tsconfigPath := fs.String("tsconfig", "tsconfig.json", "path to tsconfig.json")
   cwdOverride := fs.String("cwd", "", "override the working directory (defaults to process cwd)")
   quiet := fs.Bool("quiet", true, "suppress the per-call diagnostic summary")
@@ -225,16 +225,16 @@ func prepareBuildInvocation(args []string) (buildCommandRequest, int) {
     return buildCommandRequest{}, 2
   }
   if *provenancePath != "" && !filepath.IsAbs(*provenancePath) {
-    fmt.Fprintln(stderr, "ttsc: emit provenance path must be absolute")
+    fmt.Fprintln(c.stderr, "ttsc: emit provenance path must be absolute")
     return buildCommandRequest{}, 2
   }
   tsgoArgs, err := decodeTsgoArgs(*tsgoArgsRaw)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return buildCommandRequest{}, 2
   }
   if *emit && *noEmit {
-    fmt.Fprintln(stderr, "ttsc: --emit and --noEmit are mutually exclusive")
+    fmt.Fprintln(c.stderr, "ttsc: --emit and --noEmit are mutually exclusive")
     return buildCommandRequest{}, 2
   }
   if *verbose {
@@ -244,14 +244,14 @@ func prepareBuildInvocation(args []string) (buildCommandRequest, int) {
   cwd := *cwdOverride
   if cwd == "" {
     var err error
-    cwd, err = getwd()
+    cwd, err = c.getwd()
     if err != nil {
-      fmt.Fprintf(stderr, "ttsc: could not get working directory: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttsc: could not get working directory: %v\n", err)
       return buildCommandRequest{}, 2
     }
   }
 
-  return buildCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, quiet: *quiet, manifestPath: *manifestPath, provenancePath: *provenancePath, options: driver.LoadProgramOptions{ForceEmit: *emit, ForceNoEmit: *noEmit, OutDir: *outDir, SemanticConfigPath: os.Getenv(driver.SemanticConfigPathEnv), SingleThreaded: *singleThreaded, Checkers: *checkers, TsgoArgs: tsgoArgs}}, 0
+  return buildCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, quiet: *quiet, manifestPath: *manifestPath, provenancePath: *provenancePath, options: driver.LoadProgramOptions{LinkedPlugins: c.plugins, ForceEmit: *emit, ForceNoEmit: *noEmit, OutDir: *outDir, SemanticConfigPath: os.Getenv(driver.SemanticConfigPathEnv), SingleThreaded: *singleThreaded, Checkers: *checkers, TsgoArgs: tsgoArgs}}, 0
 }
 
 // buildCommandRequest carries resolved argv intent until synchronous load and

@@ -12,11 +12,11 @@ import (
 // PluginContext.Env when the build applies linked program hooks.
 //
 // Native private fixture grounds remain with the test.
-// Common: Principled implementation: The actual driver registry receives this ProgramPlugin, so the read goes through the real context the build lane constructs.
+// Common: Principled implementation: The driver receives this ProgramPlugin with its entry, so the read goes through the real context the build lane constructs.
 // Common: Clear and simple design: One field lists the names to read; the hook does not mutate the Program.
 // Common: Prohibited implementation shortcuts: The fixture records nothing itself; the summary line must come from the driver's ledger.
 // Common: Meaningful documentation: Native prose identifies the hook and its only effect.
-// Applicability: The in-process hook owns no algorithm, native boundary, reuse or resource; the test owns registry and environment cleanup.
+// Applicability: The in-process hook owns no algorithm, native boundary, reuse or resource; the test owns environment cleanup.
 type buildEnvironmentReadingPlugin struct {
   names []string
 }
@@ -44,10 +44,10 @@ func (plugin buildEnvironmentReadingPlugin) ApplyProgram(_ *driver.Program, ctx 
 //     stdout does not contain the value.
 //  3. Build with a plugin that reads nothing and require the whole plain summary.
 //
-// @evidence contracts/testing.md#behavioral-verification runBuild emits a real temporary project through a registered linked hook; stdout must carry `// ttsc: environment inputs=["…"]` directly after the emitted-file list, without the value, and omit the line for a non-reading hook.
+// @evidence contracts/testing.md#behavioral-verification runBuild emits a real temporary project through a linked hook; stdout must carry `// ttsc: environment inputs=["…"]` directly after the emitted-file list, without the value, and omit the line for a non-reading hook.
 // @evidence contracts/testing.md#independent-expectations The expected line is the contract literal with the summary's own `// ttsc: ` prefix; the value is the literal this test sets.
 // @evidence contracts/testing.md#distinguishing-cases A reading hook against a non-reading hook on the same project. The utility lane's line and the envelopes belong to the test/utility package tests.
-// @evidence contracts/testing.md#execution-ownership Go unit test in the cmd/ttsc process calling runBuild in-process with captured streams; t.Setenv restores the manifest and the read variable, and a cleanup resets the registry.
+// @evidence contracts/testing.md#execution-ownership Go unit test in the cmd/ttsc process calling runBuild in-process with captured streams and the plugin as an entry of its own command; t.Setenv restores the read variable.
 func TestBuildVerboseNamesEnvironmentInputs(t *testing.T) {
   root := t.TempDir()
   writeCommandProjectFile(t, root, "tsconfig.json", `{
@@ -57,15 +57,12 @@ func TestBuildVerboseNamesEnvironmentInputs(t *testing.T) {
 `)
   writeCommandProjectFile(t, root, "index.ts", "export const value = 1;\n")
   t.Setenv("TTSC_TEST_TRACKED_ENV_BUILD_MODE", "secret-build-value")
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"env","stage":"transform","config":{}}]`)
-  t.Cleanup(resetCommandLinkedPluginRegistry)
 
   build := func(plugin buildEnvironmentReadingPlugin) string {
     t.Helper()
-    resetCommandLinkedPluginRegistry()
-    driver.RegisterPlugin(plugin)
-    code, out, errText := captureCommand(t, func() int {
-      return runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "dist", "--verbose"})
+    code, out, errText := captureCommand(t, func(c command) int {
+      c.plugins = &[]driver.PluginEntry{{Name: "env", Stage: "transform", Plugin: plugin}}
+      return c.runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "dist", "--verbose"})
     })
     if code != 0 {
       t.Fatalf("build mismatch: code=%d stdout=%q stderr=%q", code, out, errText)

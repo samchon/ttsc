@@ -27,14 +27,12 @@ func (rejectedServeWriter) Write([]byte) (int, error) {
 func TestServeEarlyErrorEncodeFailureIsObservable(t *testing.T) {
   runAlone(t)
   root := graphSessionFixture(t)
-  oldStderr := stderr
-  defer func() { stderr = oldStderr }()
   t.Setenv(graphPhaseTraceEnvironment, "1")
 
   var diagnostic bytes.Buffer
-  stderr = &diagnostic
   request := "{\"id\":29,\"graphSnapshotVersion\":99}\n"
-  if code := serveSourceSnapshots(strings.NewReader(request), rejectedServeWriter{}, root, "tsconfig.json"); code == 0 {
+  c := command{stdin: strings.NewReader(request), stdout: rejectedServeWriter{}, stderr: &diagnostic}
+  if code := serveSourceCommand(c, root, "tsconfig.json", nil); code == 0 {
     t.Fatal("failed early error encoding returned success")
   }
   if !strings.Contains(diagnostic.String(), "write serve response: synthetic response write failure") {
