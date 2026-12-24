@@ -48,7 +48,7 @@ func TestCheckServeReportsWorkspaceDelegationPerRequest(t *testing.T) {
   writeFile(t, filepath.Join(sibling, "src", "index.ts"), `export var value = 1;`)
   seedLintRules(t, app, map[string]string{"no-var": "error"})
   flags := func(extra ...string) *subcommandOpts {
-    base, err := parseSubcommandFlagsWithIO(
+    base, err := parseFixtureFlags(
       "check-serve",
       append([]string{"--cwd", app, "--plugins-json", lintManifest(t)}, extra...),
       nil,

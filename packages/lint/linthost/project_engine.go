@@ -45,6 +45,8 @@ type projectCycle struct {
   finalizeOnce sync.Once
   findings     []*Finding
   results      *projectCycleResults
+  // registry holds the rules that produced the results.
+  registry *ruleRegistry
 }
 
 type projectReporter struct {
@@ -187,8 +189,8 @@ func (e *Engine) evaluateProject(
 // result of its previous run while all inputs of that run stand.
 func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCycle {
   results := &projectCycleResults{byName: map[string]projectCycleResult{}}
-  cycle := &projectCycle{results: results}
-  names := allProjectRuleNames()
+  cycle := &projectCycle{results: results, registry: e.registry}
+  names := e.registry.projectNames()
   if len(names) == 0 {
     return cycle
   }
@@ -205,7 +207,7 @@ func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCyc
       results.byName[name] = projectCycleResult{status: publicrule.ProjectRuleOff}
       continue
     }
-    adapter, exists := registeredProjectRules[name]
+    adapter, exists := e.registry.projects[name]
     if !exists {
       continue
     }

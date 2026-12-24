@@ -45,7 +45,7 @@ func TestCheckServeEditLintsProvidersAcrossPackages(t *testing.T) {
   writeFile(t, filepath.Join(app, "lint.config.json"), rules)
   writeFile(t, filepath.Join(api, "lint.config.json"), rules)
   args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }

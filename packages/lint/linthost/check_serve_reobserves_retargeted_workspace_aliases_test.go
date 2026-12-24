@@ -48,7 +48,7 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
       t.Error(err)
     }
   })
-  base, err := parseSubcommandFlagsWithIO("check-serve", []string{
+  base, err := parseFixtureFlags("check-serve", []string{
     "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
   }, nil, nil)
   if err != nil {

@@ -82,7 +82,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(disabled, "src", "index.ts"), "export var disabledValue = 3;\ndebugger;\n")
     seedLintRules(t, disabled, map[string]string{"no-debugger": "error"})
 
-    opts, err := parseSubcommandFlagsWithIO("check-serve", []string{
+    opts, err := parseFixtureFlags("check-serve", []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
     }, nil, nil)
     if err != nil {
@@ -182,10 +182,10 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, suppliedPackages())
+    }, &stdout, &stderr, suppliedPackages(), nil)
     if status != 2 || !strings.Contains(stderr.String(), "sibling-project:api") {
       t.Fatalf("lazy standalone checker for sibling project rule failed: status=%d\n%s", status, stderr.String())
     }
@@ -218,7 +218,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     }
 
     // Borrowed CheckLoadedProgram path must also lint the sibling on 1 Program.
-    prog, diags, err := loadProgram(app, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+    prog, diags, err := loadProgram(app, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true, process: fixtureProcess})
     if err != nil || len(diags) != 0 || prog == nil {
       t.Fatalf("loadProgram: diags=%v err=%v", diags, err)
     }
@@ -284,10 +284,10 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, suppliedPackages())
+    }, &stdout, &stderr, suppliedPackages(), nil)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
 
     wantDelegated := []string{filepath.Join(custom, "tsconfig.json")}

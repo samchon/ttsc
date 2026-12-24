@@ -330,8 +330,8 @@ func validBehavioralWitnessKind(kind behavioralWitnessKind) bool {
   }
 }
 
-func behavioralWitnessKindForRule(ruleName string) behavioralWitnessKind {
-  if rule := LookupRule(ruleName); ruleNeedsTypeChecker(rule) {
+func behavioralWitnessKindForRule(rule Rule) behavioralWitnessKind {
+  if ruleNeedsTypeChecker(rule) {
     return behavioralWitnessChecker
   }
   return behavioralWitnessEngine

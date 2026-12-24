@@ -24,7 +24,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The linked spelling differs from the direct one in the path alone; a repeated discarded text separates a kept record from a kept buffer, and a command separates a restored buffer from a leaked one.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary project and one directory link; no editor or daemon starts.
 func TestLSPEditorBufferReachesEverySpelling(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
   for _, linked := range []bool{false, true} {
     name := "direct"
     if linked {
@@ -39,8 +38,7 @@ func TestLSPEditorBufferReachesEverySpelling(t *testing.T) {
         linkWorkspaceDirectory(t, opened, root)
         t.Cleanup(func() { _ = os.Remove(opened) })
       }
-      installResidentEditor(t)
-      base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+      base := residentEditor(t, root)
       uri := lintTestFileURI(t, filepath.Join(opened, "src", "main.ts"))
       argument, err := json.Marshal([]string{uri})
       if err != nil {

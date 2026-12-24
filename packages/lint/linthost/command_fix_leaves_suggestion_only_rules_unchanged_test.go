@@ -37,7 +37,7 @@ void main();
   })
 
   code, stdout, stderr := captureCommandOutput(t, func(stdout, stderr io.Writer) int {
-    return runFixWithIO([]string{
+    return fixtureProcess.runFixWithIO([]string{
       "--cwd", root,
       "--plugins-json", lintManifest(t),
     }, stdout, stderr)
@@ -57,7 +57,7 @@ void main();
   }
 
   code, _, stderr = captureCommandOutput(t, func(stdout, stderr io.Writer) int {
-    return runFixWithIO([]string{
+    return fixtureProcess.runFixWithIO([]string{
       "--cwd", root,
       "--tsconfig", "missing.json",
       "--plugins-json", lintManifest(t),

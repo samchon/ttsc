@@ -83,7 +83,7 @@ func runProjectInputsWithIO(args []string, stdout, stderr io.Writer) int {
 // a process per question, the same split hints and graph-nodes take.
 func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
   stderr := opts.stderrWriter()
-  resolver, err := acquireRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  resolver, err := acquireRules(opts.resident.rules, opts.pluginsJSON, opts.cwd, opts.tsconfig)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return ProjectInputSnapshot{}, 2
@@ -180,12 +180,12 @@ func collectProjectInputs(
     }
   }
   var joined error
-  for _, name := range allProjectRuleNames() {
+  for _, name := range engine.registry.projectNames() {
     setting := engine.projectSettings[name]
     if !setting.Declared || setting.Severity == SeverityOff {
       continue
     }
-    adapter := registeredProjectRules[name]
+    adapter := engine.registry.projects[name]
     publisher, ok := adapter.inner.(publicrule.ProjectInputRule)
     if !ok {
       continue

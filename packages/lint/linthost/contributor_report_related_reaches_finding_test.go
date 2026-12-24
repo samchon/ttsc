@@ -29,20 +29,13 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real public related reporting bounds authored -5..12 coordinates to 0..12, preserves its original message after caller mutation and survives contributor adaptation into one warning finding; LSP rendering preserves file:///virtual/test.ts and line-zero 0..12 related coordinates.
 // @evidence contracts/testing.md#independent-expectations Authored const source, flagged/defined over here messages and manually specified statement byte bounds define expected data independently of both adapters. A literal URI and LSP coordinates strengthen the existing same-file helper comparison.
 // @evidence contracts/testing.md#distinguishing-cases Authored negative start and changed caller location distinguish normalization and copied storage from forwarding aliases; one related entry and literal same-file LSP coordinates distinguish lost enrichment, while semantic guards reject recovered engine errors.
-// @evidence contracts/testing.md#execution-ownership Actual inspected contributor adapter, Engine.Run and findingToLSPDiagnostic run in-process with cleanup; no native plugin build, installed CLI, language-server transport or editor participates.
+// @evidence contracts/testing.md#execution-ownership Actual inspected contributor adapter, Engine.Run and findingToLSPDiagnostic run in-process with a registry of the test; no native plugin build, installed CLI, language-server transport or editor participates.
 func TestContributorReportRelatedReachesFinding(t *testing.T) {
   contributor := relatedContributor{locations: []rule.RelatedInformation{{Pos: -5, End: 12, Message: "defined over here"}}}
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
-
   file := parseTS(t, "const x = 1;\n")
-  findings := NewEngineWithResolver(InlineRuleResolver{
+  findings := contributedRegistry(t, []rule.Rule{contributor}).newEngine(InlineRuleResolver{
     Rules: RuleConfig{"demo/related": SeverityWarn},
-  }).Run([]*shimast.SourceFile{file}, nil)
+  }, false).Run([]*shimast.SourceFile{file}, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"demo/related": SeverityWarn}, findings); err != nil {
     t.Fatal(err)
   }

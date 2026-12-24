@@ -42,10 +42,10 @@ const maxFixPasses = 10
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes. Unwritten files keep their AST findings. Type findings stand for files the edit's dependency graph does not reach. Rules that declare no cache scope run again. A converged pass's findings are kept instead of repeating that walk. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
-  return runFixWithIO(args, os.Stdout, os.Stderr)
+  return theProcess.runFixWithIO(args, os.Stdout, os.Stderr)
 }
 
-func runFixWithIO(args []string, stdout, stderr io.Writer) int {
+func (p *lintProcess) runFixWithIO(args []string, stdout, stderr io.Writer) int {
   if stdout == nil {
     stdout = io.Discard
   }
@@ -61,6 +61,7 @@ func runFixWithIO(args []string, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, "@ttsc/lint fix: --emit is not supported")
     return 2
   }
+  opts.process = p
   opts.noEmit = true
   opts.diagnosticReport = diagnosticcompletion.Capture("fix", args)
   return runFix(opts, stdout, stderr)
@@ -226,6 +227,7 @@ func loadFixProgram(opts *subcommandOpts, options loadProgramOptions, stderr io.
   options.tsgoArgs = opts.tsgoArgs
   options.tsgoArgsCwd = opts.tsgoArgsCwd
   options.projectIdentity = opts.projectIdentity
+  options.process = opts.process
   prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, options)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
@@ -258,9 +260,10 @@ func refreshCascadeProgram(prog *program, written []string) bool {
   }
   before := prog.tsProgram
   updates, loads, ok := prog.applyChangedSources(written, nil)
-  if cascadeObserved != nil {
+  if prog.process.observesCascades() {
     parsed := replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles())
-    *cascadeObserved = append(*cascadeObserved, cascadePass{Parsed: parsed, Loads: loads, Updates: updates})
+    passes := prog.process.cascadeWork
+    *passes = append(*passes, cascadePass{Parsed: parsed, Loads: loads, Updates: updates})
   }
   return ok
 }

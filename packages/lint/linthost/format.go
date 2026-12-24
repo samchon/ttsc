@@ -36,10 +36,10 @@ const maxFormatPasses = 10
 // @evidence contracts/performance.md#reuse-equivalent-work One resolved format policy and Engine serve the command, and builtin-only formatting resolves a file's policy once for all its passes. A contributor cascade refreshes its Program after modifying passes to avoid stale source positions. The configured/default options remain the invocation's policy snapshot; config evaluation and resolver metadata have their own validity premises. Between commands a digest of the host binary, the file name, its format rules with their options and its text stands for the answer that this text is settled; no write is shared.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Builtin-only formatting holds the tree and the edited text of each changed file, and the tree of each file with a syntax error, until the last write. It drops every other tree once its file is judged, and every worker ends before the first write. The stored digests are one file per project config below the installation, rewritten with only the texts the command met. Program reloads close the previous standalone checker and the deferred final close drops the current checker on normal/error returns after acquisition. A cascade's two late passes retain at most two digests and a sorted rule list per changed path per pass. Ordinary Program/finding/edit/output references become reclaimable when no longer held; Engine/resolver state lasts for the invocation and shared cache/registry state has separate owners. No source-byte cap, caller cancellation deadline or rollback of earlier file writes is established here.
 func RunFormat(args []string) int {
-  return runFormatWithIO(args, os.Stdout, os.Stderr)
+  return theProcess.runFormatWithIO(args, os.Stdout, os.Stderr)
 }
 
-func runFormatWithIO(args []string, stdout, stderr io.Writer) int {
+func (p *lintProcess) runFormatWithIO(args []string, stdout, stderr io.Writer) int {
   if stdout == nil {
     stdout = io.Discard
   }
@@ -55,6 +55,7 @@ func runFormatWithIO(args []string, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, "@ttsc/lint format: --emit is not supported")
     return 2
   }
+  opts.process = p
   opts.noEmit = true
   return runFormat(opts, stdout, stderr)
 }

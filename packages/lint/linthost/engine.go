@@ -862,13 +862,26 @@ func cloneSuggestions(suggestions []Suggestion) []Suggestion {
   return cloned
 }
 
-// registry stores the package-global rule list keyed by name. Tests can
-// also reach into it via `LookupRule`.
-type registry struct {
-  rules map[string]Rule
+// ruleRegistry holds the file and project rules that engines can bind, by name.
+type ruleRegistry struct {
+  rules    map[string]Rule
+  projects map[string]projectRuleAdapter
+  codes    contributedCodes
+  // contributors guards the one installation of the contributor rules.
+  contributors sync.Once
 }
 
-var registered = &registry{rules: map[string]Rule{}}
+func newRuleRegistry() *ruleRegistry {
+  return &ruleRegistry{
+    rules:    map[string]Rule{},
+    projects: map[string]projectRuleAdapter{},
+    codes:    contributedCodes{stale: true},
+  }
+}
+
+// registered is the registry of this process, which the exported functions and
+// every command use.
+var registered = newRuleRegistry()
 
 // Register adds a rule to the global registry. Called from each rule's
 // `init()`. Duplicate names are a programmer error and panic.
@@ -886,17 +899,19 @@ var registered = &registry{rules: map[string]Rule{}}
 // @evidence contracts/performance.md#efficient-algorithms Capturing Name once and using keyed membership/insertion avoids a registry scan. Hashing costs depend on name bytes; map insertion is amortized, with the contributor Name callback and optional diagnostic-table mutex acquisition as additional work.
 // @evidence contracts/performance.md#reuse-equivalent-work A new name absent from the frozen built-in code ledger marks runtime assignments dirty. RuleCode reuses its table only while the registered contributor set remains equivalent; invalidation does not replace the unsupported-concurrent-registry-mutation premise.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The process-wide registry retains one implementation and name per accepted identity for process lifetime, with no public removal or cardinality cap. Derived runtime codes retain registered contributor entries and are replaced on recomputation; the invalidation mutex is unlocked immediately, and this function creates no handle or task.
-func Register(rule Rule) {
+func Register(rule Rule) { registered.add(rule) }
+
+func (r *ruleRegistry) add(rule Rule) {
   if rule == nil {
     panic("@ttsc/lint: Register called with nil rule")
   }
   name := rule.Name()
-  if _, exists := registered.rules[name]; exists {
+  if _, exists := r.rules[name]; exists {
     panic("@ttsc/lint: rule " + name + " registered twice")
   }
-  registered.rules[name] = rule
+  r.rules[name] = rule
   if _, builtIn := builtInRuleCodes[name]; !builtIn {
-    invalidateRuntimeRuleCodes()
+    r.codes.invalidate()
   }
 }
 
@@ -928,9 +943,11 @@ func LookupRule(name string) Rule { return registered.rules[name] }
 // @evidence contracts/performance.md#efficient-algorithms For r registrations, one key scan and O(r log r) lexical comparisons produce the sorted output, with comparison cost depending on shared name prefixes. The new slice stores O(r) string headers and shares immutable name bytes.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Enumeration owns no registration-generation key or request coordination; each call returns an independently mutable slice for the current stable registry.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned slice is new and owned by the caller; no handle or task is acquired.
-func AllRuleNames() []string {
-  names := make([]string, 0, len(registered.rules))
-  for n := range registered.rules {
+func AllRuleNames() []string { return registered.names() }
+
+func (r *ruleRegistry) names() []string {
+  names := make([]string, 0, len(r.rules))
+  for n := range r.rules {
     names = append(names, n)
   }
   sort.Strings(names)
@@ -1016,6 +1033,7 @@ func ruleFileCacheScope(name string, rule Rule) publicrule.FileCacheScope {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Engine is a declaration of data shape and coordinates no computation that could be shared.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Engine is a declaration of data shape; the code that holds its values owns their lifetime.
 type Engine struct {
+  registry                   *ruleRegistry
   config                     RuleResolver
   rules                      [][]Rule
   allRules                   []engineRule
@@ -1170,10 +1188,16 @@ func NewEngineWithResolver(config RuleResolver) *Engine {
 // they use AST and source text. A custom formatter may read project results
 // populated by other configured rules, so that case retains mixed dispatch.
 func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
+  return registered.newEngine(config, formatOnly)
+}
+
+// newEngine binds config to the rules of the registry.
+func (r *ruleRegistry) newEngine(config RuleResolver, formatOnly bool) *Engine {
   if config == nil {
     config = RuleConfig{}
   }
   eng := &Engine{
+    registry:          r,
     config:            config,
     patterns:          patternCacheForResolver(config),
     rules:             make([][]Rule, int(shimast.KindCount)),
@@ -1181,7 +1205,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     enabled:           make(map[string]Severity),
     unknownDirectives: make(map[string]struct{}),
   }
-  projectRuleNames := allProjectRuleNames()
+  projectRuleNames := r.projectNames()
   eng.projectSettings, eng.configError = config.ResolveProjectRules(projectRuleNames)
   if eng.configError != nil {
     return eng
@@ -1190,7 +1214,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
   hasActiveProject := false
   for _, name := range projectRuleNames {
     setting := eng.projectSettings[name]
-    if setting.Declared && len(setting.Options) > 0 && !registeredProjectRules[name].acceptsOptions {
+    if setting.Declared && len(setting.Options) > 0 && !r.projects[name].acceptsOptions {
       eng.configError = errors.Join(
         eng.configError,
         fmt.Errorf("@ttsc/lint: invalid options for rule %q: rule does not accept options", name),
@@ -1200,15 +1224,15 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       hasActiveProject = true
       // A project rule can query any source through one checker, so it needs
       // a standalone checker. An unmarked rule keeps the conservative default.
-      if projectRuleNeedsTypeChecker(name) {
+      if !r.projects[name].declinesTypeChecker {
         projectNeedsChecker = true
       }
     }
   }
   displaySeverities := config.EnabledRuleConfig()
   invalidRuleOptions := make(map[string]struct{})
-  for _, name := range AllRuleNames() {
-    rule := registered.rules[name]
+  for _, name := range r.names() {
+    rule := r.rules[name]
     seenOptions := make(map[string]struct{})
     for _, options := range resolvedRuleOptionsVariants(config, name) {
       key := string(options)
@@ -1228,7 +1252,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
   activeNames := config.ActiveRuleNames()
   if formatOnly {
     for _, name := range activeNames {
-      rule := registered.rules[name]
+      rule := r.rules[name]
       if isFormatRule(rule) && !isBuiltInFileRule(name, rule) {
         formatOnly = false
         break
@@ -1245,9 +1269,9 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     }
   }
   for _, name := range activeNames {
-    rule, ok := registered.rules[name]
+    rule, ok := r.rules[name]
     if !ok {
-      if _, isProjectRule := registeredProjectRules[name]; isProjectRule {
+      if _, isProjectRule := r.projects[name]; isProjectRule {
         continue
       }
       eng.unknown = append(eng.unknown, name)
@@ -1414,7 +1438,7 @@ func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) 
       if name == "" {
         continue
       }
-      if _, ok := registered.rules[name]; ok {
+      if _, ok := e.registry.rules[name]; ok {
         continue
       }
       e.unknownDirectiveMu.Lock()

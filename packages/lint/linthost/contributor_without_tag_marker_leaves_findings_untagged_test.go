@@ -2,6 +2,7 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  "github.com/samchon/ttsc/packages/lint/rule"
   "testing"
 )
 
@@ -20,19 +21,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Both a contributor returning nil tags and a separate contributor that has no DiagnosticTags method produce one untagged warning finding with original flagged message.
 // @evidence contracts/testing.md#independent-expectations Literal nil tag identity and successful warning finding are the independently required default; a nonnil empty classification or recovered error cannot satisfy the observation.
 // @evidence contracts/testing.md#distinguishing-cases Original nil marker result is retained and contrasted with genuine marker absence on the same source and rule identity; the sibling nonempty-tag test provides the positive stamping control.
-// @evidence contracts/testing.md#execution-ownership Real contributor inspections, adapter replacement and Engine dispatch execute directly in-process with registration cleanup; no structural source inspection, native artifact, consumer install or editor is used.
+// @evidence contracts/testing.md#execution-ownership Real contributor inspections and Engine dispatch execute directly in-process with one registry for each contributor; no structural source inspection, native artifact, consumer install or editor is used.
 func TestContributorWithoutTagMarkerLeavesFindingsUntagged(t *testing.T) {
-  metadata, err := inspectContributor(taggedContributor{tags: nil})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
-
   file := parseTS(t, "const x = 1;\n")
-  findings := NewEngineWithResolver(InlineRuleResolver{
+  findings := contributedRegistry(t, []rule.Rule{taggedContributor{tags: nil}}).newEngine(InlineRuleResolver{
     Rules: RuleConfig{"demo/tagged": SeverityWarn},
-  }).Run([]*shimast.SourceFile{file}, nil)
+  }, false).Run([]*shimast.SourceFile{file}, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"demo/tagged": SeverityWarn}, findings); err != nil {
     t.Fatal(err)
   }
@@ -46,12 +40,9 @@ func TestContributorWithoutTagMarkerLeavesFindingsUntagged(t *testing.T) {
   if findings[0].Message != "flagged" {
     t.Fatalf("nil-tag contributor message lost: %q", findings[0].Message)
   }
-  metadata, err = inspectContributor(untaggedContributor{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  findings = NewEngine(RuleConfig{"demo/tagged": SeverityWarn}).Run([]*shimast.SourceFile{file}, nil)
+  findings = contributedRegistry(t, []rule.Rule{untaggedContributor{}}).
+    newEngine(RuleConfig{"demo/tagged": SeverityWarn}, false).
+    Run([]*shimast.SourceFile{file}, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"demo/tagged": SeverityWarn}, findings); err != nil {
     t.Fatal(err)
   }

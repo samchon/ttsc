@@ -49,9 +49,9 @@ func TestLintPackagesLeaseCheckersForTypedRulesOnly(t *testing.T) {
       t.Errorf("%s: a typed rule ran without its file's checker", ctx.File.FileName())
     }
   }}
-  newPassRuleEngine(t, syntax, typed)
+  registry := newPassRuleEngine(t, syntax, typed).registry
   enabled := RuleConfig{syntax.name: SeverityError, typed.name: SeverityError}
-  engine := NewEngineWithResolver(leaseObservingConfig{RuleConfig: enabled, resolve: func(fileName string) ResolvedRuleConfig {
+  engine := registry.newEngine(leaseObservingConfig{RuleConfig: enabled, resolve: func(fileName string) ResolvedRuleConfig {
     if pool.held.Load() != 0 {
       t.Errorf("%s: rules were resolved under a lease", fileName)
     }
@@ -60,7 +60,7 @@ func TestLintPackagesLeaseCheckersForTypedRulesOnly(t *testing.T) {
       rules[typed.name] = SeverityOff
     }
     return ResolvedRuleConfig{Rules: rules}
-  }})
+  }}, false)
   run := func(engine *Engine) {
     lintPackages([]*packageLint{{
       engine: engine, files: files, checkers: pool.fileCheckers(), affected: allFilesAffected(), cycle: &cycleMemo{},
@@ -70,7 +70,7 @@ func TestLintPackagesLeaseCheckersForTypedRulesOnly(t *testing.T) {
   if got := pool.leases.Load(); got != 3 || typedRuns != 3 {
     t.Fatalf("took %d leases for %d typed runs, want 3 of each", got, typedRuns)
   }
-  run(NewEngine(RuleConfig{syntax.name: SeverityError}))
+  run(registry.newEngine(RuleConfig{syntax.name: SeverityError}, false))
   if got := pool.leases.Load(); got != 3 {
     t.Fatalf("syntax rules took %d leases", got-3)
   }

@@ -25,30 +25,26 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real inspected optionless adapter rejects literal typo:true options with the documented error and no enabled dispatch, while the same error-severity rule without options remains enabled.
 // @evidence contracts/testing.md#independent-expectations The explicit false AcceptsTtscLintOptions marker independently disallows any authored options; literal error class and absent enabled entry specify rejection, while a payload-free configuration supplies positive identity/severity control.
 // @evidence contracts/testing.md#distinguishing-cases Object payload versus no payload on the same contributor isolates the option capability gate; the legacy generic method and public option decoder have separate accepted-payload controls.
-// @evidence contracts/testing.md#execution-ownership Real inspection, adapter construction and Engine configuration execute in-process with registry cleanup, without Check dispatch, native build, consumer installation or source-interface inspection.
+// @evidence contracts/testing.md#execution-ownership Real inspection, adapter construction and Engine configuration execute in-process with a registry of the test, without Check dispatch, native build, consumer installation or source-interface inspection.
 func TestContributorOptionlessMarkerRejectsPayload(t *testing.T) {
-  metadata, err := inspectContributor(optionlessContributorRule{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
+  name := optionlessContributorRule{}.Name()
+  registry := contributedRegistry(t, []publicrule.Rule{optionlessContributorRule{}})
 
-  engine := NewEngineWithResolver(InlineRuleResolver{
-    Rules: RuleConfig{metadata.name: SeverityError},
+  engine := registry.newEngine(InlineRuleResolver{
+    Rules: RuleConfig{name: SeverityError},
     Options: RuleOptionsMap{
-      metadata.name: json.RawMessage(`{"typo":true}`),
+      name: json.RawMessage(`{"typo":true}`),
     },
-  })
-  err = engine.ConfigError()
+  }, false)
+  err := engine.ConfigError()
   if err == nil || !strings.Contains(err.Error(), `rule does not accept options`) {
     t.Fatalf("optionless contributor payload was not rejected: %v", err)
   }
-  if _, enabled := engine.EnabledRules()[metadata.name]; enabled {
+  if _, enabled := engine.EnabledRules()[name]; enabled {
     t.Fatalf("optionless contributor entered dispatch: %v", engine.EnabledRules())
   }
-  valid := NewEngineWithResolver(InlineRuleResolver{Rules: RuleConfig{metadata.name: SeverityError}})
-  if err := valid.ConfigError(); err != nil || valid.EnabledRules()[metadata.name] != SeverityError {
+  valid := registry.newEngine(InlineRuleResolver{Rules: RuleConfig{name: SeverityError}}, false)
+  if err := valid.ConfigError(); err != nil || valid.EnabledRules()[name] != SeverityError {
     t.Fatalf("optionless contributor without payload should remain enabled: %v / %v", err, valid.EnabledRules())
   }
 }

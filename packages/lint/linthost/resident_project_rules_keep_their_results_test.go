@@ -17,6 +17,14 @@ import (
 // one external file beside it and the target of the alias in alias.ts.
 type claimedSourcesRule struct{ checks *int }
 
+var (
+  claimedSources = claimedSourcesRule{checks: new(int)}
+  // claimReporter reports into the result of claimedSources.
+  claimReporter = declareFileRule(projectResultFileRuleTestDouble{name: "reuse-probe/reporter"})
+)
+
+func init() { publicrule.RegisterProject(claimedSources) }
+
 func (claimedSourcesRule) Name() string                 { return "reuse-probe/claimed" }
 func (claimedSourcesRule) NeedsTypeChecker() bool       { return false }
 func (claimedSourcesRule) UsesProjectInputReader() bool { return true }
@@ -81,22 +89,8 @@ func (r claimedSourcesRule) ReuseProjectState(state any, changes publicrule.Proj
 // @evidence contracts/testing.md#behavioral-verification Real cycles of both resident routes print the findings a cold check of the same files prints.
 // @evidence contracts/testing.md#independent-expectations The rule counts its own runs; the files each step touches decide how many are due.
 // @evidence contracts/testing.md#distinguishing-cases No change, an unclaimed edit and an unclaimed new file separate reuse from a claimed edit, an entered and a left member, changed, deleted and restored external text, an ignore entry, another target of a paths alias and lost events, for a consumer and a sibling package.
-// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with rule registrations that end with the test.
+// @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with two rules this file contributes.
 func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
-  checks := 0
-  rule := claimedSourcesRule{checks: &checks}
-  adapter, err := inspectProjectContributor(rule)
-  if err != nil {
-    t.Fatal(err)
-  }
-  registeredProjectRules[rule.Name()] = adapter
-  invalidateRuntimeRuleCodes()
-  t.Cleanup(func() {
-    delete(registeredProjectRules, rule.Name())
-    invalidateRuntimeRuleCodes()
-  })
-
   root := realProjectPath(t.TempDir())
   app, api := filepath.Join(root, "app"), filepath.Join(root, "packages", "api")
   main, claimed := filepath.Join(app, "src", "main.ts"), filepath.Join(app, "src", "claimed", "one.ts")
@@ -125,7 +119,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   configure(api, "generated/**")
 
   args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -136,9 +130,9 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   // runs it twice itself.
   cycle := func(step string, req serveCheckRequest, want int) string {
     t.Helper()
-    before := checks
+    before := *claimedSources.checks
     reply := state.run(base, state.apply(req))
-    ran := checks - before
+    ran := *claimedSources.checks - before
     cold := workspaceCheckState()
     defer cold.close()
     if answer := cold.run(base, false); reply.Stderr != answer.Stderr || reply.Status != answer.Status {
@@ -259,15 +253,15 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   complete := true
   borrowed := func(step string, want int) {
     t.Helper()
-    before := checks
+    before := *claimedSources.checks
     report, err := linked.CheckLoadedProgram(state.program.tsProgram, state.program.parsed, nil, osvfs.FS(), args, LoadedProgramHistory{
       Changes: func() ([]string, bool) { return changed, complete },
     })
     if err != nil || len(report.Diagnostics) != 2 {
       t.Fatalf("%s: %d findings, %v", step, len(report.Diagnostics), err)
     }
-    if checks-before != want {
-      t.Fatalf("%s ran the rule %d times, want %d", step, checks-before, want)
+    if ran := *claimedSources.checks - before; ran != want {
+      t.Fatalf("%s ran the rule %d times, want %d", step, ran, want)
     }
     if _, ok := report.Observations.HostInputHashes[filepath.Join(api, "claim.txt")]; !ok || !report.Observations.Complete {
       t.Fatalf("%s: the input proof lacks the rule's read: complete=%t %v", step, report.Observations.Complete, report.Observations.HostInputHashes)
@@ -287,15 +281,11 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   borrowed("a linked check after lost events", 0)
 
   // A file rule's report reaches the kept result of every cycle, and no other.
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name: "reuse-probe/reporter",
-    check: func(ctx *publicrule.Context) {
-      if strings.Contains(ctx.File.Text(), "complain") {
-        ctx.ProjectResult(rule.Name()).Report("a file complains")
-      }
-    },
+  claimReporter.checks(t, func(ctx *publicrule.Context) {
+    if strings.Contains(ctx.File.Text(), "complain") {
+      ctx.ProjectResult(claimedSources.Name()).Report("a file complains")
+    }
   })
-  invalidateRuntimeRuleCodes()
   writeFile(t, filepath.Join(app, "lint.config.json"), `{"rules":{"reuse-probe/claimed":"error","reuse-probe/reporter":"error"}}`)
   cycle("a file rule beside the project rule", external(filepath.Join(app, "lint.config.json")), 1)
   writeFile(t, main, "export { api } from \"../../packages/api/src/index\"; // complain\n")

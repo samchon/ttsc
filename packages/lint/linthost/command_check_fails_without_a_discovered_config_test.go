@@ -28,7 +28,7 @@ func TestCommandCheckFailsWithoutADiscoveredConfig(t *testing.T) {
   root := seedCommandLintCorpusProject(t, `{ "rules": { "no-var": "error" } }`, "export const value = \"no-config\";\n")
   check := func() (int, string, string) {
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := checkFixture([]string{
       "--cwd", root, "--plugins-json", lintManifest(t), "--noEmit",
     }, &stdout, &stderr)
     return status, stdout.String(), stderr.String()

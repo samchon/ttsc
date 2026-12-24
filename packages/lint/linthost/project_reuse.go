@@ -88,9 +88,9 @@ func (e *Engine) standingProjectResults(evaluation *projectEvaluation) bool {
   }
   evaluation.results.prepare(e)
   all := true
-  for _, name := range allProjectRuleNames() {
+  for _, name := range e.registry.projectNames() {
     setting := e.projectSettings[name]
-    adapter, exists := registeredProjectRules[name]
+    adapter, exists := e.registry.projects[name]
     if !setting.Declared || setting.Severity == SeverityOff || !exists {
       continue
     }
@@ -254,7 +254,7 @@ func (r *projectResults) keeps(engine *Engine) bool {
     return false
   }
   for name, setting := range engine.projectSettings {
-    if _, exists := registeredProjectRules[name]; exists && setting.Declared && setting.Severity != SeverityOff && r.byName[name] == nil {
+    if _, exists := engine.registry.projects[name]; exists && setting.Declared && setting.Severity != SeverityOff && r.byName[name] == nil {
       return false
     }
   }

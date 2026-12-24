@@ -19,10 +19,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual project reporting inherits outer warn/error severity, respects explicit warn/error, removes off findings, upgrades duplicate messages to strongest severity, preserves three unique finalized detached diagnostics and marks even warning-only results failed.
 // @evidence contracts/testing.md#independent-expectations Authored inherited/warning/duplicate labels and severity table independently define exact membership and levels; literal three findings, warning only message and failed status are compared without using reporter outputs to compute expectations.
 // @evidence contracts/testing.md#distinguishing-cases Both outer severities, explicit off, duplicate error then warn, outer-off gate and warning-only cycle distinguish override, strongest-wins deduplication and graph incompleteness from command error severity.
-// @evidence contracts/testing.md#execution-ownership Real project reporter, result snapshots and finalization execute directly in the shared Go process with restored test registration; no native producer, installed host or command-exit behavior is claimed.
+// @evidence contracts/testing.md#execution-ownership Real project reporter, result snapshots and finalization execute directly in the shared Go process over registries of the case; no native producer, installed host or command-exit behavior is claimed.
 func TestProjectRuleReportsPerFindingSeverity(t *testing.T) {
   const name = "severity-test/project"
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: name, check: func(ctx *publicrule.ProjectContext) {
+  registry := contributedRegistry(t, nil, projectRuleTestDouble{name: name, check: func(ctx *publicrule.ProjectContext) {
     ctx.Report("inherited")
     ctx.ReportSeverity(publicrule.SeverityWarn, "warning")
     ctx.ReportSeverity(publicrule.SeverityOff, "off")
@@ -30,7 +30,7 @@ func TestProjectRuleReportsPerFindingSeverity(t *testing.T) {
     ctx.ReportSeverity(publicrule.SeverityWarn, "duplicate")
   }})
   for _, outer := range []Severity{SeverityWarn, SeverityError} {
-    cycle := NewEngine(RuleConfig{name: outer}).evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
+    cycle := registry.newEngine(RuleConfig{name: outer}, false).evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
     result := cycle.results.ProjectResult(name)
     if result.Status != publicrule.ProjectRuleFailed || len(result.Findings) != 3 {
       t.Fatalf("unexpected result: %#v", result)
@@ -57,13 +57,13 @@ func TestProjectRuleReportsPerFindingSeverity(t *testing.T) {
       seen[finding.Message] = true
     }
   }
-  if findings := NewEngine(RuleConfig{name: SeverityOff}).Run(nil, nil); len(findings) != 0 {
+  if findings := registry.newEngine(RuleConfig{name: SeverityOff}, false).Run(nil, nil); len(findings) != 0 {
     t.Fatalf("off rule reported: %#v", findings)
   }
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: name, check: func(ctx *publicrule.ProjectContext) {
+  warning := contributedRegistry(t, nil, projectRuleTestDouble{name: name, check: func(ctx *publicrule.ProjectContext) {
     ctx.ReportSeverity(publicrule.SeverityWarn, "warning only")
   }})
-  cycle := NewEngine(RuleConfig{name: SeverityError}).evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
+  cycle := warning.newEngine(RuleConfig{name: SeverityError}, false).evaluateProject(publicrule.ProjectIdentity{}, nil, nil)
   result := cycle.results.ProjectResult(name)
   if result.Status != publicrule.ProjectRuleFailed || len(result.Findings) != 1 || result.Findings[0].Severity != publicrule.SeverityWarn {
     t.Fatalf("warning-only result must remain incomplete: %#v", result)

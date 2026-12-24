@@ -47,7 +47,7 @@ func (r observedProjectInputRule) Check(ctx *publicrule.ProjectContext) {
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO selects the explicitly configured JSON through the authored lint plugin manifest and returns status2 and TS2322 while its private result retains the loaded source graph and actual JSON config fingerprint. Direct reader calls preserve BOM bytes, compiler decoding remains distinct, WalkDir sorts and skips, raw ReadDir membership is separately encoded from actual compiler AccessibleEntries and both survive the same-generation graph, failed listings withdraw authority, nil generations publish false, unsupported input contributors withdraw authority, and an updated Program cannot inherit the prior graph.
 // @evidence contracts/testing.md#independent-expectations The authored number/string assignment must report TS2322, the authored import must map index.ts to the actual dependency.ts source, raw BOM bytes and SHA256 are independently authored, nil authority must be false, and literal WalkDir visit names prescribe traversal. The independently encoded a/file and skip/directory records require the exact native directory digest; a raw query must not create an AccessibleEntries predicate, and a later real compiler query must retain its own lists. The JSON file fingerprint must retain version1, file kind, watch scope and stable identity.
 // @evidence contracts/testing.md#distinguishing-cases Failed check with valid Program differs from nil Program; supported actual-read contributor retains raw bytes/authority while topology-only unsupported contributor withdraws it; raw and decoded BOM hashes differ; relative native reads retain absolute wire coordinates; skipped children are absent; raw and compiler directory queries remain distinct, while a failed native listing remains incomplete; the file fingerprint retains its raw-byte encoding; update invalidates the old generation.
-// @evidence contracts/testing.md#execution-ownership This Go unit invokes the owning standalone host APIs in-process with temporary files, buffers and one loaded Program. It restores the prior contributor registration and closes the Program, with no CLI process, extra compiler generation for proof or E2E fixture loop.
+// @evidence contracts/testing.md#execution-ownership This Go unit invokes the owning standalone host APIs in-process with temporary files, buffers and one loaded Program. Its reading contributor lives in a registry of the test, and it closes the Program, with no CLI process, extra compiler generation for proof or E2E fixture loop.
 func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   root := t.TempDir()
   write := func(name string, body []byte) {
@@ -64,7 +64,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   write("lint.config.json", config)
   output := filepath.Join(root, "check.json")
   var stdout, stderr bytes.Buffer
-  status := RunCheckWithIO([]string{"--cwd=" + root, "--tsconfig=tsconfig.json", "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}), "--check-observations-json=" + output}, &stdout, &stderr)
+  status := checkFixture([]string{"--cwd=" + root, "--tsconfig=tsconfig.json", "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}), "--check-observations-json=" + output}, &stdout, &stderr)
   if status != 2 || !bytes.Contains(stderr.Bytes(), []byte("TS2322")) {
     t.Fatalf("failed standalone check: status=%d stderr=%s", status, &stderr)
   }
@@ -114,7 +114,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
     t.Fatal("nil Program gained observation authority")
   }
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{observeInputs: true})
+  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{observeInputs: true, process: fixtureProcess})
   if err != nil || len(diags) != 0 || prog == nil {
     t.Fatalf("load Program: %v %v", err, diags)
   }
@@ -213,23 +213,12 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
     t.Fatal("failed native listing gained observation authority")
   }
 
-  supportedAdapter, err := inspectProjectContributor(observedProjectInputRule{location: document})
-  if err != nil {
-    t.Fatal(err)
-  }
-  previousSupported, hadSupported := registeredProjectRules[supportedAdapter.name]
-  registeredProjectRules[supportedAdapter.name] = supportedAdapter
-  t.Cleanup(func() {
-    if hadSupported {
-      registeredProjectRules[supportedAdapter.name] = previousSupported
-    } else {
-      delete(registeredProjectRules, supportedAdapter.name)
-    }
-  })
-  supportedEngine := NewEngineWithResolver(InlineRuleResolver{Rules: RuleConfig{supportedAdapter.name: SeverityError}})
+  supported := observedProjectInputRule{location: document}
+  supportedEngine := contributedRegistry(t, nil, supported).
+    newEngine(InlineRuleResolver{Rules: RuleConfig{supported.Name(): SeverityError}}, false)
   supportedCycle := supportedEngine.evaluateProjectCycle(prog.projectEvaluation(prog.identity, prog.userSourceFiles(), nil))
   supportedCycle.finalize()
-  state, ok := supportedCycle.results.ProjectResult(supportedAdapter.name).State.(struct {
+  state, ok := supportedCycle.results.ProjectResult(supported.Name()).State.(struct {
     Body []byte
     Err  error
   })
@@ -238,20 +227,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   }
 
   // The existing topology-only contributor performs no observed reads.
-  adapter, err := inspectProjectContributor(commandProjectInputRule{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  prior, existed := registeredProjectRules[adapter.name]
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[adapter.name] = prior
-    } else {
-      delete(registeredProjectRules, adapter.name)
-    }
-  })
-  engine := NewEngineWithResolver(InlineRuleResolver{Rules: RuleConfig{adapter.name: SeverityError}})
+  engine := NewEngineWithResolver(InlineRuleResolver{Rules: RuleConfig{commandProjectInputRule{}.Name(): SeverityError}})
   if err := engine.ConfigError(); err != nil {
     t.Fatal(err)
   }

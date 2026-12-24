@@ -31,16 +31,11 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real parser copies the comment types and the real Engine dispatches the registered rules with the Program's checker over both files; complete rule and line lists are compared.
 // @evidence contracts/testing.md#independent-expectations JavaScript has no type annotation, so typescript-eslint, whose syntax tree holds none for a comment, reports none; the authored line of each annotation defines the TypeScript findings.
 // @evidence contracts/testing.md#distinguishing-cases A copied parameter type, copied types read through their declaration, a cast wrapper and a copied type inside it stay silent, while the statement inside the cast, a contributor rule and the TypeScript spelling of every type report.
-// @evidence contracts/testing.md#execution-ownership An in-process Go unit over one two-file Program; the registry entry is removed and the Program closed afterwards, and no host or child process runs.
+// @evidence contracts/testing.md#execution-ownership An in-process Go unit over one two-file Program with a registry of its own; the Program is closed afterwards, and no host or child process runs.
 func TestJSDocTypesAreNotCodeToBuiltInRules(t *testing.T) {
-  metadata, err := inspectContributor(anyTypeContributor{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
+  contributor := anyTypeContributor{}
   rules := RuleConfig{
-    metadata.name:                        SeverityError,
+    contributor.Name():                   SeverityError,
     "no-debugger":                        SeverityError,
     "typescript/no-explicit-any":         SeverityError,
     "typescript/no-inferrable-types":     SeverityError,
@@ -84,18 +79,18 @@ export const handle: (err: Error) => void = () => {};
   }
   expected := map[string][]ruleExpectation{
     "script.js": {
-      found(1, metadata.name),
-      found(12, metadata.name),
+      found(1, contributor.Name()),
+      found(12, contributor.Name()),
       found(12, "no-debugger"),
     },
     "typed.ts": {
-      found(1, metadata.name),
+      found(1, contributor.Name()),
       found(1, "typescript/no-explicit-any"),
       found(2, "typescript/no-inferrable-types"),
       found(3, "typescript/prefer-as-const"),
       found(4, "typescript/prefer-as-const"),
       found(6, "typescript/prefer-return-this-type"),
-      found(8, metadata.name),
+      found(8, contributor.Name()),
       found(8, "no-debugger"),
       found(8, "typescript/no-explicit-any"),
       found(9, "unicorn/prevent-abbreviations"),
@@ -112,7 +107,7 @@ export const handle: (err: Error) => void = () => {};
   if err != nil || len(diagnostics) != 0 || program == nil {
     t.Fatalf("loadProgram: %v, diagnostics %+v", err, diagnostics)
   }
-  engine := NewEngine(rules)
+  engine := contributedRegistry(t, []rule.Rule{contributor}).newEngine(rules, false)
   engine.SetCurrentDirectory(root)
   findings := program.runLintCycle(engine)
   if err := validateSemanticRuleFindings(rules, findings); err != nil {

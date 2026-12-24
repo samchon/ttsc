@@ -8,6 +8,11 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+var (
+  siblingLiveProject     = declareProjectRule(projectRuleTestDouble{name: "lsp-sibling-live/project"})
+  siblingLiveContributor = declareFileRule(projectResultFileRuleTestDouble{name: "lsp-sibling-live/contributor"})
+)
+
 // TestLSPDiagnosticsPreservesSiblingContributorProjectReports verifies that
 // computeLSPDiagnostics preserves live ProjectRuleResult.Report and Fail
 // contributions emitted by a contributor file rule while visiting a sibling
@@ -26,44 +31,30 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Exercises computeLSPDiagnostics over a two-file TypeScript project with a registered project rule and contributor file rule, asserting result.Document filtering, result.Project publication of sibling-contributed live reports, and restoration of target-only file walks when the project rule is off.
 // @evidence contracts/testing.md#independent-expectations Authored main.ts and sibling.ts sources plus literal contributor report messages and visited-file counters independently define expected document findings, project diagnostics, and walk scope without reading engine internals as the oracle.
 // @evidence contracts/testing.md#distinguishing-cases Contrasts an active project rule alongside a contributor file rule (where sibling.ts must run so its live ProjectRuleResult.Report/Fail reaches result.Project without leaking its file finding into result.Document) against the same contributor file rule with the project rule off (where sibling.ts is skipped).
-// @evidence contracts/testing.md#execution-ownership Invokes computeLSPDiagnostics in process against a real temporary TypeScript project with restored test-double rule registrations.
+// @evidence contracts/testing.md#execution-ownership Invokes computeLSPDiagnostics in process against a real temporary TypeScript project with two rules this file contributes.
 func TestLSPDiagnosticsPreservesSiblingContributorProjectReports(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-
   const (
-    projectRuleName     = "lsp-sibling-live/project"
-    contributorRuleName = "lsp-sibling-live/contributor"
-    projectFailureMsg   = "sibling contributed live project failure"
-    mainFileMsg         = "main contributor diagnostic"
-    siblingFileMsg      = "sibling contributor diagnostic"
+    projectFailureMsg = "sibling contributed live project failure"
+    mainFileMsg       = "main contributor diagnostic"
+    siblingFileMsg    = "sibling contributor diagnostic"
   )
-
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
-    name: projectRuleName,
-  })
-  invalidateRuntimeRuleCodes()
-  t.Cleanup(invalidateRuntimeRuleCodes)
+  projectRuleName, contributorRuleName := siblingLiveProject.name, siblingLiveContributor.name
 
   visitedSibling := 0
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name: contributorRuleName,
-    check: func(ctx *publicrule.Context) {
-      fileName := filepath.Base(string(ctx.File.FileName()))
-      if strings.EqualFold(fileName, "sibling.ts") {
-        visitedSibling++
-        res := ctx.ProjectResult(projectRuleName)
-        res.Fail()
-        res.Report(projectFailureMsg)
-        ctx.Report(ctx.File.AsNode(), siblingFileMsg)
-        return
-      }
-      if strings.EqualFold(fileName, "main.ts") {
-        ctx.Report(ctx.File.AsNode(), mainFileMsg)
-      }
-    },
+  siblingLiveContributor.checks(t, func(ctx *publicrule.Context) {
+    fileName := filepath.Base(string(ctx.File.FileName()))
+    if strings.EqualFold(fileName, "sibling.ts") {
+      visitedSibling++
+      res := ctx.ProjectResult(projectRuleName)
+      res.Fail()
+      res.Report(projectFailureMsg)
+      ctx.Report(ctx.File.AsNode(), siblingFileMsg)
+      return
+    }
+    if strings.EqualFold(fileName, "main.ts") {
+      ctx.Report(ctx.File.AsNode(), mainFileMsg)
+    }
   })
-  invalidateRuntimeRuleCodes()
 
   root := seedLintProject(t, "import { sibling } from \"./sibling\";\nexport const value = sibling;\n")
   mainFile := filepath.Join(root, "src", "main.ts")
@@ -79,6 +70,7 @@ func TestLSPDiagnosticsPreservesSiblingContributorProjectReports(t *testing.T) {
     tsconfig:    "tsconfig.json",
     pluginsJSON: lintManifest(t),
     uri:         lintTestFileURI(t, mainFile),
+    process:     fixtureProcess,
   }
 
   result, code := computeLSPDiagnostics(opts)

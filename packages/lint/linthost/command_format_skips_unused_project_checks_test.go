@@ -45,8 +45,7 @@ func TestCommandFormatSkipsUnusedProjectChecks(t *testing.T) {
   writeFile(t, legacy, outsideText)
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["src/unclosed.ts","src/script.ts","src/main.ts","src/legacy.js","src/missing.ts","src/broken.ts"]}`)
   var work formatWork
-  formatObserved = &work
-  t.Cleanup(func() { formatObserved = nil })
+  opts := &subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: &lintProcess{formatWork: &work}}
   rules, err := collectConfigStore(map[string]any{
     "format": map[string]any{"semi": true},
     "rules":  map[string]any{dirtyBufferFormatProjectName: "error"},
@@ -66,7 +65,7 @@ func TestCommandFormatSkipsUnusedProjectChecks(t *testing.T) {
     t.Helper()
     work = formatWork{}
     var stderr bytes.Buffer
-    outcome, code := formatProject(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json"}, engine, &stderr)
+    outcome, code := formatProject(opts, engine, &stderr)
     if code != 0 || stderr.Len() != 0 || len(outcome.unsettled) != 0 || len(outcome.corrupted) != 0 {
       t.Fatalf("format project: code=%d stderr=%q outcome=%+v", code, stderr.String(), outcome)
     }

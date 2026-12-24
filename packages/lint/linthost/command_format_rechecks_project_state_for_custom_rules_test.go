@@ -47,7 +47,7 @@ func TestCommandFormatRechecksProjectStateForCustomRules(t *testing.T) {
     }
     before := dirtyBufferFormatProjectCalls.Load()
     var stderr bytes.Buffer
-    outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json"}, engine, &stderr)
+    outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: fixtureProcess}, engine, &stderr)
     if code != 0 || stderr.Len() != 0 || len(outcome.unsettled) != 0 || len(outcome.unparsed) != 0 {
       t.Fatalf("format cascade: code=%d stderr=%q outcome=%+v", code, stderr.String(), outcome)
     }

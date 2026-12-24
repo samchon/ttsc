@@ -26,20 +26,13 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual JSON acquireRules reloads feed Engine.Run with alternating zero/one findings; repeated engines reuse regexp identities, failed loading clears the memo, and removal/invalidation/GC releases obsolete caches while a retained old engine preserves its original policy.
 // @evidence contracts/testing.md#independent-expectations The source has one switch with a round-marker comment; even patterns include exactly that marker and odd patterns exclude it. Go weak-pointer semantics expose reachability after explicit owner release, independently of retained-byte estimates or elapsed deadlines.
 // @evidence contracts/testing.md#distinguishing-cases Sixteen changed valid configurations, unchanged repeated use, a malformed JSON load, recovery without a regex rule, resident invalidation and one intentionally retained old engine cover success, failure, replacement and transfer. Direct malformed regex and concurrent requests have separate cases.
-// @evidence contracts/testing.md#execution-ownership The in-process resolver reads a temporary JSON project and Engine.Run walks its parsed source; the resident invalidation handler uses an installed in-process Program cache. No native producer, consumer installation or daemon process is required.
+// @evidence contracts/testing.md#execution-ownership The in-process resolver reads a temporary JSON project and Engine.Run walks its parsed source; the resident invalidation handler uses the in-process resident state of the test. No native producer, consumer installation or daemon process is required.
 func TestResidentRegexCacheRetiresReloadedConfigurations(t *testing.T) {
   source := "declare const foo: number;\nswitch (foo) {\n case 0: break;\n // round-marker\n}\n"
   root := seedLintProject(t, source)
   file := parseTSFile(t, filepath.Join(root, "src/main.ts"), source)
-  previousRules, previousPrograms := residentRules, residentPrograms
-  programs := newResidentProgramCache()
-  residentRules = &residentRuleCache{}
-  residentPrograms = programs
-  defer func() {
-    programs.invalidate()
-    residentRules, residentPrograms = previousRules, previousPrograms
-  }()
-  manifest := lintManifest(t)
+  daemon := residentEditor(t, root)
+  rules, manifest := daemon.resident.rules, daemon.pluginsJSON
   retired := func() []weak.Pointer[userPatternCache] {
     var caches []weak.Pointer[userPatternCache]
     var live *Engine
@@ -53,7 +46,7 @@ func TestResidentRegexCacheRetiresReloadedConfigurations(t *testing.T) {
           "default-case": []any{"error", map[string]any{"commentPattern": pattern}},
         },
       })
-      resolver, err := acquireRules(manifest, root, "tsconfig.json")
+      resolver, err := acquireRules(rules, manifest, root, "tsconfig.json")
       if err != nil {
         t.Fatal(err)
       }
@@ -79,24 +72,22 @@ func TestResidentRegexCacheRetiresReloadedConfigurations(t *testing.T) {
         live = engine
       }
     }
-    if residentRules.loads != 16 {
-      t.Fatalf("expected sixteen actual reloads, got %d", residentRules.loads)
+    if rules.loads != 16 {
+      t.Fatalf("expected sixteen actual reloads, got %d", rules.loads)
     }
     writeFile(t, filepath.Join(root, "lint.config.json"), "{")
-    if _, err := acquireRules(manifest, root, "tsconfig.json"); err == nil || residentRules.resolver != nil {
+    if _, err := acquireRules(rules, manifest, root, "tsconfig.json"); err == nil || rules.resolver != nil {
       t.Fatal("failed configuration reload retained a prior resolver")
     }
     seedLintRules(t, root, map[string]string{"no-debugger": "error"})
-    resolver, err := acquireRules(manifest, root, "tsconfig.json")
+    resolver, err := acquireRules(rules, manifest, root, "tsconfig.json")
     if err != nil {
       t.Fatal(err)
     }
     if findings := NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil); len(findings) != 0 {
       t.Fatal("removed regex rule still produced a finding")
     }
-    if err := handleServeLSPLine(`{"invalidate":true}`, &lspCommandOptions{
-      cwd: root, pluginsJSON: manifest, tsconfig: "tsconfig.json",
-    }, json.NewEncoder(io.Discard)); err != nil {
+    if err := handleServeLSPLine(`{"invalidate":true}`, daemon, json.NewEncoder(io.Discard)); err != nil {
       t.Fatal(err)
     }
     runtime.GC()
@@ -117,7 +108,7 @@ func TestResidentRegexCacheRetiresReloadedConfigurations(t *testing.T) {
       t.Fatalf("generation %d: released owner retained its historical cache", generation)
     }
   }
-  if residentRules.loads != 18 {
-    t.Fatalf("expected reload, failure and recovery loads, got %d", residentRules.loads)
+  if rules.loads != 18 {
+    t.Fatalf("expected reload, failure and recovery loads, got %d", rules.loads)
   }
 }

@@ -11,6 +11,8 @@ import (
 
 type projectInputSnapshotRule struct{}
 
+func init() { publicrule.RegisterProject(projectInputSnapshotRule{}) }
+
 func (projectInputSnapshotRule) Name() string                     { return "test/project-inputs" }
 func (projectInputSnapshotRule) Check(*publicrule.ProjectContext) {}
 func (projectInputSnapshotRule) ProjectInputs(ctx *publicrule.ProjectInputContext) []publicrule.ProjectInput {
@@ -49,26 +51,13 @@ func (projectInputSnapshotRule) ProjectInputs(ctx *publicrule.ProjectInputContex
 // @evidence contracts/testing.md#behavioral-verification Actual bound project input publication preserves missing docs/missing.md and zero-match api JSON glob, deduplicates repeated exact declarations, and publishes config files/directories in their correct cold-reload lanes.
 // @evidence contracts/testing.md#independent-expectations Authored relative patterns and config provenance independently define all expected lists; standard-library EvalSymlinks of the temporary root plus literal path joins supplements existing product canonicalizer comparisons.
 // @evidence contracts/testing.md#distinguishing-cases No dependency is created, so membership cannot be inferred from successful reads; duplicate exact declarations, separate data/reload lanes and unmatched glob distinguish configured topology from discovered existing files.
-// @evidence contracts/testing.md#execution-ownership Real resolver binding and input publisher execute in-process with restored project registration and isolated native temp root; this unit publishes dependency data without a watcher, native producer, consumer install or committed fixture existence check.
+// @evidence contracts/testing.md#execution-ownership Real resolver binding and input publisher execute in-process over a rule this file contributes and an isolated native temp root; this unit publishes dependency data without a watcher, native producer, consumer install or committed fixture existence check.
 func TestProjectInputSnapshotPreservesMissingFilesZeroMatchGlobsAndConfigProvenance(t *testing.T) {
   root := t.TempDir()
   config := filepath.Join(root, "lint.config.json")
   configDependencyDirectory := filepath.Join(root, "config-deps")
   options := json.RawMessage(`{"file":"docs/missing.md","glob":"api/**/*.json"}`)
-  name := "test/project-inputs"
-  previous, existed := registeredProjectRules[name]
-  registeredProjectRules[name] = projectRuleAdapter{
-    inner:          projectInputSnapshotRule{},
-    name:           name,
-    acceptsOptions: true,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[name] = previous
-    } else {
-      delete(registeredProjectRules, name)
-    }
-  })
+  name := projectInputSnapshotRule{}.Name()
   resolver := &ConfigStore{
     paths:       []string{config},
     directories: []string{configDependencyDirectory},

@@ -35,7 +35,8 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
     return map[string]any{"generation": float64(calls)}, nil
   }
 
-  first, err := loadCachedConfigFile(cfg, eval)
+  kept := configEvaluationsIn(t.TempDir())
+  first, err := loadCachedConfigFile(kept, cfg, eval)
   if err != nil {
     t.Fatalf("first load: %v", err)
   }
@@ -43,7 +44,7 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
     t.Fatalf("first load: generation = %v, want 1", got)
   }
 
-  second, err := loadCachedConfigFile(cfg, eval)
+  second, err := loadCachedConfigFile(kept, cfg, eval)
   if err != nil {
     t.Fatalf("second load: %v", err)
   }
@@ -57,7 +58,7 @@ func TestConfigCacheReusesEvaluationUntilContentChanges(t *testing.T) {
   if err := os.WriteFile(cfg, []byte("// v2 — changed\n"), 0o644); err != nil {
     t.Fatal(err)
   }
-  third, err := loadCachedConfigFile(cfg, eval)
+  third, err := loadCachedConfigFile(kept, cfg, eval)
   if err != nil {
     t.Fatalf("third load: %v", err)
   }

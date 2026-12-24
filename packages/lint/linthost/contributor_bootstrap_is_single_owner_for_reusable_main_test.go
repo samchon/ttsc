@@ -123,77 +123,76 @@ func (r *bootstrapPanickingProjectRule) AcceptsTtscLintOptions() bool {
   return true
 }
 
-var bootstrapFileRules = []*bootstrapCountingFileRule{
-  {name: "test/bootstrap-file-file"},
-  {name: "test/bootstrap-file-file"},
-  {name: "test/bootstrap-file-project"},
-  {name: ""},
+// bootstrapRules holds the contributors of one bootstrap: file/file,
+// file/project and project/project collisions, entries without a name and one
+// rule for each metadata method that can panic.
+type bootstrapRules struct {
+  files             []*bootstrapCountingFileRule
+  panickingFiles    []*bootstrapPanickingFileRule
+  projects          []*bootstrapCountingProjectRule
+  panickingProjects []*bootstrapPanickingProjectRule
 }
 
-var bootstrapPanickingFileRules = []*bootstrapPanickingFileRule{
-  {method: "Name"},
-  {method: "Visits"},
-  {method: "IsFormat"},
-  {method: "VisitsDeclarationFiles"},
-  {method: "AcceptsTtscLintOptions"},
-}
-
-var bootstrapProjectRules = []*bootstrapCountingProjectRule{
-  {name: "test/bootstrap-project-project"},
-  {name: "test/bootstrap-project-project"},
-  {name: "test/bootstrap-file-project"},
-  {name: ""},
-}
-
-var bootstrapPanickingProjectRules = []*bootstrapPanickingProjectRule{
-  {method: "Name"},
-  {method: "AcceptsTtscLintOptions"},
-}
-
-func init() {
-  for _, fileRule := range bootstrapFileRules {
-    publicrule.Register(fileRule)
-  }
-  for _, fileRule := range bootstrapPanickingFileRules {
-    publicrule.Register(fileRule)
-  }
-  for _, projectRule := range bootstrapProjectRules {
-    publicrule.RegisterProject(projectRule)
-  }
-  for _, projectRule := range bootstrapPanickingProjectRules {
-    publicrule.RegisterProject(projectRule)
+func newBootstrapRules() *bootstrapRules {
+  return &bootstrapRules{
+    files: []*bootstrapCountingFileRule{
+      {name: "test/bootstrap-file-file"},
+      {name: "test/bootstrap-file-file"},
+      {name: "test/bootstrap-file-project"},
+      {name: ""},
+    },
+    panickingFiles: []*bootstrapPanickingFileRule{
+      {method: "Name"},
+      {method: "Visits"},
+      {method: "IsFormat"},
+      {method: "VisitsDeclarationFiles"},
+      {method: "AcceptsTtscLintOptions"},
+    },
+    projects: []*bootstrapCountingProjectRule{
+      {name: "test/bootstrap-project-project"},
+      {name: "test/bootstrap-project-project"},
+      {name: "test/bootstrap-file-project"},
+      {name: ""},
+    },
+    panickingProjects: []*bootstrapPanickingProjectRule{
+      {method: "Name"},
+      {method: "AcceptsTtscLintOptions"},
+    },
   }
 }
 
-// TestMain verifies the only fresh-process bootstrap before ordinary tests
-// reuse Main. The init-time contributors above cover file/file, file/project
-// and project/project collisions, entries without a name and their named
-// metadata panic stages. Real
-// entry calls check one-time inspection and initial registry ownership; this
-// fixture does not cover optional TypeAwareRule or TaggedRule panic stages.
-// The Name-panicking "metadata boom" fixture is registered by the init in
-// contributor_panics_preserve_other_rules_in_process_test.go.
-//
-//  1. Release concurrent Main calls against the uninitialized host.
-//  2. Assert every initial collision/panic warning appears exactly once and
-//     every metadata method was evaluated by one bootstrap owner.
-//  3. Reuse two different Main commands sequentially without another warning,
-//     then run the ordinary package suite against the initialized host.
-//
-// @evidence contracts/testing.md#behavioral-verification verifyInitialContributorBootstrap releases sixteen real Main calls, checks each exit, every collision and metadata-panic warning, metadata call counts and surviving contributor identities; duplicate initialization or wrong registry ownership fails before the ordinary suite starts.
-// @evidence contracts/testing.md#independent-expectations The registered fixture contributors deliberately define first-owner collisions and panic stages; literal warning counts and method counters follow those authored declarations rather than reading expected values from the resulting registries.
-// @evidence contracts/testing.md#distinguishing-cases File/file, file/project and project/project collisions contrast with successful contributors; each metadata panic stops at its intended stage, and repeated sequential commands must produce no new warnings after the concurrent bootstrap.
-// @evidence contracts/testing.md#execution-ownership Go invokes TestMain once before m.Run; Main executes in the same process and the private bootstrap helpers own these assertions. Ordinary tests keep their own entries and explanations; after a successful suite, the existing unfiltered-run predicate optionally checks recorded behavioral witnesses. No child compiler or contributor build is used here.
+func (r *bootstrapRules) registeredFiles() []publicrule.Rule {
+  rules := []publicrule.Rule{}
+  for _, fileRule := range r.files {
+    rules = append(rules, fileRule)
+  }
+  for _, fileRule := range r.panickingFiles {
+    rules = append(rules, fileRule)
+  }
+  return rules
+}
+
+func (r *bootstrapRules) registeredProjects() []publicrule.ProjectRule {
+  rules := []publicrule.ProjectRule{}
+  for _, projectRule := range r.projects {
+    rules = append(rules, projectRule)
+  }
+  for _, projectRule := range r.panickingProjects {
+    rules = append(rules, projectRule)
+  }
+  return rules
+}
+
+// bootstrapWitness is a contributor of this process. It counts how often the
+// process read what it says about itself.
+var bootstrapWitness = &bootstrapCountingFileRule{name: "test/bootstrap-witness"}
+
+func init() { publicrule.Register(bootstrapWitness) }
+
+// TestMain installs the contributors that the package's tests registered,
+// before a test binds an engine to them, and closes the channels of a launcher.
 func TestMain(m *testing.M) {
-  if err := verifyInitialContributorBootstrap(); err != nil {
-    fmt.Fprintf(os.Stderr, "contributor bootstrap lifecycle: %v\n", err)
-    os.Exit(1)
-  }
-  if err := registerSharedTestRules(); err != nil {
-    fmt.Fprintf(os.Stderr, "shared test rules: %v\n", err)
-    os.Exit(1)
-  }
-  contributedRules = len(registered.rules) + len(registeredProjectRules)
+  registerContributorsOnce()
   // No test inherits a launcher's channels, so only one that sets them runs
   // alone.
   for _, name := range []string{pluginConfigDirEnv, "TTSC_LINT_DISABLE_CONFIG_CACHE"} {
@@ -212,28 +211,8 @@ func TestMain(m *testing.M) {
   os.Exit(code)
 }
 
-func verifyInitialContributorBootstrap() error {
-  const concurrentCalls = 16
-  commands := make([][]string, concurrentCalls)
-  for index := range commands {
-    if index%2 == 0 {
-      commands[index] = []string{"lsp-command-ids"}
-    } else {
-      commands[index] = []string{"lsp-code-action-kinds"}
-    }
-  }
-  codes, stderr, err := captureBootstrapMainCommands(commands)
-  if err != nil {
-    return err
-  }
-  for index, code := range codes {
-    if code != 0 {
-      return fmt.Errorf("concurrent Main call %d returned %d", index, code)
-    }
-  }
-
+func verifyBootstrapWarnings(stderr string) error {
   expectedWarnings := []string{
-    "metadata panicked: metadata boom; dropping contributor entry",
     "metadata panicked: bootstrap Name boom; dropping contributor entry",
     "metadata panicked: bootstrap Visits boom; dropping contributor entry",
     "metadata panicked: bootstrap IsFormat boom; dropping contributor entry",
@@ -247,8 +226,7 @@ func verifyInitialContributorBootstrap() error {
     `contributor project rule "test/bootstrap-file-project" collides with a file rule; dropping project contributor entry`,
     `contributor project rule "test/bootstrap-project-project" collides with an existing project rule; dropping contributor entry`,
   }
-  normalized := strings.ReplaceAll(strings.TrimSpace(stderr), "\r\n", "\n")
-  lines := strings.Split(normalized, "\n")
+  lines := strings.Split(strings.TrimSpace(stderr), "\n")
   if len(lines) != len(expectedWarnings) {
     return fmt.Errorf("initial warning count = %d, want %d: %q", len(lines), len(expectedWarnings), stderr)
   }
@@ -257,30 +235,11 @@ func verifyInitialContributorBootstrap() error {
       return fmt.Errorf("warning %q appeared %d times in %q", warning, count, stderr)
     }
   }
-  if strings.Contains(stderr, "panic: metadata boom") {
-    return fmt.Errorf("original contributor metadata panic escaped recovery: %q", stderr)
-  }
-  if err := verifyContributorMetadataCounts(); err != nil {
-    return err
-  }
-  if err := verifyContributorCollisionSurvivors(); err != nil {
-    return err
-  }
-
-  for _, command := range [][]string{{"lsp-command-ids"}, {"lsp-code-action-kinds"}} {
-    codes, stderr, err := captureBootstrapMainCommands([][]string{command})
-    if err != nil {
-      return err
-    }
-    if codes[0] != 0 || stderr != "" {
-      return fmt.Errorf("reused Main(%q): code=%d stderr=%q", command[0], codes[0], stderr)
-    }
-  }
   return nil
 }
 
-func verifyContributorMetadataCounts() error {
-  for index, fileRule := range bootstrapFileRules {
+func (r *bootstrapRules) verifyMetadataCounts() error {
+  for index, fileRule := range r.files {
     if names, visits, options := fileRule.counts.name.Load(), fileRule.counts.visits.Load(), fileRule.counts.acceptsOptions.Load(); names != 1 || visits != 1 || options != 1 {
       return fmt.Errorf("file contributor %d metadata calls: Name=%d Visits=%d AcceptsTtscLintOptions=%d, want 1 each", index, names, visits, options)
     }
@@ -298,7 +257,7 @@ func verifyContributorMetadataCounts() error {
     {name: 1, visits: 1, isFormat: 1, visitsDeclarationFile: 1},
     {name: 1, visits: 1, isFormat: 1, visitsDeclarationFile: 1, acceptsOptions: 1},
   }
-  for index, fileRule := range bootstrapPanickingFileRules {
+  for index, fileRule := range r.panickingFiles {
     expected := expectedPanics[index]
     actual := &fileRule.counts
     if actual.name.Load() != expected.name ||
@@ -322,7 +281,7 @@ func verifyContributorMetadataCounts() error {
       )
     }
   }
-  for index, projectRule := range bootstrapProjectRules {
+  for index, projectRule := range r.projects {
     if names, options := projectRule.counts.name.Load(), projectRule.counts.acceptsOptions.Load(); names != 1 || options != 1 {
       return fmt.Errorf("project contributor %d metadata calls: Name=%d AcceptsTtscLintOptions=%d, want 1 each", index, names, options)
     }
@@ -334,7 +293,7 @@ func verifyContributorMetadataCounts() error {
     {name: 1},
     {name: 1, acceptsOptions: 1},
   }
-  for index, projectRule := range bootstrapPanickingProjectRules {
+  for index, projectRule := range r.panickingProjects {
     expected := expectedProjectPanics[index]
     if projectRule.counts.name.Load() != expected.name ||
       projectRule.counts.acceptsOptions.Load() != expected.acceptsOptions {
@@ -351,103 +310,82 @@ func verifyContributorMetadataCounts() error {
   return nil
 }
 
-func verifyContributorCollisionSurvivors() error {
-  if registered.rules[""] != nil {
+func (r *bootstrapRules) verifyCollisionSurvivors(registry *ruleRegistry) error {
+  if registry.rules[""] != nil {
     return fmt.Errorf("a file contributor without a name was installed")
   }
-  if _, exists := registeredProjectRules[""]; exists {
+  if _, exists := registry.projects[""]; exists {
     return fmt.Errorf("a project contributor without a name was installed")
   }
 
-  fileFile, ok := registered.rules["test/bootstrap-file-file"].(contributorAdapter)
-  if !ok || fileFile.inner != bootstrapFileRules[0] {
-    return fmt.Errorf("file/file collision did not preserve the first contributor: %#v", registered.rules["test/bootstrap-file-file"])
+  fileFile, ok := registry.rules["test/bootstrap-file-file"].(contributorAdapter)
+  if !ok || fileFile.inner != r.files[0] {
+    return fmt.Errorf("file/file collision did not preserve the first contributor: %#v", registry.rules["test/bootstrap-file-file"])
   }
 
-  fileProject, ok := registered.rules["test/bootstrap-file-project"].(contributorAdapter)
-  if !ok || fileProject.inner != bootstrapFileRules[2] {
-    return fmt.Errorf("file/project collision did not preserve the file contributor: %#v", registered.rules["test/bootstrap-file-project"])
+  fileProject, ok := registry.rules["test/bootstrap-file-project"].(contributorAdapter)
+  if !ok || fileProject.inner != r.files[2] {
+    return fmt.Errorf("file/project collision did not preserve the file contributor: %#v", registry.rules["test/bootstrap-file-project"])
   }
-  if _, exists := registeredProjectRules["test/bootstrap-file-project"]; exists {
+  if _, exists := registry.projects["test/bootstrap-file-project"]; exists {
     return fmt.Errorf("file/project collision also installed the project contributor")
   }
 
-  projectProject, ok := registeredProjectRules["test/bootstrap-project-project"]
-  if !ok || projectProject.inner != bootstrapProjectRules[0] {
+  projectProject, ok := registry.projects["test/bootstrap-project-project"]
+  if !ok || projectProject.inner != r.projects[0] {
     return fmt.Errorf("project/project collision did not preserve the first contributor: %#v", projectProject)
   }
   return nil
 }
 
-func captureBootstrapMainCommands(commands [][]string) ([]int, string, error) {
-  stdout, err := os.CreateTemp("", "ttsc-bootstrap-stdout-*")
-  if err != nil {
-    return nil, "", err
-  }
-  stdoutName := stdout.Name()
-  defer os.Remove(stdoutName)
-  stderr, err := os.CreateTemp("", "ttsc-bootstrap-stderr-*")
-  if err != nil {
-    _ = stdout.Close()
-    return nil, "", err
-  }
-  stderrName := stderr.Name()
-  defer os.Remove(stderrName)
-
-  previousStdout, previousStderr := os.Stdout, os.Stderr
-  os.Stdout, os.Stderr = stdout, stderr
-  codes := make([]int, len(commands))
+// TestContributorBootstrapIsSingleOwnerForReusableMain verifies concurrent and
+// repeated commands of one process read each contributor's declarations once.
+//
+// Every command asks for the bootstrap, and a host may run several at once. The
+// optional TypeAwareRule and TaggedRule panic stages are not covered here.
+//
+//  1. Ask a fresh registry for the bootstrap from sixteen goroutines at once.
+//     Require every collision and panic warning once, every metadata method
+//     called by one owner, and the first of two equal names to stay.
+//  2. Run two different commands of this process, which TestMain bootstrapped.
+//     Require both to succeed without a warning, and no second reading of a
+//     contributor of the process.
+//
+// @evidence contracts/testing.md#behavioral-verification Sixteen goroutines call the function that every command calls before it runs, on a registry without contributors; warnings, metadata counters and surviving identities show one owner. Two real commands then leave the counters of a contributor of the process at one.
+// @evidence contracts/testing.md#independent-expectations The authored contributors define first-owner collisions and panic stages; literal warning counts and method counters follow those declarations rather than the resulting registry.
+// @evidence contracts/testing.md#distinguishing-cases File/file, file/project and project/project collisions contrast with successful contributors; each metadata panic stops at its intended stage, and the repeated commands must add no warning after the first bootstrap.
+// @evidence contracts/testing.md#execution-ownership The registry and its contributors belong to this test. The commands write into its buffers. No child compiler or contributor build is used here.
+func TestContributorBootstrapIsSingleOwnerForReusableMain(t *testing.T) {
+  runBesideOthers(t)
+  rules, registry := newBootstrapRules(), newRuleRegistry()
+  var warnings strings.Builder
   start := make(chan struct{})
   var wait sync.WaitGroup
-  wait.Add(len(commands))
-  for index, command := range commands {
-    go func() {
-      defer wait.Done()
+  for range 16 {
+    wait.Go(func() {
       <-start
-      codes[index] = Main(command)
-    }()
+      registry.installContributorsOnce(rules.registeredFiles, rules.registeredProjects, &warnings)
+    })
   }
   close(start)
   wait.Wait()
-  os.Stdout, os.Stderr = previousStdout, previousStderr
-
-  if err := stdout.Close(); err != nil {
-    _ = stderr.Close()
-    return nil, "", err
-  }
-  if err := stderr.Close(); err != nil {
-    return nil, "", err
-  }
-  content, err := os.ReadFile(stderrName)
-  if err != nil {
-    return nil, "", err
-  }
-  return codes, string(content), nil
-}
-
-// TestContributorBootstrapIsSingleOwnerForReusableMain verifies commands keep
-// reusing the registry state established by the fresh-process race above.
-//
-// The initial bootstrap already asserted collision and panic behavior. This
-// guard keeps the public sequential-host contract explicit: distinct valid
-// Main calls must not reinterpret the same init-time contributor declarations.
-//
-//  1. Invoke the command-id entry after bootstrap.
-//  2. Invoke the code-action-kind entry in the same process.
-//  3. Assert both succeed without contributor stderr.
-//
-// @evidence contracts/testing.md#behavioral-verification Calls Main for command IDs and code-action kinds after bootstrap and checks successful exits with empty stderr, detecting a second contributor initialization that repeats warnings.
-// @evidence contracts/testing.md#independent-expectations Valid command queries must return zero and reuse the already published contributor registry without new diagnostics; those literal expectations follow the reusable Main contract.
-// @evidence contracts/testing.md#distinguishing-cases Two distinct queries reuse the same initialized host. TestMain owns the complementary fresh concurrent initialization, collision and panic cases, so this entry isolates sequential reuse.
-// @evidence contracts/testing.md#execution-ownership The discovered TestContributorBootstrapIsSingleOwnerForReusableMain entry runs its two Main calls directly in the shared Go process; fresh initialization executes once in TestMain and is not repeated for this case.
-func TestContributorBootstrapIsSingleOwnerForReusableMain(t *testing.T) {
-  for _, command := range [][]string{{"lsp-command-ids"}, {"lsp-code-action-kinds"}} {
-    codes, stderr, err := captureBootstrapMainCommands([][]string{command})
+  for _, err := range []error{
+    verifyBootstrapWarnings(warnings.String()),
+    rules.verifyMetadataCounts(),
+    rules.verifyCollisionSurvivors(registry),
+  } {
     if err != nil {
-      t.Fatalf("Main(%q): %v", command[0], err)
+      t.Error(err)
     }
-    if len(codes) != 1 || codes[0] != 0 || stderr != "" {
-      t.Fatalf("Main(%q): codes=%v stderr=%q", command[0], codes, stderr)
+  }
+
+  for _, command := range []string{"lsp-command-ids", "lsp-code-action-kinds"} {
+    code, _, stderr := runCommand(t, []string{command})
+    if code != 0 || stderr != "" {
+      t.Errorf("%s: code=%d stderr=%q", command, code, stderr)
     }
+  }
+  if counts := &bootstrapWitness.counts; counts.name.Load() != 1 || counts.visits.Load() != 1 || counts.acceptsOptions.Load() != 1 {
+    t.Errorf("a contributor of the process was read again: Name=%d Visits=%d AcceptsTtscLintOptions=%d, want 1 each", counts.name.Load(), counts.visits.Load(), counts.acceptsOptions.Load())
   }
 }

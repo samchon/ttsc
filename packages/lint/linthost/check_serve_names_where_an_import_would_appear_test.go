@@ -32,7 +32,7 @@ func TestCheckServeNamesWhereAnImportWouldAppear(t *testing.T) {
   writeFile(t, config, `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["main.ts"]}`)
   writeFile(t, filepath.Join(project, "lint.config.json"), `{"rules":{}}`)
   writeFile(t, filepath.Join(project, "main.ts"), "// @ts-ignore\nimport \"./absent\";\n")
-  base, err := parseSubcommandFlagsWithIO("check-serve", []string{"--cwd", project, "--tsconfig", config}, &bytes.Buffer{}, &bytes.Buffer{})
+  base, err := parseFixtureFlags("check-serve", []string{"--cwd", project, "--tsconfig", config}, &bytes.Buffer{}, &bytes.Buffer{})
   if err != nil {
     t.Fatal(err)
   }

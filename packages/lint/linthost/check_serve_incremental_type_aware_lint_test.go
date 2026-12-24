@@ -17,6 +17,11 @@ type cacheableContributorTestRule struct {
   calls *atomic.Int64
 }
 
+// cacheableContributor is enabled by one test only, which counts its calls.
+var cacheableContributor = cacheableContributorTestRule{name: "test/cacheable-ast-contributor", calls: new(atomic.Int64)}
+
+func init() { publicrule.Register(cacheableContributor) }
+
 func (r cacheableContributorTestRule) Name() string { return r.name }
 
 func (r cacheableContributorTestRule) Visits() []shimast.Kind {
@@ -73,27 +78,10 @@ func (r cacheableContributorTestRule) Check(ctx *publicrule.Context, node *shima
 // @evidence contracts/testing.md#behavioral-verification Exercises residentCheckState across real UpdateProgram edits, verifying type-aware finding updates, fileCache.typeHits reuse counts, contributor invocation counts, module-augmentation invalidation, and eager Engine.ConfigError rejection.
 // @evidence contracts/testing.md#independent-expectations Authored Promise-to-number type changes, transitive re-exports, module augmentation, forbidden-marker text, and invalid option payloads fix every expected diagnostic and invocation count independently of cache internals.
 // @evidence contracts/testing.md#distinguishing-cases Contrasts an edited leaf, a transitively importing consumer, an unrelated module hitting both AST and type caches, a module augmentation invalidating unrelated modules, and an invalid contributor option rejected before file dispatch.
-// @evidence contracts/testing.md#execution-ownership Registers a temporary contributor adapter in process, drives residentCheckState against a temporary TypeScript project, and restores the rule registry on cleanup.
+// @evidence contracts/testing.md#execution-ownership Drives residentCheckState in process against a temporary TypeScript project, with a contributor that the test binary registers and only this test enables.
 func TestCheckServeIncrementalTypeAwareLint(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-
-  const ruleName = "test/cacheable-ast-contributor"
-  if LookupRule(ruleName) != nil {
-    t.Fatalf("test rule %q already registered", ruleName)
-  }
-  var contributorCalls atomic.Int64
-  meta, err := inspectContributor(cacheableContributorTestRule{name: ruleName, calls: &contributorCalls})
-  if err != nil {
-    t.Fatal(err)
-  }
-  adapter := newContributorAdapter(meta)
-  registered.rules[ruleName] = adapter
-  invalidateRuntimeRuleCodes()
-  t.Cleanup(func() {
-    delete(registered.rules, ruleName)
-    invalidateRuntimeRuleCodes()
-  })
+  ruleName, contributorCalls := cacheableContributor.name, cacheableContributor.calls
+  contributorCalls.Store(0)
 
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
@@ -118,7 +106,7 @@ func TestCheckServeIncrementalTypeAwareLint(t *testing.T) {
     }
   }`)
 
-  opts, err := parseSubcommandFlagsWithIO("check-serve", []string{
+  opts, err := parseFixtureFlags("check-serve", []string{
     "--cwd", root, "--plugins-json", lintManifest(t),
   }, nil, nil)
   if err != nil {

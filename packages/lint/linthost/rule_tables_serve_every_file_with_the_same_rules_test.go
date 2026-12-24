@@ -37,16 +37,16 @@ func TestRuleTablesServeEveryFileWithTheSameRules(t *testing.T) {
   both := record("test/table-both", shimast.KindVariableStatement, shimast.KindDebuggerStatement)
   debugger := record("test/table-debugger", shimast.KindDebuggerStatement)
   absent := record("test/table-absent", shimast.KindClassDeclaration)
-  newPassRuleEngine(t, both, debugger, absent)
+  registry := newPassRuleEngine(t, both, debugger, absent).registry
   files := passFiles(t, "table", 3, "var value = 1;\ndebugger;\n")
   enabled := RuleConfig{both.name: SeverityError, debugger.name: SeverityError, absent.name: SeverityError}
-  engine := NewEngineWithResolver(leaseObservingConfig{RuleConfig: enabled, resolve: func(fileName string) ResolvedRuleConfig {
+  engine := registry.newEngine(leaseObservingConfig{RuleConfig: enabled, resolve: func(fileName string) ResolvedRuleConfig {
     rules := RuleConfig{both.name: SeverityError, debugger.name: SeverityError, absent.name: SeverityError}
     if fileName == string(files[2].FileName()) {
       rules[debugger.name] = SeverityOff
     }
     return ResolvedRuleConfig{Rules: rules}
-  }})
+  }}, false)
 
   lint := &packageLint{engine: engine, affected: allFilesAffected(), cycle: &cycleMemo{}}
   bindings := make([]*ruleBinding, len(files))

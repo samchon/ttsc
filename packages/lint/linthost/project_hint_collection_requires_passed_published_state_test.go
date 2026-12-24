@@ -26,19 +26,6 @@ func (r hintRuleTestDouble) Hints(ctx *publicrule.HintContext) []publicrule.Hint
   return r.hints(ctx)
 }
 
-func installHintRuleTestDouble(t *testing.T, project hintRuleTestDouble) {
-  t.Helper()
-  previous, existed := registeredProjectRules[project.name]
-  registeredProjectRules[project.name] = projectRuleAdapter{inner: project, name: project.name}
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[project.name] = previous
-    } else {
-      delete(registeredProjectRules, project.name)
-    }
-  })
-}
-
 // TestProjectHintCollectionRequiresPassedPublishedState verifies collection
 // cannot offer a corpus that its project rule did not finish and endorse.
 //
@@ -54,7 +41,7 @@ func installHintRuleTestDouble(t *testing.T, project hintRuleTestDouble) {
 // @evidence contracts/testing.md#behavioral-verification Actual project hint collection calls only the passed provider with published state, preserves its literal insert and JSDoc @ trigger, and never invokes off, failed or stateless providers.
 // @evidence contracts/testing.md#independent-expectations Authored provider names, state transitions and one-call map independently specify eligibility; literal insert and trigger values specify the surviving fields asserted here, while Label and Detail are not checked.
 // @evidence contracts/testing.md#distinguishing-cases Off, failed-with-state, passed-without-state and passed-with-state isolate each eligibility gate. Counters distinguish pre-call rejection from invoking every provider and filtering afterward.
-// @evidence contracts/testing.md#execution-ownership Real project evaluation and hint collection execute in-process with restored fixture registration; no native producer, language-server transport, installed consumer or source inspection executes.
+// @evidence contracts/testing.md#execution-ownership Real project evaluation and hint collection execute in-process over a registry of the case; no native producer, language-server transport, installed consumer or source inspection executes.
 func TestProjectHintCollectionRequiresPassedPublishedState(t *testing.T) {
   const (
     failedName    = "hint-test/failed"
@@ -63,8 +50,8 @@ func TestProjectHintCollectionRequiresPassedPublishedState(t *testing.T) {
     statelessName = "hint-test/stateless"
   )
   calls := map[string]int{}
-  install := func(name string, check func(*publicrule.ProjectContext)) {
-    installHintRuleTestDouble(t, hintRuleTestDouble{
+  provider := func(name string, check func(*publicrule.ProjectContext)) hintRuleTestDouble {
+    return hintRuleTestDouble{
       name:  name,
       check: check,
       hints: func(*publicrule.HintContext) []publicrule.Hint {
@@ -77,22 +64,24 @@ func TestProjectHintCollectionRequiresPassedPublishedState(t *testing.T) {
           },
         }}
       },
-    })
+    }
   }
-  install(offName, func(ctx *publicrule.ProjectContext) { ctx.SetState("off") })
-  install(failedName, func(ctx *publicrule.ProjectContext) {
-    ctx.SetState("failed")
-    ctx.Fail()
-  })
-  install(statelessName, nil)
-  install(passedName, func(ctx *publicrule.ProjectContext) { ctx.SetState("passed") })
+  registry := contributedRegistry(t, nil,
+    provider(offName, func(ctx *publicrule.ProjectContext) { ctx.SetState("off") }),
+    provider(failedName, func(ctx *publicrule.ProjectContext) {
+      ctx.SetState("failed")
+      ctx.Fail()
+    }),
+    provider(statelessName, nil),
+    provider(passedName, func(ctx *publicrule.ProjectContext) { ctx.SetState("passed") }),
+  )
 
-  engine := NewEngine(RuleConfig{
+  engine := registry.newEngine(RuleConfig{
     failedName:    SeverityError,
     offName:       SeverityOff,
     passedName:    SeverityWarn,
     statelessName: SeverityError,
-  })
+  }, false)
   hints := collectProjectHints(io.Discard, engine.evaluateProject(publicrule.ProjectIdentity{}, nil, nil))
   if len(hints) != 1 || hints[0].Insert != passedName {
     t.Fatalf("only passed-and-published hints should survive: %#v", hints)

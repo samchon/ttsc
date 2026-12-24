@@ -10,6 +10,13 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+var editorCommandRules = struct{ looping, breaking, typed, saving *fixtureFileRule }{
+  looping:  declareFileRule(projectResultFileRuleTestDouble{name: "editor-command/loop", scope: publicrule.FileCacheAST}),
+  breaking: declareFileRule(projectResultFileRuleTestDouble{name: "editor-command/breaking", scope: publicrule.FileCacheAST}),
+  typed:    declareFileRule(projectResultFileRuleTestDouble{name: "editor-command/typed", scope: publicrule.FileCacheTypes, needsTypeChecker: true}),
+  saving:   declareFileRule(projectResultFileRuleTestDouble{name: "editor-command/saving", scope: publicrule.FileCacheTypes, needsTypeChecker: true}),
+}
+
 // TestLSPEditorCommandParsesOneFile verifies a warm fix command copies no
 // project file, parses only the edited document on each pass, and restores
 // the resident program when the cascade fails.
@@ -32,21 +39,14 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A converging two-pass fix is followed by a rule that edits on every pass. Twenty untouched files keep the parse count from tracking project size. The unscoped rule takes the copying path the others avoid.
 // @evidence contracts/testing.md#execution-ownership Calls the resident command handler in process. No language-server process is started.
 func TestLSPEditorCommandParsesOneFile(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
   files := map[string]string{"main.ts": "var legacy = 1;\nexport {};\n"}
   for i := range 20 {
     files[filepath.Join("extra"+itoa(i)+".ts")] = "export const extra = " + itoa(i) + ";\n"
   }
   root := writeIncludedProject(t, files)
   seedLintRules(t, root, map[string]string{"no-var": "error", "prefer-const": "error"})
-  installResidentEditor(t)
-  work := &lspCommandWork{}
-  previous := commandWork
-  commandWork = work
-  t.Cleanup(func() { commandWork = previous })
-
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  work := watchLSPCommands(t)
+  base := residentEditor(t, root)
   main := filepath.Join(root, "src", "main.ts")
   uri := lintTestFileURI(t, main)
   // Warm the checker-bearing Program before the command. The command then
@@ -94,15 +94,10 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
     t.Fatal("the command left another generation than the one it borrowed")
   }
 
-  const looping = "editor-command/loop"
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  looping,
-    scope: publicrule.FileCacheAST,
-    check: func(ctx *publicrule.Context) {
-      ctx.ReportRangeFix(0, 0, "loop", publicrule.TextEdit{Pos: 0, End: 0, Text: " "})
-    },
+  editorCommandRules.looping.checks(t, func(ctx *publicrule.Context) {
+    ctx.ReportRangeFix(0, 0, "loop", publicrule.TextEdit{Pos: 0, End: 0, Text: " "})
   })
-  seedLintRules(t, root, map[string]string{"no-var": "error", looping: "error"})
+  seedLintRules(t, root, map[string]string{"no-var": "error", editorCommandRules.looping.name: "error"})
   *work = lspCommandWork{}
   failed := sendEditorRequest(t, base, serveLSPRequest{
     Verb:          "lsp-execute-command",
@@ -121,28 +116,21 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
     t.Fatalf("resident text = %q, want the original var declaration", sourceText(file))
   }
 
-  const breaking = "editor-command/breaking"
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  breaking,
-    scope: publicrule.FileCacheAST,
-    check: func(ctx *publicrule.Context) {
-      if strings.HasPrefix(ctx.File.Text(), "var legacy") {
-        ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
-      }
-    },
+  editorCommandRules.breaking.checks(t, func(ctx *publicrule.Context) {
+    if strings.HasPrefix(ctx.File.Text(), "var legacy") {
+      ctx.ReportRangeFix(0, 0, "open", publicrule.TextEdit{Pos: 0, End: 0, Text: "("})
+    }
   })
-  seedLintRules(t, root, map[string]string{breaking: "error"})
+  seedLintRules(t, root, map[string]string{editorCommandRules.breaking.name: "error"})
   if resp := sendEditorRequest(t, base, serveLSPRequest{
     Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args),
   }); resp.Code != 0 || strings.Contains(string(resp.Result), "newText") {
     t.Fatalf("a rule that breaks the document reached the editor: code=%d %s", resp.Code, resp.Result)
   }
 
-  const unscoped = "editor-command/unscoped"
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: unscoped})
-  seedLintRules(t, root, map[string]string{unscoped: "error"})
+  seedLintRules(t, root, map[string]string{lspCommandUnscopedRule.name: "error"})
   *work = lspCommandWork{}
-  loads := residentRules.loads
+  loads := base.resident.rules.loads
   for _, req := range []serveLSPRequest{
     {Verb: "lsp-diagnostics", URI: uri},
     {Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args)},
@@ -152,8 +140,8 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
       t.Fatalf("%s code %d: %s", req.Verb, resp.Code, resp.Error)
     }
   }
-  if work.Copied == 0 || residentRules.loads != loads+1 {
-    t.Fatalf("copied=%d rule loads=%d, want a copied project and 1 load", work.Copied, residentRules.loads-loads)
+  if work.Copied == 0 || base.resident.rules.loads != loads+1 {
+    t.Fatalf("copied=%d rule loads=%d, want a copied project and 1 load", work.Copied, base.resident.rules.loads-loads)
   }
 
   held, _, _, err := acquireProgram(base, false)
@@ -162,23 +150,18 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
   }
   generation, checker := held.tsProgram, held.ruleChecker()
   // Each command gets a rule of its own, so none answers from kept findings.
-  execute := func(name string, during func()) *program {
+  execute := func(rule *fixtureFileRule, during func()) *program {
     t.Helper()
-    installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-      name:             name,
-      scope:            publicrule.FileCacheTypes,
-      needsTypeChecker: true,
-      check: func(ctx *publicrule.Context) {
-        if ctx.Checker == nil {
-          t.Errorf("%s got no checker", name)
-        }
-        if strings.HasPrefix(ctx.File.Text(), "var legacy") {
-          during()
-          ctx.ReportRangeFix(0, 3, "let", publicrule.TextEdit{Pos: 0, End: 3, Text: "let"})
-        }
-      },
+    rule.checks(t, func(ctx *publicrule.Context) {
+      if ctx.Checker == nil {
+        t.Errorf("%s got no checker", rule.name)
+      }
+      if strings.HasPrefix(ctx.File.Text(), "var legacy") {
+        during()
+        ctx.ReportRangeFix(0, 3, "let", publicrule.TextEdit{Pos: 0, End: 3, Text: "let"})
+      }
     })
-    seedLintRules(t, root, map[string]string{name: "error"})
+    seedLintRules(t, root, map[string]string{rule.name: "error"})
     resp := sendEditorRequest(t, base, serveLSPRequest{
       Verb: "lsp-execute-command", Command: commandLintFixAll, ArgumentsJSON: string(args),
     })
@@ -191,11 +174,11 @@ func TestLSPEditorCommandParsesOneFile(t *testing.T) {
     }
     return after
   }
-  if after := execute("editor-command/typed", func() {}); after.tsProgram != generation || after.checker != checker {
+  if after := execute(editorCommandRules.typed, func() {}); after.tsProgram != generation || after.checker != checker {
     t.Fatalf("the restored generation has the checker %p, want %p; same generation %t", after.checker, checker, after.tsProgram == generation)
   }
   const saved = "let saved = 2;\nexport {};\n"
-  saving := execute("editor-command/saving", func() { writeFile(t, main, saved) })
+  saving := execute(editorCommandRules.saving, func() { writeFile(t, main, saved) })
   if text := sourceText(saving.findSourceFile(main)); text != saved {
     t.Fatalf("a save during the command left the resident text %q", text)
   }

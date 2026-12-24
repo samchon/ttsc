@@ -35,20 +35,7 @@ func TestProjectInputSnapshotReconcilesOptionsAndPhysicalPaths(t *testing.T) {
     selectedRoot = link
   }
 
-  name := "test/project-inputs"
-  previous, existed := registeredProjectRules[name]
-  registeredProjectRules[name] = projectRuleAdapter{
-    inner:          projectInputSnapshotRule{},
-    name:           name,
-    acceptsOptions: true,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[name] = previous
-    } else {
-      delete(registeredProjectRules, name)
-    }
-  })
+  name := projectInputSnapshotRule{}.Name()
 
   collect := func(file, glob string) ProjectInputSnapshot {
     t.Helper()

@@ -21,29 +21,15 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual inspected project adapter ignores the unrelated AcceptsOptions:false method, calls project Check once even with no source files, and decodes mode strict from the public project options.
 // @evidence contracts/testing.md#independent-expectations Literal strict, one Check and zero generic-method calls independently define legacy compatibility; the actual callback observation prevents accepted-but-inert configuration from passing.
 // @evidence contracts/testing.md#distinguishing-cases Structurally tempting generic method returning false contrasts with the explicit domain-specific optionless marker; an authored object payload tests transport rather than default decoding.
-// @evidence contracts/testing.md#execution-ownership Real project inspection, Engine configuration and empty-source project execution occur in-process, restoring prior registration; no native producer, installed CLI or interface-source check is used.
+// @evidence contracts/testing.md#execution-ownership Real project installation in a registry of the case, Engine configuration and empty-source project execution occur in-process; no native producer, installed CLI or interface-source check is used.
 func TestProjectContributorGenericAcceptsOptionsMethodKeepsLegacyPayload(t *testing.T) {
   contributor := &legacyGenericOptionsProjectContributor{}
-  adapter, err := inspectProjectContributor(contributor)
-  if err != nil {
-    t.Fatal(err)
-  }
-  previous, existed := registeredProjectRules[adapter.name]
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[adapter.name] = previous
-    } else {
-      delete(registeredProjectRules, adapter.name)
-    }
-  })
-
-  engine := NewEngineWithResolver(InlineRuleResolver{
-    Rules: RuleConfig{adapter.name: SeverityError},
+  engine := contributedRegistry(t, nil, contributor).newEngine(InlineRuleResolver{
+    Rules: RuleConfig{contributor.Name(): SeverityError},
     Options: RuleOptionsMap{
-      adapter.name: json.RawMessage(`{"mode":"strict"}`),
+      contributor.Name(): json.RawMessage(`{"mode":"strict"}`),
     },
-  })
+  }, false)
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("legacy generic method rejected project options: %v", err)
   }

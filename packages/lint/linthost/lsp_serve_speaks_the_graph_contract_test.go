@@ -17,6 +17,8 @@ import (
 // withholds what a source that does not exist yet would add.
 type graphContractRule struct{}
 
+func init() { publicrule.RegisterProject(graphContractRule{}) }
+
 func (graphContractRule) Name() string                         { return "test/graph-contract" }
 func (graphContractRule) NeedsTypeChecker() bool               { return false }
 func (graphContractRule) Check(ctx *publicrule.ProjectContext) { ctx.SetState(true) }
@@ -40,7 +42,7 @@ func (graphContractRule) GraphNodes(*publicrule.GraphContext) []publicrule.Graph
 // that the other does not follow fails a unit case. After an intended change,
 // copy the reply this test prints into the file.
 //
-//  1. Write the recorded project and register a rule that publishes a document.
+//  1. Write the recorded project, which enables a rule that publishes a document.
 //  2. Send the recorded requests to one resident sidecar and compare each reply.
 //  3. Run the recorded direct commands and compare each result. The release of
 //     the Program after a publication has none.
@@ -48,7 +50,7 @@ func (graphContractRule) GraphNodes(*publicrule.GraphContext) []publicrule.Graph
 // @evidence contracts/testing.md#behavioral-verification The command dispatcher parses the recorded arguments and serves the recorded request lines over a real project, configuration and registered publisher.
 // @evidence contracts/testing.md#independent-expectations The replies are written out in the shared file, whose other reader is the client's test; the rule's nodes and inputs are authored here.
 // @evidence contracts/testing.md#distinguishing-cases A snapshot and a node set, resident and direct, and a node with and without a parent. Only the resident reply names what is still withheld.
-// @evidence contracts/testing.md#execution-ownership Commands run in this process over buffers and one temporary project; the registration is removed afterwards.
+// @evidence contracts/testing.md#execution-ownership Commands run in this process over buffers and one temporary project.
 func TestLSPServeSpeaksTheGraphContract(t *testing.T) {
   content, err := os.ReadFile("../../../tests/test-graph/contract/sidecar.json")
   if err != nil {
@@ -70,12 +72,6 @@ func TestLSPServeSpeaksTheGraphContract(t *testing.T) {
   for file, text := range contract.Files {
     writeFile(t, filepath.Join(root, filepath.FromSlash(file)), text)
   }
-  adapter, err := inspectProjectContributor(graphContractRule{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() { delete(registeredProjectRules, adapter.name) })
 
   actual := func(recorded []string) []string {
     result := []string{}

@@ -49,7 +49,7 @@ func TestCommandCheckPreservesCompilerArgumentCwd(t *testing.T) {
       if err != nil {
         t.Fatal(err)
       }
-      prog, diags, err := loadProgram(b, "tsconfig.json", loadProgramOptions{tsgoArgs: forwarded, tsgoArgsCwd: decodeTsgoArgsCwd(c.raw, forwarded)})
+      prog, diags, err := loadProgram(b, "tsconfig.json", loadProgramOptions{tsgoArgs: forwarded, tsgoArgsCwd: decodeTsgoArgsCwd(c.raw, forwarded), process: fixtureProcess})
       if err != nil || len(diags) != 0 || prog == nil {
         t.Fatalf("load: %v / %#v", err, diags)
       }

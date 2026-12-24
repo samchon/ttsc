@@ -18,7 +18,7 @@ import (
 // population; it does not measure lookup time.
 //
 //  1. Build three files with wildly different undeclared-tag counts (50/500/2000).
-//  2. Run react/jsx-no-undef over them with the walk counter zeroed.
+//  2. Run react/jsx-no-undef over them and read the walk counter around it.
 //  3. Assert the collector ran once per file (== file count), never per tag.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual React rule engine operations verify 2550 undeclared JSX tags across three files are reported while the declaration collector runs exactly three times; complete finding counts/identities, message assertions or authored ranges distinguish the defect owned here.
@@ -45,8 +45,7 @@ func TestReactJSXNoUndefDeclarationsCollectedOncePerFile(t *testing.T) {
   engine := NewEngine(RuleConfig{"react/jsx-no-undef": SeverityError})
   engine.SetSerial(true)
 
-  previousCount := reactDeclaredNamesCollectCount.Swap(0)
-  defer reactDeclaredNamesCollectCount.Store(previousCount)
+  before := reactDeclaredNamesCollectCount.Load()
   findings := engine.Run(files, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"react/jsx-no-undef": SeverityError}, findings); err != nil {
     t.Fatalf("invalid undeclared-component findings: %v", err)
@@ -54,7 +53,7 @@ func TestReactJSXNoUndefDeclarationsCollectedOncePerFile(t *testing.T) {
   if len(findings) != totalTags {
     t.Fatalf("expected react/jsx-no-undef to report the undeclared <Missing /> tags")
   }
-  if got := reactDeclaredNamesCollectCount.Load(); got != int64(len(files)) {
+  if got := reactDeclaredNamesCollectCount.Load() - before; got != int64(len(files)) {
     t.Fatalf(
       "reactExtrasFileDeclaredNames ran %d times over %d files (%d total JSX tags); want %d — the declaration walk must be O(files), not O(JSX-elements)",
       got, len(files), totalTags, len(files),

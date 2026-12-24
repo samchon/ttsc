@@ -275,19 +275,20 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the caches, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
-  return runCheckServeWithIO(in, out, os.Stderr, args)
+  return theProcess.runCheckServeWithIO(in, out, os.Stderr, args)
 }
 
-func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
-  return serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
+func (p *lintProcess) runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  return p.serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 // serveCheckRequests answers the cycles of in until it ends. The loop tells
 // memory when a request arrives and once its answer is written (#2017).
 //
-// A running release is not joined on return: exit returns the memory anyway, and
-// the launcher allows a host one second to exit after EOF.
-func serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
+// The end of in cancels a release that has not started. A running one is not
+// joined: exit returns the memory anyway, and the launcher allows a host one
+// second to exit after EOF.
+func (p *lintProcess) serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   if in == nil {
     in = strings.NewReader("")
   }
@@ -308,6 +309,7 @@ func serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memo
     fmt.Fprintln(errOut, err)
     return 2
   }
+  base.process = p
   base.noEmit = true
   directory, err := os.Getwd()
   if err != nil {
@@ -316,6 +318,7 @@ func serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memo
   }
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
+  defer memory.BeforeRequest()
 
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
@@ -395,6 +398,7 @@ func (s *checkServeProjects) project(args []string) (*checkServeProject, error) 
     if err != nil {
       return nil, err
     }
+    parsed.process = s.base.process
     parsed.noEmit = true
     opts, directory = parsed, parsed.cwd
   }
@@ -555,6 +559,7 @@ func (s *residentCheckState) run(
         projectIdentity:    opts.projectIdentity,
         parsedFiles:        s.files(),
         recordLookups:      true,
+        process:            opts.process,
       },
     )
     if err == nil && len(parseDiags) == 0 && prog != nil && retired != nil {

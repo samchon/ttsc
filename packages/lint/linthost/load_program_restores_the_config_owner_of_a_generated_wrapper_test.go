@@ -52,6 +52,7 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   direct, diags, err := loadProgram(root, wrapper, loadProgramOptions{
     forceNoEmit:        true,
     semanticConfigPath: owner,
+    process:            fixtureProcess,
   })
   if direct != nil {
     defer direct.close()
@@ -76,7 +77,7 @@ func TestLoadProgramRestoresTheConfigOwnerOfAGeneratedWrapper(t *testing.T) {
   resident, diags, _, err := cache.acquire(options)
   check("resident LSP load", resident, len(diags), err, owner)
 
-  unstated, diags, err := loadProgram(root, wrapper, loadProgramOptions{forceNoEmit: true})
+  unstated, diags, err := loadProgram(root, wrapper, loadProgramOptions{forceNoEmit: true, process: fixtureProcess})
   if unstated != nil {
     defer unstated.close()
   }

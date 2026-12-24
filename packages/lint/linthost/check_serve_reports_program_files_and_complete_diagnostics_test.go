@@ -30,7 +30,7 @@ func TestCheckServeReportsProgramFilesAndCompleteDiagnostics(t *testing.T) {
   runBesideOthers(t)
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  base, err := parseSubcommandFlagsWithIO(
+  base, err := parseFixtureFlags(
     "check-serve",
     []string{"--cwd", root, "--plugins-json", lintManifest(t)},
     nil,

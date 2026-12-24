@@ -44,7 +44,7 @@ func (r importedSourcePopulationRule) Check(ctx *publicrule.ProjectContext) {
 // @evidence contracts/testing.md#behavioral-verification A real loaded Program hands both the consumer main.ts and imported sibling index.ts to the registered project rule through ctx.Sources.
 // @evidence contracts/testing.md#independent-expectations The authored consumer import references the literal sibling fixture outside its files list. Standard-library EvalSymlinks of the authored main.ts and sibling paths independently requires their exact physical identities in the callback, in addition to the original basename assertions. Population cardinality and order are not claimed.
 // @evidence contracts/testing.md#distinguishing-cases One directly selected consumer and one import-reached sibling distinguish config-only population from all user sources; the test retains actual load diagnostics and closes the Program.
-// @evidence contracts/testing.md#execution-ownership A fixture filesystem feeds owning loadProgram and program.runProjectCycle in one Go process with a direct project-rule adapter. No consumer installation, native artifact build or compiler child is used.
+// @evidence contracts/testing.md#execution-ownership A fixture filesystem feeds owning loadProgram and program.runProjectCycle in one Go process with the rule in a registry of the case. No consumer installation, native artifact build or compiler child is used.
 func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
   consumer, sibling := seedLintSiblingSourceProject(
     t,
@@ -53,21 +53,10 @@ func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
   )
   observed := make([]string, 0)
   paths := make([]string, 0)
-  name := "test/imported-source-population"
-  previous, existed := registeredProjectRules[name]
-  registeredProjectRules[name] = projectRuleAdapter{
-    inner: importedSourcePopulationRule{observed: &observed, paths: &paths},
-    name:  name,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[name] = previous
-    } else {
-      delete(registeredProjectRules, name)
-    }
-  })
+  population := importedSourcePopulationRule{observed: &observed, paths: &paths}
+  registry := contributedRegistry(t, nil, population)
 
-  prog, diags, err := loadProgram(consumer, "tsconfig.json", loadProgramOptions{})
+  prog, diags, err := loadProgram(consumer, "tsconfig.json", loadProgramOptions{process: fixtureProcess})
   if err != nil {
     t.Fatal(err)
   }
@@ -76,7 +65,7 @@ func TestProjectRuleSourcesIncludeImportedSiblingSource(t *testing.T) {
   }
   defer prog.close()
 
-  prog.runProjectCycle(NewEngineWithResolver(RuleConfig{name: SeverityError}))
+  prog.runProjectCycle(registry.newEngine(RuleConfig{population.Name(): SeverityError}, false))
 
   physicalPaths := make(map[string]bool, len(paths))
   for _, sourcePath := range paths {

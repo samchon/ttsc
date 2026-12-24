@@ -8,73 +8,6 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-type projectRuleTestDouble struct {
-  name  string
-  check func(*publicrule.ProjectContext)
-}
-
-func (r projectRuleTestDouble) Name() string { return r.name }
-func (r projectRuleTestDouble) Check(ctx *publicrule.ProjectContext) {
-  if r.check != nil {
-    r.check(ctx)
-  }
-}
-
-type projectResultFileRuleTestDouble struct {
-  name             string
-  check            func(*publicrule.Context)
-  scope            publicrule.FileCacheScope
-  needsTypeChecker bool
-  format           bool
-}
-
-func (r projectResultFileRuleTestDouble) Name() string { return r.name }
-func (r projectResultFileRuleTestDouble) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindSourceFile}
-}
-func (r projectResultFileRuleTestDouble) Check(ctx *publicrule.Context, _ *shimast.Node) {
-  if r.check != nil {
-    r.check(ctx)
-  }
-}
-
-func installProjectRuleTestDouble(t *testing.T, project projectRuleTestDouble) {
-  t.Helper()
-  previous, existed := registeredProjectRules[project.name]
-  registeredProjectRules[project.name] = projectRuleAdapter{inner: project, name: project.name}
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[project.name] = previous
-    } else {
-      delete(registeredProjectRules, project.name)
-    }
-  })
-}
-
-func installProjectResultFileRuleTestDouble(t *testing.T, fileRule projectResultFileRuleTestDouble) {
-  t.Helper()
-  metadata := contributorMetadata{
-    inner:                  fileRule,
-    name:                   fileRule.name,
-    visits:                 fileRule.Visits(),
-    visitsDeclarationFiles: true,
-    needsTypeChecker:       fileRule.needsTypeChecker,
-    cacheScope:             fileRule.scope,
-  }
-  previous, existed := registered.rules[fileRule.name]
-  registered.rules[fileRule.name] = newContributorAdapter(metadata)
-  if fileRule.format {
-    registered.rules[fileRule.name] = formatContributorAdapter{newContributorAdapter(metadata)}
-  }
-  t.Cleanup(func() {
-    if existed {
-      registered.rules[fileRule.name] = previous
-    } else {
-      delete(registered.rules, fileRule.name)
-    }
-  })
-}
-
 // TestProjectRuleResultsReachPublicFileContext verifies a contributor file rule
 // observes every project-result state after project checks complete.
 //
@@ -91,7 +24,7 @@ func installProjectResultFileRuleTestDouble(t *testing.T, fileRule projectResult
 // @evidence contracts/testing.md#behavioral-verification Real project evaluation precedes a public file contributor observing absent, off, not-evaluated, passed, failed and panicked states; inactive reporters stay inert, duplicate failure messages deduplicate, exact panic text survives and detached project findings precede the real file observation.
 // @evidence contracts/testing.md#independent-expectations An authored six-name/status table defines each independent result; exact project access rejected and panic diagnostic text, three-finding order and real file observer message distinguish statuses from fabricated default results.
 // @evidence contracts/testing.md#distinguishing-cases Every expected key must actually be observed; missing registration differs from registered but undeclared/off, normal failure differs from panic, and duplicate reports plus inactive attempts test deduplication and inertness.
-// @evidence contracts/testing.md#execution-ownership Actual in-process Engine project/file dispatch and public Context.ProjectResult execute against registered fixtures with restoration. Helpers deliberately install adapters and no native registration, source producer, consumer install or transport is asserted.
+// @evidence contracts/testing.md#execution-ownership Actual in-process Engine project/file dispatch and public Context.ProjectResult execute against fixtures in a registry of the test's own. No native registration, source producer, consumer install or transport is asserted.
 func TestProjectRuleResultsReachPublicFileContext(t *testing.T) {
   const (
     absentName       = "project-test/absent"
@@ -103,26 +36,8 @@ func TestProjectRuleResultsReachPublicFileContext(t *testing.T) {
     passedName       = "project-test/passed"
   )
 
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
-    name: failedName,
-    check: func(ctx *publicrule.ProjectContext) {
-      ctx.Fail()
-      ctx.Report("project access rejected")
-      ctx.Report("project access rejected")
-    },
-  })
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: offName})
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: notEvaluatedName})
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
-    name: panickedName,
-    check: func(*publicrule.ProjectContext) {
-      panic("project check boom")
-    },
-  })
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: passedName})
-
   observed := map[string]publicrule.ProjectRuleResult{}
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  observer := projectResultFileRuleTestDouble{
     name: fileRuleName,
     check: func(ctx *publicrule.Context) {
       for _, name := range []string{absentName, failedName, notEvaluatedName, offName, panickedName, passedName} {
@@ -133,15 +48,34 @@ func TestProjectRuleResultsReachPublicFileContext(t *testing.T) {
       }
       ctx.Report(ctx.File.AsNode(), "file observer ran")
     },
-  })
+  }
+  rules := contributedRegistry(t, []publicrule.Rule{observer},
+    projectRuleTestDouble{
+      name: failedName,
+      check: func(ctx *publicrule.ProjectContext) {
+        ctx.Fail()
+        ctx.Report("project access rejected")
+        ctx.Report("project access rejected")
+      },
+    },
+    projectRuleTestDouble{name: offName},
+    projectRuleTestDouble{name: notEvaluatedName},
+    projectRuleTestDouble{
+      name: panickedName,
+      check: func(*publicrule.ProjectContext) {
+        panic("project check boom")
+      },
+    },
+    projectRuleTestDouble{name: passedName},
+  )
 
-  engine := NewEngine(RuleConfig{
+  engine := rules.newEngine(RuleConfig{
     failedName:   SeverityError,
     fileRuleName: SeverityError,
     offName:      SeverityOff,
     panickedName: SeverityError,
     passedName:   SeverityWarn,
-  })
+  }, false)
   findings := engine.Run([]*shimast.SourceFile{parseTS(t, "export const value = 1;\n")}, nil)
 
   expected := map[string]publicrule.ProjectRuleStatus{

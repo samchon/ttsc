@@ -59,7 +59,7 @@ func (readsSourcesRule) ReuseProjectState(state any, changes publicrule.ProjectS
 // @evidence contracts/testing.md#behavioral-verification The engine evaluates a registered project rule over results kept between cycles.
 // @evidence contracts/testing.md#independent-expectations The rule counts its own runs, and what each step touches decides whether one is due.
 // @evidence contracts/testing.md#distinguishing-cases The certified source outside the reads separates the two sources inside them, and the cycle after each repeated Check separates a kept result from a dropped one.
-// @evidence contracts/testing.md#execution-ownership One registered rule that ends with the test, three files on disk and no Program.
+// @evidence contracts/testing.md#execution-ownership One rule in a registry of the test, three files on disk and no Program.
 func TestProjectResultStandsOnlyForAFinishedCheck(t *testing.T) {
   root := realProjectPath(t.TempDir())
   note, listed := filepath.Join(root, "note.ts"), filepath.Join(root, "listed", "one.ts")
@@ -68,14 +68,7 @@ func TestProjectResultStandsOnlyForAFinishedCheck(t *testing.T) {
 
   runs := 0
   rule := readsSourcesRule{root: root, runs: &runs}
-  adapter, err := inspectProjectContributor(rule)
-  if err != nil {
-    t.Fatal(err)
-  }
-  registeredProjectRules[rule.Name()] = adapter
-  t.Cleanup(func() { delete(registeredProjectRules, rule.Name()) })
-
-  engine := NewEngine(RuleConfig{rule.Name(): SeverityError})
+  engine := contributedRegistry(t, nil, rule).newEngine(RuleConfig{rule.Name(): SeverityError}, false)
   source := func(name string) *shimast.SourceFile {
     return parseTSFile(t, filepath.Join(root, name), "export {};\n")
   }

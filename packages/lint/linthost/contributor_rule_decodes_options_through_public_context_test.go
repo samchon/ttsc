@@ -30,16 +30,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual Engine dispatch through the contributor adapter carries the resolver mode loud option into public Context.DecodeOptions, observed by the contributor rather than as a zero default.
 // @evidence contracts/testing.md#independent-expectations The authored JSON mode loud independently defines the expected callback-observed value, so dropping options or failing decode cannot satisfy the literal observation.
 // @evidence contracts/testing.md#distinguishing-cases A populated payload and real parsed source distinguish the adapter option path from defaults or no dispatch; optionless rejection and cross-invocation mutation have separate sibling controls.
-// @evidence contracts/testing.md#execution-ownership Real in-process Engine, inspected contributor adapter and public decoder execute with registry cleanup, without public native registration, source-plugin compilation, installed CLI or subprocesses.
+// @evidence contracts/testing.md#execution-ownership Real in-process Engine, inspected contributor adapter and public decoder execute with a registry of the test, without public native registration, source-plugin compilation, installed CLI or subprocesses.
 func TestContributorRuleDecodesOptionsThroughPublicContext(t *testing.T) {
   recorder := &optionRecorder{}
   contributor := &optionConsumingContributor{recorder: recorder}
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatalf("inspect contributor: %v", err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
 
   file := parseTS(t, "const x = 1;\n")
   resolver := InlineRuleResolver{
@@ -48,7 +42,7 @@ func TestContributorRuleDecodesOptionsThroughPublicContext(t *testing.T) {
       "demo/option-consumer": json.RawMessage(`{"mode":"loud"}`),
     },
   }
-  _ = NewEngineWithResolver(resolver).Run([]*shimast.SourceFile{file}, nil)
+  _ = contributedRegistry(t, []rule.Rule{contributor}).newEngine(resolver, false).Run([]*shimast.SourceFile{file}, nil)
   if recorder.observed != "loud" {
     t.Fatalf("contributor rule did not receive options through public Context: got %q", recorder.observed)
   }

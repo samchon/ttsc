@@ -30,7 +30,7 @@ func TestCheckServeReusesProgramAndMatchesColdCycles(t *testing.T) {
   dependency := filepath.Join(root, "src", "dependency.ts")
   writeFile(t, dependency, "export const dependency = true;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  base, err := parseSubcommandFlagsWithIO(
+  base, err := parseFixtureFlags(
     "check-serve",
     []string{
       "--cwd", root,
@@ -73,7 +73,7 @@ func TestCheckServeReusesProgramAndMatchesColdCycles(t *testing.T) {
   )
   var coldOut bytes.Buffer
   var coldErr bytes.Buffer
-  coldCode := RunCheckWithIO(
+  coldCode := checkFixture(
     []string{
       "--cwd", root,
       "--plugins-json", lintManifest(t),
@@ -106,7 +106,7 @@ func TestCheckServeReusesProgramAndMatchesColdCycles(t *testing.T) {
   )
   coldOut.Reset()
   coldErr.Reset()
-  coldCode = RunCheckWithIO(
+  coldCode = checkFixture(
     []string{
       "--cwd", root,
       "--plugins-json", lintManifest(t),

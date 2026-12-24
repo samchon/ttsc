@@ -58,7 +58,7 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
   writeMain(0)
   seedLintRules(t, app, map[string]string{"no-var": "error"})
   args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }

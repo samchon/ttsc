@@ -22,19 +22,16 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real contributor metadata, adapter and Engine dispatch preserve the unnecessary classification on one warning finding with its original flagged message.
 // @evidence contracts/testing.md#independent-expectations The authored unnecessary enum and literal flagged message specify the expected classification independently of adapter storage; one finding and warning/error-failure validation require real successful dispatch.
 // @evidence contracts/testing.md#distinguishing-cases A tagged contributor contrasts with nil-tag and genuinely absent-marker controls in the sibling unit; configuration warning severity distinguishes its normal finding from recovered engine error.
-// @evidence contracts/testing.md#execution-ownership Actual inspection and in-process Engine execution over parsed TypeScript use registry cleanup; this unit owns tag stamping without native compilation, installed hosts or an editor.
+// @evidence contracts/testing.md#execution-ownership Actual inspection and in-process Engine execution over parsed TypeScript use a registry of the test; this unit owns tag stamping without native compilation, installed hosts or an editor.
 func TestContributorTaggedRuleMarksFindings(t *testing.T) {
-  metadata, err := inspectContributor(taggedContributor{tags: []rule.DiagnosticTag{rule.DiagnosticTagUnnecessary}})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
+  registry := contributedRegistry(t, []rule.Rule{
+    taggedContributor{tags: []rule.DiagnosticTag{rule.DiagnosticTagUnnecessary}},
+  })
 
   file := parseTS(t, "const x = 1;\n")
-  findings := NewEngineWithResolver(InlineRuleResolver{
+  findings := registry.newEngine(InlineRuleResolver{
     Rules: RuleConfig{"demo/tagged": SeverityWarn},
-  }).Run([]*shimast.SourceFile{file}, nil)
+  }, false).Run([]*shimast.SourceFile{file}, nil)
   if err := validateSemanticRuleFindings(RuleConfig{"demo/tagged": SeverityWarn}, findings); err != nil {
     t.Fatal(err)
   }

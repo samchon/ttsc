@@ -24,12 +24,8 @@ func TestLSPEditorFormatPassesOverSettledText(t *testing.T) {
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   settings := filepath.Join(root, ".vscode", "settings.json")
   writeFile(t, settings, `{"editor.tabSize":2}`)
-  installResidentEditor(t)
-  work, previous := &lspCommandWork{}, commandWork
-  commandWork = work
-  t.Cleanup(func() { commandWork = previous })
-
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  work := watchLSPCommands(t)
+  base := residentEditor(t, root)
   uri := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
   args, err := json.Marshal([]string{uri})
   if err != nil {

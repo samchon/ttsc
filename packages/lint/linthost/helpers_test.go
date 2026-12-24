@@ -255,7 +255,7 @@ func captureCommandOutput(t *testing.T, fn func(stdout, stderr io.Writer) int) (
       recordBehavioralWitness(
         t,
         match[1],
-        behavioralWitnessKindForRule(match[1]),
+        behavioralWitnessKindForRule(LookupRule(match[1])),
       )
     }
   }
@@ -272,17 +272,16 @@ func runCommand(t *testing.T, args []string) (int, string, string) {
 // runCommandWithStdin invokes the command dispatcher with an explicit in-memory
 // stdin reader and isolated stdout and stderr buffers.
 //
-// Its test runs beside others. Only a serve loop writes the process's editor
-// state, which one command reads and leaves unset, so a serve verb keeps its
-// test alone, as does a test that already installed such state.
+// Its test runs beside others. Only check-serve works in the directory of the
+// project it answers for, which it shares with the whole process, so its test
+// stays alone.
 func runCommandWithStdin(t *testing.T, input string, args []string) (int, string, string) {
   t.Helper()
-  serves := len(args) != 0 && strings.HasSuffix(args[0], "-serve")
-  if !serves && residentRules == nil && residentPrograms == nil && editorLint == nil && commandWork == nil {
+  if len(args) == 0 || args[0] != "check-serve" {
     runBesideOthers(t)
   }
   return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
-    return runWithIO(args, strings.NewReader(input), stdout, stderr)
+    return processOf(t).runWithIO(args, strings.NewReader(input), stdout, stderr)
   })
 }
 

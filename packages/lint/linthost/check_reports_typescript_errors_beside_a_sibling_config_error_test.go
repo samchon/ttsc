@@ -49,7 +49,7 @@ func TestCheckReportsTypeScriptErrorsBesideASiblingConfigError(t *testing.T) {
   seedLintRules(t, api, map[string]string{"no-var": "error"})
 
   args := []string{"--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects"}
-  opts, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  opts, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -58,7 +58,7 @@ func TestCheckReportsTypeScriptErrorsBesideASiblingConfigError(t *testing.T) {
   defer state.close()
   cold := func() (int, string) {
     var out, errOut bytes.Buffer
-    code := runCheck(append(slices.Clone(args), "--check-observations-json", filepath.Join(t.TempDir(), "observations.json")), &out, &errOut, suppliedPackages())
+    code := fixtureProcess.checkProject(append(slices.Clone(args), "--check-observations-json", filepath.Join(t.TempDir(), "observations.json")), &out, &errOut, suppliedPackages(), nil)
     return code, errOut.String()
   }
   expect := func(label string, status int, text string, reported bool, awaits int, failed bool) {

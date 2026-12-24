@@ -11,18 +11,11 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-type incrementalTestProjectRule struct {
-  runs *int
-}
-
-func (r incrementalTestProjectRule) Name() string           { return "test/incremental-project-counter" }
-func (r incrementalTestProjectRule) NeedsTypeChecker() bool { return false }
-func (r incrementalTestProjectRule) UsesProjectInputReader() bool {
-  return true
-}
-func (r incrementalTestProjectRule) Check(_ *publicrule.ProjectContext) {
-  *r.runs++
-}
+var incrementalCountedRule = declareProjectRule(projectRuleTestDouble{
+  name:        "test/incremental-project-counter",
+  untyped:     true,
+  readsInputs: true,
+})
 
 // TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations Verifies one-shot
 // lint checks reuse upstream build information and per-file lint findings
@@ -42,7 +35,7 @@ func (r incrementalTestProjectRule) Check(_ *publicrule.ProjectContext) {
 // @evidence contracts/testing.md#behavioral-verification Exercises RunCheckWithIO directly across separate invocations sharing only the private incremental directory, observing real stdout/stderr diagnostics and check observation counts.
 // @evidence contracts/testing.md#independent-expectations Expected checked/linted file counts (1 for a private leaf edit, >=2 for an exported type change, full project for global/option/corrupt cases) and TS2322 diagnostics derive directly from the authored fixture graph.
 // @evidence contracts/testing.md#distinguishing-cases Separates private leaf edits, exported type edits, diagnostics in unchanged files, project-rule execution, global augmentation changes, lint config edits, compiler option changes, corrupt build information and a barrel whose target moved or vanished.
-// @evidence contracts/testing.md#execution-ownership Owns temporary project and incremental directories in-process with buffered IO and restores the temporary project-rule registration via t.Cleanup.
+// @evidence contracts/testing.md#execution-ownership Owns temporary project and incremental directories in-process with buffered IO; its counted project rule does nothing after the test.
 func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   root := t.TempDir()
   incDir := t.TempDir()
@@ -58,19 +51,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
   }
 
   projectRuleRuns := 0
-  adapter, err := inspectProjectContributor(incrementalTestProjectRule{runs: &projectRuleRuns})
-  if err != nil {
-    t.Fatal(err)
-  }
-  previous, existed := registeredProjectRules[adapter.name]
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[adapter.name] = previous
-    } else {
-      delete(registeredProjectRules, adapter.name)
-    }
-  })
+  incrementalCountedRule.checks(t, func(*publicrule.ProjectContext) { projectRuleRuns++ })
 
   write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true,"noEmit":true,"target":"es2022","module":"esnext","types":[]},"include":["src"]}`)
   write("lint.config.json", `{"rules":{"no-var":"error","typescript/no-floating-promises":"error","test/incremental-project-counter":"error"}}`)
@@ -90,7 +71,7 @@ func TestCheckIncrementalReusesUnaffectedFilesAcrossInvocations(t *testing.T) {
     t.Helper()
     obs := filepath.Join(t.TempDir(), step+".json")
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := checkFixture([]string{
       "--cwd=" + root,
       "--tsconfig=tsconfig.json",
       "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}),

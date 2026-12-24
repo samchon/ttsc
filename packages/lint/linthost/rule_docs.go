@@ -59,8 +59,10 @@ var websiteDocumentedRuleFamilies = map[string]struct{}{
 // provenance by itself. The registered rule must also be a native rule rather
 // than a public contributor adapter. That keeps a contributor which reuses a
 // retired ledger name from inheriting a ttsc or upstream URL.
-func ruleDocumentationURL(name string) string {
-  candidate := LookupRule(name)
+func ruleDocumentationURL(name string) string { return registered.documentationURL(name) }
+
+func (r *ruleRegistry) documentationURL(name string) string {
+  candidate := r.rules[name]
   if candidate == nil {
     return ""
   }

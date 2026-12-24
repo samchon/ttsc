@@ -51,11 +51,11 @@ import data from "./data.json";
 export const all = [base, dep, manifest, data];
 `)
 
-  installResidentEditor(t)
-  opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
+  opts := residentEditor(t, root)
+  programs, editor := opts.resident.programs, opts.resident.editor
   acquire := func() *program {
     t.Helper()
-    prog, diags, _, err := residentPrograms.acquire(opts)
+    prog, diags, _, err := programs.acquire(opts)
     if err != nil || prog == nil || len(diags) != 0 {
       t.Fatalf("acquire: program=%v diagnostics=%v error=%v", prog != nil, diags, err)
     }
@@ -79,28 +79,28 @@ export const all = [base, dep, manifest, data];
 
   const edited = "{\"value\":2}\n"
   writeFile(t, data, edited)
-  residentPrograms.applyChanges([]string{data, dep}, nil)
+  programs.applyChanges([]string{data, dep}, nil)
   if kept := acquire(); kept != warm || kept.sourceFileByPath(data).Text() != edited {
     t.Fatalf("a data edit beside an unchanged manifest: kept=%t text=%q", kept == warm, kept.sourceFileByPath(data).Text())
   }
 
   writeFile(t, dep, manifest("two.d.ts"))
-  residentPrograms.applyChanges([]string{dep}, nil)
+  programs.applyChanges([]string{dep}, nil)
   resolves("a saved manifest", two, one)
-  editorLint.syncOverlays([]serveOverlay{{URI: lintTestFileURI(t, dep), Text: manifest("one.d.ts")}})
+  editor.syncOverlays(programs, []serveOverlay{{URI: lintTestFileURI(t, dep), Text: manifest("one.d.ts")}})
   resolves("an unsaved manifest", one, two)
-  editorLint.syncOverlays(nil)
+  editor.syncOverlays(programs, nil)
   resolves("a discarded buffer", two, one)
 
   writeFile(t, base, config("true"))
-  residentPrograms.applyChanges([]string{base}, nil)
+  programs.applyChanges([]string{base}, nil)
   strict := acquire()
   if !strict.tsProgram.Options().Strict.IsTrue() {
     t.Fatal("the Program kept the option the extended config no longer sets")
   }
   added := filepath.Join(root, "src", "package.json")
   writeFile(t, added, "{\"type\":\"module\"}\n")
-  residentPrograms.applyChanges([]string{added}, map[string]struct{}{canonicalProjectPath("", realProjectPath(added)): {}})
+  programs.applyChanges([]string{added}, map[string]struct{}{canonicalProjectPath("", realProjectPath(added)): {}})
   if acquire() == strict {
     t.Fatal("a manifest that a rule also declares kept the Program")
   }

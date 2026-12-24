@@ -21,11 +21,11 @@ import (
 //  2. Refuse a linked node_modules/.cache without writing through it.
 //  3. On Windows, where the platform candidate follows USERPROFILE, refuse every
 //     system candidate, then write the cache on a first load and reuse it from
-//     disk on a second load after the process memo is cleared.
+//     disk on a second load with an empty memory.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls configCacheDirAmong on authored candidates and, on Windows, loadCachedConfigFile with a counting evaluator, asserting the selected directory, the written entry and the evaluator's call count.
 // @evidence contracts/testing.md#independent-expectations The documented node_modules/.cache/ttsc/temp/ttsc-lint-config-cache layout and the evaluator's own call count define every expectation.
-// @evidence contracts/testing.md#distinguishing-cases A refused candidate inside the project falls back, a linked cache refuses, and a cleared process memo still reuses the disk entry. A qualified system temporary directory is owned by TestConfigCacheDirIgnoresAnUnmarkedInvocationDirectory.
+// @evidence contracts/testing.md#distinguishing-cases A refused candidate inside the project falls back, a linked cache refuses, and an empty memory still reuses the disk entry. A qualified system temporary directory is owned by TestConfigCacheDirIgnoresAnUnmarkedInvocationDirectory.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs in-process on its own tree. It redirects TEMP, TMP, TMPDIR and USERPROFILE through t.Setenv, and on Windows the product's own junction call creates the link fixture.
 func TestConfigCacheFallsBackToTheInstallationTemp(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
@@ -91,24 +91,22 @@ func TestConfigCacheFallsBackToTheInstallationTemp(t *testing.T) {
     t.Setenv(name, inside)
   }
   t.Chdir(project)
-  if got := configCacheDir(config); got != want {
-    t.Fatalf("configCacheDir selected %q, want %q", got, want)
+  process := func() *configEvaluations { return newConfigEvaluations(systemTemporaryFolders, nil) }
+  if got := process().directory(config); got != want {
+    t.Fatalf("the cache lies in %q, want %q", got, want)
   }
   calls := 0
   eval := func(string) (any, error) {
     calls++
     return map[string]any{"generation": float64(calls)}, nil
   }
-  if _, err := loadCachedConfigFile(config, eval); err != nil {
+  if _, err := loadCachedConfigFile(process(), config, eval); err != nil {
     t.Fatalf("first load: %v", err)
   }
   if entries, err := os.ReadDir(want); err != nil || len(entries) == 0 {
     t.Fatalf("cache entry was not written: %v %v", entries, err)
   }
-  configEvalCacheMu.Lock()
-  configEvalCache = map[string]cachedConfigEvaluation{}
-  configEvalCacheMu.Unlock()
-  second, err := loadCachedConfigFile(config, eval)
+  second, err := loadCachedConfigFile(process(), config, eval)
   if err != nil {
     t.Fatalf("second load: %v", err)
   }

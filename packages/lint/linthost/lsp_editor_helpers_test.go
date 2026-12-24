@@ -7,20 +7,19 @@ import (
   "testing"
 )
 
-func installResidentEditor(t *testing.T) {
+// residentEditor returns the options of an lsp-serve daemon for the project at
+// root, whose state ends with the test.
+func residentEditor(t *testing.T, root string) *lspCommandOptions {
   t.Helper()
-  previousRules, previousPrograms, previousEditor := residentRules, residentPrograms, editorLint
-  residentRules = &residentRuleCache{}
-  residentPrograms = newResidentProgramCache()
-  beginEditorLint()
-  t.Cleanup(func() {
-    if residentPrograms != nil {
-      residentPrograms.invalidate()
-    }
-    residentRules = previousRules
-    residentPrograms = previousPrograms
-    editorLint = previousEditor
-  })
+  opts := &lspCommandOptions{
+    cwd:         root,
+    tsconfig:    "tsconfig.json",
+    pluginsJSON: lintManifest(t),
+    process:     processOf(t),
+    resident:    newLSPResidency(),
+  }
+  t.Cleanup(opts.resident.programs.invalidate)
+  return opts
 }
 
 func sendEditorRequest(t *testing.T, base *lspCommandOptions, req serveLSPRequest) serveLSPResponse {

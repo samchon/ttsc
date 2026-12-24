@@ -39,7 +39,7 @@ func TestCheckServeReusesRulesEngineAndUnchangedFileLint(t *testing.T) {
   writeFile(t, otherFile, "// eslint-disable-next-line nonexistent-rule\nexport var other = 2;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
 
-  opts, err := parseSubcommandFlagsWithIO(
+  opts, err := parseFixtureFlags(
     "check-serve",
     []string{"--cwd", root, "--plugins-json", lintManifest(t)},
     nil,
@@ -147,7 +147,7 @@ func TestCheckServeReusesRulesEngineAndUnchangedFileLint(t *testing.T) {
     "no-var":                          "error",
     "storybook/no-uninstalled-addons": "error",
   })
-  storyOpts, err := parseSubcommandFlagsWithIO(
+  storyOpts, err := parseFixtureFlags(
     "check-serve",
     []string{"--cwd", storyRoot, "--plugins-json", lintManifest(t)},
     nil,

@@ -308,7 +308,7 @@ func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
         if tc.browser {
           results[i] = workerResult{code: MainWithIO(tc.args, nil, nil)}
         } else {
-          results[i] = workerResult{code: runWithIO(tc.args, nil, nil, nil)}
+          results[i] = workerResult{code: fixtureProcess.runWithIO(tc.args, nil, nil, nil)}
         }
         return
       }
@@ -318,9 +318,9 @@ func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
       case tc.browser:
         code = MainWithIO(tc.args, &stdout, &stderr)
       case tc.stdin != "":
-        code = runWithIO(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
+        code = fixtureProcess.runWithIO(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
       default:
-        code = runWithIO(tc.args, nil, &stdout, &stderr)
+        code = fixtureProcess.runWithIO(tc.args, nil, &stdout, &stderr)
       }
       results[i] = workerResult{
         code:   code,

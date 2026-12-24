@@ -56,7 +56,7 @@ func TestCheckIncrementalBodyEditsKeepInternalDeclarationSignatures(t *testing.T
     t.Helper()
     observations := filepath.Join(t.TempDir(), "observations.json")
     var stdout, stderr bytes.Buffer
-    if status := RunCheckWithIO([]string{
+    if status := checkFixture([]string{
       "--cwd=" + root,
       "--tsconfig=tsconfig.json",
       "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}),

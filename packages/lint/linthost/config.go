@@ -2308,7 +2308,7 @@ func loadConfigFileEvaluationWithin(
       location,
       resolutionRoot,
       func(location string) (evaluatedConfigFile, error) {
-        return loadScriptConfigEvaluationWithin(location, resolutionRoot, (*exec.Cmd).Run)
+        return loadScriptConfigEvaluationWithin(location, resolutionRoot, proofs.evaluations().run)
       },
     )
   case ".ts", ".cts", ".mts":
@@ -2319,7 +2319,7 @@ func loadConfigFileEvaluationWithin(
       proofs,
       location,
       func(location string) (evaluatedConfigFile, error) {
-        return loadTypeScriptConfigEvaluationWithin(location, resolutionRoot, (*exec.Cmd).Run)
+        return loadTypeScriptConfigEvaluationWithin(location, resolutionRoot, proofs.evaluations().run)
       },
     )
   default:
@@ -2342,25 +2342,59 @@ func loadConfigFileEvaluationWithin(
 // it must equal CONFIG_CACHE_VERSION in packages/lint/src/createTtscPlugin.ts.
 const configCacheVersion = "v14"
 
-// configEvalCache memoizes evaluated .ts/.js lint config objects for the
-// lifetime of one process; the on-disk cache (configCacheDir) extends the
-// same memoization across the separate `ttsc` processes a monorepo build
-// spawns. Guarded by configEvalCacheMu.
-var (
-  configEvalCacheMu sync.Mutex
-  configEvalCache   = map[string]cachedConfigEvaluation{}
-)
+// configEvaluations memoizes evaluated .ts/.js lint config objects for the
+// lifetime of its owner; the on-disk cache (directory) extends the same
+// memoization across the separate `ttsc` processes a monorepo build spawns.
+type configEvaluations struct {
+  mu      sync.Mutex
+  entries map[string]cachedConfigEvaluation
+  // temporaries names the folders the disk cache may lie in, by preference.
+  temporaries func() []string
+  // run executes the finished command of an evaluation.
+  run func(*exec.Cmd) error
+}
 
-// configCacheDir is the directory shared by this Go sidecar and the JS
-// plugin factory (packages/lint/src/index.ts) for cached lint configs.
-// Evaluating a .ts/.js config means spawning a ttsx/node subprocess; the
-// cache keeps every `ttsc` invocation after the first from re-paying it.
-func configCacheDir(location string) string {
+func newConfigEvaluations(temporaries func() []string, run func(*exec.Cmd) error) *configEvaluations {
+  return &configEvaluations{
+    entries:     map[string]cachedConfigEvaluation{},
+    temporaries: temporaries,
+    run:         run,
+  }
+}
+
+// processConfigEvaluations is the memory of this process. Configs load through
+// it unless their configProofs name another one.
+var processConfigEvaluations = newConfigEvaluations(systemTemporaryFolders, (*exec.Cmd).Run)
+
+// systemTemporaryFolders returns the temporary folder that the environment
+// names and then the one of the platform.
+func systemTemporaryFolders() []string {
+  return []string{os.TempDir(), configloaderscratch.PlatformTempDir()}
+}
+
+func (e *configEvaluations) find(key string) (cachedConfigEvaluation, bool) {
+  e.mu.Lock()
+  defer e.mu.Unlock()
+  cached, ok := e.entries[key]
+  return cached, ok
+}
+
+func (e *configEvaluations) keep(key string, cached cachedConfigEvaluation) {
+  e.mu.Lock()
+  defer e.mu.Unlock()
+  e.entries[key] = cached
+}
+
+// directory is shared by this Go sidecar and the JS plugin factory
+// (packages/lint/src/index.ts) for cached lint configs. Evaluating a .ts/.js
+// config means spawning a ttsx/node subprocess; the cache keeps every `ttsc`
+// invocation after the first from re-paying it.
+func (e *configEvaluations) directory(location string) string {
   cwd, err := os.Getwd()
   if err != nil {
     return ""
   }
-  return configCacheDirAmong(location, cwd, []string{os.TempDir(), configloaderscratch.PlatformTempDir()})
+  return configCacheDirAmong(location, cwd, e.temporaries())
 }
 
 // configCacheDirAmong selects the cache below the first qualified temporary
@@ -2433,9 +2467,9 @@ func configCacheKey(kind, absPath string, content []byte) string {
 // loaders use loadCachedConfigEvaluation so their complete local module graph
 // participates in validation. Errors are never cached: a failed evaluation
 // re-runs next time.
-func loadCachedConfigFile(location string, eval func(string) (any, error)) (any, error) {
+func loadCachedConfigFile(kept *configEvaluations, location string, eval func(string) (any, error)) (any, error) {
   evaluated, err := loadCachedConfigEvaluationWithPolicy(
-    nil,
+    &configProofs{kept: kept},
     location,
     func(location string) (evaluatedConfigFile, error) {
       value, err := eval(location)
@@ -2501,9 +2535,8 @@ func loadCachedConfigEvaluationWithPolicy(
     kind += "\x00" + cacheNamespace
   }
   key := configCacheKey(kind, abs, content)
-  configEvalCacheMu.Lock()
-  cached, ok := configEvalCache[key]
-  configEvalCacheMu.Unlock()
+  kept := proofs.evaluations()
+  cached, ok := kept.find(key)
   if ok &&
     cached.DependenciesTracked == dependenciesRequired &&
     proofs.current(cached.Dependencies) {
@@ -2513,12 +2546,10 @@ func loadCachedConfigEvaluationWithPolicy(
     })
     return evaluatedConfigFileFromCache(cached), nil
   }
-  if disk, hit := readConfigDiskCache(abs, key); hit &&
+  if disk, hit := kept.readDisk(abs, key); hit &&
     disk.DependenciesTracked == dependenciesRequired &&
     proofs.current(disk.Dependencies) {
-    configEvalCacheMu.Lock()
-    configEvalCache[key] = disk
-    configEvalCacheMu.Unlock()
+    kept.keep(key, disk)
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "disk-hit", "value": disk.Value,
       "dependencies": disk.Dependencies, "dependenciesTracked": disk.DependenciesTracked,
@@ -2560,10 +2591,8 @@ func loadCachedConfigEvaluationWithPolicy(
         Dependencies:        append([]configDependencyFingerprint(nil), evaluated.dependencyDigests...),
         DependenciesTracked: evaluated.dependenciesTracked,
       }
-      configEvalCacheMu.Lock()
-      configEvalCache[key] = cached
-      configEvalCacheMu.Unlock()
-      diskWriteAttempted := writeConfigDiskCache(abs, key, cached)
+      kept.keep(key, cached)
+      diskWriteAttempted := kept.writeDisk(abs, key, cached)
       evaluated.traceInvocation.record("config-cache-outcome", map[string]any{
         "location": location, "key": key, "attempt": attempt + 1,
         "outcome": "memory-published", "diskWriteAttempted": diskWriteAttempted,
@@ -2729,11 +2758,11 @@ func configEntryKind(
   return "other", ""
 }
 
-// readConfigDiskCache returns the cached evaluation for `key`, or false on any
-// miss: a missing or unreadable file, or content that no longer parses as a
+// readDisk returns the evaluation the disk cache holds for `key`, or false on
+// any miss: a missing or unreadable file, or content that no longer parses as a
 // config object. The caller then evaluates again.
-func readConfigDiskCache(location, key string) (cachedConfigEvaluation, bool) {
-  dir := configCacheDir(location)
+func (e *configEvaluations) readDisk(location, key string) (cachedConfigEvaluation, bool) {
+  dir := e.directory(location)
   if dir == "" {
     return cachedConfigEvaluation{}, false
   }
@@ -2773,13 +2802,13 @@ func readConfigDiskCache(location, key string) (cachedConfigEvaluation, bool) {
   return cached, true
 }
 
-// writeConfigDiskCache stores `value` under `key`. It is best-effort: a
-// failure to create the directory or write the file leaves the cache cold
-// (the next run re-evaluates) rather than failing the lint run. The write
-// goes through a temp file + rename so a concurrent reader in a sibling
-// `ttsc` process never observes a half-written entry.
-func writeConfigDiskCache(location, key string, cached cachedConfigEvaluation) bool {
-  dir := configCacheDir(location)
+// writeDisk stores `cached` under `key`. It is best-effort: a failure to create
+// the directory or write the file leaves the cache cold (the next run
+// re-evaluates) rather than failing the lint run. The write goes through a temp
+// file + rename so a concurrent reader in a sibling `ttsc` process never
+// observes a half-written entry.
+func (e *configEvaluations) writeDisk(location, key string, cached cachedConfigEvaluation) bool {
+  dir := e.directory(location)
   if dir == "" {
     return false
   }
@@ -2790,7 +2819,7 @@ func writeConfigDiskCache(location, key string, cached cachedConfigEvaluation) b
   if err := os.Mkdir(dir, 0o755); err != nil && !os.IsExist(err) {
     return true
   }
-  if configCacheDir(location) != dir {
+  if e.directory(location) != dir {
     return true
   }
   tmp, err := os.CreateTemp(dir, key+".*.tmp")

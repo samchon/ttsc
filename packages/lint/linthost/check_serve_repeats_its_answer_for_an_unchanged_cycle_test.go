@@ -33,7 +33,7 @@ func TestCheckServeRepeatsItsAnswerForAnUnchangedCycle(t *testing.T) {
     `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true,"lib":["es2022"],"types":[]},"files":["src/main.ts"]}`+"\n")
   seedLintRules(t, root, map[string]string{})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -42,7 +42,7 @@ func TestCheckServeRepeatsItsAnswerForAnUnchangedCycle(t *testing.T) {
   defer state.close()
 
   var cold bytes.Buffer
-  coldStatus := RunCheckWithIO(args, &bytes.Buffer{}, &cold)
+  coldStatus := checkFixture(args, &bytes.Buffer{}, &cold)
   for index := 0; index < 2; index++ {
     answer := state.run(base, state.apply(serveCheckRequest{}))
     if !strings.Contains(answer.Stderr, "TS2318") || !strings.Contains(answer.Stderr, "TS2322") {

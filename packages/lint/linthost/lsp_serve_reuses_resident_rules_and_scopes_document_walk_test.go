@@ -13,7 +13,7 @@ import (
 // lsp-code-actions, and lsp-project-diagnostics, invalidates when the config
 // changes, and walks file rules only for the requested document.
 //
-//  1. Install resident Program and rule caches for a two-file project where
+//  1. Give a two-file project the resident state of a daemon, where
 //     sibling.ts has a no-var violation and an unknown inline directive while
 //     main.ts has a fixable no-var violation.
 //  2. Dispatch lsp-diagnostics, lsp-code-actions (lint + format), and
@@ -27,33 +27,16 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Drives handleServeLSPLine and runDocumentLintCycle against a real two-file project, asserting rule load counts across all LSP read verbs, single-document walk isolation, and config-edit invalidation.
 // @evidence contracts/testing.md#independent-expectations Authored var/console declarations, unknown directive comments, and config edits determine expected LSP diagnostics, actions, and exact rule load counts independently of cache internals.
 // @evidence contracts/testing.md#distinguishing-cases Exercises lsp-diagnostics, lint-only and format-accepting lsp-code-actions, lsp-project-diagnostics, single-file scoping via an unvisited sibling's directive, and a live config edit.
-// @evidence contracts/testing.md#execution-ownership Invokes handleServeLSPLine and program.runDocumentLintCycle in process with test-owned resident caches restored on cleanup.
+// @evidence contracts/testing.md#execution-ownership Invokes handleServeLSPLine and program.runDocumentLintCycle in process with resident caches of the test.
 func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
   root := seedLintProject(t, "import { sibling } from \"./sibling\";\nvar mainVal = sibling;\nconsole.log(mainVal);\n")
   mainFile := filepath.Join(root, "src", "main.ts")
   siblingFile := filepath.Join(root, "src", "sibling.ts")
   writeFile(t, siblingFile, "// eslint-disable-next-line sibling-only-unknown\nexport var sibling = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  manifest := lintManifest(t)
 
-  previousRules, previousPrograms := residentRules, residentPrograms
-  ruleCache := &residentRuleCache{}
-  programCache := newResidentProgramCache()
-  residentRules = ruleCache
-  residentPrograms = programCache
-  defer func() {
-    programCache.invalidate()
-    residentRules = previousRules
-    residentPrograms = previousPrograms
-  }()
-
-  base := &lspCommandOptions{
-    cwd:         root,
-    tsconfig:    "tsconfig.json",
-    pluginsJSON: manifest,
-  }
+  base := residentEditor(t, root)
+  ruleCache := base.resident.rules
   send := func(req serveLSPRequest) serveLSPResponse {
     t.Helper()
     raw, err := json.Marshal(req)
@@ -124,7 +107,7 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
   // Verify runDocumentLintCycle visits only main.ts and does not walk sibling.ts:
   // sibling.ts carries an unknown inline directive that would appear in
   // engine.UnknownRules() if sibling.ts were walked.
-  rules, err := acquireRules(manifest, root, "tsconfig.json")
+  rules, err := acquireRules(ruleCache, base.pluginsJSON, root, "tsconfig.json")
   if err != nil {
     t.Fatal(err)
   }
@@ -156,7 +139,7 @@ func TestLSPServeReusesResidentRulesAndScopesDocumentWalk(t *testing.T) {
     t.Fatalf("matchingSourceFiles leaked arbitrary target %q into physicalPaths", unrelatedTarget)
   }
 
-  // Editing lint.config.json must invalidate residentRules on the next request.
+  // Editing lint.config.json must reload the resident rules on the next request.
   seedLintRules(t, root, map[string]string{"no-console": "error"})
   updatedResp := send(serveLSPRequest{Verb: "lsp-diagnostics", URI: mainURI})
   var updated lspDiagnosticsResult

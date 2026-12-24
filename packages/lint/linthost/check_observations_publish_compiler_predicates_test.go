@@ -39,7 +39,7 @@ func TestCheckObservationsPublishCompilerPredicates(t *testing.T) {
   }
   output := filepath.Join(root, "check.json")
   var stdout, stderr bytes.Buffer
-  status := RunCheckWithIO([]string{"--cwd=" + root, "--tsconfig=tsconfig.json", "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}), "--check-observations-json=" + output}, &stdout, &stderr)
+  status := checkFixture([]string{"--cwd=" + root, "--tsconfig=tsconfig.json", "--plugins-json=" + lintManifestWithConfig(t, map[string]any{"configFile": "./lint.config.json"}), "--check-observations-json=" + output}, &stdout, &stderr)
   if status != 2 || !bytes.Contains(stderr.Bytes(), []byte("TS2322")) {
     t.Fatalf("failed standalone check: status=%d stderr=%s", status, &stderr)
   }

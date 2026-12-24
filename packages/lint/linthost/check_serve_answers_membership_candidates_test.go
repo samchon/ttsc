@@ -79,7 +79,7 @@ func TestCheckServeAnswersMembershipCandidates(t *testing.T) {
 
   // The base project runs where the process started, so no request moves the
   // working directory other tests share.
-  base, err := parseSubcommandFlagsWithIO("check-serve", []string{"--cwd", project, "--tsconfig", at("tsconfig.json")}, &bytes.Buffer{}, &bytes.Buffer{})
+  base, err := parseFixtureFlags("check-serve", []string{"--cwd", project, "--tsconfig", at("tsconfig.json")}, &bytes.Buffer{}, &bytes.Buffer{})
   if err != nil {
     t.Fatal(err)
   }

@@ -19,6 +19,17 @@ type configProofs struct {
   answers map[configQuestion]func() string
   // candidates holds what discovery found under each config name it tried.
   candidates map[string]func() (os.FileInfo, error)
+  // kept is the memory the configs of the check are evaluated through. Nil is
+  // the memory of the process.
+  kept *configEvaluations
+}
+
+// evaluations returns the memory that configs are evaluated through.
+func (p *configProofs) evaluations() *configEvaluations {
+  if p == nil || p.kept == nil {
+    return processConfigEvaluations
+  }
+  return p.kept
 }
 
 type configQuestion struct{ about, location string }

@@ -57,7 +57,7 @@ func TestCheckServeIsolatesMonorepoPackageRules(t *testing.T) {
 
   makeOpts := func(pkgDir string, extra ...string) *subcommandOpts {
     args := append([]string{"--cwd", pkgDir, "--plugins-json", lintManifest(t)}, extra...)
-    opts, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+    opts, err := parseFixtureFlags("check-serve", args, nil, nil)
     if err != nil {
       t.Fatal(err)
     }

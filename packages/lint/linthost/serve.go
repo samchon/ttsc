@@ -15,14 +15,6 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
-// residentPrograms is the warm-Program cache the resident lsp-serve loop
-// installs for the life of the daemon. It is nil in every one-shot verb
-// invocation, so acquireProgram falls straight through to loadProgram and the
-// spawn-per-verb path behaves byte-identically to before. Only RunLSPServe sets
-// it, and the serve loop is single-threaded, but the mutex keeps the invariant
-// explicit and cheap.
-var residentPrograms *residentProgramCache
-
 // residentProgramCache holds one loaded Program per (cwd, tsconfig) slot,
 // qualified by the current argument observation. A resident daemon pays the cold
 // NewProgram parse+bind once and reuses it across LSP verbs until a document
@@ -30,6 +22,10 @@ var residentPrograms *residentProgramCache
 // it over that Program (see program.ruleChecker). The per-verb rule walk is
 // re-run each time (see acquire) because different verbs resolve different rule
 // sets.
+//
+// The lsp-serve loop owns one for the life of the daemon. A one-shot verb has
+// none, so acquireProgram loads for it. The loop is single-threaded, but the
+// mutex keeps the invariant explicit and cheap.
 type residentProgramCache struct {
   mu      sync.Mutex
   entries map[string]*program
@@ -77,15 +73,16 @@ func (c *residentProgramCache) acquire(opts *lspCommandOptions) (*program, []*sh
     return prog, nil, noopClose, nil
   }
   load := func() (*program, []*shimast.Diagnostic, error) {
-    return loadProgram(opts.cwd, opts.tsconfig, applyEditorLoadOptions(loadProgramOptions{
+    return loadProgram(opts.cwd, opts.tsconfig, opts.resident.editor.loadOptions(loadProgramOptions{
       arguments:          arguments,
       forceNoEmit:        true,
       projectIdentity:    opts.projectIdentity,
       semanticConfigPath: opts.semanticConfigPath,
+      process:            opts.process,
     }))
   }
   prog, diags, err := load()
-  if err == nil && len(diags) == 0 && prog != nil && !editorLint.alignOverlays(prog) {
+  if err == nil && len(diags) == 0 && prog != nil && !opts.resident.editor.alignOverlays(prog) {
     prog.close()
     prog, diags, err = load()
   }
@@ -138,23 +135,23 @@ func (c *residentProgramCache) applyChanges(
 }
 
 // acquireProgram returns the Program an LSP verb should lint over, plus the
-// close func the verb must defer. Outside a resident daemon (residentPrograms
-// nil) it builds a fresh Program exactly as before and returns its real close,
-// so the spawn-per-verb path is unchanged. Inside a daemon it returns the warm
+// close func the verb must defer. Outside a resident daemon it builds a fresh
+// Program and returns its real close. Inside a daemon it returns the warm
 // cached Program and a no-op close. With needsChecker a fresh Program brings the
 // checker the verb's rules read; the cached one builds it for the first reader.
 func acquireProgram(
   opts *lspCommandOptions,
   needsChecker bool,
 ) (*program, []*shimast.Diagnostic, func(), error) {
-  if residentPrograms != nil {
-    return residentPrograms.acquire(opts)
+  if programs := opts.resident.programs; programs != nil {
+    return programs.acquire(opts)
   }
   prog, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     forceNoEmit:        true,
     needsRuleChecker:   needsChecker,
     projectIdentity:    opts.projectIdentity,
     semanticConfigPath: opts.semanticConfigPath,
+    process:            opts.process,
   })
   if prog == nil {
     return prog, diags, noopClose, err
@@ -284,9 +281,9 @@ func (w *serveRequestStderr) message() string {
   return text
 }
 
-// RunLSPServe is the resident @ttsc/lint LSP daemon. It installs a warm-Program
-// cache and answers newline-delimited verb requests read from in by writing one
-// JSON reply per line to out, until in reaches EOF.
+// RunLSPServe is the resident @ttsc/lint LSP daemon. It keeps a warm Program
+// and answers newline-delimited verb requests read from in by writing one JSON
+// reply per line to out, until in reaches EOF.
 //
 // Only the read verbs run resident here. lsp-diagnostics and lsp-hints (one per
 // save) and lsp-code-actions (one per cursor) are the hot path and reuse the
@@ -301,11 +298,10 @@ func (w *serveRequestStderr) message() string {
 // in and out are explicit so the loop is testable; dispatch wires them to
 // os.Stdin and os.Stdout.
 //
-// Requests run serially under fixed project options. Only one resident session
-// may install these process-global caches at a time. The daemon drops warm
-// Program references when invalidated, superseded or stopped. Callers supply nonnil
-// streams. Startup, input and reply-write failures return 2; verb failures are
-// returned in the reply.
+// Requests run serially under fixed project options. Each session owns its
+// caches. The daemon drops warm Program references when invalidated, superseded
+// or stopped. Callers supply nonnil streams. Startup, input and reply-write
+// failures return 2; verb failures are returned in the reply.
 //
 // @evidence contracts/common.md#principled-implementation Explicit read verbs preserve one-shot result semantics while fixed project options and compiler-compatible source transitions determine warm Program reuse; write commands keep their separate temporary-workspace ownership.
 // @evidence contracts/common.md#clear-and-simple-design One serial protocol loop owns caches and dispatch; per-verb computation retains its existing responsibility and project-cycle state is reset at acquisition.
@@ -314,20 +310,21 @@ func (w *serveRequestStderr) message() string {
 // @evidence contracts/portability.md#os-neutral-implementation Changed file URIs pass through native URI conversion and physical project identity helpers, so source matching uses compiler paths instead of assumed drive spelling or case folding.
 // @evidence contracts/performance.md#efficient-algorithms Each line is read and parsed, and changed/external URI bytes are normalized before the chosen verb. For each retained Program, the compiler's path index resolves changed sources. Each distinct source is considered for an update once and checked in the current Program after preceding updates. Unknown paths may need a physical path lookup. Compiler and verb workloads remain input-dependent, and marshaling and encoding add payload bytes and buffers.
 // @evidence contracts/performance.md#reuse-equivalent-work Fixed session options define Program keys, and caller-reported compatible changed sources use compiler updates; unknown non-external topology changes drop entries, and the first reader of a generation builds its standalone checker. Acquisition clears the previous project-cycle memo before each reused evaluation. Rule-config memo reuse separately validates recorded config files, dependency fingerprints and auto-discovery topology. Omitted changes or incorrect external classifications are not independently discovered by this protocol, and effectful verb results have no address-only cache.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; updates/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. Deferred session cleanup clears the global caches, and streams remain caller-owned. Once the daemon idles for residentmemory.IdlePeriod after an answer, a residentmemory.Releaser returns the garbage of its answers to the OS, and a request cancels a release that has not started. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Within the supported single fixed-project session, one current Program entry is retained; updates/invalidation/exit drop standalone checkers and references. The latest project-cycle memo can remain until the next acquisition/update/invalidation. The rule memo holds one resolver snapshot, while executable config caches retain separate process/disk history without eviction here. The caches belong to the session, whose end closes the Program, and streams remain caller-owned. Once the daemon idles for residentmemory.IdlePeriod after an answer, a residentmemory.Releaser returns the garbage of its answers to the OS, and a request or the end of the session cancels a release that has not started. Input/response, Program and dependency bytes have no fixed cap or caller deadline; blocked streams/evaluators can keep the synchronous session alive.
 func RunLSPServe(in io.Reader, out io.Writer, args []string) int {
-  return runLSPServeWithIO(in, out, os.Stderr, args)
+  return theProcess.runLSPServeWithIO(in, out, os.Stderr, args)
 }
 
-func runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
-  return serveLSPRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
+func (p *lintProcess) runLSPServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  return p.serveLSPRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 // serveLSPRequests answers the requests of in until it ends. An editor leaves
 // the daemon idle between edits, and a graph session leaves it with no Program
 // at all, so the loop tells memory when a request arrives and once its answer
-// is written. Exit joins no release, since it returns all memory.
-func serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
+// is written. The end of in cancels a release that has not started and joins no
+// running one, since exit returns all memory.
+func (p *lintProcess) serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   if in == nil {
     in = strings.NewReader("")
   }
@@ -341,15 +338,10 @@ func serveLSPRequests(in io.Reader, out, errOut io.Writer, args []string, memory
   if !ok {
     return 2
   }
-  residentPrograms = newResidentProgramCache()
-  residentRules = &residentRuleCache{}
-  beginEditorLint()
-  defer func() {
-    residentPrograms.invalidate()
-    residentPrograms = nil
-    residentRules = nil
-    endEditorLint()
-  }()
+  base.process = p
+  base.resident = newLSPResidency()
+  defer base.resident.programs.invalidate()
+  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit: a request is small, but keeping the
   // same reader shape as utility/serve.go avoids an arbitrary ceiling if a
@@ -401,18 +393,18 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
     // that carry this control, which is every request from a consumer that
     // cannot localize a source change. That is the cost the memo exists to
     // remove.
-    residentPrograms.invalidate()
+    base.resident.programs.invalidate()
   }
-  if editorLint != nil {
+  if editor := base.resident.editor; editor != nil {
     if req.Invalidate || len(req.Changed) > 0 {
       // A kept project result stands until something it read moved. The editor
       // reports only the files it watches, so any report asks for the recorded
       // reads again instead of certifying that nothing else moved.
-      editorLint.followChanges(false, nil)
+      editor.followChanges(false, nil)
     }
     // Drop buffers the editor no longer marks dirty before a disk update, so
     // the update reads the saved text rather than the buffer it replaced.
-    kept := editorLint.syncOverlays(req.Overlays, req.HeldOverlays...)
+    kept := editor.syncOverlays(base.resident.programs, req.Overlays, req.HeldOverlays...)
     reply.keepsOverlays = kept
   }
   if len(req.Changed) > 0 {
@@ -428,7 +420,7 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
         paths = append(paths, path)
       }
     }
-    residentPrograms.applyChanges(paths, external)
+    base.resident.programs.applyChanges(paths, external)
   }
   if len(req.HeldOverlays) > 0 && !reply.keepsOverlays {
     // The changes above are applied, because the client reports each one once.
@@ -481,7 +473,7 @@ func handleServeLSPLine(line string, base *lspCommandOptions, encoder *json.Enco
       content := req.Content
       opts.inlineContent = &content
     } else if req.ContentOverlay != "" {
-      content, known := editorLint.heldText(req.ContentOverlay)
+      content, known := base.resident.editor.heldText(req.ContentOverlay)
       if !known {
         // Without the text the command would edit the saved file.
         fmt.Fprintln(stderr, "@ttsc/lint lsp-serve: the request formats an unsaved document whose text was never sent")

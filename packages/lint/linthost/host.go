@@ -36,8 +36,6 @@ import (
 
 var programLifecycleSequence atomic.Uint64
 
-var beginBatchOnce = shimcompiler.BeginBatchOnceForProgram
-
 // semanticConfigPathEnv mirrors `driver.SemanticConfigPathEnv`: the internal
 // channel that identifies the user-authored config behind a generated wrapper.
 // This module cannot import the ttsc driver; see the package boundary above.
@@ -108,6 +106,8 @@ type program struct {
   // missed are the files of the Program that its resolutions did not find. An
   // update keeps the resolutions, so such a file needs a new Program.
   missed shimcompiler.MissedMembers
+  // process is the one the Program was loaded for, whose hosts its updates use.
+  process *lintProcess
   // sourceFS is the filesystem updates read. Nil reads the operating system.
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
@@ -187,6 +187,8 @@ type loadProgramOptions struct {
   // result knows the selected files and the options, and has nothing to close.
   // Only a caller that parses each file by itself may set it.
   configOnly bool
+  // process is the one the command runs in. Nil is a plain load.
+  process *lintProcess
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -311,13 +313,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
 
   var onProgramBound func()
   if options.batch {
-    onProgramBound = beginBatchOnce()
+    onProgramBound = options.process.beginBatchOnce()
   }
 
   // Semantic diagnostics and built-in file rules use the Program pool.
   // The standalone checker lets project rules query multiple files in one
   // type graph and preserves the checker shared by contributor file rules.
-  tsProgram, constructionErr := shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(parsed, shareParsedFiles(options.parsedFiles, host), true))
+  tsProgram, constructionErr := shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(parsed, options.process.shareParsedFiles(options.parsedFiles, host), true))
   if constructionErr != nil {
     return nil, nil, constructionErr
   }
@@ -350,19 +352,15 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     parsedFiles:       options.parsedFiles,
     lookups:           lookups,
     missed:            missed,
+    process:           options.process,
     sourceFS:          options.fs,
   }, nil, nil
 }
 
-// wrapCompilerHost sees the host of every Program below its parse cache. The
-// package's tests replace it, so that hundreds of small projects in one process
-// take the default libraries from one parse.
-var wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
-
-// shareParsedFiles wraps host over cache, or returns host itself when there
-// is no cache.
-func shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
-  host = wrapCompilerHost(host)
+// shareParsedFiles wraps host over cache, or returns the host of the process
+// itself when there is no cache.
+func (p *lintProcess) shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  host = p.wrapCompilerHost(host)
   if cache == nil {
     return host
   }
@@ -1154,7 +1152,7 @@ func (p *program) applySource(absPath string, missed bool) bool {
   // cache can release it; the weak cache needs no release.
   var newProg *shimcompiler.Program
   reused := false
-  if shared := shareParsedFiles(p.parsedFiles, host); missed {
+  if shared := p.process.shareParsedFiles(p.parsedFiles, host); missed {
     // The context is never cancelled, the only error this call reports.
     newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(p.parsed, shared, true))
   } else {

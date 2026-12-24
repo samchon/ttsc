@@ -26,7 +26,7 @@ func TestResidentPruningSharesSourceMembership(t *testing.T) {
   for i := range 64 {
     writeFile(t, filepath.Join(root, fmt.Sprintf("file%d.ts", i)), "export const value = 1;")
   }
-  prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, process: fixtureProcess})
   if err != nil || len(diagnostics) != 0 || prog == nil {
     t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
   }

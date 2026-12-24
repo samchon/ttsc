@@ -80,7 +80,7 @@ func TestResidentBoundaryRulesFollowMovedTargetsOnly(t *testing.T) {
         writeFile(t, filepath.Join(root, "lint.config.json"), string(data))
       }
       configure("shared")
-      base, err := parseSubcommandFlagsWithIO("check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil)
+      base, err := parseFixtureFlags("check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil)
       if err != nil {
         t.Fatal(err)
       }
