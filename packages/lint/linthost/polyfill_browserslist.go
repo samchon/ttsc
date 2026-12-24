@@ -14,10 +14,15 @@
 //     (baseline-browser-mapping is not embedded), and `current node` (there
 //     is no Node.js process). The calling rule treats every resolver error
 //     the way upstream's `try/catch` does: the rule stays silent.
-//   - Filesystem discovery (config files, custom stats) is re-read on every
-//     resolution instead of being process-cached, so long-lived hosts (LSP)
-//     always honor config edits. Content-derived results are still cached by
-//     the rule keyed on the resolved targets.
+//   - `browserslist config` inside a configuration is rejected with an error
+//     too. Upstream recurses until the stack is full and throws a RangeError,
+//     which Go could not recover from.
+//   - Filesystem discovery (config files, custom stats) is cached for one cycle
+//     instead of the process, so long-lived hosts (LSP) always honor config
+//     edits. Content-derived results are still cached by the rule keyed on the
+//     resolved targets.
+//   - A relative path in a `BROWSERSLIST*` variable starts at the project's
+//     directory, since a resident host runs in another one than the project.
 //   - `oldDataWarning` and the `console.warn` on malformed package.json are
 //     not emitted; the dataset ships pinned with ttsc and warnings from a
 //     lint sidecar would only add noise.
@@ -127,38 +132,25 @@ func browserslistData() *browserslistDataSet {
   return browserslistDataValue
 }
 
-// browserslistOpts mirrors the `opts` object the rule passes to browserslist:
-// a discovery path, an environment name, and (for tests) an injectable clock.
+// browserslistOpts mirrors the `opts` object the rule passes to browserslist: a
+// discovery path and an environment name. The files and the clock answer what
+// upstream asks Node.js. Only a query that needs the date asks the clock.
 type browserslistOpts struct {
-  path string
-  env  string
-  now  func() time.Time
+  path  string
+  env   string
+  now   func() time.Time
+  files *browserslistFiles
+  // inConfig marks queries that came from a configuration. One that names the
+  // configuration again would have no end.
+  inConfig bool
 }
 
-func (o browserslistOpts) clock() time.Time {
-  if o.now != nil {
-    return o.now()
-  }
-  return time.Now()
-}
-
-// browserslistContext is the per-resolution context: the discovery path (only
-// when some parsed query needs it), custom usage stats, and the clock.
+// browserslistContext is the per-resolution context: the options, the custom
+// usage statistics or nil, and the dataset.
 type browserslistContext struct {
-  path        string
-  env         string
-  now         func() time.Time
-  customUsage map[string]float64
-  customOrder []string
-  customNull  map[string]bool
-  data        *browserslistDataSet
-}
-
-func (c *browserslistContext) clock() time.Time {
-  if c.now != nil {
-    return c.now()
-  }
-  return time.Now()
+  opts   browserslistOpts
+  custom *browserslistStats
+  data   *browserslistDataSet
 }
 
 // browserslistQueryNode is one parsed query: parse.js's node object.
@@ -172,10 +164,9 @@ type browserslistQueryNode struct {
 
 // browserslistQueryDef is one QUERIES table entry.
 type browserslistQueryDef struct {
-  name      string
-  re        *regexp.Regexp
-  needsPath bool
-  selectFn  func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error)
+  name     string
+  re       *regexp.Regexp
+  selectFn func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error)
 }
 
 var (
@@ -692,33 +683,25 @@ func browserslistUnknownQueryError(ctx *browserslistContext, node *browserslistQ
 func browserslistResolve(queries []string, hasQueries bool, opts browserslistOpts) ([]string, error) {
   data := browserslistData()
   if !hasQueries {
+    if opts.inConfig {
+      return nil, newBrowserslistError("Browserslist config names itself")
+    }
     config, found, err := browserslistLoadConfig(opts)
     if err != nil {
       return nil, err
     }
     if found {
-      queries = config
+      queries, opts.inConfig = config, true
     } else {
       queries = data.constants.Defaults
     }
   }
   nodes := browserslistParseQueries(queries)
-  ctx := &browserslistContext{env: opts.env, now: opts.now, data: data}
-  for _, node := range nodes {
-    if node.typeIndex >= 0 && browserslistQueries[node.typeIndex].needsPath {
-      ctx.path = opts.path
-      break
-    }
-  }
-  statsValues, statsOrder, statsNull, err := browserslistGetStat(opts)
+  custom, err := browserslistGetStat(opts)
   if err != nil {
     return nil, err
   }
-  if statsValues != nil {
-    ctx.customUsage = statsValues
-    ctx.customOrder = statsOrder
-    ctx.customNull = statsNull
-  }
+  ctx := &browserslistContext{opts: opts, custom: custom, data: data}
   resolved, err := browserslistResolveNodes(nodes, ctx)
   if err != nil {
     return nil, err
@@ -742,30 +725,30 @@ func browserslistResolve(queries []string, hasQueries bool, opts browserslistOpt
 
 // --- usage-based selects ----------------------------------------------------
 
-func browserslistUsageSource(ctx *browserslistContext, custom bool) (map[string]float64, []string, map[string]bool, error) {
+func browserslistUsageSource(ctx *browserslistContext, custom bool) (*browserslistStats, error) {
   if custom {
-    if ctx.customUsage == nil {
-      return nil, nil, nil, newBrowserslistError("Custom usage statistics was not provided")
+    if ctx.custom == nil {
+      return nil, newBrowserslistError("Custom usage statistics was not provided")
     }
-    return ctx.customUsage, ctx.customOrder, ctx.customNull, nil
+    return ctx.custom, nil
   }
-  return ctx.data.usageGlobal, ctx.data.usageOrder, nil, nil
+  return &browserslistStats{usage: ctx.data.usageGlobal, order: ctx.data.usageOrder}, nil
 }
 
 func browserslistPopularitySelect(custom bool) func(*browserslistContext, *browserslistQueryNode) ([]string, error) {
   return func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
     sign := node.matches[0]
     popularity := jsParseFloat(node.matches[1])
-    usage, order, nulls, err := browserslistUsageSource(ctx, custom)
+    stats, err := browserslistUsageSource(ctx, custom)
     if err != nil {
       return nil, err
     }
     var result []string
-    for _, version := range order {
-      if custom && nulls[version] {
+    for _, version := range stats.order {
+      if stats.nulls[version] {
         continue
       }
-      percentage := usage[version]
+      percentage := stats.usage[version]
       keep := false
       switch sign {
       case ">":
@@ -789,39 +772,29 @@ var browserslistMyStatsPattern = regexp.MustCompile(`(?i)^my\s+stats$`)
 
 func browserslistCoverSelect(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
   coverage := jsParseFloat(node.matches[0])
-  usage := ctx.data.usageGlobal
-  order := ctx.data.usageOrder
-  var nulls map[string]bool
-  if len(node.matches) > 1 && node.matches[1] != "" {
-    place := node.matches[1]
-    if browserslistMyStatsPattern.MatchString(place) {
-      if ctx.customUsage == nil {
-        return nil, newBrowserslistError("Custom usage statistics was not provided")
-      }
-      usage, order, nulls = ctx.customUsage, ctx.customOrder, ctx.customNull
-    } else {
-      return nil, newBrowserslistError(
-        "Regional usage data is not supported by the ttsc browserslist port")
-    }
-  } else if len(node.matches) > 2 && node.matches[2] != "" {
+  custom := len(node.matches) > 1 && node.matches[1] != ""
+  if custom && !browserslistMyStatsPattern.MatchString(node.matches[1]) {
     return nil, newBrowserslistError(
-      "Package-provided usage statistics are not supported by the ttsc browserslist port")
+      "Regional usage data is not supported by the ttsc browserslist port")
   }
-  versions := append([]string(nil), order...)
+  stats, err := browserslistUsageSource(ctx, custom)
+  if err != nil {
+    return nil, err
+  }
+  // Upstream subtracts, which reads null as the 0 it is stored as. It then stops
+  // at a usage of 0, but not at null.
+  versions := append([]string(nil), stats.order...)
   sort.SliceStable(versions, func(i, j int) bool {
-    if nulls != nil && (nulls[versions[i]] || nulls[versions[j]]) {
-      return false
-    }
-    return usage[versions[j]] < usage[versions[i]]
+    return stats.usage[versions[j]] < stats.usage[versions[i]]
   })
   covered := 0.0
   var result []string
   for _, version := range versions {
-    if nulls == nil || !nulls[version] {
-      if usage[version] == 0 {
+    if !stats.nulls[version] {
+      if stats.usage[version] == 0 {
         break
       }
-      covered += usage[version]
+      covered += stats.usage[version]
     }
     result = append(result, version)
     if covered >= coverage {
@@ -1030,7 +1003,7 @@ func init() {
       re:   regexp.MustCompile(`(?i)^last\s+((\d+\.)?\d+)\s+years?$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         years := jsParseFloat(node.matches[0])
-        nowMs := float64(ctx.clock().UnixMilli())
+        nowMs := float64(ctx.opts.now().UnixMilli())
         return browserslistFilterByYear(ctx, nowMs-browserslistYearMs*years), nil
       },
     },
@@ -1287,7 +1260,7 @@ func init() {
       name: "maintained_node",
       re:   regexp.MustCompile(`(?i)^maintained\s+node\s+versions$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        now := ctx.clock().UnixMilli()
+        now := ctx.opts.now().UnixMilli()
         var queries []string
         for key, schedule := range ctx.data.schedule {
           start, startErr := browserslistParseScheduleDate(schedule.Start)
@@ -1348,21 +1321,15 @@ func init() {
       },
     },
     {
-      name:      "browserslist_config",
-      re:        regexp.MustCompile(`(?i)^browserslist config$`),
-      needsPath: true,
+      name: "browserslist_config",
+      re:   regexp.MustCompile(`(?i)^browserslist config$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
-        return browserslistResolve(nil, false, browserslistOpts{
-          path: ctx.path,
-          env:  ctx.env,
-          now:  ctx.now,
-        })
+        return browserslistResolve(nil, false, ctx.opts)
       },
     },
     {
-      name:      "extends",
-      re:        regexp.MustCompile(`(?i)^extends (.+)$`),
-      needsPath: true,
+      name: "extends",
+      re:   regexp.MustCompile(`(?i)^extends (.+)$`),
       selectFn: func(ctx *browserslistContext, node *browserslistQueryNode) ([]string, error) {
         return nil, newBrowserslistError(
           "`extends` queries are not supported by the ttsc browserslist port: shareable configs are JavaScript modules")

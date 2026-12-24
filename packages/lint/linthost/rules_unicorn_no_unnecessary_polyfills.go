@@ -11,10 +11,10 @@
 //  1. The `targets` option: a Browserslist query string or array is resolved
 //     against the linted file's directory with the `production` environment;
 //     a targets object goes to the core-js-compat targets parser directly.
-//  2. Without the option, standard Browserslist config discovery from the
-//     file's directory (`browserslist` / `.browserslistrc` files,
-//     `package.json` `browserslist` keys and env sections, `BROWSERSLIST*`
-//     environment overrides).
+//  2. Without the option, or with an empty string, standard Browserslist config
+//     discovery from the file's directory (`browserslist` / `.browserslistrc`
+//     files, `package.json` `browserslist` keys and env sections,
+//     `BROWSERSLIST*` environment overrides).
 //  3. As a last resort, the `engines` field of the nearest `package.json`.
 //
 // Any resolution error leaves the rule silent for the file, mirroring
@@ -22,18 +22,15 @@
 // (`extends`, `supports`, regional usage, `baseline`, `current node`) resolve
 // as errors — see `polyfill_browserslist.go`. Unavailable-feature sets are
 // cached by the versions the targets resolve to (never by location), and every
-// filesystem lookup re-reads the disk, so config edits are honored by
-// long-lived hosts.
+// cycle reads the files again, so config edits are honored by long-lived hosts.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unnecessary-polyfills.md
 package linthost
 
 import (
   "encoding/json"
   "fmt"
-  "os"
   "path/filepath"
   "strings"
-  "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
@@ -227,7 +224,7 @@ type unicornNoUnnecessaryPolyfillsTargets struct {
 // directory up to the root, so the files of one directory share one answer
 // within a cycle. The next cycle reads the disk again.
 func unicornNoUnnecessaryPolyfillsUnavailableSet(ctx *Context, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
-  ctx.readsUnwatchedState()
+  inputs := ctx.unwatchedInputs()
   key := unicornNoUnnecessaryPolyfillsTargets{
     dirname:          filepath.Dir(string(ctx.File.FileName())),
     currentDirectory: ctx.CurrentDirectory,
@@ -237,22 +234,63 @@ func unicornNoUnnecessaryPolyfillsUnavailableSet(ctx *Context, options unicornNo
     set := known.(map[string]struct{})
     return set, set != nil
   }
-  set, _ := unicornNoUnnecessaryPolyfillsResolveSet(ctx, key.dirname, options)
+  set, _ := unicornNoUnnecessaryPolyfillsResolveSet(browserslistOpts{
+    path:  key.dirname,
+    env:   "production",
+    now:   inputs.Now,
+    files: unicornNoUnnecessaryPolyfillsFiles(ctx, inputs),
+  }, options)
   ctx.setCycleValue(key, set)
   return set, set != nil
 }
 
-// unicornNoUnnecessaryPolyfillsResolveSet resolves the targets for dirname
+// unicornNoUnnecessaryPolyfillsFiles returns what this cycle knows about the
+// files of discovery. The directories of a project share most of their parents.
+func unicornNoUnnecessaryPolyfillsFiles(ctx *Context, inputs ruleInputs) *browserslistFiles {
+  files := newBrowserslistFiles(inputs, ctx.CurrentDirectory)
+  if ctx.cycleMemo == nil {
+    return files
+  }
+  type cycleKey struct{ currentDirectory string }
+  shared, _ := ctx.cycleMemo.values.LoadOrStore(cycleKey{ctx.CurrentDirectory}, files)
+  return shared.(*browserslistFiles)
+}
+
+// unicornNoUnnecessaryPolyfillsResolveSet resolves the targets for opts.path
 // (option → Browserslist config discovery → package.json engines) and returns
 // the cached unavailable-feature set. `ok` is false when no targets resolve,
 // which silences the rule like upstream's early returns and catch blocks.
-func unicornNoUnnecessaryPolyfillsResolveSet(ctx *Context, dirname string, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
-  browserslistOptions := browserslistOpts{path: dirname, env: "production"}
-
+func unicornNoUnnecessaryPolyfillsResolveSet(opts browserslistOpts, options unicornNoUnnecessaryPolyfillsOptions) (map[string]struct{}, bool) {
   var targets interface{}
   rawTargets := strings.TrimSpace(string(options.Targets))
   switch {
-  case rawTargets != "" && rawTargets != "null" && (rawTargets[0] == '"' || rawTargets[0] == '['):
+  case rawTargets == "" || rawTargets == "null" || rawTargets == `""`:
+    // Upstream asks whether the option is truthy, so an empty text is none.
+    config, found, err := browserslistLoadConfig(opts)
+    if err != nil {
+      return nil, false
+    }
+    if found {
+      opts.inConfig = true
+      resolved, resolveErr := browserslistResolve(config, true, opts)
+      if resolveErr != nil {
+        return nil, false
+      }
+      targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
+    } else {
+      engines, enginesFound := unicornNoUnnecessaryPolyfillsEngines(opts.files, opts.path)
+      if !enginesFound {
+        return nil, false
+      }
+      targets = engines
+    }
+  case rawTargets[0] == '{':
+    parsed, err := browserslistParseOrderedJSON(options.Targets)
+    if err != nil {
+      return nil, false
+    }
+    targets = parsed
+  default:
     var queries []string
     if rawTargets[0] == '"' {
       var query string
@@ -263,38 +301,16 @@ func unicornNoUnnecessaryPolyfillsResolveSet(ctx *Context, dirname string, optio
     } else if err := json.Unmarshal(options.Targets, &queries); err != nil {
       return nil, false
     }
-    resolved, err := browserslistResolve(queries, true, browserslistOptions)
+    resolved, err := browserslistResolve(queries, true, opts)
     if err != nil {
       return nil, false
     }
     targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
-  case rawTargets != "" && rawTargets != "null" && rawTargets[0] == '{':
-    parsed, err := browserslistParseOrderedJSON(options.Targets)
-    if err != nil {
-      return nil, false
-    }
-    targets = parsed
-  default:
-    config, found, err := browserslistLoadConfig(browserslistOptions)
-    if err != nil {
-      return nil, false
-    }
-    if found {
-      resolved, resolveErr := browserslistResolve(config, true, browserslistOptions)
-      if resolveErr != nil {
-        return nil, false
-      }
-      targets = unicornNoUnnecessaryPolyfillsBrowserList(resolved)
-    } else {
-      engines, enginesFound := unicornNoUnnecessaryPolyfillsEngines(dirname)
-      if !enginesFound {
-        return nil, false
-      }
-      targets = engines
-    }
   }
 
-  set := polyfillUnavailableFeatureSet(targets, ctx.CurrentDirectory, time.Now)
+  // core-js-compat resolves a `browsers` query itself, from the current
+  // directory and without an environment.
+  set := polyfillUnavailableFeatureSet(targets, browserslistOpts{path: opts.files.directory, now: opts.now, files: opts.files})
   return set, set != nil
 }
 
@@ -311,19 +327,19 @@ func unicornNoUnnecessaryPolyfillsBrowserList(resolved []string) []interface{} {
 
 // unicornNoUnnecessaryPolyfillsEngines mirrors readPackageJson().engines: the
 // nearest package.json above the file, parsed leniently (failures read as "no
-// package.json").
-func unicornNoUnnecessaryPolyfillsEngines(dirname string) (interface{}, bool) {
-  packageJsonPath, err := browserslistEachParent(dirname, func(dir string) (string, bool, error) {
-    candidate := filepath.Join(dir, "package.json")
-    if browserslistIsFile(candidate) {
-      return candidate, true, nil
+// package.json"). BROWSERSLIST_ROOT_PATH does not bound this search, which is
+// none of Browserslist's.
+func unicornNoUnnecessaryPolyfillsEngines(files *browserslistFiles, dirname string) (interface{}, bool) {
+  packageJsonPath, err := browserslistEachParent(files, dirname, false, func(dir string) (string, error) {
+    if candidate := filepath.Join(dir, "package.json"); files.kind(candidate) == entryFile {
+      return candidate, nil
     }
-    return "", false, nil
+    return "", nil
   })
   if err != nil || packageJsonPath == "" {
     return nil, false
   }
-  content, readErr := os.ReadFile(packageJsonPath)
+  content, readErr := files.read(packageJsonPath)
   if readErr != nil {
     return nil, false
   }

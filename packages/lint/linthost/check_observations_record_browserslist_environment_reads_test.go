@@ -40,7 +40,7 @@ func TestCheckObservationsRecordBrowserslistEnvironmentReads(t *testing.T) {
   if err := os.Unsetenv("BROWSERSLIST_ENV"); err != nil {
     t.Fatal(err)
   }
-  queries, found, err := browserslistLoadConfig(browserslistOpts{path: root})
+  queries, found, err := browserslistLoadConfig(browserslistOpts{path: root, files: newBrowserslistFiles(ruleInputs{}, root)})
   if err != nil || !found || len(queries) != 1 {
     t.Fatalf("loader returned %v, %v, %v", queries, found, err)
   }
