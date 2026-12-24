@@ -32,6 +32,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "regexp"
   "strconv"
   "strings"
@@ -59,8 +60,7 @@ var noFallthroughDirectivePattern = regexp.MustCompile(
 type noFallthroughOptions struct {
   // CommentPattern replaces the default fallthrough marker pattern when
   // non-empty. Compiled as an RE2 expression against the comment's inner
-  // text; an invalid pattern falls back to the default marker pattern so
-  // a config typo cannot silently disable marker recognition.
+  // text; ValidateOptions refuses an invalid one.
   CommentPattern string `json:"commentPattern"`
   // AllowEmptyCase suppresses the blank-line heuristic for empty cases:
   // by default an empty case separated from the next label by at least
@@ -77,6 +77,9 @@ var noFallthroughOptionsCache = newJSONOptionsCache[noFallthroughOptions](nil)
 
 func (noFallthrough) Name() string           { return "no-fallthrough" }
 func (noFallthrough) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSwitchStatement} }
+func (noFallthrough) ValidateOptions(raw json.RawMessage) error {
+  return validatePatternOptions(raw, "commentPattern")
+}
 func (noFallthrough) Check(ctx *Context, node *shimast.Node) {
   sw := node.AsSwitchStatement()
   if sw == nil || sw.CaseBlock == nil || ctx.File == nil {

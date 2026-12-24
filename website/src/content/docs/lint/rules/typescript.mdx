@@ -2036,7 +2036,7 @@ Options:
 - `allowDefaultCaseForExhaustiveSwitch` (default `true`) allows a `default` after every finite member is explicitly covered. Set it to `false` to report that redundant default.
 - `considerDefaultExhaustiveForUnions` (default `false`) lets a real or recognized comment default satisfy otherwise missing finite members.
 - `requireDefaultForNonUnion` (default `false`) requires a real or recognized comment default when the discriminant contains an open, non-literal branch.
-- `defaultCaseCommentPattern` recognizes the final comment after the last case as a default marker. The fallback is the case-insensitive Unicode pattern `/^no default$/iu`; custom strings use Go's RE2 regular-expression syntax and are not made case-insensitive automatically.
+- `defaultCaseCommentPattern` recognizes the final comment after the last case as a default marker. The fallback is the case-insensitive Unicode pattern `/^no default$/iu`; custom strings use Go's RE2 regular-expression syntax and are not made case-insensitive automatically. An invalid one is a configuration error.
 
 Example:
 

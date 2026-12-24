@@ -248,6 +248,9 @@ export interface ITtscLintNoFallthroughRuleOptions {
    * (`/falls?\s?through/i`) entirely, so the standard `// falls through`
    * spellings stop being accepted unless the custom pattern matches them.
    *
+   * The pattern uses Go's RE2 `regexp` syntax. An invalid one is a
+   * configuration error.
+   *
    * @default "falls?\\s?through" (case-insensitive)
    */
   commentPattern?: string;

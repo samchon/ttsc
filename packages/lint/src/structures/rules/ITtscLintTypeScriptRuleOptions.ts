@@ -343,7 +343,8 @@ export interface ITtscLintTypeScriptSwitchExhaustivenessCheckRuleOptions {
    * Regular expression matched against the trimmed body of the last comment
    * after the final `case`. The default marker is `/^no default$/iu`.
    *
-   * Custom patterns use Go's RE2 `regexp` syntax.
+   * Custom patterns use Go's RE2 `regexp` syntax. An invalid one is a
+   * configuration error.
    */
   defaultCaseCommentPattern?: string;
 
