@@ -1,7 +1,10 @@
+# Temporary, for one round of worker A. Not for merging. It holds only what the
+# checks of the pull request do not answer.
 name: experiment-a
 on:
   push:
-    branches: ["experiment/a-**"]
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-a.yml]
 permissions:
   contents: read
 concurrency:
@@ -11,37 +14,11 @@ defaults:
   run:
     shell: pwsh
 env:
-  # The last commit before the first draft of #2884.
-  UNREPAIRED: e9b922ab6
-  # The helper without the compile host, and the compile host alone.
-  HELPER_ONLY: |
-    package main
-
-    import (
-      "os"
-
-      "github.com/samchon/ttsc/packages/ttsc/internal/sourceprocess"
-      "github.com/samchon/ttsc/packages/ttsc/internal/watchhelper"
-    )
-
-    func main() {
-      if os.Args[1] == "__watch" {
-        os.Exit(watchhelper.Run(os.Stdin, os.Stdout, os.Stderr))
-      }
-      os.Exit(sourceprocess.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-    }
-  COMPILE_ONLY: |
-    package main
-
-    import (
-      "os"
-
-      "github.com/samchon/ttsc/packages/ttsc/internal/compileserve"
-    )
-
-    func main() {
-      os.Exit(compileserve.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-    }
+  MASTER: 08222e526930579438e6c86b16e286c0069339d2
+  # Before a missed member was asked about once per request (#2884).
+  ASKED_EACH: c0def608a
+  # Before the proof of a repeated rewrite (#2884) and the compile host (#2902).
+  UNPROVED: 14c68ce38
   PROBE: |
     import cp from "node:child_process";
     import fs from "node:fs";
@@ -52,13 +29,13 @@ env:
     const [directory] = process.argv.slice(2);
     const exe = process.platform === "win32" ? ".exe" : "";
     const binary = (name) => path.join(directory, name + exe);
-    const names = ["released", "head", "helper-only"];
+    const names = ["released", "before", "head"];
     const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1];
     const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
     const show = (values) =>
       `${median(values).toFixed(2)} [${Math.min(...values).toFixed(2)}, ${Math.max(...values).toFixed(2)}]`;
 
-    for (const name of [...names, "compile-only"]) {
+    for (const name of [...names, "ttsc-compile"]) {
       const bytes = fs.readFileSync(binary(name));
       console.log(`SIZE ${name}: ${bytes.length} bytes, ${zlib.gzipSync(bytes).length} gzipped`);
     }
@@ -108,12 +85,13 @@ env:
 
     // How long a start costs: the process ends at once, since its input has.
     const times = {};
+    const serve = [process.execPath, "7.0.0", "none", "--noEmit"];
     const starts = [
       ["released __watch", "released", ["__watch"]],
+      ["before __watch", "before", ["__watch"]],
       ["head __watch", "head", ["__watch"]],
-      ["helper-only __watch", "helper-only", ["__watch"]],
-      ["head __compile-serve", "head", ["__compile-serve", "none", "7.0.0", ""]],
-      ["compile-only __compile-serve", "compile-only", ["__compile-serve", "none", "7.0.0", ""]],
+      ["before __compile-serve", "before", ["__compile-serve", ...serve]],
+      ["ttsc-compile", "ttsc-compile", serve],
     ];
     for (let turn = 0; turn < 41; ++turn)
       for (let index = 0; index < starts.length; ++index) {
@@ -124,23 +102,15 @@ env:
         if (turn === 0) console.log(`EXIT ${key}: ${ended.status} ${ended.stderr.slice(0, 200)}`);
       }
     for (const [key, values] of Object.entries(times)) console.log(`START ${key} ms: ${show(values)}`);
-
-    for (const name of names) {
-      const traced = cp.spawnSync(binary(name), ["__watch"], {
-        input: "",
-        encoding: "utf8",
-        env: { ...process.env, GODEBUG: "inittrace=1" },
-      });
-      const inits = [...traced.stderr.matchAll(/^init (\S+) @\S+ ms, (\S+) ms clock, (\d+) bytes, (\d+) allocs/gm)].map(
-        ([, name, clock, bytes, allocs]) => ({ name, clock: Number(clock), bytes: Number(bytes), allocs: Number(allocs) }),
-      );
-      const total = (key) => inits.reduce((sum, init) => sum + init[key], 0);
-      console.log(`INIT ${name}: ${inits.length} packages, ${total("bytes")} bytes, ${total("clock").toFixed(2)} ms`);
-      for (const init of inits.sort((a, b) => b.bytes - a.bytes).slice(0, 12))
-        console.log(`  ${init.bytes} bytes ${init.clock} ms ${init.name}`);
+  # Replaces one text of one file, or fails when the file has no such text.
+  PLANT: |
+    function Set-Planted([string] $File, [string] $Old, [string] $New) {
+      $text = [IO.File]::ReadAllText((Resolve-Path $File))
+      if (-not $text.Contains($Old)) { throw "nothing to replace in ${File}: $Old" }
+      [IO.File]::WriteAllText((Resolve-Path $File), $text.Replace($Old, $New))
     }
 jobs:
-  check:
+  format:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -153,7 +123,6 @@ jobs:
         id: go
         with: { go-version-file: packages/ttsc/go.mod, cache: false }
       - run: pnpm install --frozen-lockfile
-        id: install
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
@@ -161,73 +130,60 @@ jobs:
         shell: bash
         run: |
           (cd packages/ttsc && go -C tools/gen_facade run .) || echo GENERATOR FAILED
-          git diff --name-only --diff-filter=d $UNREPAIRED HEAD -- '*.go' | xargs bash ./.vscode/gofmt-2spaces.sh -w
-          git diff --name-only --diff-filter=d 08222e526930579438e6c86b16e286c0069339d2 HEAD -- 'packages/ttsc/src/*.ts' 'tests/test-ttsc/src/features/watch/*.ts' | xargs pnpm exec prettier --write --log-level warn
+          git diff --name-only --diff-filter=d $MASTER HEAD -- '*.go' | xargs bash ./.vscode/gofmt-2spaces.sh -w
+          git diff --name-only --diff-filter=d $MASTER HEAD -- 'packages/*.ts' 'packages/*.md' 'tests/*.ts' | xargs pnpm exec prettier --write --log-level warn
           echo "=== PATCH"
           git --no-pager diff -- ':!go.work.sum'
           echo "=== END"
-          git checkout -- .
-      - run: pnpm --filter ttsc --filter @ttsc/lint -r --no-bail --workspace-concurrency=1 run evidence
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-      - run: pnpm run test:go:vet
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-  go:
-    name: go (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, macos-15, windows-2025]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        id: go
-        with: { go-version-file: packages/ttsc/go.mod, cache: false }
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      # go.work names a module inside website/node_modules.
-      - uses: pnpm/action-setup@v6
-        with: { version: 10.6.4 }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.x }
-      - run: pnpm install --frozen-lockfile
-      - run: |
-          if ($IsWindows) { fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0; $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
-          $env:CGO_ENABLED = '0'
-          $failed = 0
-          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler ./driver ./utility ./internal/compileserve
-          $failed += $LASTEXITCODE
-          go -C packages/lint test -trimpath ./linthost -run 'Resident|CheckServe|Membership'
-          $failed += $LASTEXITCODE
-          exit $failed
+
+  # Each new case has to fail where its repair is missing.
   unrepaired:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
       - uses: actions/setup-go@v7
         id: go
         with: { go-version-file: packages/ttsc/go.mod, cache: false }
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
-      - uses: pnpm/action-setup@v6
-        with: { version: 10.6.4 }
-      - uses: actions/setup-node@v7
-        with: { node-version: 24.x }
       - run: pnpm install --frozen-lockfile
-      - shell: bash
+      - name: The new cases over the repaired and the former code
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          UNITS: late_notification_for_an_admitted,session_keeps_its_hosts,workspace_project_watch_answers,watch_loop_answers,resident_compiler_instead,platform_packages_ship,compile_host_is_found
         run: |
-          export CGO_ENABLED=0
-          places="packages/ttsc/bridge packages/ttsc/driver packages/ttsc/utility packages/ttsc/shim packages/ttsc/internal/compileserve packages/lint/linthost"
-          git diff --name-only --diff-filter=A $UNREPAIRED HEAD -- $places | grep -v _test.go | xargs -r rm
-          git diff --name-only --diff-filter=MD $UNREPAIRED HEAD -- $places | grep -v _test.go | xargs -r git checkout $UNREPAIRED --
-          git status --short
-          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler -run TrustsAChange || true
-          go -C packages/ttsc test -trimpath ./driver -run SessionLoadsAgain || true
-          go -C packages/ttsc test -trimpath ./utility -run TellsWhenTheDisk || true
-          go -C packages/lint test -trimpath ./linthost -run ResolvesAgainForAMember || true
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+          watch=packages/ttsc/src/launcher/internal/watch
+          failed=0
+          echo "=== REPAIRED units"
+          pnpm run test:units --include=$UNITS || failed=1
+          echo "=== REPAIRED go"
+          go -C packages/ttsc test -trimpath ./cmd/platform ./cmd/ttsc-compile ./driver ./utility ./test/utility ./internal/compileserve github.com/microsoft/TypeScript/tsc/shim/compiler || failed=1
+          go -C packages/lint test -trimpath ./linthost -run 'Resident|CheckServe|Membership' || failed=1
+
+          git checkout $UNPROVED -- packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession.ts $watch/AsyncWatchTopology.ts $watch/WatchTopologyWorkerProtocol.ts $watch/WorkspaceProjectWatch.ts $watch/runWatch.ts packages/ttsc/build/platform-package.cjs 'packages/ttsc-*/package.json' packages/ttsc/cmd/platform/main.go
+          pnpm --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+          echo "=== UNREPAIRED units"
+          pnpm run test:units --include=$UNITS && { echo "=== PASSES WITHOUT ITS REPAIR"; failed=1; }
+          echo "=== UNREPAIRED helper"
+          go -C packages/ttsc test -trimpath ./cmd/platform -run HelperLinksNoCompiler && { echo "=== PASSES WITHOUT ITS REPAIR"; failed=1; }
+          git checkout --quiet HEAD -- packages
+
+          git checkout $ASKED_EACH -- packages/ttsc/bridge/compiler/missedlookups.go packages/ttsc/bridge/compiler/residentcompilation.go
+          echo "=== UNREPAIRED one question per request"
+          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler -run TrustsAChange && { echo "=== PASSES WITHOUT ITS REPAIR"; failed=1; }
+          exit $failed
+
+  # What the helper costs at rest, at a start and on the disk (#2902).
   helper:
     name: helper (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -239,6 +195,7 @@ jobs:
           - { runner: windows-2025, package: win32-x64, exe: ".exe" }
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v7
         with: { node-version: 24.x }
       - uses: actions/setup-go@v7
@@ -253,14 +210,13 @@ jobs:
       - run: |
           $env:CGO_ENABLED = '0'
           $work = Join-Path $env:RUNNER_TEMP 'helper'
-          New-Item -ItemType Directory $work, packages/ttsc/cmd/zzhelper, packages/ttsc/cmd/zzcompile | Out-Null
-          $env:HELPER_ONLY | Set-Content packages/ttsc/cmd/zzhelper/main.go
-          $env:COMPILE_ONLY | Set-Content packages/ttsc/cmd/zzcompile/main.go
+          New-Item -ItemType Directory $work | Out-Null
           $env:PROBE | Set-Content (Join-Path $work 'probe.mjs')
           $flags = '-trimpath', '-ldflags=-s -w'
           go -C packages/ttsc build @flags -o "$work/head${{ matrix.exe }}" ./cmd/platform
-          go -C packages/ttsc build @flags -o "$work/helper-only${{ matrix.exe }}" ./cmd/zzhelper
-          go -C packages/ttsc build @flags -o "$work/compile-only${{ matrix.exe }}" ./cmd/zzcompile
+          go -C packages/ttsc build @flags -o "$work/ttsc-compile${{ matrix.exe }}" ./cmd/ttsc-compile
+          git checkout $env:UNPROVED -- packages/ttsc/cmd/platform/main.go
+          go -C packages/ttsc build @flags -o "$work/before${{ matrix.exe }}" ./cmd/platform
           Push-Location $work
           npm pack "@ttsc/${{ matrix.package }}@0.41.2" --silent
           tar -xf (Get-ChildItem *.tgz).Name package/bin
@@ -268,3 +224,120 @@ jobs:
           Pop-Location
           node (Join-Path $work 'probe.mjs') $work
           exit $LASTEXITCODE
+
+  # How many packages a load misses, and how long an edit asks for them (#2884).
+  missed:
+    name: missed packages (${{ matrix.lane }}, ${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, lane: watch }
+          - { runner: windows-2025, lane: watch }
+          - { runner: ubuntu-latest, lane: automovie }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - name: Write each question to a file
+        run: |
+          Invoke-Expression $env:PLANT
+          $file = 'packages/ttsc/bridge/compiler/missedlookups.go'
+          Set-Planted $file '  "slices"' "  `"fmt`"`n  `"os`"`n  `"slices`""
+          Set-Planted $file '  "sync"' "  `"sync`"`n  `"time`""
+          Set-Planted $file '  for _, directory := range m.packages {' @'
+            began := time.Now()
+            defer func() {
+              if log, err := os.OpenFile(os.Getenv("MISSED_LOG"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
+                fmt.Fprintln(log, len(m.packages), len(members), time.Since(began).Nanoseconds())
+                log.Close()
+              }
+            }()
+            for _, directory := range m.packages {
+          '@
+          Set-Planted 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts' 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = 0'
+          git --no-pager diff
+      - run: pnpm run build --host
+      - run: |
+          $env:MISSED_LOG = Join-Path $env:RUNNER_TEMP 'missed.log'
+          pnpm --dir benchmarks/performance run release ${{ matrix.lane }}
+          if (-not (Test-Path $env:MISSED_LOG)) { throw 'no question was asked' }
+          Get-Content $env:MISSED_LOG | Group-Object { ($_ -split ' ')[0] } | ForEach-Object {
+            $times = @($_.Group | ForEach-Object { [long]($_ -split ' ')[2] } | Sort-Object)
+            "MISSED $($_.Name) packages: $($_.Count) questions, median $($times[$times.Count -shr 1]) ns, most $($times[-1]) ns"
+          }
+        env:
+          TTSC_BENCH_RELEASE: 0.41.2
+          TTSC_BENCH_RUNS: "2"
+
+  # An idle watch whose compiler host stays (#2893). Run 51522198108 has the
+  # figures of the host that ends. Windows trims the working set of an idle
+  # process, so its private memory is read as well, of both.
+  rest:
+    name: rest, host ${{ matrix.host }}, x${{ matrix.copies }}, ${{ matrix.memory }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        runner: [ubuntu-latest, macos-15, windows-2025]
+        copies: [1, 10]
+        host: [stays]
+        memory: [resident]
+        include:
+          - { runner: windows-2025, copies: 1, host: stays, memory: private }
+          - { runner: windows-2025, copies: 10, host: stays, memory: private }
+          - { runner: windows-2025, copies: 1, host: ends, memory: private }
+          - { runner: windows-2025, copies: 10, host: ends, memory: private }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - name: Plant the host, the project and the memory to read
+        run: |
+          Invoke-Expression $env:PLANT
+          $bench = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease'
+          if ('${{ matrix.host }}' -eq 'stays') {
+            Set-Planted 'packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession.ts' 'COMPILER_HOST_IDLE_MS = 5 * 60_000' 'COMPILER_HOST_IDLE_MS = 24 * 60 * 60_000'
+          }
+          if ('${{ matrix.memory }}' -eq 'private') {
+            Set-Planted "${bench}Memory.ts" 'WorkingSetSize' 'PrivatePageCount'
+          } else {
+            Set-Planted "$bench.ts" 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = 5'
+          }
+          Set-Planted "${bench}Installation.ts" '  private copySources(target: string): void {' @'
+            private copySources(target: string): void {
+              for (let copy = 1; copy < ${{ matrix.copies }}; ++copy)
+                fs.cpSync(
+                  path.join(TtscBenchmarkConstant.REPOSITORY_ROOT, "packages/ttsc/src"),
+                  path.join(target, `copy${copy}`),
+                  { recursive: true },
+                );
+          '@
+          git --no-pager diff
+      - run: pnpm run build --host
+      - run: pnpm --dir benchmarks/performance run release watch-rest
+        env:
+          TTSC_BENCH_RELEASE: 0.41.2
+          TTSC_BENCH_RUNS: ${{ matrix.memory == 'private' && '1' || '5' }}
