@@ -1,0 +1,74 @@
+# Temporary. Prints what `fs.watch` tells on Windows when a watched directory, or
+# the directory of a watched file, is removed, replaced or moved away.
+name: experiment-watch-removal
+on:
+  push:
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-watch-removal.yml]
+permissions:
+  contents: read
+jobs:
+  events:
+    name: events (Node ${{ matrix.node }})
+    runs-on: windows-2025
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [20, 22, 24, latest]
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - shell: node {0}
+        run: |
+          const fs = require("node:fs");
+          const os = require("node:os");
+          const path = require("node:path");
+          const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "watch-")));
+          const cases = {
+            "directory removed": { act: (d) => fs.rmSync(d, { recursive: true }) },
+            "parent removed": { act: (d) => fs.rmSync(path.dirname(d), { recursive: true }) },
+            "directory removed and made again": {
+              act: async (d) => {
+                fs.rmSync(d, { recursive: true });
+                await pause(200);
+                fs.mkdirSync(d);
+                fs.writeFileSync(path.join(d, "returned.ts"), "");
+              },
+            },
+            "directory moved away": { act: (d) => fs.renameSync(d, d + "-moved") },
+            "recursive, directory removed": { recursive: true, act: (d) => fs.rmSync(d, { recursive: true }) },
+            "file, directory removed": { file: true, act: (d) => fs.rmSync(d, { recursive: true }) },
+          };
+          (async () => {
+            console.log(process.version, "libuv", process.versions.uv);
+            let index = 0;
+            for (const [name, { act, file, recursive }] of Object.entries(cases)) {
+              const directory = path.join(root, String(++index), "parent", "watched");
+              fs.mkdirSync(directory, { recursive: true });
+              fs.writeFileSync(path.join(directory, "a.ts"), "");
+              await pause(200);
+              const location = file ? path.join(directory, "a.ts") : directory;
+              const counts = new Map();
+              const count = (key) => counts.set(key, (counts.get(key) ?? 0) + 1);
+              const own = path.win32.toNamespacedPath(location);
+              const watcher = fs.watch(location, { persistent: true, recursive }, (event, entry) =>
+                count(event + " " + (entry === own ? "OWN PATH " : "") + String(entry).replace(root, "<root>")));
+              watcher.on("error", (error) => count("error " + error.code));
+              await pause(200);
+              const before = process.cpuUsage();
+              try {
+                await act(directory);
+              } catch (error) {
+                count("the change failed with " + error.code);
+              }
+              await pause(1000);
+              const used = process.cpuUsage(before);
+              watcher.close();
+              console.log("\n" + name + ", processor " + Math.round((used.user + used.system) / 1000) + " ms of 1000");
+              for (const [key, times] of counts) console.log("  " + times + " x " + key);
+            }
+            process.exit(0);
+          })();
