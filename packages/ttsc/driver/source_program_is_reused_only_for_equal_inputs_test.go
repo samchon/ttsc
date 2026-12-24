@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "encoding/json"
   "testing"
 
   "github.com/microsoft/typescript-go/shim/ast"
@@ -103,6 +104,14 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
   parse := func(options *core.CompilerOptions, files ...tspath.RootedFilePath) *tsoptions.ParsedCommandLine {
     return tsoptions.NewParsedCommandLine(options, files, nil, "/project", tspath.CaseSensitive)
   }
+  // refer sets the project references of config, whose type the facade does not
+  // name.
+  refer := func(config *tsoptions.ParsedCommandLine, references string) {
+    t.Helper()
+    if err := json.Unmarshal([]byte(references), &config.ParsedConfig.ProjectReferences); err != nil {
+      t.Fatal(err)
+    }
+  }
   strict := &core.CompilerOptions{Strict: core.TSTrue, ConfigFilePath: "/project/tsconfig.json"}
   const cwd, preamble = "/project", "// preamble\n"
   type question struct {
@@ -128,6 +137,16 @@ func TestSourceProgramIsReusedOnlyForEqualInputs(t *testing.T) {
     {"another root", func(_ *Program, next *question) { next.parsed = parse(strict, "/project/a.ts") }, false},
     {"another root order", func(_ *Program, next *question) {
       next.parsed = parse(strict, "/project/b.ts", "/project/a.ts")
+    }, false},
+    {"equal project references", func(kept *Program, next *question) {
+      refer(kept.ParsedConfig, `[{"path":"/library"}]`)
+      refer(next.parsed, `[{"path":"/library"}]`)
+    }, true},
+    {"a new project reference", func(_ *Program, next *question) { refer(next.parsed, `[{"path":"/library"}]`) }, false},
+    {"a removed project reference", func(kept *Program, _ *question) { refer(kept.ParsedConfig, `[{"path":"/library"}]`) }, false},
+    {"another project reference", func(kept *Program, next *question) {
+      refer(kept.ParsedConfig, `[{"path":"/library"}]`)
+      refer(next.parsed, `[{"path":"/other"}]`)
     }, false},
     {"another folder", func(_ *Program, next *question) { next.cwd = "/other" }, false},
     {"another preamble", func(_ *Program, next *question) { next.preamble = "" }, false},

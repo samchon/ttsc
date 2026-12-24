@@ -1072,9 +1072,8 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a
   // later generation cannot prove the mapped text from the snapshot
-  // (samchon/ttsc#2161). Project references are ordinary reads of this host,
-  // so an unchanged reference keeps the Program and a changed one fails the
-  // snapshot comparison.
+  // (samchon/ttsc#2161). The config of a project reference is an ordinary read
+  // of this host, so a changed one fails the snapshot comparison.
   if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil {
     sourceTransforms = pluginState.sourceTransforms()
   }

@@ -164,13 +164,16 @@ func (p *Program) projectSources() error {
 
 // The serial serve loop owns the previous generation until the new facade
 // commits. Keep its checked Program only when the fresh config has identical
-// roots, preamble and compiler semantics. Config names may differ within one
+// roots, project references, preamble and compiler semantics. A reference
+// redirects imports and is neither a root nor an option, so an added one shows
+// in no recorded input (samchon/ttsc#2926). Config names may differ within one
 // directory. Content mappers never enter this path: their host replaces text
 // after the snapshot read, and retaining the Program releases those processes.
 func (p *Program) reuseSourceProgram(cwd string, parsed *tsoptions.ParsedCommandLine, snapshot *compilationSnapshotFS, preamble string) bool {
   if p == nil || p.sourceInputs == nil || p.plugins.cwd != cwd || p.SourcePreamble != preamble ||
     p.wholeDiagnosticsOf != p.TSProgram || len(p.wholeDiagnostics) != 0 ||
-    !slices.Equal(p.ParsedConfig.FileNames(), parsed.FileNames()) {
+    !slices.Equal(p.ParsedConfig.FileNames(), parsed.FileNames()) ||
+    !reflect.DeepEqual(p.ParsedConfig.ProjectReferences(), parsed.ProjectReferences()) {
     return false
   }
   previous, next := p.ParsedConfig.CompilerOptions(), *parsed.CompilerOptions()
