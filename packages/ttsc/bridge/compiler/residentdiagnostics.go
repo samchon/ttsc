@@ -13,6 +13,7 @@ import (
   "encoding/binary"
   "fmt"
   "iter"
+  "maps"
   "reflect"
   "slices"
   "sync"
@@ -40,8 +41,8 @@ import (
 //
 // Upstream decides which files an edit affects, from file versions, references
 // and declaration signatures, and it alone finds diagnostics and computes
-// signatures. In ten cases that is not enough for the answer of a cold load. The
-// state then withdraws something upstream stored, or asks upstream's own
+// signatures. In eleven cases that is not enough for the answer of a cold load.
+// The state then withdraws something upstream stored, or asks upstream's own
 // function for it earlier. It never supplies a result of its own:
 //
 //   - A loaded file's recorded signature is its text hash, which never equals
@@ -75,15 +76,20 @@ import (
 //   - Comparing declarations asks the same checkers and may raise such a report
 //     first, which hides it from the check. Checkers of their own check the files
 //     then.
+//   - The JavaScript of a file can follow a declaration elsewhere: an enum member
+//     computed from its constant, decorator metadata, an import that stays only
+//     for a value. Upstream marks it for the file's direct imports, and none
+//     under isolatedModules. Every file that reaches a declaration that moved is
+//     marked (samchon/ttsc#2912).
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must use a zero value for
 // every generation. A value is not safe for concurrent use.
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles, marks the JavaScript that follows a moved declaration and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the eleven cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
@@ -119,6 +125,9 @@ type ResidentDiagnostics struct {
   // differ between the two.
   settled, base weak.Pointer[Program]
   moved         map[tspath.PathKey]struct{}
+  // reached holds the files with an output that the latest comparison marked and
+  // upstream did not. Most of them come out as they were.
+  reached map[tspath.PathKey]struct{}
   // checkedPaths holds the path keys of files that had no stored semantic
   // diagnostics when the latest comparison finished.
   checkedPaths []tspath.PathKey
@@ -665,7 +674,8 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
       return
     }
     if unsettled == nil {
-      unsettled = old.dependentsOfPendingChanges()
+      // No query has compared these changes yet.
+      unsettled = old.dependentsOf(old.changedFiles.Range)
     }
     if _, skip := unsettled[replaced.PathKey()]; skip {
       continue
@@ -884,13 +894,15 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
       break
     }
   }
+  // A restart compared nothing, so recordMoved keeps no file for it.
+  s.recordMoved(program, snapshot, before)
   if s.restart {
-    snapshot.restart(program)
+    s.reached = snapshot.restart(program)
     s.whole = true
   } else {
     snapshot.dropStale(program)
+    s.reached = snapshot.markReachedScripts(program, s.moved)
   }
-  s.recordMoved(program, snapshot, before)
   s.globals, s.restart = nil, false
   return true
 }
@@ -947,6 +959,7 @@ type incrementalSnapshot struct {
   semanticDiagnostics  *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
   emitDiagnostics      *collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]
   changedFiles         *collections.SyncSet[tspath.PathKey]
+  pendingEmit          *collections.SyncMap[tspath.PathKey, incremental.FileEmitKind]
   buildInfoEmitPending *atomic.Bool
 }
 
@@ -955,7 +968,7 @@ type incrementalSnapshot struct {
 // is absent or has another type is a compiler this file was not updated for,
 // which stops the first use instead of reading unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
+  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, pendingEmit, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -974,6 +987,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
   layout.semanticDiagnostics = field(snapshot, "semanticDiagnosticsPerFile", diagnosticsMap).Offset
   layout.emitDiagnostics = field(snapshot, "emitDiagnosticsPerFile", diagnosticsMap).Offset
   layout.changedFiles = field(snapshot, "changedFilesSet", reflect.TypeFor[collections.SyncSet[tspath.PathKey]]()).Offset
+  layout.pendingEmit = field(snapshot, "affectedFilesPendingEmit", reflect.TypeFor[collections.SyncMap[tspath.PathKey, incremental.FileEmitKind]]()).Offset
   layout.references = field(snapshot, "referencedMap", nil).Offset
   layout.buildInfoEmitPending = field(snapshot, "buildInfoEmitPending", reflect.TypeFor[atomic.Bool]()).Offset
   layout.signature = field(reflect.TypeFor[incremental.FileInfo](), "signature", reflect.TypeFor[string]()).Offset
@@ -990,6 +1004,7 @@ func snapshotOf(wrapper *incremental.Program) incrementalSnapshot {
     semanticDiagnostics:  (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.semanticDiagnostics)),
     emitDiagnostics:      (*collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName])(unsafe.Add(pointer, layout.emitDiagnostics)),
     changedFiles:         (*collections.SyncSet[tspath.PathKey])(unsafe.Add(pointer, layout.changedFiles)),
+    pendingEmit:          (*collections.SyncMap[tspath.PathKey, incremental.FileEmitKind])(unsafe.Add(pointer, layout.pendingEmit)),
     buildInfoEmitPending: (*atomic.Bool)(unsafe.Add(pointer, layout.buildInfoEmitPending)),
   }
 }
@@ -1005,8 +1020,9 @@ func (s incrementalSnapshot) references() unsafe.Pointer {
 }
 
 // restart returns the snapshot to the state of a first generation: no stored
-// result, and every signature its file's text hash.
-func (s incrementalSnapshot) restart(program *Program) {
+// result, every signature its file's text hash, and every output to be written.
+// It returns the files that had an output nothing else asked for.
+func (s incrementalSnapshot) restart(program *Program) map[tspath.PathKey]struct{} {
   s.semanticDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     s.semanticDiagnostics.Delete(path)
     return true
@@ -1015,11 +1031,47 @@ func (s incrementalSnapshot) restart(program *Program) {
     *s.signature(info) = info.Version()
     return true
   })
-  if program.Options().GetEmitDeclarations() {
-    for _, file := range program.GetSourceFiles() {
-      incrementalAddPendingEmit(s.pointer, file.PathKey(), incremental.GetFileEmitKind(program.Options()))
+  marked := make(map[tspath.PathKey]struct{})
+  for _, file := range program.GetSourceFiles() {
+    s.markOutputs(file.PathKey(), incremental.GetFileEmitKind(program.Options()), marked)
+  }
+  return marked
+}
+
+// markReachedScripts has the JavaScript of every file written that references a
+// file of moved, directly or through others, and returns the files upstream had
+// not marked. What a file that affects the global scope says is known to every
+// file. A project that sets assumeChangesOnlyAffectDirectDependencies asked for
+// less.
+func (s incrementalSnapshot) markReachedScripts(program *Program, moved map[tspath.PathKey]struct{}) map[tspath.PathKey]struct{} {
+  options := program.Options()
+  scripts := incremental.GetFileEmitKind(options) & incremental.FileEmitKindAllJs
+  if len(moved) == 0 || scripts == 0 || options.AssumeChangesOnlyAffectDirectDependencies.IsTrue() {
+    return nil
+  }
+  reached, everywhere := s.dependentsOf(maps.Keys(moved)), false
+  for path := range reached {
+    if info, ok := s.fileInfos.Load(path); ok && info.AffectsGlobalScope() {
+      everywhere = true
+      break
     }
   }
+  marked := make(map[tspath.PathKey]struct{})
+  for _, file := range program.GetSourceFiles() {
+    if _, follows := reached[file.PathKey()]; (follows || everywhere) && !file.IsDeclarationFile {
+      s.markOutputs(file.PathKey(), scripts, marked)
+    }
+  }
+  return marked
+}
+
+// markOutputs has the outputs of kinds written for the file filed under path,
+// and adds it to marked if one of them was not to be written yet.
+func (s incrementalSnapshot) markOutputs(path tspath.PathKey, kinds incremental.FileEmitKind, marked map[tspath.PathKey]struct{}) {
+  if pending, _ := s.pendingEmit.Load(path); pending&kinds != kinds {
+    marked[path] = struct{}{}
+  }
+  incrementalAddPendingEmit(s.pointer, path, kinds)
 }
 
 // heldDiagnostics returns the diagnostics of a result computed in this process,
@@ -1143,9 +1195,9 @@ func reachesNoDeclaration(ctx context.Context, program *Program, file *innerast.
   return len(missing) != 0
 }
 
-// dependentsOfPendingChanges returns the files whose changes no query has
-// compared yet, with every file that references one directly or transitively.
-func (s incrementalSnapshot) dependentsOfPendingChanges() map[tspath.PathKey]struct{} {
+// dependentsOf returns files with every file that references one directly or
+// transitively.
+func (s incrementalSnapshot) dependentsOf(files iter.Seq[tspath.PathKey]) map[tspath.PathKey]struct{} {
   reached := make(map[tspath.PathKey]struct{})
   var queue []tspath.PathKey
   visit := func(path tspath.PathKey) {
@@ -1154,10 +1206,9 @@ func (s incrementalSnapshot) dependentsOfPendingChanges() map[tspath.PathKey]str
       queue = append(queue, path)
     }
   }
-  s.changedFiles.Range(func(path tspath.PathKey) bool {
+  for path := range files {
     visit(path)
-    return true
-  })
+  }
   references := s.references()
   for len(queue) > 0 {
     path := queue[len(queue)-1]

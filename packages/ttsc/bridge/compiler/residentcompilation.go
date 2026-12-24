@@ -183,7 +183,9 @@ type ResidentCompilationResult struct {
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
-// somebody else deleted returns with the next change of its source.
+// somebody else deleted returns with the next change of its source. Where tsc
+// --watch leaves the JavaScript of a file as it was although a declaration it
+// follows moved behind a re-export, it is written here (samchon/ttsc#2912).
 //
 // After an output that could not be written, the compile keeps nothing and
 // leaves empty build information, so the next one checks and writes every file.
@@ -191,7 +193,7 @@ type ResidentCompilationResult struct {
 // Where a declaration follows the refused output of its source, it ends with a
 // stack trace, and the answer here is the report a plain tsc prints.
 //
-// Other build information has the content tsc gives it, with three exceptions:
+// Other build information has the content tsc gives it, with four exceptions:
 //
 //   - A file can lack the declaration signature tsc records. The state withdraws
 //     every signature after a change of options or of the global scope, and
@@ -208,6 +210,8 @@ type ResidentCompilationResult struct {
 //     results of the importers of a barrel whose target was deleted, and a place
 //     in the old text of another file. The answer here is that of a build that
 //     finds no build information.
+//   - While noEmit or noEmitOnError holds the outputs back, a file can wait for
+//     its JavaScript that tsc lists for its declaration alone, or not at all.
 //
 // Commands that print something other than a build, that trace, or that run
 // code of the project's packages are declined, and so is a config that cannot
@@ -216,7 +220,7 @@ type ResidentCompilationResult struct {
 // @evidence contracts/common.md#principled-implementation Parsing, Program construction, incremental state, report and emit are the calls upstream's command and watch make; the host only decides whether the held Program still stands.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the parsed config, the Program and its incremental state, and one method answers a cycle.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing upstream prints or writes is imitated: a command without an equal answer here is declined.
-// @evidence contracts/common.md#meaningful-documentation Native prose states what is held, both kinds of compile, the deleted output and the declined commands.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is held, both kinds of compile, the deleted output, the outputs tsc --watch leaves outdated and the declined commands.
 // @evidence contracts/portability.md#os-neutral-implementation Every file operation goes through the given filesystem and path identity through its case policy.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Compile owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Program structure, parsed files, diagnostics and emit state move from one compile to the next under upstream's own proofs.
@@ -263,8 +267,8 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files upstream marks; a load adds the config, every resolution and one read per file.
-// @evidence contracts/performance.md#reuse-equivalent-work Files whose text did not change are neither parsed nor checked nor written again.
+// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files the edit reaches; a load adds the config, every resolution and one read per file.
+// @evidence contracts/performance.md#reuse-equivalent-work A file that no change reaches is neither parsed nor checked nor written again, and one that only a moved declaration reaches is not parsed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
@@ -658,8 +662,35 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
 
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
   p.state.settleChanges(ctx)
+  if len(p.state.reached) != 0 {
+    options.WriteFile = p.writeMoved(options.WriteFile)
+  }
   result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
   return result
+}
+
+// writeMoved wraps write, or the write of the Program's host when it is nil, so
+// that an output of a file the state marked beyond upstream's own marks is
+// written only if the disk has another text. Whoever watches the outputs would
+// otherwise see all of them change after an edit that moved one.
+func (p *residentProgram) writeMoved(write innercompiler.WriteFile) innercompiler.WriteFile {
+  disk := p.Program().Host().FS()
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return disk.WriteFile(name, text)
+    }
+  }
+  return func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    // Build information belongs to no file.
+    if data.SourceFile != nil {
+      if _, reached := p.state.reached[data.SourceFile.PathKey()]; reached {
+        if held, ok := disk.ReadFile(name); ok && held == text {
+          return nil
+        }
+      }
+    }
+    return write(name, text, data)
+  }
 }
 
 // parsingHost counts the files its host parses.
