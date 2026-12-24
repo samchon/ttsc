@@ -84,17 +84,13 @@ export class TtscGraphApplication implements ITtscGraphApplication {
     props: ITtscGraphApplication.IProps,
   ): Promise<ITtscGraphApplication.IOutput> {
     if (props.request.type === "escape") {
-      const result = this.escape(props.request.reason);
-      if (props.request.nextStep !== undefined) {
-        result.nextStep = props.request.nextStep;
-      }
       return {
         audit: RESULT_AUDIT_ESCAPE,
         next: resultNext(
           "outside",
           "The caller chose to leave the graph, so this call carries no graph facts.",
         ),
-        result,
+        result: this.escape(props.request.reason, props.request.nextStep),
       };
     }
     const graph = await this.graph();

@@ -62,21 +62,30 @@ var artifactNodeKinds = map[string]NodeKind{
 // section is neither the shape of a declaration nor an answer to "what is this
 // project and how does it run".
 //
-// @evidence contracts/common.md#principled-implementation Membership in the published artifact-kind mapping distinguishes opaque document addresses from compiler declaration IDs.
-// @evidence contracts/common.md#clear-and-simple-design One vocabulary table supplies both artifact ingestion and downstream boundary checks.
+// The kinds are the values of artifactNodeKinds, written out because the
+// question is asked for every node of a dump. The test beside this file fails
+// when the two disagree.
+//
+// @evidence contracts/common.md#principled-implementation The cases are exactly the node kinds artifact ingestion assigns, which distinguishes opaque document addresses from compiler declaration IDs.
+// @evidence contracts/common.md#clear-and-simple-design One switch answers every downstream boundary check, and a unit test holds it to the ingestion table.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The closed producer vocabulary excludes unknown kinds rather than fabricating declarations from address spelling.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains why artifacts cannot use declaration identity or tour seeding, with documentation-skill tag spacing.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains why artifacts cannot use declaration identity or tour seeding, and why the kinds are written out.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This pure kind predicate does not access paths, files or processes.
-// @evidence contracts/performance.md#efficient-algorithms The scan is bounded by the fixed published kind vocabulary and needs no allocation.
+// @evidence contracts/performance.md#efficient-algorithms The switch compares constants without walking a map or allocating, for a predicate that runs per node.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The predicate coordinates no request or retained computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No resource or state is acquired.
 func IsArtifactKind(kind NodeKind) bool {
-  for _, mapped := range artifactNodeKinds {
-    if mapped == kind {
-      return true
-    }
+  switch kind {
+  case NodeMarkdownDocument,
+    NodeMarkdownSection,
+    NodePrismaModel,
+    NodePrismaColumn,
+    NodePrismaRelation,
+    NodeSwaggerOperation:
+    return true
+  default:
+    return false
   }
-  return false
 }
 
 // LoadArtifacts reads a supplied artifact publication, or nil for an omitted or

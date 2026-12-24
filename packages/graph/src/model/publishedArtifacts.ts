@@ -115,7 +115,7 @@ export function publishArtifacts(
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed daemon falls back to the public direct verb, not an invented empty-success result or a reimplementation of its parser.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains resident reuse, direct-command fallback and the reason to invalidate the Program before input collection.
  * @evidence contracts/performance.md#efficient-algorithms Independent publishers run concurrently within each of two ordered phases; deduplication avoids repeatedly hashing the same declared file path.
- * @evidence contracts/performance.md#reuse-equivalent-work Session-owned daemons reuse process and plugin loading only while binary, manifest, project and compiler argument contexts match; changed inputs rebuild the publication.
+ * @evidence contracts/performance.md#reuse-equivalent-work Session-owned daemons reuse process and plugin loading only while binary, manifest, project and compiler argument contexts match; changed inputs rebuild the publication. The hashes behind the fingerprint stay with the inputs, so the first freshness check reads only what moved or could not be proven.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The session owns the resolver and daemons. Failed publication joins every selected verb and releases its proof; successful publication transfers proof release to the session. Cancellation closes and joins an active daemon or supervised direct command. The session removes its exchange file; the process removes what is left at exit.
  * @evidence contracts/portability.md#os-neutral-implementation The fallback preserves native argument-vector invocation and Node path resolution; daemon ownership uses the same cross-platform process boundary.
  */
@@ -179,7 +179,8 @@ export async function publishArtifactsResident(
       )
     ).map((answer) => answer?.result ?? null);
     const inputs = readInputs(snapshots, options);
-    const fingerprint = fingerprintInputs(inputs);
+    // The states recorded here spare the next request a second reading.
+    const fingerprint = fingerprintInputs(inputs, statesOf(inputs));
     const sidecars = new Set<Pick<TtscLintDaemon, "release">>();
     const outputs = await joinedPublications(
       plugins.map(async (plugin) => {
@@ -652,6 +653,18 @@ function fixedEnd(pattern: string): string {
 /** The file states of each live publication, released with its inputs. */
 const FILE_STATES = new WeakMap<IArtifactInputs, ArtifactFileStates>();
 
+/** The file states of one publication's inputs, made by whoever asks first. */
+function statesOf(inputs: IArtifactInputs): ArtifactFileStates | undefined {
+  const known = FILE_STATES.get(inputs);
+  if (known !== undefined) return known;
+  // Without an input there is no device to mint a clock reference on.
+  const first = inputs.files[0] ?? inputs.directories[0]?.path;
+  if (first === undefined) return undefined;
+  const states = new ArtifactFileStates(path.dirname(first));
+  FILE_STATES.set(inputs, states);
+  return states;
+}
+
 function artifactInputsAreStale(
   published: Omit<IPublishedArtifacts, "discovery">,
 ): boolean {
@@ -666,15 +679,10 @@ function artifactInputsAreStale(
   // fingerprint was taken, so folding its size or time into that state would
   // report stale forever.
   if (published.file !== null && !fs.existsSync(published.file)) return true;
-  let states = FILE_STATES.get(published.inputs);
-  const first =
-    published.inputs.files[0] ?? published.inputs.directories[0]?.path;
-  // Without an input there is no device to mint a clock reference on.
-  if (states === undefined && first !== undefined) {
-    states = new ArtifactFileStates(path.dirname(first));
-    FILE_STATES.set(published.inputs, states);
-  }
-  return fingerprintInputs(published.inputs, states) !== published.fingerprint;
+  return (
+    fingerprintInputs(published.inputs, statesOf(published.inputs)) !==
+    published.fingerprint
+  );
 }
 
 /**
