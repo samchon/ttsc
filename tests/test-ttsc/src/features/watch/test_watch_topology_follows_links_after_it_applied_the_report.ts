@@ -23,7 +23,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    no watcher when the call returns and one when the topology is idle.
  * 2. Move the link in between: one build starts, and neither the late event nor
  *    the report of that build starts another.
- * 3. Create a package nearer to the source in between and deliver its event: a
+ * 3. Create a package nearer to the source in between and deliver its event: one
  *    build starts.
  * 4. Close the topology in between: no watcher opens.
  *
@@ -60,10 +60,18 @@ export async function test_watch_topology_follows_links_after_it_applied_the_rep
   const uninstall = (): void =>
     process.platform === "win32" ? fs.rmdirSync(link) : fs.unlinkSync(link);
   install(1);
-  const members = (): string[] => [
-    main,
-    path.join(fs.realpathSync.native(link), "index.d.ts"),
-  ];
+  const nearer = path.join(root, "node_modules");
+  /** What the compiler would list: it takes the package nearest to the source. */
+  const members = (): string[] => {
+    const closest = path.join(nearer, "dep");
+    return [
+      main,
+      path.join(
+        fs.realpathSync.native(fs.existsSync(closest) ? closest : link),
+        "index.d.ts",
+      ),
+    ];
+  };
 
   /** Report a first build, and play a case before the topology's next turn. */
   const report = async (
@@ -147,16 +155,10 @@ export async function test_watch_topology_follows_links_after_it_applied_the_rep
   });
 
   // 3.
-  const nearer = path.join(root, "node_modules");
   await report(async ({ deliver, told }) => {
     TestProject.writeFiles(nearer, { "dep/index.d.ts": "export {};\n" });
     deliver(nearer);
-    const builds = (await told()).map(({ invalidate, kind }) => ({
-      invalidate,
-      kind,
-    }));
-    assert.notEqual(builds.length, 0, "a nearer package came");
-    for (const one of builds) assert.deepEqual(one, build);
+    assert.deepEqual(await told(), [build], "a nearer package came");
   });
   fs.rmSync(nearer, { recursive: true });
 

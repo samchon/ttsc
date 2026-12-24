@@ -75,7 +75,7 @@ export class MemberLinkWatch {
   private readonly places: PlaceWatch<Link>;
   /** What the topology's registration read, while `follow` runs. */
   private readings: DirectoryReadings | undefined;
-  /** Whether a link moved since the members were handed over. */
+  /** Whether a link moved since the build that reported the members began. */
   private stale = false;
 
   /**
@@ -279,11 +279,34 @@ export class MemberLinkWatch {
         ({ path: place }) => !links.has(place) && !named.has(place),
       ),
     );
+    const raced = (location: string): boolean =>
+      since !== undefined &&
+      !heard.has(location) &&
+      !changedBeforeRead(linkChangedAt(location), since);
+    // Links nothing heard that changed after the build began.
+    const moved = new Set(
+      since === undefined
+        ? []
+        : [
+            ...links.keys(),
+            ...passed.keys(),
+            ...fresh.flatMap((holder) => [...holder.links.keys()]),
+          ].filter(raced),
+    );
+    // The build asked for below reads them, so an event that arrives late finds
+    // each as it is.
+    const read = new Map(
+      [...moved]
+        .filter((link) => !links.has(link))
+        .map((link) => [link, targetOf(link)] as const)
+        .filter(([, target]) => target !== ""),
+    );
     const hears = this.topology.hears();
     const unheard = [...this.holders.keys()].filter((holder) => !hears(holder));
     this.places.expect([
-      ...[...links].map(([link, target]) => ({ path: link, target })),
-      ...nearer.map((place) => {
+      ...[...links, ...read].map(([link, target]) => ({ path: link, target })),
+      ...nearer.flatMap((place) => {
+        if (read.has(place.path)) return [];
         // What it was when last asked, so a change since is still told.
         const asked = heard.get(place.path);
         if (asked?.nearer === true) return asked;
@@ -299,21 +322,21 @@ export class MemberLinkWatch {
     ]);
     const arrived = new Set<string>();
     if (since !== undefined) {
-      const raced = (location: string): boolean =>
-        !heard.has(location) &&
-        !changedBeforeRead(linkChangedAt(location), since);
-      if (
-        [
-          ...links.keys(),
-          ...passed.keys(),
-          ...fresh.flatMap((holder) => [...holder.links.keys()]),
-        ].some(raced)
-      )
+      if (moved.size !== 0) {
+        // The next members are followed from the links alone.
+        this.stale = true;
         this.topology.onMoved([]);
+      }
+      // A link that moved has its build already. Asking for it as an arrival
+      // too would start a second one, so it is only heard inside.
+      const arrive = (location: string): void => {
+        if (moved.has(location)) this.enter(location);
+        else this.topology.onArrived(location);
+      };
       const entries = new Set(fresh.flatMap(({ entries }) => [...entries]));
       for (const { path: place, target } of nearer)
         if (target !== "" && entries.has(place) && raced(place)) {
-          this.topology.onArrived(place);
+          arrive(place);
           arrived.add(place);
         }
       // A package installed while the build ran, which it may have looked for.
@@ -329,7 +352,7 @@ export class MemberLinkWatch {
           !isHidden(entry) &&
           raced(entry)
         )
-          this.topology.onArrived(entry);
+          arrive(entry);
     }
     // One waited for before is told when it moves.
     for (const { path: place, target, whole } of nearer)
@@ -455,6 +478,24 @@ export class MemberLinkWatch {
    * directory, and only a manifest decides by its content.
    */
   private stand(location: string, since: number = Date.now()): void {
+    const directories = this.enter(location);
+    const moved = (place: string): boolean => {
+      const changedAt = WatchFileSnapshot.changedAt(
+        WatchFileSnapshot.stat(place),
+      );
+      return changedAt !== undefined && !changedBeforeRead(changedAt, since);
+    };
+    if (
+      directories.some(
+        (directory) =>
+          moved(directory) || moved(path.join(directory, "package.json")),
+      )
+    )
+      this.topology.onArrived(location);
+  }
+
+  /** Have a package heard inside, and answer its directories. */
+  private enter(location: string): readonly string[] {
     const directories: string[] = [];
     const pending = [location];
     for (
@@ -480,19 +521,7 @@ export class MemberLinkWatch {
           pending.push(path.join(directory, entry.name));
     }
     this.topology.onStanding(directories);
-    const moved = (place: string): boolean => {
-      const changedAt = WatchFileSnapshot.changedAt(
-        WatchFileSnapshot.stat(place),
-      );
-      return changedAt !== undefined && !changedBeforeRead(changedAt, since);
-    };
-    if (
-      directories.some(
-        (directory) =>
-          moved(directory) || moved(path.join(directory, "package.json")),
-      )
-    )
-      this.topology.onArrived(location);
+    return directories;
   }
 
   /**
