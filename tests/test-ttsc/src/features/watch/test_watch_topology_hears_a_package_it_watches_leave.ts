@@ -23,10 +23,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Watch a project whose import finds no package, under the rules of both
  *    platforms that watch one directory at a time.
  * 2. Install the package, as a directory and as a link to one, and report a build
- *    that began before the install could be told from it: the topology keeps its
- *    own watch in the package.
- * 3. Remove the package's directory and tell only the watches opened on it, by
- *    its name: one build starts.
+ *    that began before the install could be told from it: the topology keeps
+ *    its own watch in the package.
+ * 3. Remove the package's directory and tell only the watches opened on it, by its
+ *    name: one build starts.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology, trace reader and places act on real directories; the compiler's answers and the watch events are authored, and the events arrive only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations The import ended at a file that is gone, so exactly one build is due.
