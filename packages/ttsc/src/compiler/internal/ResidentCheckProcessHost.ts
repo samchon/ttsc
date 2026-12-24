@@ -558,8 +558,10 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
     ...(value.answersCandidates === true
       ? { answersCandidates: true as const }
       : {}),
+    ...(value.answersLeave === true ? { answersLeave: true as const } : {}),
     ...(value.answersLookups === true ? { answersLookups: true as const } : {}),
     ...(value.declined === true ? { declined: true as const } : {}),
+    ...(typeof value.left === "string" ? { left: value.left } : {}),
     ...(isRecord(value.lookups) &&
     isTextList(value.lookups.files) &&
     isTextList(value.lookups.lines)

@@ -71,6 +71,12 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * Each cycle proves the installed compiler first, and another one resets the
  * session (samchon/ttsc#2729).
  *
+ * That host ends when no cycle came for five minutes after its last one, so an
+ * idle watch does not keep a Program (samchon/ttsc#2893). It leaves upstream's
+ * incremental state, which the session holds as text. The next cycle that needs
+ * the compiler starts another host with it, which loads the disk as it is and
+ * checks and writes what moved since. A host that cannot leave a state stays.
+ *
  * The watch launcher must serialize cycles and use reload when invocation
  * selection or startup environment changes. A session does not independently
  * compare every option/environment field before reusing its cached context.
@@ -86,7 +92,7 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * @evidence contracts/portability.md#os-neutral-implementation Native filesystem checks, cache touch helpers and child creation retain selected binary paths and delegated executable/argv/environment handling. BuildExecution owns native discovery and path normalization; initial capture forwards its snapshot without native operations and warm comparison preserves physical and declared representations.
  * @evidence contracts/performance.md#efficient-algorithms Per-cycle planning and key serialization process configured entries. Standalone entries accumulate buffered edits, while the shared host consumes one normalized request directly. Startup environment construction runs when a process is acquired. Sorting/comparison bytes, native cache observations, subscribed input discovery and delegated checks add work. Warm source-only edits skip native project-input discovery and publication. Accumulated output can repeatedly copy earlier phase text.
  * @evidence contracts/performance.md#reuse-equivalent-work Process keys include binary/name/argv/compiler payload, while stable invocation context and reload guard the remaining startup inputs. Resident check hosts serve both analysis and emitting watch cycles, and upstream incremental state (`check.tsbuildinfo` / `emit.tsbuildinfo`) carries direct TypeScript-Go checks and emits across cycles. Accepted snapshots serve warm topology comparison only after watch registration completes and are reused without rediscovery across pure source edits. Emitting transform hosts reuse descriptor and plugin selection; one that declares `residentBuild` also keeps its process, and any other loads a fresh native Program.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Upstream incremental build info (`check.tsbuildinfo` / `emit.tsbuildinfo`) lives in one session-allocated directory under the OS temporary root, removed by reset, dispose and close only while its captured identity still holds; a killed process leaves it to the OS temporary root. Initial capture closes over the session and caller for its build; warm handoff retains the previous and next snapshots until successful registration replaces the accepted population, while rejection preserves it. Reset clears active maps, execution, snapshots and private build info while retiring children and join promises remain separately retained. Unknown joins retain rejection and prevent replacement; delegated termination is not descendant settlement. Stable options bound active process keys by configured checks, and gathered pending paths collapse into an invalidation past a fixed count, but repeated disposal chains have no independent historical ceiling.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One cancelable idle period ends the compiler host and keeps one text of its state until the next host takes it or a reset drops it. Upstream incremental build info (`check.tsbuildinfo` / `emit.tsbuildinfo`) lives in one session-allocated directory under the OS temporary root, removed by reset, dispose and close only while its captured identity still holds; a killed process leaves it to the OS temporary root. Initial capture closes over the session and caller for its build; warm handoff retains the previous and next snapshots until successful registration replaces the accepted population, while rejection preserves it. Reset clears active maps, execution, snapshots and private build info while retiring children and join promises remain separately retained. Unknown joins retain rejection and prevent replacement; delegated termination is not descendant settlement. Stable options bound active process keys by configured checks, and gathered pending paths collapse into an invalidation past a fixed count, but repeated disposal chains have no independent historical ceiling.
  */
 export class ResidentCheckWatchSession {
   private execution:
@@ -107,6 +113,18 @@ export class ResidentCheckWatchSession {
 
   /** False once a compiler host declined, or ended before its first answer. */
   private compilerHostServes = true;
+
+  /** The compiler host, once it said that it can leave its state. */
+  private leavingHost: ResidentCheckProcessPool.Process | undefined;
+
+  /** What the last compiler host left for the next one of its identity. */
+  private left: { key: string; state: string } | undefined;
+
+  /** Cancels the compiler host's idle period, begun as the last cycle ended. */
+  private wake: (() => void) | undefined;
+
+  /** The end of a compiler host that leaves now. It never rejects. */
+  private leaving: Promise<void> | undefined;
 
   /** What decided the selected execution's compiler. */
   private compilerInputs = new CompilerInputs();
@@ -195,10 +213,20 @@ export class ResidentCheckWatchSession {
    *   process. Any other host gets a dedicated process, which the pool starts
    *   too; without a pool the session starts it itself.
    * @param edges Answers in place of the programs every cycle would start.
+   * @param delay Calls `end` once after the idle period, unless the returned
+   *   function cancels it. Node's timer by default, which keeps no process
+   *   alive.
    */
   public constructor(
     private readonly pool?: ResidentCheckProcessPool,
     private readonly edges?: BuildEdges,
+    private readonly delay: (
+      end: () => void,
+      milliseconds: number,
+    ) => () => void = (end, milliseconds) => {
+      const timer = setTimeout(end, milliseconds).unref();
+      return () => clearTimeout(timer);
+    },
   ) {}
 
   /**
@@ -219,7 +247,8 @@ export class ResidentCheckWatchSession {
    * completion boundary. A cycle in which only a delegated workspace project
    * changed reuses the root project's own result and runs only the delegated
    * checks, as long as the root's outputs are current, the way tsc's watch does
-   * no work for a project none of whose inputs changed.
+   * no work for a project none of whose inputs changed. A cycle that arrives
+   * while the compiler host leaves waits for the end of that process.
    *
    * @evidence contracts/common.md#principled-implementation Analysis and emitting cycles share one-shot diagnostic/failure policy: check-stage sidecars stay resident on both lanes, direct `tsgo` checks and emits use private upstream build info, only an emitting transform host without `residentBuild` loads a fresh native Program, and reload, missing binaries and changed normalized dependency topology cold-resolve the next execution.
    * @evidence contracts/common.md#clear-and-simple-design The cycle separates setup/reuse, topology refresh, ordered checks and final diagnostics/timing, delegating each phase to its owning shared operation.
@@ -233,6 +262,24 @@ export class ResidentCheckWatchSession {
   public async run(
     options: RunBuildOptions,
     change: ResidentCheckWatchChange = {},
+  ): Promise<TtscBuildResult> {
+    this.wake?.();
+    if (this.leaving !== undefined) {
+      const generation = this.generation;
+      await this.leaving;
+      this.assertOpen(generation);
+    }
+    try {
+      return await this.runPublished(options, change);
+    } finally {
+      this.restLater();
+    }
+  }
+
+  /** Run one cycle and watch the workspace inputs it consulted. */
+  private async runPublished(
+    options: RunBuildOptions,
+    change: ResidentCheckWatchChange,
   ): Promise<TtscBuildResult> {
     // The checks and the emit's transform plan each publish what they
     // consulted; the cycle watches all of it.
@@ -923,7 +970,10 @@ export class ResidentCheckWatchSession {
     this.pendingChanges.clear();
     this.joining.forget();
     this.emitHostKey = undefined;
+    this.wake?.();
     this.compilerHostKey = undefined;
+    this.leavingHost = undefined;
+    this.left = undefined;
     this.compilerHostServes = true;
     this.execution = undefined;
     this.binaries.clear();
@@ -1319,6 +1369,9 @@ export class ResidentCheckWatchSession {
    * is not asked about. A host that declined, or that ended before its first
    * answer, would do so again, so no other one starts before the next reset.
    * One that ended later is replaced in the next cycle.
+   *
+   * The first request of a host that follows one which left carries that one's
+   * state. The host loads the disk, so no change of the time between is told.
    */
   private async runResidentCompile(
     command: Parameters<NonNullable<RunBuildOptions["residentCompile"]>>[0],
@@ -1328,9 +1381,10 @@ export class ResidentCheckWatchSession {
     const { binary, gitHead, version } = execution.tsgo;
     if (!this.compilerHostServes || gitHead === undefined) return undefined;
     const key = `compile\0${JSON.stringify(command.args)}\0${command.cwd}`;
+    const left = this.left?.key === key ? this.left.state : undefined;
     if (key !== this.compilerHostKey) this.retireCompilerHost();
     let host = this.processes.get(key);
-    const first = host === undefined;
+    const first = host === undefined && left === undefined;
     if (host === undefined) {
       const helper = resolveBinary({ env: command.env });
       if (helper === null) return undefined;
@@ -1355,7 +1409,10 @@ export class ResidentCheckWatchSession {
               this.pendingChanges,
               COMPILER_HOST_ENTRY,
             )
-          : {},
+          : // An empty state says that the project keeps it itself.
+            left
+            ? { state: left }
+            : {},
       );
     } catch {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
@@ -1387,7 +1444,49 @@ export class ResidentCheckWatchSession {
     if (reply.answersCandidates === true)
       this.textHosts.set(host, COMPILER_HOST_ENTRY);
     if (reply.answersLookups === true) this.tellsLookups(host);
+    this.leavingHost = reply.answersLeave === true ? host : undefined;
     return reply;
+  }
+
+  /** Begin the idle period of a compiler host that can leave its state. */
+  private restLater(): void {
+    const key = this.compilerHostKey;
+    const host = this.leavingHost;
+    if (key === undefined || host === undefined) return;
+    if (this.processes.get(key) !== host) return;
+    this.wake = this.delay(() => {
+      this.leaving = this.leave(key, host).finally(() => {
+        this.leaving = undefined;
+      });
+    }, COMPILER_HOST_IDLE_MS);
+  }
+
+  /**
+   * Have the idle compiler host leave its state and end. One that says it has
+   * to stay does, until the next cycle's idle period. One whose transport fails
+   * leaves nothing, so its successor checks and writes every file.
+   */
+  private async leave(
+    key: string,
+    host: ResidentCheckProcessPool.Process,
+  ): Promise<void> {
+    const state = await host.request({ leave: true }).then(
+      ({ left }) => left,
+      () => null,
+    );
+    // A reset ended the host meanwhile, and nothing it left counts any more.
+    if (this.processes.get(key) !== host) return;
+    if (process.env.TTSC_WATCH_DEBUG_INPUTS)
+      process.stdout.write(
+        `[ttsc:debug] resident rest ${JSON.stringify({
+          left: state?.length ?? null,
+          stays: state === undefined,
+        })}\n`,
+      );
+    if (state === undefined) return;
+    this.retireCompilerHost();
+    if (state !== null) this.left = { key, state };
+    await host.waitForExit().catch(() => {});
   }
 
   /** Take the host that answered last as the first to ask for its lookups. */
@@ -1409,10 +1508,15 @@ export class ResidentCheckWatchSession {
     );
   }
 
-  /** End the compiler host, whose state no longer describes the outputs. */
+  /**
+   * End the compiler host, whose state no longer describes the outputs, and
+   * drop what an earlier one left.
+   */
   private retireCompilerHost(): void {
     const key = this.compilerHostKey;
     this.compilerHostKey = undefined;
+    this.leavingHost = undefined;
+    this.left = undefined;
     this.pendingChanges.delete(COMPILER_HOST_ENTRY);
     const host = key === undefined ? undefined : this.processes.get(key);
     if (host === undefined) return;
@@ -1577,6 +1681,12 @@ const EMIT_HOST_ENTRY = -2;
 
 /** Pending-change slot of the host that stands for the installed compiler. */
 const COMPILER_HOST_ENTRY = -3;
+
+/**
+ * How long no cycle has to come before the compiler host leaves. Its successor
+ * loads the Program again, so it has to be longer than a pause between edits.
+ */
+const COMPILER_HOST_IDLE_MS = 5 * 60_000;
 
 /** How a cycle runs its shared transform host. */
 type TransformHostPlan = {

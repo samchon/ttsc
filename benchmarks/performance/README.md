@@ -54,6 +54,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `launch` | `ttsc --noEmit`, `ttsc` and `ttsx`, without a plugin and with `@ttsc/strip`: empty cache, nothing changed, one file edited |
 | `lint` | `ttsc check` with the lint rules of the evidence template, and `ttsc format` |
 | `watch` | `ttsc --watch --noEmit`, without a plugin and with `@ttsc/lint`: first report, edits, and the memory at the peaks and at rest |
+| `watch-rest` | The same without a plugin after five idle minutes: memory, next edit |
 | `bundler` | A build and a watch session of Rollup, webpack and Rspack with `@ttsc/unplugin` |
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |

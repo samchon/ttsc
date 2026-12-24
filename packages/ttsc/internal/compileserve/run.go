@@ -32,6 +32,12 @@ type request struct {
   // Lookups asks, in place of a compile, where the compiler looks for what the
   // held Program could not resolve (samchon/ttsc#2895).
   Lookups bool `json:"lookups,omitempty"`
+  // Leave asks, in place of a compile, for what the next process needs to go on
+  // from the held state, so that this one can end (samchon/ttsc#2893).
+  Leave bool `json:"leave,omitempty"`
+  // State is what a process of the same command answered to Leave. Only the
+  // first compile takes it.
+  State string `json:"state,omitempty"`
 }
 
 // telemetry says how the resident Program served the cycle.
@@ -62,6 +68,11 @@ type response struct {
   AnswersLookups bool `json:"answersLookups,omitempty"`
   // Lookups answers Lookups. A host that holds no Program leaves it out.
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
+  // AnswersLeave tells the launcher that it may ask to Leave.
+  AnswersLeave bool `json:"answersLeave,omitempty"`
+  // Left answers Leave with the state for the next process. It is empty when the
+  // project keeps that state itself, and left out when this process has to stay.
+  Left *string `json:"left,omitempty"`
   // ProgramFiles names the files of a Program that was loaded. An update keeps
   // them, so its answer has ProgramFilesUnchanged instead.
   ProgramFiles          []string `json:"programFiles,omitempty"`
@@ -93,9 +104,10 @@ type state struct {
 // commit, and so is a command it cannot answer as the compiler would. A request
 // with candidates compiles nothing and compares the held texts of those paths
 // with the disk. One with lookups compiles nothing either and says where the
-// compiler looks for what the last compile left unresolved. Exit status 2
-// reports wrong arguments or a failed stream; a failed compile travels in its
-// answer.
+// compiler looks for what the last compile left unresolved. One with leave
+// answers the held state, which the first compile of another process takes, so
+// that this one can end. Exit status 2 reports wrong arguments or a failed
+// stream; a failed compile travels in its answer.
 //
 // @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
 // @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
@@ -233,8 +245,12 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   if asked.Lookups {
     return response{AnswersLookups: true, Lookups: s.lookups()}
   }
+  if asked.Leave {
+    return response{AnswersLeave: true, Left: s.leave()}
+  }
   if s.compilation == nil {
     s.compilation = shimcompiler.NewResidentCompilation(s.options)
+    s.compilation.Resume(asked.State)
   }
   result := s.compilation.Compile(shimcompiler.ResidentChange{
     Paths:      asked.Changed,
@@ -256,6 +272,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     Stdout:                result.Output,
     AnswersCandidates:     true,
     AnswersLookups:        true,
+    AnswersLeave:          true,
     ProgramFiles:          result.ProgramFiles,
     ProgramFilesUnchanged: !result.Loaded && s.named,
     Telemetry: telemetry{
@@ -282,6 +299,18 @@ func (s *state) membership(candidates []string) string {
     }
   }
   return answer
+}
+
+// leave asks the held compilation for the state the next process goes on from,
+// or answers nothing when this process has to stay.
+func (s *state) leave() *string {
+  if s.compilation == nil {
+    return nil
+  }
+  if left, leaves := s.compilation.Leave(); leaves {
+    return &left
+  }
+  return nil
 }
 
 // lookups asks the held compilation what its Program left unresolved, or

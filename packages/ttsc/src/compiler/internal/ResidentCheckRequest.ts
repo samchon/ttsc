@@ -62,6 +62,20 @@ export interface ResidentCheckRequest {
   lookups?: true;
 
   /**
+   * Ask, instead of checking, for what the next process of the same command
+   * needs to go on from here, so that this one can end (samchon/ttsc#2893). The
+   * reply carries `left`, or nothing when the host has to stay. Sent only to a
+   * host whose reply had `answersLeave`.
+   */
+  leave?: true;
+
+  /**
+   * What an earlier process of the same command left. Only the first check of a
+   * process takes it, and then does what moved since.
+   */
+  state?: string;
+
+  /**
    * The `check` argv, without its subcommand, of the project this request
    * checks, sent only to a host that declares `residentCheckProjects`. Each
    * distinct argv names one project with its own resident state; absent names

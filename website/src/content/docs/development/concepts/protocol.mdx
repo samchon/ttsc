@@ -334,6 +334,18 @@ After a build, the watch also needs the paths where an unresolved import could a
 
 `lines` holds what `--traceResolution` prints in English for these imports, and the errors about references that name no file. `files` holds the files outside the Program that such an import resolves to by now. A host without a Program leaves `lookups` out. The watch then runs the compiler with `--listFilesOnly --traceResolution`, which loads the whole Program a second time.
 
+ttsc's own compile host answers where the installed compiler checks or emits by itself. It sets `"answersLeave": true` in its replies. When no cycle came for five minutes, the watch asks it to leave its state and ends the process:
+
+```json
+{ "leave": true }
+```
+
+```json
+{ "answersLeave": true, "left": "{\"version\":\"7.1.2\",…}" }
+```
+
+`left` is the text of the build info that `tsc --incremental` would write. The first request of the next host carries it as `state`, whatever changed meanwhile. That host loads the disk as it is, then checks and writes only what moved since. `left` is empty for a project that keeps its own build info on disk. A host leaves it out when no state can say what it wrote, as after a refused write. It then keeps its Program and the watch does not end it. The watch gives a state only to a host with the same compiler and arguments. Plugin hosts are not asked to leave.
+
 A host should re-check only the files an update affects, as `tsc --watch` does. ttsc's linked hosts wrap each generation in TypeScript-Go's incremental Program, created from the previous generation's wrapper, so files whose text, references and dependencies' declaration signatures are unchanged keep their semantic diagnostics, under the same invalidation `tsc --watch` applies. A save that leaves a file's text as parsed keeps the generation. An edit that moves imports rebuilds the Program, and a file added or removed reloads it. Either takes each file the previous generation parsed that still reads the same text under the same parse options, as `tsc --watch` takes them from its parse cache, and those files keep their semantic diagnostics. A generation asked again repeats its first answer. A host whose program hooks mutate the parsed ASTs takes no parsed file and recomputes every file.
 
 `typeScriptDiagnosticsReported` is optional. A host sets it only when `stderr` holds the loaded Program's complete TypeScript diagnostic batch, failing or not. The launcher then runs no independent recovery check after a failing reply. Omit it when the request failed before reporting a Program, for example on a load, config, or panic failure.
