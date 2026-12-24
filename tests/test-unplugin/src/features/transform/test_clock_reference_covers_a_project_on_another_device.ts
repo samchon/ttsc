@@ -28,7 +28,8 @@ import { observerWaves } from "../../internal/observerWaves";
  * content of every uncovered input on every delivery.
  *
  * 1. Observe the project through a view that reports it on its own device, mint,
- *    and expect an old input to be separable.
+ *    and expect an old input to be separable. Mint again in a later tick, and
+ *    expect the directory stamps of both devices to be admitted.
  * 2. Report the project on the temporary directory's device, and expect no probe
  *    in the installation. Withhold the installation, and expect no reference of
  *    the project's device.
@@ -38,7 +39,7 @@ import { observerWaves } from "../../internal/observerWaves";
  *    expect neither to act on them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production reference writer mints real probes in a real installation, observed through a view that only renumbers devices; the production sink and observer receive the probe's events.
- * @evidence contracts/testing.md#independent-expectations The renumbered devices fix which files a reference can cover, and the absence of the installation fixes that none can, without consulting the writer.
+ * @evidence contracts/testing.md#independent-expectations The renumbered devices fix which files a reference can cover, and the absence of the installation fixes that none can, without consulting the writer. The native device number and its successor name the two devices whose directories a probe moved.
  * @evidence contracts/testing.md#distinguishing-cases Another device, the same device, no installation, many projects, a directory that cannot be created and foreign names beside the probe are separate rows.
  * @evidence contracts/testing.md#execution-ownership Unit test: the writer, the sink and the observer run in process over a temporary project; no watcher, compiler or host runs.
  */
@@ -87,13 +88,17 @@ export async function test_clock_reference_covers_a_project_on_another_device():
   );
   refreshFilesystemClockReference(temporary, elsewhere, root);
   assert.equal(inputMetadataEvidence(input, elsewhere)?.separable, true);
+  // A later tick lets each probe directory show that an entry change moves it.
+  nextFilesystemTick();
   refreshFilesystemClockReference(temporary, elsewhere, root);
   assert.equal(inputMetadataEvidence(input, elsewhere)?.separable, true);
   assert.equal(fs.readdirSync(directory).length, 1, "one probe is kept");
   assert.equal(rootReads, 1, "a delivery's own root check is not repeated");
-  assert.ok(
-    filesystemListingDevices(elsewhere).size <= 2,
-    "a device is admitted at most once",
+  const native = fs.statSync(temporary, { bigint: true }).dev;
+  assert.deepEqual(
+    filesystemListingDevices(elsewhere),
+    new Set([native, native + 1n]),
+    "both probes admit their own device's directory stamps",
   );
 
   // 2. A project on the temporary directory's device writes nothing there.

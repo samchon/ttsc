@@ -234,7 +234,6 @@ export function test_cache_local_filesystem_views_isolate_failure_and_recovery()
     const initial = collect();
     assert.equal(initial.complete, true);
     assert.deepEqual(selectedReads, [path.join(overlayRoot, "src", "main.ts")]);
-    const steadyReads = selectedReads.length;
     const assets: Record<string, string> = {
       "generated/emitted.ts": "export const generated = 1;\n",
     };
@@ -247,11 +246,11 @@ export function test_cache_local_filesystem_views_isolate_failure_and_recovery()
     const ignored = collect();
     assert.equal(ignored.complete, true);
     assert.deepEqual(ignored.hashes, initial.hashes);
-    assert.ok(
-      selectedReads.length <= steadyReads,
+    assert.deepEqual(
+      selectedReads,
+      [path.join(overlayRoot, "src", "main.ts")],
       "forty irrelevant assets in each tree add no byte comparisons",
     );
-    assert.deepEqual(selectedReads, [path.join(overlayRoot, "src", "main.ts")]);
     const late = path.join(overlayRoot, "src", "late.ts");
     fs.writeFileSync(late, "export const late = 1;\n");
     const appeared = collect();
