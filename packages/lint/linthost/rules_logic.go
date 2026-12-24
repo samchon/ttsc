@@ -2,8 +2,8 @@
 // Problems" and "Suggestions" categories that catch logic errors rather than
 // style issues: redundant boolean casts, unsafe negations, loose equality,
 // NaN comparisons, constant conditions, and assignment-in-condition.
-// Boolean constructor calls require checker-owned binding identity; the
-// remaining rules operate on syntax.
+// A call of `Boolean` counts only where the name means the global function; the
+// rest is read from the syntax.
 package linthost
 
 import (
@@ -455,7 +455,7 @@ func isNegZero(node *shimast.Node) bool {
   if prefix == nil || prefix.Operator != shimast.KindMinusToken || prefix.Operand == nil {
     return false
   }
-  return numericLiteralText(prefix.Operand) == "0"
+  return numericLiteralText(stripParens(prefix.Operand)) == "0"
 }
 
 // noCondAssign: `if (a = b)` is almost always a typo for `if (a == b)`.
@@ -577,15 +577,29 @@ func (noConstantCondition) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  if isConstantExpression(ctx.File, test, true) {
+  if isConstantExpression(ctx, test, true) && !loopYields(node) {
     ctx.Report(test, "Unexpected constant condition.")
   }
+}
+
+// loopYields reports whether a turn of the loop hands control back to the caller
+// of the generator, which can then end it. The initializer of a `for` runs before
+// the turns.
+func loopYields(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindWhileStatement, shimast.KindDoStatement:
+    return subtreeContainsYield(node)
+  case shimast.KindForStatement:
+    loop := node.AsForStatement()
+    return subtreeContainsYield(loop.Condition) || subtreeContainsYield(loop.Incrementor) || subtreeContainsYield(loop.Statement)
+  }
+  return false
 }
 
 // isConstantExpression reports whether node always has the same value or, for a
 // condition, the same truthiness. An object is a new value each time, but it is
 // always truthy. This is ESLint's `isConstant`.
-func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, condition bool) bool {
+func isConstantExpression(ctx *Context, node *shimast.Node, condition bool) bool {
   node = stripParens(node)
   if node == nil {
     return false
@@ -607,6 +621,11 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
     return true
   case shimast.KindIdentifier:
     return readsUndefined(node)
+  case shimast.KindCallExpression:
+    arguments := node.Arguments()
+    return node.AsCallExpression().QuestionDotToken == nil &&
+      (len(arguments) == 0 || isConstantExpression(ctx, arguments[0], true)) &&
+      readsBareGlobal(ctx, node.Expression(), "Boolean")
   case
     shimast.KindObjectLiteralExpression,
     shimast.KindClassExpression,
@@ -620,7 +639,7 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
       if element.Kind == shimast.KindSpreadElement {
         element = element.AsSpreadElement().Expression
       }
-      if !isConstantExpression(file, element, false) {
+      if !isConstantExpression(ctx, element, false) {
         return false
       }
     }
@@ -628,7 +647,7 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
   case shimast.KindTemplateExpression:
     template := node.AsTemplateExpression()
     // A part with text of its own makes the whole string truthy.
-    hasText := len(nodeText(file, template.Head)) > len("`${")
+    hasText := len(nodeText(ctx.File, template.Head)) > len("`${")
     constant := true
     for index, child := range template.TemplateSpans.Nodes {
       span := child.AsTemplateSpan()
@@ -636,19 +655,19 @@ func isConstantExpression(file *shimast.SourceFile, node *shimast.Node, conditio
       if index == len(template.TemplateSpans.Nodes)-1 {
         delimiters = len("}`")
       }
-      hasText = hasText || len(nodeText(file, span.Literal)) > delimiters
-      constant = constant && isConstantExpression(file, span.Expression, false)
+      hasText = hasText || len(nodeText(ctx.File, span.Literal)) > delimiters
+      constant = constant && isConstantExpression(ctx, span.Expression, false)
     }
     return constant || condition && hasText
   case shimast.KindTypeOfExpression:
-    return condition || isConstantExpression(file, node.AsTypeOfExpression().Expression, false)
+    return condition || isConstantExpression(ctx, node.AsTypeOfExpression().Expression, false)
   case shimast.KindPrefixUnaryExpression:
     prefix := node.AsPrefixUnaryExpression()
-    return isConstantExpression(file, prefix.Operand, prefix.Operator == shimast.KindExclamationToken)
+    return isConstantExpression(ctx, prefix.Operand, prefix.Operator == shimast.KindExclamationToken)
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
-    left := func(condition bool) bool { return isConstantExpression(file, expr.Left, condition) }
-    right := func(condition bool) bool { return isConstantExpression(file, expr.Right, condition) }
+    left := func(condition bool) bool { return isConstantExpression(ctx, expr.Left, condition) }
+    right := func(condition bool) bool { return isConstantExpression(ctx, expr.Right, condition) }
     switch operator := expr.OperatorToken.Kind; operator {
     case shimast.KindCommaToken, shimast.KindEqualsToken:
       return right(condition)

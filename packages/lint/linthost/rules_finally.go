@@ -147,7 +147,7 @@ func (noUselessCatch) Check(ctx *Context, node *shimast.Node) {
   if throw == nil {
     return
   }
-  if identifierText(throw.Expression) != bindingName {
+  if identifierText(stripParens(throw.Expression)) != bindingName {
     return
   }
   // With a `finally` block the try statement still does work, so only the

@@ -225,8 +225,8 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
   for _, row := range []row{
     {"complexity", "function f() { " + paths + " } class A { static { " + paths + " } b = a" + repeat(" && a", 20) + "; }",
       []string{"Function has a complexity of 21.", "Class static block has a complexity of 21.", "Class field initializer has a complexity of 21."}},
-    {"prefer-destructuring", "const a = b.a; const c = b[0]; a = b.a; d.e = b[1];",
-      []string{"`const { a } = obj`", "`const [c] = arr`", "`({ a } = obj)`", "`[d.e] = arr`"}},
+    {"prefer-destructuring", "const a = b.a; const c = b[0]; a = b.a; d.e = b[1]; const f = b[3]; const g = b[4];",
+      []string{"`const { a } = obj`", "`const [c] = arr`", "`({ a } = obj)`", "`[, d.e] = arr`", "`const [, , , f] = arr`", "Use array destructuring."}},
   } {
     engine, err := newRuleSnapshotEngine(row.rule, nil)
     if err != nil {

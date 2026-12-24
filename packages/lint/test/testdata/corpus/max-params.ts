@@ -17,6 +17,15 @@ class Calculator {
   }
 }
 
+// Positive: a call through a function type reads the same.
+// expect: max-params error
+type Four = (a: number, b: number, c: number, d: number) => number;
+
+// Negative: no caller passes `this: void`.
+function receiverless(this: void, a: number, b: number, c: number): number {
+  return a + b + c;
+}
+
 // Negative: exactly three parameters is at the limit, not over it.
 function three(a: number, b: number, c: number): number {
   return a + b + c;
@@ -28,7 +37,8 @@ function noArgs(): number {
 }
 
 JSON.stringify({
-  four: four(1, 2, 3, 4),
+  four: (four satisfies Four)(1, 2, 3, 4),
+  receiverless: receiverless(1, 2, 3),
   fiveArrow: fiveArrow(1, 2, 3, 4, 5),
   combine: new Calculator().combine(1, 2, 3, 4),
   three: three(1, 2, 3),
