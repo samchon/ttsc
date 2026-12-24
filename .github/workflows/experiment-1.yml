@@ -1,0 +1,142 @@
+name: experiment-1
+
+# Temporary, not for merging. It runs only when a push changes this file.
+on:
+  push:
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-1.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  # Whether `ttsc --watch` hears everything on macOS without the fsevents
+  # package (#2962): the watch boundaries of the suite, and a project of 12,000
+  # files that gains directories in quick succession.
+  fallback:
+    name: watch without fsevents (${{ matrix.part }})
+    runs-on: macos-15
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [boundaries, population]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build --host
+      - name: Remove the fsevents package
+        run: |
+          rm -rf node_modules/.pnpm/fsevents@*
+          node -e 'const { createRequire } = require("node:module"); try { createRequire(process.cwd() + "/packages/ttsc/package.json")("fsevents"); } catch (error) { console.log(error.code); process.exit(0); } throw new Error("fsevents is still installed");'
+      - name: Write the probes
+        working-directory: tests/test-e2e/src
+        run: |
+          cat > experiment-entry.ts <<'EOF'
+          import path from "node:path";
+          import { OwnedE2eEntry } from "./batch/OwnedE2eEntry";
+
+          const result = await OwnedE2eEntry.run({
+            entry: path.join(import.meta.dirname, "experiment-watch.ts"),
+            args: process.argv.slice(2),
+          });
+          if (result.error) throw result.error;
+          process.exitCode = result.status ?? 1;
+          EOF
+          cat > experiment-watch.ts <<'EOF'
+          import fs from "node:fs";
+          import path from "node:path";
+          import { setTimeout as pause } from "node:timers/promises";
+          import util from "node:util";
+
+          import { test_watch_native_compiler_topology } from "./boundaries/test_watch_native_compiler_topology";
+          import { test_ttsc_watch_plugin_free_check_keeps_private_incremental_state } from "./features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state";
+          import { test_watch_topology_classifies_config_and_plugin_reload_inputs } from "./features/ttsc/watch/test_watch_topology_classifies_config_and_plugin_reload_inputs";
+          import { test_watch_topology_registers_physical_watch_paths } from "./features/ttsc/watch/test_watch_topology_registers_physical_watch_paths";
+          import { commonJsProject } from "./internal/ttsc/internal/plugin-corpus";
+          import { WatchSession } from "./internal/ttsc/internal/watch";
+
+          const boundaries: Array<() => unknown> = [
+            test_watch_native_compiler_topology,
+            () => test_watch_topology_classifies_config_and_plugin_reload_inputs(),
+            test_watch_topology_registers_physical_watch_paths,
+            test_ttsc_watch_plugin_free_check_keeps_private_incremental_state,
+          ];
+
+          /** 12,000 members, and 40 directories that appear while the watch runs. */
+          const population = async (): Promise<void> => {
+            const sources: Record<string, string> = {};
+            for (let index = 0; index < 12_000; ++index)
+              sources[`src/d${index % 300}/f${index}.ts`] = `export const v${index}: number = ${index};\n`;
+            const root = commonJsProject(sources, { compilerOptions: { noEmit: true } });
+            const session = new WatchSession(root, { args: ["--noEmit"] });
+            const errors = (): Set<string> => {
+              const text = session.transcript();
+              const cycle = text.slice(text.lastIndexOf("[ttsc] rebuilding at"));
+              return new Set([...cycle.matchAll(/(added\d+|f\d+)\.ts[^\n]*TS2322/g)].map((match) => match[1]!));
+            };
+            const expect = async (names: string[], what: string): Promise<void> => {
+              const started = performance.now();
+              while (names.some((name) => !errors().has(name))) {
+                session.assertRunning();
+                if (performance.now() - started > 60_000)
+                  throw new Error(`${what}: ${names.filter((name) => !errors().has(name))} unheard\n${session.transcript().slice(-4_000)}`);
+                await pause(50);
+              }
+              console.log(`${what}: heard after ${Math.round(performance.now() - started)} ms`);
+            };
+            try {
+              await session.waitForBuilds(1);
+              await session.waitForIdle();
+              const added: string[] = [];
+              for (let index = 0; index < 40; ++index) {
+                const directory = path.join(root, "src", `new${index}`, "deep");
+                fs.mkdirSync(directory, { recursive: true });
+                await pause(20);
+                fs.writeFileSync(path.join(directory, `added${index}.ts`), "export const text: number = 'text';\n");
+                added.push(`added${index}`);
+              }
+              await expect(added, "files in 40 new directories");
+              // Beyond the members that have a watch of their own.
+              for (const index of [0, 11_999]) {
+                fs.writeFileSync(path.join(root, `src/d${index % 300}/f${index}.ts`), "export const text: number = 'text';\n");
+                await expect([...added, `f${index}`], `an edit of file ${index}`);
+              }
+              if (/EMFILE|too many open files|watch error/.test(session.transcript()))
+                throw new Error(session.transcript().slice(0, 4_000));
+            } finally {
+              await session.close();
+            }
+          };
+
+          for (const run of process.argv[2] === "population" ? [population] : boundaries) {
+            const started = performance.now();
+            try {
+              await run();
+              console.log(`ok (${Math.round(performance.now() - started)} ms) ${run.name || run}`);
+            } catch (error) {
+              console.error(`failed ${run.name || run}`, util.inspect(error, { depth: Infinity }));
+              process.exitCode = 1;
+            }
+          }
+          EOF
+      - name: Watch without the package
+        working-directory: tests/test-e2e
+        run: |
+          ulimit -n
+          sysctl kern.maxfilesperproc
+          node --disable-warning=ExperimentalWarning --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-entry.ts ${{ matrix.part }}
