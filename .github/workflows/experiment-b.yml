@@ -7,8 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A group of its own, so that the round of the hanging launch runs on.
-  group: ${{ github.workflow }}-measure-${{ github.ref }}
+  # A group of its own, so that the earlier rounds run on.
+  group: ${{ github.workflow }}-repaired-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -21,18 +21,16 @@ jobs:
   # here, and a launch that is still there after a minute is looked into.
   hang:
     name: hang (${{ matrix.name }})
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: hung-1, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 1 }
-          - { name: hung-2, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 1 }
-          - { name: hung-3, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 2 }
-          - { name: base-1, commit: 9c05fc7a6af772d2498ca94dae651a95aed211b8, beside: 1 }
-          - { name: base-2, commit: 9c05fc7a6af772d2498ca94dae651a95aed211b8, beside: 2 }
+          # The pushed commit, with the repair.
+          - { name: repaired-1, commit: "", beside: 1 }
+          - { name: repaired-2, commit: "", beside: 1 }
+          - { name: repaired-3, commit: "", beside: 2 }
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ matrix.commit }}" }
@@ -208,65 +206,17 @@ jobs:
             if ! grep -q "$1.*: FAILED" "$RUNNER_TEMP/units.log"; then echo "=== PASSES WITHOUT ITS REPAIR: $1"; failed=1; fi
             git checkout --quiet HEAD -- packages
           }
-          build=packages/ttsc/src/compiler/internal/build
           watch=packages/ttsc/src/launcher/internal/watch
+          cases="a_waiting_build_continues_from_what_its_holder_left,member_link_watch_tells_a_link_moved_during_a_build_once,watch_topology_follows_links_after_it_applied_the_report"
+          echo "=== REPAIRED"
+          pnpm run test:units --include="$cases,member_link,waitforpluginbinary,sourcenativeretirement,watch_topology" || failed=1
 
-          git checkout 59f75edf6~1 -- $build/CompilerTraceObservations.ts $build/RuntimeBuildInputs.ts $build/RuntimeInputContents.ts
-          expect_failure runtimebuildinputs_refuses_every_request_it_cannot_prove
-          git checkout 59f75edf6~1 -- $build/CompilerTraceObservations.ts $build/RuntimeBuildInputs.ts $build/RuntimeInputContents.ts
-          expect_failure runtimeinputcontents_refuses_inputs_the_clock_cannot_order
-          git checkout 59f75edf6~1 -- packages/ttsc/src/plugin/internal/source/PluginContentIdentities.ts
-          expect_failure plugincontentidentities_orders_the_folders
-          sed -i 's/inPlace?.has(file) === true/false/; s/^    for (const file of unreported?.files ?? \[\])/    for (const file of [] as string[])/' $build/RuntimeInputContents.ts
-          sed -i "s/ || observations\[file\]?.fileExists === true//; s/^          if (typed.has(file))/          if (false)/" $build/CompilerTraceObservations.ts
-          git diff --stat
-          expect_failure refuse_a_manifest_that_left
-
-          git checkout 7479c8226~1 -- packages/ttsc/driver/resolutioninputs/recorder.cjs
-          expect_failure resolution_inputs_name_every_file
-
-          for name in watch_topology_hears_when_a_file_an_import_ended_at_goes the_same_places_whichever_compiler_answers unresolved_import_places_follow_the_compilers_trace; do
-            git checkout 8084d3395~1 -- packages/ttsc/src/compiler/internal/ResidentCheckLookups.ts $watch/UnresolvedImportPlace.ts $watch/UnresolvedImportWatch.ts $watch/WatchTopology.ts $watch/unresolvedImportPlaces.ts $watch/unresolvedImportsOf.ts
+          git checkout 8726c0409~1 -- packages/ttsc/src/plugin/internal/source/waitForPluginBinary.ts
+          expect_failure a_waiting_build_continues_from_what_its_holder_left
+          for name in member_link_watch_tells_a_link_moved_during_a_build_once watch_topology_follows_links_after_it_applied_the_report; do
+            git checkout 9b66b8064~1 -- $watch/MemberLinkWatch.ts
             expect_failure $name
           done
-
-          sed -i 's/setImmediate(() => this.followReportedMembers())/this.followReportedMembers()/' $watch/WatchTopology.ts
-          git diff --stat
-          expect_failure watch_topology_follows_links_after_it_applied_the_report
-          sed -i 's/startedAt === undefined ? undefined : { report, startedAt }/undefined/' $watch/WatchTopology.ts
-          git diff --stat
-          expect_failure imports_lost_since_a_build
-          for name in path_identity_is_the_same_with_and_without_entry_numbers filesystem_case_probe_stops_at_current_name_evidence; do
-            git checkout 1c52f9130~1 -- packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations.ts
-            expect_failure $name
-          done
-          exit $failed
-      # A probe that trusts an accepted spelling, and one that keeps the kind a
-      # listing showed, are the mistakes the identity case has to notice.
-      - name: Planted faults of the path identity
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          failed=0
-          probe=packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations.ts
-          sed -i 's/isSameEntry(found, operations.lstat(pathApi.join(directory, name)))/operations.lstat(pathApi.join(directory, name)) !== undefined/' $probe
-          git diff --stat -- $probe
-          if pnpm run test:units --include=path_identity_is_the_same_with_and_without_entry_numbers; then echo "=== THE PLANT IS NOT NOTICED"; failed=1; fi
-          git checkout --quiet HEAD -- packages
-          exit $failed
-      - uses: ./.github/actions/prepare-test-caches
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - name: The Go lookups with and without their repair
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          export CGO_ENABLED=0
-          failed=0
-          ask() { go -C packages/ttsc test -count=1 -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler -run AnImportWouldAppear; }
-          ask || failed=1
-          git checkout 8084d3395~1 -- packages/ttsc/bridge/compiler/unresolvedlookups.go
-          if ask; then echo "=== PASSES WITHOUT ITS REPAIR: the Go lookups"; failed=1; fi
-          git checkout --quiet HEAD -- packages
           exit $failed
       - name: The formatter's patch
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -277,6 +227,7 @@ jobs:
           git checkout -- .
   measure:
     name: measure (${{ matrix.runner }}, ${{ matrix.part }})
+    if: false
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
