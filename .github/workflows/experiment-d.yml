@@ -10,23 +10,20 @@ permissions:
   contents: read
 
 jobs:
-  # Whether the typia host still holds spans that dead rule Contexts left, what
-  # the repair costs in the first build and in an edit, and what the launcher
-  # keeps (#2903). Earlier jobs: runs 51542611473 and 51546208827 (the
-  # unrepaired state), 51554414463 (the repaired reader), 51570861457 (the
-  # edits, the threads of the launcher and the lock renewal of #2896) and
-  # 51581052507 (the size classes, the released rules on the new driver and who
-  # holds the launcher's text).
-  automovie:
-    name: automovie ${{ matrix.mode }} (${{ matrix.runner }})
+  # Which process holds the peak of a plain `ttsc`, and whether it follows the
+  # launcher's version or the project's directory (#2896). Earlier jobs: runs
+  # 51542611473 and 51546208827 (the unrepaired state of #2903), 51554414463
+  # (the repaired reader), 51570861457 (the edits, the launcher's threads and
+  # the lock renewal of #2896), 51581052507 (the size classes) and 51588834373
+  # (the Contexts in blocks, and their tests without the repair).
+  peaks:
+    name: peaks (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { mode: spread 5, runner: ubuntu-latest }
-          - { mode: rest 3, runner: ubuntu-latest }
+        runner: [ubuntu-latest, windows-2025]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -47,65 +44,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Before the build, so that a wrong probe costs none.
       - run: pnpm --dir benchmarks/performance run check
-      - run: go vet benchmarks/performance/src/experiment-d/spans.go
       - run: pnpm run build --host
       - working-directory: benchmarks/performance
-        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/automovie.ts ${{ matrix.mode }}
-
-  # The tests of the repair fail without each part of it.
-  contexts:
-    name: rule Contexts without their repair
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CGO_ENABLED: "0"
-      BINDING: packages/lint/linthost/rule_binding.go
-      BOUNDARIES: packages/lint/linthost/rules_boundaries.go
-      # The last commit before the repair.
-      BEFORE: 427095bb7
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version-file: packages/ttsc/go.mod
-          cache: false
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - run: pnpm install --frozen-lockfile
-      - name: Run the tests on the repair and on each fault
-        run: |
-          cp "$BINDING" "$RUNNER_TEMP/binding.go"
-          cp "$BOUNDARIES" "$RUNNER_TEMP/boundaries.go"
-          run() { go test -trimpath -count=1 -run '^(TestRuleContextsAreAllocatedInBlocks|TestBoundariesClassifiedFilesShareTheirElement)$' ./packages/lint/linthost > "$RUNNER_TEMP/log" 2>&1; }
-          refuse() {
-            echo "=== $1"
-            if cmp -s "$BINDING" "$RUNNER_TEMP/binding.go" && cmp -s "$BOUNDARIES" "$RUNNER_TEMP/boundaries.go"; then echo "the fault changed nothing"; exit 1; fi
-            if run; then echo "the tests accept it"; exit 1; fi
-            cat "$RUNNER_TEMP/log"
-            # A file that does not compile proves nothing.
-            grep -q -- "--- FAIL: $2" "$RUNNER_TEMP/log"
-            cp "$RUNNER_TEMP/binding.go" "$BINDING"
-            cp "$RUNNER_TEMP/boundaries.go" "$BOUNDARIES"
-          }
-          echo "=== repaired"
-          run || { cat "$RUNNER_TEMP/log"; exit 1; }
-          cat "$RUNNER_TEMP/log"
-          git show "$BEFORE:$BINDING" > "$BINDING"
-          refuse "one object for each Context, as before the repair" TestRuleContextsAreAllocatedInBlocks
-          git show "$BEFORE:$BOUNDARIES" > "$BOUNDARIES"
-          refuse "a copy of the element for each file, as before the repair" TestBoundariesClassifiedFilesShareTheirElement
-          sed -i 's/^const contextBlock = 16$/const contextBlock = 1/' "$BINDING"
-          refuse "blocks of one Context" TestRuleContextsAreAllocatedInBlocks
-          sed -i '/^  b\.block = b\.block\[1:\]$/d' "$BINDING"
-          refuse "one Context for several rules" TestRuleContextsAreAllocatedInBlocks
+        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/peaks.ts 30
