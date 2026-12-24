@@ -25,7 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. A second check that differs in any one part requests a cycle, and one that
  *    differs only in its files refreshes the watch alone.
  * 4. A part that may have missed a change withdraws the completeness of every
- *    later batch. Closing, waiting, the questions for a resident session and a
+ *    later batch, and the project is checked in every later cycle, also in one
+ *    without a change of it (samchon/ttsc#2991). Closing, waiting, the questions for a resident session and a
  *    terminal failure reach the part or the owner they are for. A session is
  *    asked nothing after a check that ran once in its place.
  *
@@ -385,7 +386,17 @@ function certainty(root: string): Rows {
         await later(watch);
         assert.equal(
           watch.take().find((line) => line.startsWith("a check")),
-          `a check ${JSON.stringify({ changed: ["index.ts"], ...(complete ? { complete } : {}) })}`,
+          `a check ${JSON.stringify(
+            complete
+              ? { changed: ["index.ts"], complete }
+              : { invalidate: true, changed: ["index.ts"] },
+          )}`,
+        );
+        await watch.cycle(["a"]);
+        assert.deepEqual(
+          watch.take().filter((line) => line.startsWith("a check")),
+          complete ? [] : ['a check {"invalidate":true}'],
+          "the old result stands only for a watch that missed nothing",
         );
       },
     ])
@@ -401,7 +412,7 @@ function certainty(root: string): Rows {
           await later(watch);
           assert.equal(
             watch.take().find((line) => line.startsWith("a check")),
-            'a check {"changed":["index.ts"]}',
+            'a check {"invalidate":true,"changed":["index.ts"]}',
           );
         },
       ],

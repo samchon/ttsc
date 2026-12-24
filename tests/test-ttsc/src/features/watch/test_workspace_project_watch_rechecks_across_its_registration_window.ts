@@ -19,7 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Register A with a second check that differs, then B with one that a change
  *    overtakes while it runs.
  * 2. Refuse C's first registration and require an error, a recheck next cycle and
- *    a second check once its watch registers.
+ *    a second check once its watch registers. A later cycle checks C again,
+ *    because its watch may have missed a change (samchon/ttsc#2991).
  * 3. Close with two failing topologies, then settle a cycle after close.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through its cycle hook, settle step and close with controllable check and topology operations, and compares the replayed results, callbacks and closing failure.
@@ -45,7 +46,7 @@ export async function test_workspace_project_watch_rechecks_across_its_registrat
       "b again\n",
       "b again\n",
     ],
-    [c]: ["c first\n", "c rechecked\n", "c rechecked\n"],
+    [c]: ["c first\n", "c rechecked\n", "c rechecked\n", "c later\n"],
   };
   const run = (options: RunBuildOptions): TtscBuildResult => {
     const target = options.tsconfig!;
@@ -152,8 +153,9 @@ export async function test_workspace_project_watch_rechecks_across_its_registrat
     "an identical check is quiet",
   );
 
-  // C's cycles did not reach B, so B registers anew beside C.
-  assert.equal(cycle([b, c]), `ttsc: ${b}\nb again\nttsc: ${c}\nc rechecked\n`);
+  // C's cycles did not reach B, so B registers anew beside C. The stored result
+  // of C never stands again after its watch refused.
+  assert.equal(cycle([b, c]), `ttsc: ${b}\nb again\nttsc: ${c}\nc later\n`);
   await watch.settle();
   topologies.get(b)!.closeFailure = new Error("b close");
   topologies.get(c)!.closeFailure = new Error("c close");

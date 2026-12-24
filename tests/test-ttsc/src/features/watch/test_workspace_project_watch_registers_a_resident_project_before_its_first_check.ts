@@ -268,7 +268,7 @@ export async function test_workspace_project_watch_registers_a_resident_project_
   await cycle([refused, failing]);
   assert.deepEqual(log(refused), [
     "refresh:false+reportFollows",
-    "run {}",
+    'run {"invalidate":true}',
     "read",
   ]);
   assert.deepEqual(errors, ["refused: listing refused"]);
@@ -303,7 +303,11 @@ export async function test_workspace_project_watch_registers_a_resident_project_
     log(refused).slice(10),
     recheck(
       refused,
-      { changed: [source(refused)], external: [source(refused)] },
+      {
+        invalidate: true,
+        changed: [source(refused)],
+        external: [source(refused)],
+      },
       0,
     ),
     "a recovered watch takes resident checks directly",

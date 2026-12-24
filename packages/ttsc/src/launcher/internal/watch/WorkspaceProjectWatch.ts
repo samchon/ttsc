@@ -26,6 +26,9 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * reports a change, and the result replays the configs it delegated so the
  * cycle reaches the same projects. Projects no cycle reaches are closed.
  *
+ * After an error of its watch, an edit of the project may go unreported. Every
+ * later cycle therefore checks that project again and loads its Program anew.
+ *
  * Delegated checks run either synchronously through `checks()` as a one-shot
  * check or asynchronously through `checksAsync()`, where each delegated project
  * retains its own `ResidentCheckWatchSession` across edits. Each project's
@@ -48,11 +51,11 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  *
  * @evidence contracts/common.md#principled-implementation Delegated configs come from the checks' own reports and each is checked through its own project options (sync one-shot or per-project resident session), so watch and one-shot report the same projects with the same output; reuse rests on each project's own topology notifications. A watch registered before a check observes every read the check makes, which is the consumer watch's own ordering.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds per-project results, delegations, resident sessions and topologies; createWorkspaceProjectChecks keeps queueing, cycle claims and output assembly for both lanes.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A project registered only after its check, or republished, is checked again instead of being assumed unchanged; a project whose watch cannot register is checked on every cycle.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A project registered only after its check, or republished, is checked again instead of being assumed unchanged; a project whose watch cannot register or reported an error is checked on every cycle.
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
  * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
- * @evidence contracts/performance.md#reuse-equivalent-work A stored result stands for a project until its own inputs change, which is the one-shot check's result for unchanged inputs. A resident check's reported Program files stand in for the topology's post-check listing.
+ * @evidence contracts/performance.md#reuse-equivalent-work A stored result stands for a project until its own inputs change or its watch may have missed a change, which is the one-shot check's result for unchanged inputs. A resident check's reported Program files stand in for the topology's post-check listing.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Results, delegations, resident sessions and topologies are held per reached project and released once no cycle reaches it; close awaits every topology's and resident session's closure.
  */
 export class WorkspaceProjectWatch {
@@ -93,7 +96,7 @@ export class WorkspaceProjectWatch {
    *   result and delegations of an unchanged one.
    * @evidence contracts/common.md#principled-implementation The shared queue claims each reached config once per cycle, and this owner decides only whether a project's stored result still stands.
    * @evidence contracts/common.md#clear-and-simple-design createWorkspaceProjectChecks owns queueing and output assembly for both lanes; this hook supplies only the per-project check.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A project without a stored result, or marked by its watch, is checked instead of replayed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A project without a stored result, marked by its watch, or whose watch may have missed a change, is checked instead of replayed.
    * @evidence contracts/common.md#meaningful-documentation The return description states when a project is checked and when it is replayed.
    * @evidence contracts/portability.md#os-neutral-implementation Configs are the native paths the checks report; the queue resolves the consumer natively.
    * @evidence contracts/performance.md#efficient-algorithms A replay costs one map lookup and one enqueue; only new or changed projects run a check.
@@ -318,7 +321,7 @@ export class WorkspaceProjectWatch {
       };
       this.units.set(config, unit);
     }
-    if (!unit.dirty && unit.result !== undefined) {
+    if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
@@ -371,7 +374,7 @@ export class WorkspaceProjectWatch {
       };
       this.units.set(config, unit);
     }
-    if (!unit.dirty && unit.result !== undefined) {
+    if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
@@ -875,6 +878,16 @@ export namespace WorkspaceProjectWatch {
       | "whenIdle"
     >;
   }
+}
+
+/**
+ * Whether a project's stored result still answers for it. A watch that lost
+ * something may leave an edit unreported, so its silence proves nothing.
+ */
+function stands(unit: Unit): unit is Unit & { result: TtscBuildResult } {
+  return (
+    !unit.dirty && !unit.pending.mayMissChanges && unit.result !== undefined
+  );
 }
 
 function sameStringList(

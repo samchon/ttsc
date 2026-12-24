@@ -9,8 +9,12 @@ import { type WatchInputChange } from "./watch/WatchInputChange";
  * Program without discarding the selected execution or restarting the sidecar.
  *
  * A batch whose every event named its path is `complete`: nothing else changed
- * since the previous batch. A watcher that failed may never report again, so
- * {@link lose} withdraws that certification for good.
+ * since the previous batch. A batch of a delegated project alone certifies that
+ * nothing the root project reads changed.
+ *
+ * A watcher that failed may never report again, so {@link lose} withdraws both
+ * certifications for good. Every later batch then asks for a whole Program
+ * load, because a host updates only the files a batch names.
  *
  * @evidence contracts/common.md#principled-implementation Two path sets preserve changed versus declared external inputs, while reload dominates and clears narrower state; program invalidation remains a separate supported signal.
  * @evidence contracts/common.md#clear-and-simple-design push folds event precedence and take transfers one deterministic batch then resets; callers own the scheduling and native path identity supplied here.
@@ -77,10 +81,10 @@ export class PendingResidentCheckWatchChanges {
 
   /**
    * Record that a delegated workspace project's own inputs changed. Alone, it
-   * certifies that nothing the root project reads did; any other event in the
-   * same cycle makes the cycle an ordinary one.
+   * certifies that nothing the root project reads did. Any other event in the
+   * same cycle, or an earlier {@link lose}, makes the cycle an ordinary one.
    *
-   * @evidence contracts/common.md#principled-implementation A delegated project's own watch reports it, so the root's inputs are known unchanged only while no root event joined the cycle.
+   * @evidence contracts/common.md#principled-implementation A delegated project's own watch reports it, so the root's inputs are known unchanged only while no root event joined the cycle and the root's watch lost nothing.
    * @evidence contracts/common.md#clear-and-simple-design One flag records the origin; take alone decides whether it stands.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Any root event, named or not, makes the cycle ordinary rather than trusting the delegated origin.
    * @evidence contracts/common.md#meaningful-documentation The comment states what the record certifies and what cancels it.
@@ -95,7 +99,7 @@ export class PendingResidentCheckWatchChanges {
 
   /**
    * Record that a watcher failed or a path cannot be watched, so later batches
-   * may miss a change.
+   * may miss a change. They certify nothing and ask for a whole Program load.
    *
    * @evidence contracts/common.md#principled-implementation Nothing proves that coverage returned, so the withdrawal lasts as long as the watch.
    * @evidence contracts/common.md#clear-and-simple-design One flag that take reads and never resets.
@@ -111,10 +115,27 @@ export class PendingResidentCheckWatchChanges {
   }
 
   /**
-   * Return everything accumulated since the last call, with paths sorted, and
-   * reset to empty.
+   * Whether {@link lose} was called, so that no result stands because nothing
+   * was reported.
    *
-   * @evidence contracts/common.md#principled-implementation Optional fields encode only present signals, sorted arrays transfer set contents, and resetting every flag/set makes the next batch independent.
+   * @evidence contracts/common.md#principled-implementation Silence means "unchanged" only for a watch that missed nothing.
+   * @evidence contracts/common.md#clear-and-simple-design It reads the flag that take reads.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer never returns to false.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what the answer forbids.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation It reads a flag without touching a path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One read.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller owns the result it keeps or drops.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is acquired.
+   */
+  public get mayMissChanges(): boolean {
+    return this.lost;
+  }
+
+  /**
+   * Return everything accumulated since the last call, with paths sorted, and
+   * reset to empty. Only a recorded loss outlasts the call.
+   *
+   * @evidence contracts/common.md#principled-implementation Optional fields encode only present signals, sorted arrays transfer set contents, and resetting every other flag/set makes the next batch independent. After a loss the batch invalidates the Program, since a host given only names keeps the old text of an edit nobody heard.
    * @evidence contracts/common.md#clear-and-simple-design Batch construction and complete state reset stay in the same synchronous operation, without exposing mutable sets to consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Absent fields remain omitted in this watch batch instead of using consumer-specific sentinels; the wire adapter separately selects protocol fields and handles coordinator-only reload.
    * @evidence contracts/common.md#meaningful-documentation The method documents deterministic path order and destructive drain semantics needed by callers.
@@ -125,9 +146,13 @@ export class PendingResidentCheckWatchChanges {
    */
   public take(): ResidentCheckWatchChange {
     const change: ResidentCheckWatchChange = {
-      ...(this.delegated && !this.root ? { delegated: true as const } : {}),
+      ...(this.delegated && !this.root && !this.lost
+        ? { delegated: true as const }
+        : {}),
       ...(this.reload ? { reload: true } : {}),
-      ...(this.invalidate ? { invalidate: true } : {}),
+      ...(this.invalidate || (this.lost && !this.reload)
+        ? { invalidate: true }
+        : {}),
       ...(this.changed.size === 0 ? {} : { changed: [...this.changed].sort() }),
       ...(this.external.size === 0
         ? {}
