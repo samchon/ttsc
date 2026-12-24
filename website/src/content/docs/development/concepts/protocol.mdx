@@ -332,7 +332,9 @@ After a build, the watch also needs the paths where an unresolved import could a
 }
 ```
 
-`lines` holds what `--traceResolution` prints in English for these imports, and the errors about references that name no file. `files` holds the files outside the Program that such an import resolves to by now. A host without a Program leaves `lookups` out. The watch then runs the compiler with `--listFilesOnly --traceResolution`, which loads the whole Program a second time.
+`lines` holds what `--traceResolution` prints in English for these imports, and the errors about references that name no file. An import that ended at a file the Program does not load counts too, such as a JavaScript file without declarations. `files` holds the files outside the Program that such an import resolves to by now. When it finds nothing any more, `files` holds the file it ended at.
+
+A host without a Program leaves `lookups` out. The watch then runs the compiler with `--listFilesOnly --traceResolution`, which loads the whole Program a second time. That run reports no missing `/// <reference path>`, so the watch takes those from the build's own report.
 
 ttsc's own compile host answers where the installed compiler checks or emits by itself. It sets `"answersLeave": true` in its replies. When no cycle came for five minutes, the watch asks it to leave its state and ends the process:
 

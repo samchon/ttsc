@@ -45,6 +45,8 @@ When a file appears or leaves, `@ttsc/lint` tells the watch from its loaded Prog
 
 When a build cannot resolve an import, watch asks the compiler where it looked and waits there, also outside the project directory, as `tsc --watch` does. Creating the missing file starts a build. If its directory is missing too, watch waits at the nearest directory that exists. A missing `node_modules` directory above the project is not waited for, and `ttsc --watch <file>` does not wait outside the project.
 
+An import can also end at a file the Program does not load, such as a JavaScript file without declarations. Watch then waits for its declarations, and deleting that file starts a build too.
+
 On Windows, input matching follows each directory's observed case policy, including when a directory is named `enabled` or `disabled` and Windows uses a non-English display language. If policy cannot be established, possible case aliases remain eligible for observation without merging their identities.
 
 Input decisions run on a separate thread so compiler listings, plugin content scans and filesystem case probes do not block the launcher's process retirement. Each build, including one that reuses unchanged project declarations, waits for its plugin and project-input baselines to be published before reading those inputs.
