@@ -178,15 +178,16 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         directory,
         ...(variant === "release" ? [release] : []),
       );
-      // An older pnpm cannot start the one that the clone names on Windows.
+      // An older pnpm cannot start the one that the clone names on every system.
+      // npx runs outside the clone, whose devEngines name another Node.
       const { packageManager } =
         TtscBenchmarkPerformancePackage.parseJsonRecord(
           fs.readFileSync(path.join(directory, "package.json"), "utf8"),
           "package.json of AutoMovie",
         );
       this.shell.shell(
-        `npx --yes ${this.shell.quote(String(packageManager))} install --no-frozen-lockfile`,
-        directory,
+        `npx --yes ${this.shell.quote(String(packageManager))} --dir ${variant} install --no-frozen-lockfile`,
+        this.root,
       );
       this.createState(variant);
     }
