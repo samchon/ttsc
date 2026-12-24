@@ -149,6 +149,7 @@ jobs:
           const cases: Record<string, () => unknown> = {
             "compiler-topology": test_watch_native_compiler_topology,
             "plugin-source": () => test_watch_topology_classifies_config_and_plugin_reload_inputs(),
+            "linked-root": () => test_watch_topology_classifies_config_and_plugin_reload_inputs(true),
             "directory-alias": test_watch_topology_registers_physical_watch_paths,
             "incremental-state": test_ttsc_watch_plugin_free_check_keeps_private_incremental_state,
           };
@@ -185,16 +186,4 @@ jobs:
           EOF
       - name: Watch without the package
         working-directory: tests/test-e2e
-        run: node --disable-warning=ExperimentalWarning --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-entry.ts compiler-topology plugin-source plugin-source plugin-source directory-alias incremental-state
-      # The case that hung in run 51642490834, with the stream on the disk's root
-      # it opened then. Its record tells whether that stream was the cause, so a
-      # failure here is a finding and leaves the job as it was.
-      - name: Control with the stream on the root of the disk
-        if: always()
-        continue-on-error: true
-        working-directory: tests/test-e2e
-        run: |
-          streams=../../packages/ttsc/lib/launcher/internal/watch/FseventsStreams.js
-          sed -i '' 's/!recursive &&/false \&\&/' "$streams"
-          grep -n 'false &&' "$streams"
-          node --disable-warning=ExperimentalWarning --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-entry.ts plugin-source plugin-source
+        run: node --disable-warning=ExperimentalWarning --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-entry.ts compiler-topology plugin-source plugin-source plugin-source linked-root directory-alias incremental-state
