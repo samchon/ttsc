@@ -1547,7 +1547,8 @@ func (p *Proxy) passUpstreamDiagnostics(env Envelope, body []byte) (func(), erro
 // An editor that compares paths takes both for one document and shows the later
 // publication alone, and one that compares text lists the file twice. Both
 // sources therefore share the address of ttsc. A spelling stays known once it
-// was seen, so that the last clearing of a deleted configuration still finds it.
+// was seen, so that the last clearing of a deleted configuration still finds it,
+// and writeProjectDiagnosticsIfCurrent moves it when the project's address does.
 func (p *Proxy) shownURILocked(uri string) string {
   if shown, known := p.upstreamSpellings[uri]; known {
     return shown
@@ -1717,6 +1718,14 @@ func (p *Proxy) writeProjectDiagnosticsIfCurrent(
   p.projectDiagnosticsURI = publication.URI
   p.projectDiagnostics = cachedDiagnostics{diagnostics: copyRawDiagnostics(rawDiagnostics)}
   if previousURI != publication.URI {
+    // The spellings upstream uses for this file lead to its present address. One
+    // of another file keeps its last address, for the clearing of a deleted one.
+    delete(p.upstreamSpellings, publication.URI)
+    for spelling, shown := range p.upstreamSpellings {
+      if namesSameFile(shown, publication.URI) {
+        p.upstreamSpellings[spelling] = publication.URI
+      }
+    }
     // What upstream published before this address was known moves to it.
     for uri, cached := range p.upstreamDiagnostics {
       if p.shownURILocked(uri) == uri {
