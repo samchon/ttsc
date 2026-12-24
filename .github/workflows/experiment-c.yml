@@ -629,13 +629,9 @@ env:
     );
 jobs:
   units:
-    name: units (${{ matrix.runner }}, ${{ matrix.guard }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-2025, ubuntu-latest, macos-15]
-        guard: [guarded, plain]
+    # Two machines differ by more than the guard costs, so one machine runs the
+    # cases both ways in turn. Linux and macOS showed no cost.
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -654,33 +650,33 @@ jobs:
         run: |
           fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
           exit $LASTEXITCODE
-      - name: All cases, twice
+      - name: All cases with the guard and without it
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
-          $plain = '${{ matrix.guard }}' -eq 'plain'
-          if ($plain) {
-            # The guard of time stays, because cases end its periods. The cases
-            # of the guard itself fail here, so only the time counts.
-            $file = 'tests/utils/src/internal/installUnitProcessGuard.cjs'
-            $text = Get-Content -Raw $file
-            foreach ($name in 'Listeners', 'Processes', 'Connections', 'Writes', 'Globals') {
-              $text = $text.Replace("`nguardUnit$name(", "`n(() => {})(")
-            }
-            $text = $text.Replace('of attempts)', 'of [])').Replace('refusals().length !== attempts.length', 'false')
-            $text | Set-Content $file
-            git diff --stat
+          # The guard of time stays in the plain rounds, because cases end its
+          # periods. The cases of the guard itself fail there, so only the time
+          # counts. The first round fills the caches.
+          $file = 'tests/utils/src/internal/installUnitProcessGuard.cjs'
+          $guarded = Get-Content -Raw $file
+          $plain = $guarded
+          foreach ($name in 'Listeners', 'Processes', 'Connections', 'Writes', 'Globals') {
+            $plain = $plain.Replace("`nguardUnit$name(", "`n(() => {})(")
           }
+          $plain = $plain.Replace('of attempts)', 'of [])').Replace('refusals().length !== attempts.length', 'false')
           $failed = 0
-          foreach ($round in 1, 2) {
+          foreach ($round in 'first', 'guarded', 'plain', 'plain', 'guarded', 'guarded', 'plain') {
+            $text = if ($round -eq 'plain') { $plain } else { $guarded }
+            $text | Set-Content -NoNewline $file
             $watch = [Diagnostics.Stopwatch]::StartNew()
             pnpm run test:units
-            if ($LASTEXITCODE -ne 0 -and !$plain) { $failed = 1 }
+            if ($LASTEXITCODE -ne 0 -and $round -ne 'plain') { $failed = 1 }
             "UNITS ROUND $round $($watch.Elapsed.TotalSeconds) s, exit $LASTEXITCODE"
           }
+          git checkout -- $file
           git status --short
           exit $failed
       - name: Planted cases
-        if: ${{ !cancelled() && matrix.guard == 'guarded' }}
+        if: ${{ !cancelled() }}
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           $folder = 'tests/test-ttsc/src/features/zzplant'
@@ -699,6 +695,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -707,21 +709,32 @@ jobs:
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
+      # go.work names modules of node_modules.
+      - run: pnpm install --frozen-lockfile
       - run: |
           $lsp = 'packages/ttsc/internal/lspserver'
           $serve = 'packages/ttsc/internal/compileserve'
-          go test -trimpath -count=1 -run 'TestLSPEditToTheTextOfTheFileIsAnswered$' "./$lsp"
-          "REPAIRED EDIT EXIT $LASTEXITCODE"
-          go test -trimpath -count=1 -run 'TestServeRestsTheIdleCompilation$' "./$serve"
-          "REPAIRED REST EXIT $LASTEXITCODE"
+          $script:wrong = 0
+          # Only the result line of the test itself counts. A failed setup or
+          # build prints none. A test that hangs is named among the running ones.
+          function Test-One($state, $test, $folder) {
+            $output = go test -trimpath -count=1 -v -timeout 120s -run "^$test`$" "./$folder" 2>&1 | Out-String
+            $output
+            $expected = if ($state -eq 'REPAIRED') { "--- PASS: $test " } else { "(--- FAIL: $test |running tests:\s+$test )" }
+            $met = $output -match $expected
+            if (!$met) { $script:wrong = 1 }
+            "$state $test, as expected: $met"
+          }
+          Test-One REPAIRED TestLSPEditToTheTextOfTheFileIsAnswered $lsp
+          Test-One REPAIRED TestServeRestsTheIdleCompilation $serve
           git checkout b9a7d608a^ -- "$lsp/lsp_document_lines.go" "$lsp/lsp_edit_builds_only_its_lines_test.go" "$lsp/lsp_proxy.go" "$lsp/lsp_saved_document.go"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           git checkout d4c3ddaff^ -- "$serve/run.go"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
           git status --short
-          go test -trimpath -count=1 -timeout 120s -run 'TestLSPEditToTheTextOfTheFileIsAnswered$' "./$lsp"
-          "UNREPAIRED EDIT EXIT $LASTEXITCODE"
-          go test -trimpath -count=1 -timeout 120s -run 'TestServeRestsTheIdleCompilation$' "./$serve"
-          "UNREPAIRED REST EXIT $LASTEXITCODE"
-          exit 0
+          Test-One UNREPAIRED TestLSPEditToTheTextOfTheFileIsAnswered $lsp
+          Test-One UNREPAIRED TestServeRestsTheIdleCompilation $serve
+          exit $script:wrong
   go:
     name: go (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -771,8 +784,6 @@ jobs:
           Remove-Item -Recurse packages/strip/zzplant, packages/strip/zzchange, zz-plant.mjs
           exit 0
       - name: The step, twice
-        env:
-          TTSC_CI_GO_CHECK: "1"
         run: |
           if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           $failed = 0
@@ -804,8 +815,6 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm run test:go:programs
-        env:
-          TTSC_CI_GO_CHECK: "1"
   types:
     runs-on: ubuntu-latest
     steps:

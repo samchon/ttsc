@@ -16,11 +16,11 @@ import (
 // public Report transport and builtin no-var over the unchanged var/void source,
 // without compiling a contributor host.
 //
-// 1. Load the original source with the in-process Program checker, and install
-//    the three contributors. The one without a name is refused.
-// 2. Enable the original Check-panicking, healthy and builtin rule identities.
-// 3. Require exactly three error findings and the authored callback messages.
-// 4. Disable only the bomb and require the other two findings to remain.
+//  1. Load the original source with the in-process Program checker, and install
+//     the three contributors. The one without a name is refused.
+//  2. Enable the original Check-panicking, healthy and builtin rule identities.
+//  3. Require exactly three error findings and the authored callback messages.
+//  4. Disable only the bomb and require the other two findings to remain.
 //
 // @evidence contracts/testing.md#behavioral-verification The installation rejects Name's metadata boom with its warning; Engine recovers check boom as an error while the public healthy contributor reports healthy contributor ran and builtin no-var reports on the original var/void source.
 // @evidence contracts/testing.md#independent-expectations Authored callbacks supply the literal panic and healthy messages; no-var rejects the original var declaration. Exactly three named errors, and two when the bomb is off, detect abortion or silent suppression.

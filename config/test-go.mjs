@@ -76,10 +76,12 @@ if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
 const report = createGoTestReport();
 const populations = mode === "vet" ? [] : [refuseUnlistedLintTests()];
-const guard = mode === "vet" ? [] : await prepareGoUnitGuard();
 // go-unit-guard/check refuses a test that replaces a package variable, and a
 // function of the system that the guard does not know.
-const check = process.env.TTSC_CI_GO_CHECK ? await prepareGoUnitCheck() : undefined;
+const [guard, check] = mode === "vet"
+  ? [[]]
+  : await Promise.all([prepareGoUnitGuard(), prepareGoUnitCheck()]);
+const checked = [];
 if (mode === "programs") populations.push(refuseSystemFiles());
 populations.push(await run([
   ...(mode === "programs" ? [] : firstParty),
@@ -103,6 +105,7 @@ if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/ttsc/bridge/compiler", "./..."],
   ["packages/ttsc/bridge/vfs", "./..."],
 ].map(([module, packages]) => run([packages], module))));
+populations.push(...await Promise.all(checked));
 const unplanned = report.finish();
 for (const failure of unplanned) console.error(failure);
 populations.push(unplanned.length ? 1 : 0);
@@ -230,10 +233,9 @@ async function run(packages, module) {
     if (sink !== undefined) fs.closeSync(sink);
   }
   const verdict = await exited;
-  if (!check) return verdict;
   // The tests just compiled what the check reads, so it takes that from Go's
-  // cache.
+  // cache. The next tests run beside it.
   const words = [...COMPILE.flags, ...packages];
-  const refused = await start(check, words, path.join(root, module ?? ""), "inherit").exited;
-  return verdict || refused;
+  checked.push(start(check, words, path.join(root, module ?? ""), "inherit").exited);
+  return verdict;
 }

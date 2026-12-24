@@ -7,8 +7,12 @@
 //   - A function of the system that the guard does not know. A test that calls it
 //     would pass the guard by.
 //
-// The arguments are those of `go list`. Its export data gives the types, so a
-// local variable that has the name of a package variable is no mistake.
+// The arguments are those of `go list`. The types decide, so a local variable
+// that has the name of a package variable is no mistake.
+//
+// The types of an import come from Go's export data, which the build of the tests
+// left in its cache. That build compiles a package without its tests only for
+// another one that imports it. So the check asks for no export data but those.
 package main
 
 import (
@@ -69,10 +73,9 @@ type listing struct {
   ImportPath string
   ForTest    string
   Dir        string
-  Export     string
   DepOnly    bool
-  Standard   bool
   GoFiles    []string
+  Imports    []string
   ImportMap  map[string]string
   Module     *struct{ GoVersion string }
 }
@@ -93,52 +96,109 @@ func main() {
 
 // run checks the named packages with their tests and returns every refusal once.
 func run(arguments []string) ([]string, error) {
-  command := exec.Command("go", append([]string{
-    "list", "-test", "-deps", "-export",
-    "-json=ImportPath,ForTest,Dir,Export,DepOnly,Standard,GoFiles,ImportMap,Module",
-  }, arguments...)...)
-  command.Stderr = os.Stderr
-  output, err := command.Output()
+  output, err := list(append([]string{
+    "-test", "-deps", "-json=ImportPath,ForTest,Dir,DepOnly,GoFiles,Imports,ImportMap,Module",
+  }, arguments...))
   if err != nil {
-    return nil, fmt.Errorf("go list: %w", err)
+    return nil, err
   }
-  exports, tested := map[string]string{}, map[string]bool{}
-  var named []listing
-  for decoder := json.NewDecoder(strings.NewReader(string(output))); ; {
+  packages, tested := map[string]listing{}, map[string]bool{}
+  // A group is a package with its tests, or one without any.
+  groups := map[string][]listing{}
+  for decoder := json.NewDecoder(strings.NewReader(output)); ; {
     var found listing
     if err := decoder.Decode(&found); errors.Is(err, io.EOF) {
       break
     } else if err != nil {
       return nil, fmt.Errorf("go list: %w", err)
     }
-    exports[found.ImportPath] = found.Export
+    packages[found.ImportPath] = found
     // Go generates the program that runs the tests of a package.
-    if !found.DepOnly && !strings.HasSuffix(found.ImportPath, ".test") {
-      named = append(named, found)
-      if found.ImportPath == found.ForTest+" ["+found.ForTest+".test]" {
-        tested[found.ForTest] = true
+    if found.DepOnly || strings.HasSuffix(found.ImportPath, ".test") {
+      continue
+    }
+    group := found.ImportPath
+    if found.ForTest != "" {
+      group = found.ForTest
+    }
+    groups[group] = append(groups[group], found)
+    if found.ImportPath == found.ForTest+" ["+found.ForTest+".test]" {
+      tested[found.ForTest] = true
+    }
+  }
+  imported := map[string]bool{}
+  var gather func(found listing)
+  gather = func(found listing) {
+    for _, path := range found.Imports {
+      if path == "unsafe" || path == "C" || imported[path] {
+        continue
+      }
+      imported[path] = true
+      if packages[path].ForTest != "" {
+        gather(packages[path])
       }
     }
   }
+  var work [][]listing
+  for name, group := range groups {
+    // A package with its tests holds all files of the package.
+    if tested[name] {
+      group = slices.DeleteFunc(group, func(found listing) bool { return found.ForTest == "" })
+    }
+    for _, found := range group {
+      gather(found)
+    }
+    work = append(work, group)
+  }
+  request := []string{"-export", "-f", "{{.ImportPath}}\t{{.Export}}"}
+  for _, argument := range arguments {
+    if strings.HasPrefix(argument, "-") {
+      request = append(request, argument)
+    }
+  }
+  var compiled []string
+  for path := range imported {
+    if packages[path].ForTest == "" {
+      compiled = append(compiled, path)
+    }
+  }
+  exports := map[string]string{}
+  // Windows limits the length of a command.
+  for paths := range slices.Chunk(compiled, 200) {
+    output, err := list(slices.Concat(request, paths))
+    if err != nil {
+      return nil, err
+    }
+    for line := range strings.Lines(output) {
+      path, export, _ := strings.Cut(strings.TrimSpace(line), "\t")
+      exports[path] = export
+    }
+  }
   files := token.NewFileSet()
-  refusals, failures := make([][]string, len(named)), make([]error, len(named))
+  refusals, failures := make([][]string, len(work)), make([]error, len(work))
   busy := make(chan struct{}, runtime.GOMAXPROCS(0))
   var wait sync.WaitGroup
-  for index, found := range named {
-    // A package with its tests holds all files of the package.
-    if tested[found.ImportPath] {
-      continue
-    }
+  for index, group := range work {
     wait.Go(func() {
       busy <- struct{}{}
       defer func() { <-busy }()
-      refusals[index], failures[index] = check(files, found, exports)
+      refusals[index], failures[index] = check(files, group, packages, exports)
     })
   }
   wait.Wait()
   all := slices.Concat(refusals...)
   slices.Sort(all)
   return slices.Compact(all), errors.Join(failures...)
+}
+
+func list(arguments []string) (string, error) {
+  command := exec.Command("go", append([]string{"list"}, arguments...)...)
+  command.Stderr = os.Stderr
+  output, err := command.Output()
+  if err != nil {
+    return "", fmt.Errorf("go list: %w", err)
+  }
+  return string(output), nil
 }
 
 // checked holds the types of one package and what was found in it.
@@ -153,7 +213,58 @@ type checked struct {
   refusals []string
 }
 
-func check(files *token.FileSet, found listing, exports map[string]string) ([]string, error) {
+// check returns the refusals of a package and its tests.
+func check(files *token.FileSet, group []listing, packages map[string]listing, exports map[string]string) ([]string, error) {
+  named := map[string]bool{}
+  for _, found := range group {
+    named[found.ImportPath] = true
+  }
+  var refusals []string
+  compiled := importer.ForCompiler(files, "gc", func(path string) (io.ReadCloser, error) {
+    if exports[path] == "" {
+      return nil, fmt.Errorf("no export data for %s", path)
+    }
+    return os.Open(exports[path])
+  })
+  // Go builds a package again for the tests of a package that it imports, and
+  // `go list` names both builds. The types of such a build come from its source.
+  sources := map[string]*types.Package{}
+  var load func(found listing) (*types.Package, error)
+  load = func(found listing) (*types.Package, error) {
+    if loaded := sources[found.ImportPath]; loaded != nil {
+      return loaded, nil
+    }
+    refused, loaded, err := inspect(files, found, named[found.ImportPath], importing(func(path string) (*types.Package, error) {
+      if mapped, exists := found.ImportMap[path]; exists {
+        path = mapped
+      }
+      if packages[path].ForTest != "" {
+        return load(packages[path])
+      }
+      return compiled.Import(path)
+    }))
+    if err != nil {
+      return nil, err
+    }
+    sources[found.ImportPath] = loaded
+    refusals = append(refusals, refused...)
+    return loaded, nil
+  }
+  for _, found := range group {
+    if _, err := load(found); err != nil {
+      return nil, err
+    }
+  }
+  return refusals, nil
+}
+
+// importing is a types.Importer.
+type importing func(path string) (*types.Package, error)
+
+func (f importing) Import(path string) (*types.Package, error) { return f(path) }
+
+// inspect gives the types of one package, and its refusals if it is a named one.
+func inspect(files *token.FileSet, found listing, named bool, imports types.Importer) ([]string, *types.Package, error) {
   c := &checked{
     files: files,
     types: &types.Info{
@@ -172,7 +283,7 @@ func check(files *token.FileSet, found listing, exports map[string]string) ([]st
     }
     source, err := parser.ParseFile(files, name, nil, parser.ParseComments|parser.SkipObjectResolution)
     if err != nil {
-      return nil, err
+      return nil, nil, err
     }
     sources = append(sources, source)
     // A package of test helpers names package testing in files of any name.
@@ -181,22 +292,20 @@ func check(files *token.FileSet, found listing, exports map[string]string) ([]st
     })
   }
   configuration := types.Config{
-    Importer: importer.ForCompiler(files, "gc", func(path string) (io.ReadCloser, error) {
-      if mapped, exists := found.ImportMap[path]; exists {
-        path = mapped
-      }
-      if exports[path] == "" {
-        return nil, fmt.Errorf("no export data for %s", path)
-      }
-      return os.Open(exports[path])
-    }),
-    Sizes: types.SizesFor("gc", runtime.GOARCH),
+    Importer: imports,
+    Sizes:    types.SizesFor("gc", runtime.GOARCH),
   }
   if found.Module != nil && found.Module.GoVersion != "" {
     configuration.GoVersion = "go" + found.Module.GoVersion
   }
-  if _, err := configuration.Check(found.ImportPath, files, sources, c.types); err != nil {
-    return nil, fmt.Errorf("%s: %w", found.ImportPath, err)
+  // The name of a build for a test is the path, a space and the test.
+  path, _, _ := strings.Cut(found.ImportPath, " ")
+  loaded, err := configuration.Check(path, files, sources, c.types)
+  if err != nil {
+    return nil, nil, fmt.Errorf("%s: %w", found.ImportPath, err)
+  }
+  if !named {
+    return nil, loaded, nil
   }
   var tests []*ast.File
   for _, source := range sources {
@@ -210,7 +319,7 @@ func check(files *token.FileSet, found listing, exports map[string]string) ([]st
   for _, source := range tests {
     c.writes(source)
   }
-  return c.refusals, nil
+  return c.refusals, loaded, nil
 }
 
 func (c *checked) refuse(place token.Pos, format string, values ...any) {
