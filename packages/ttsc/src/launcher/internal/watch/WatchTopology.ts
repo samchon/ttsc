@@ -76,6 +76,7 @@ import { readReferencedProjects } from "./readReferencedProjects";
 import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHoldInputs";
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
+import { reportedLookups } from "./reportedLookups";
 import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
@@ -331,7 +332,7 @@ export class WatchTopology {
    */
   private readonly heldCases = new Map<string, boolean>();
   private heldDirectories:
-    | { files: ReadonlyMap<string, string>; paths: ReadonlySet<string> }
+    | { holders: ReadonlySet<string>; paths: ReadonlySet<string> }
     | undefined;
   /**
    * Whether a directory above a member may have been replaced since the
@@ -487,11 +488,22 @@ export class WatchTopology {
   /** What the last build reported, until the silent imports join it. */
   private reportedImports: string | undefined;
 
+  /** What the last build reported, for the question to the compiler. */
+  private unresolvedReport = "";
+
   /** The packages the installed members can look for. */
   private readonly installedNames = new InstalledNames();
 
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
+
+  /**
+   * A report whose members' links wait to be followed
+   * (`followReportedMembers`), with the start of the earliest build among them.
+   */
+  private unfollowed:
+    | { readings: DirectoryReadings; release: boolean; since: number }
+    | undefined;
 
   /**
    * @param options What to watch.
@@ -622,13 +634,28 @@ export class WatchTopology {
         const since = Date.now();
         // A host that holds the Program knows it without a second compiler
         // beside it (samchon/ttsc#2895).
+        const report = this.unresolvedReport;
         const held = await this.callbacks.onUnresolvedLookups?.();
-        return held === undefined
-          ? locateUnresolvedImports(project, selected.options)
-          : {
-              files: held.files.map((file) => path.resolve(file)),
-              places: unresolvedImportPlaces(held.lines, project.root, since),
-            };
+        if (held !== undefined)
+          return {
+            files: held.files.map((file) => path.resolve(file)),
+            places: unresolvedImportPlaces(held.lines, project.root, since),
+          };
+        // Read before the listing runs, as near to the build as it can be.
+        const reported = reportedLookups(report);
+        const listed = await locateUnresolvedImports(project, selected.options);
+        return {
+          files: [
+            ...listed.files,
+            ...reported.files.filter(
+              (file) => WatchFileSnapshot.stat(file) === undefined,
+            ),
+          ],
+          places: [
+            ...listed.places,
+            ...unresolvedImportPlaces(reported.lines, project.root, since),
+          ],
+        };
       },
       onAppear: (location) =>
         this.callbacks.onInputChange({
@@ -678,6 +705,7 @@ export class WatchTopology {
     const imports = this.reportedImports;
     this.reportedImports = undefined;
     if (this.closed || imports === undefined) return;
+    this.unresolvedReport = imports;
     try {
       const silent = this.silentImports.read(
         this.files,
@@ -1210,6 +1238,7 @@ export class WatchTopology {
         this.membershipSettlement !== undefined ||
         this.reportedImports !== undefined ||
         this.unresolvedImports.pending !== undefined ||
+        this.unfollowed !== undefined ||
         this.memberLinks.pending ||
         this.pendingRoots.pending ||
         this.pluginNotificationsScheduled ||
@@ -1551,10 +1580,23 @@ export class WatchTopology {
     // The members a first report has yet to name lead to no link.
     if (!rootPending) {
       const startedAt = built ? (report.startedAt ?? reportSince) : undefined;
-      this.memberLinks.follow(this.files, startedAt, readings);
-      if (startedAt !== undefined && (!sameTopology || this.releasePending))
-        this.releaseUnnamedPackages(startedAt);
-    }
+      const waiting = this.unfollowed;
+      if (startedAt !== undefined) {
+        this.unfollowed = {
+          readings,
+          release: !sameTopology || waiting?.release === true,
+          since: Math.min(startedAt, waiting?.since ?? startedAt),
+        };
+        if (waiting === undefined)
+          setImmediate(() => this.followReportedMembers());
+      } else if (waiting !== undefined)
+        this.unfollowed = { ...waiting, readings };
+      else this.memberLinks.follow(this.files, undefined, readings);
+    } else if (this.ownWrites === undefined)
+      // Known before the report asks for it, while the build runs.
+      setImmediate(() => {
+        if (!this.closed) this.ownWriteDirectories();
+      });
     this.readings = undefined;
     // Only a matching Program report can reuse the resolved topology.
     // Publications and admitted project events reconcile their own roots.
@@ -1698,6 +1740,32 @@ export class WatchTopology {
       }
     }
     return reportedReloads;
+  }
+
+  /**
+   * Watch the links the reported members were found through, and release the
+   * packages nothing names (samchon/ttsc#2894).
+   *
+   * It runs right after the report was applied, so the report does not wait for
+   * it. A link that moved meanwhile is told by its own time, which is compared
+   * with the start of the build. What the refresh read stands for it only while
+   * no event came since.
+   */
+  private followReportedMembers(): void {
+    const due = this.unfollowed;
+    this.unfollowed = undefined;
+    if (due === undefined || this.closed) return;
+    try {
+      this.memberLinks.follow(
+        this.files,
+        due.since,
+        this.pendingNotifications.size === 0 ? due.readings : undefined,
+      );
+      if (due.release || this.releasePending)
+        this.releaseUnnamedPackages(due.since);
+    } catch (error) {
+      this.callbacks.onError(this.options.tsconfig ?? this.options.cwd, error);
+    }
   }
 
   /**
@@ -2173,16 +2241,16 @@ export class WatchTopology {
 
   /** Whether `directory` is spelled as a current member's ancestor. */
   private holdsMember(directory: string): boolean {
-    if (this.heldDirectories?.files !== this.files) {
+    const holders = this.resolved?.holders;
+    if (holders === undefined) return false;
+    if (this.heldDirectories?.holders !== holders) {
       const paths = new Set<string>();
-      for (const file of this.files.values())
-        for (let current = path.dirname(file); !paths.has(current); ) {
+      for (let current of holders)
+        while (!paths.has(current)) {
           paths.add(current);
-          const parent = path.dirname(current);
-          if (parent === current) break;
-          current = parent;
+          current = path.dirname(current);
         }
-      this.heldDirectories = { files: this.files, paths };
+      this.heldDirectories = { holders, paths };
     }
     return this.heldDirectories.paths.has(directory);
   }
@@ -2485,12 +2553,24 @@ export class WatchTopology {
       files = kept;
     }
     let opening = true;
+    // A file that is no link lies in its directory's physical one, and a
+    // Program holds few directories for its many files (samchon/ttsc#2894).
+    const physical = new Map<string, string>();
+    const registrationPath = (location: string, key: string): string => {
+      if (this.links.has(location, key))
+        return watcherRegistrationPath(location);
+      const directory = path.dirname(location);
+      let held = physical.get(directory);
+      if (held === undefined)
+        physical.set(directory, (held = watcherRegistrationPath(directory)));
+      return path.join(held, path.basename(location));
+    };
     syncWatchers(
       this.fileWatchers,
       files,
       (location, key) => {
         const watcher = this.openFileWatch(
-          watcherRegistrationPath(location),
+          registrationPath(location, key),
           { persistent: true },
           () => {
             this.endedWatches.delete(endedWatchKey("file", location));
@@ -3164,7 +3244,13 @@ export class WatchTopology {
     }
     if (changed === undefined) {
       this.memberLinks.hear();
+      this.unresolvedImports.hear();
       this.recoverLostNames(location);
+      return;
+    }
+    // No member stands there, so the place alone decides the build.
+    if (this.unresolvedImports.hear(changed)) {
+      if (replaced.length === 0) batch.admission = admission ?? {};
       return;
     }
     // Where a package link leads decides the build; its name moves nothing else
@@ -5898,6 +5984,8 @@ type ResolvedWatchTopology = {
   mapped: string[];
   directories: Map<string, string>;
   files: Map<string, string>;
+  /** The directories that directly hold one of `files`. */
+  holders: ReadonlySet<string>;
   /**
    * Build info and positional outputs determined by options, without
    * membership.
@@ -6250,8 +6338,11 @@ function resolveWatchTopology(
     [...listed].some(([location, key]) => files.get(key) !== location);
   const members = new Map<string, number>();
   for (const location of listed.keys()) countMember(members, location, 1);
+  const holders = aliased
+    ? new Set([...files.values()].map((file) => path.dirname(file)))
+    : memberDirectories(files, pinned, members);
   const directories = collectTopologyDirectories(
-    new Set([...files.values()].map((file) => path.dirname(file))),
+    holders,
     roots,
     identities,
     listed,
@@ -6264,6 +6355,7 @@ function resolveWatchTopology(
     mapped: contentMapperSuffixes(projects),
     directories,
     files,
+    holders,
     fixedOutputFiles,
     outputFiles,
     outputs,
@@ -6279,6 +6371,25 @@ function resolveWatchTopology(
       aliased,
     },
   };
+}
+
+/**
+ * The directories that directly hold a tracked file, where every file has one
+ * spelling: those of the files a config, a response file or a positional file
+ * names, and those the listed inputs were counted in.
+ */
+function memberDirectories(
+  files: ReadonlyMap<string, string>,
+  pinned: ReadonlySet<string>,
+  listed: ReadonlyMap<string, number>,
+): Set<string> {
+  const directories = new Set<string>();
+  for (const key of pinned) {
+    const file = files.get(key);
+    if (file !== undefined) directories.add(path.dirname(file));
+  }
+  for (const directory of listed.keys()) directories.add(directory);
+  return directories;
 }
 
 function countMember(
@@ -6373,18 +6484,22 @@ function reviseWatchTopology(
       identities,
     );
   }
+  const holders = directoriesMoved
+    ? memberDirectories(files, members.pinned, counts)
+    : previous.holders;
   return {
     ...previous,
     inputs,
     directories: directoriesMoved
       ? collectTopologyDirectories(
-          new Set([...files.values()].map((file) => path.dirname(file))),
+          holders,
           members.projects.map(({ project }) => project.root),
           identities,
           keys,
         )
       : previous.directories,
     files,
+    holders,
     outputFiles,
     members: { ...members, directories: counts, keys },
   };

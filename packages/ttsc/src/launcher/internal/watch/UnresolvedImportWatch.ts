@@ -1,7 +1,9 @@
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
+import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
 import type { watchDirectory } from "./watchDirectory";
 
@@ -18,8 +20,14 @@ import type { watchDirectory } from "./watchDirectory";
  * found it. The watchers close once the imports resolve or are removed.
  *
  * The answer comes after the build's own reads. A place that moved in between
- * is seen when the answer arrives, and so is an import that resolves by now:
- * the run then lists a file the build's Program did not have.
+ * is seen when the answer arrives, and so is an import that resolves otherwise
+ * by now: the answer then lists a file the build's Program did not have, or one
+ * the build found and that is gone.
+ *
+ * The topology hands over what it hears itself (`hear`). A place can move
+ * without the membership the topology asks about, as when a JavaScript file
+ * without declarations appears or goes. A directory that appears is left to the
+ * topology, which looks at what it holds.
  *
  * @evidence contracts/common.md#principled-implementation Places come from the compiler's own resolution, their state from the filesystem, and the interval between a build and its answer is compared instead of assumed quiet.
  * @evidence contracts/common.md#clear-and-simple-design This owner holds the unresolved imports and the question to the compiler; `PlaceWatch` hears their places, and the topology only reports builds.
@@ -89,6 +97,48 @@ export class UnresolvedImportWatch {
     else this.places.settle();
   }
 
+  /**
+   * Take an event of a directory the topology hears itself.
+   *
+   * @param location The entry it names, or none when the names were lost.
+   * @returns Whether the entry is a file waited for, one an import ended at or a
+   *   manifest it read. Its own state then decides whether a build starts, and
+   *   nothing else has to be asked about it.
+   * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
+   * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path functions compare the two locations.
+   * @evidence contracts/performance.md#efficient-algorithms One comparison per place, and none while no import is unresolved.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public hear(location?: string): boolean {
+    if (location === undefined) {
+      if (
+        this.places.places.some(
+          (place) =>
+            (place.kind === "found" || place.kind === "manifest") &&
+            UnresolvedImportPlace.moved(place),
+        )
+      )
+        this.places.hear();
+      return false;
+    }
+    let named = false;
+    let asked = false;
+    for (const { kind, path: place } of this.places.places) {
+      if (kind === "directory") continue;
+      const below = path.relative(location, place);
+      if (below === "") named = true;
+      // What a directory above it took along names nothing below that.
+      else if (kind === "file" || isOutsideRelativePath(below)) continue;
+      asked = true;
+    }
+    if (asked) this.places.hear(location);
+    return named;
+  }
+
   /** The question or decision still in progress, if any. */
   public get pending(): Promise<void> | undefined {
     return this.asking ?? (this.places.pending ? Promise.resolve() : undefined);
@@ -130,7 +180,13 @@ export class UnresolvedImportWatch {
       }
       if (this.closed) break;
       if (this.stale || this.imports !== imports) continue;
-      this.places.expect(located.places);
+      this.places.expect(
+        located.places.filter(
+          // The topology follows its own members.
+          ({ kind, path: file }) =>
+            kind !== "found" || !this.topology.holds(file),
+        ),
+      );
       this.answered = true;
       try {
         this.places.settle();
@@ -140,7 +196,9 @@ export class UnresolvedImportWatch {
       const hears = this.topology.hears();
       const unseen = located.files.find(
         (file) =>
-          !this.topology.holds(file) && hears(path.dirname(file)) === false,
+          !this.topology.holds(file) &&
+          (hears(path.dirname(file)) === false ||
+            WatchFileSnapshot.stat(file) === undefined),
       );
       if (unseen !== undefined) this.announce(unseen, unseen, true);
       break;

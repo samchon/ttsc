@@ -31,15 +31,17 @@ type UnresolvedLookups struct {
   // that name no file, which the compiler looks up without a trace.
   Lines []string `json:"lines"`
 
-  // Files are the absolute paths that such an import resolves to by now. The
-  // Program holds none of them.
+  // Files are the absolute paths that show an import to resolve otherwise by
+  // now: the file it resolves to, or the one it ended at when it finds none any
+  // more. The Program holds none of them.
   Files []string `json:"files"`
 }
 
 // UnresolvedLookupsOf resolves again, with upstream's tracing, every import and
-// type reference program has no file for. One that ended at a JavaScript file
-// outside program is among them, since its declarations are missing. disk is
-// asked as it is now, so an import that resolves by now is seen.
+// type reference program has no file for. One that ended at a file program does
+// not load is among them: a JavaScript file whose declarations are missing, or
+// one that an option leaves out. disk is asked as it is now, so an import that
+// resolves otherwise by now is seen.
 //
 // @evidence contracts/common.md#principled-implementation Upstream's resolver repeats its own lookups with the options and the containing files the Program used, so the lines are those of a traced compile (samchon/ttsc#2895).
 // @evidence contracts/common.md#clear-and-simple-design The Program's recorded resolutions select the imports, one resolver traces them, and the Program's own diagnostics name the references that are looked up without a trace.
@@ -53,7 +55,7 @@ func UnresolvedLookupsOf(program *Program, disk innervfs.FS) UnresolvedLookups {
   found := UnresolvedLookups{Lines: []string{}, Files: []string{}}
   var resolver *module.DefaultResolver
   for _, task := range ProgramResolutionTasks(program) {
-    if task.TargetFile != "" || task.ResolvedFile != "" && !task.ResolvedFile.HasJSFileExtension() {
+    if task.TargetFile != "" {
       continue
     }
     if resolver == nil {
@@ -66,10 +68,12 @@ func UnresolvedLookupsOf(program *Program, disk innervfs.FS) UnresolvedLookups {
     for _, step := range trace {
       found.Lines = append(found.Lines, step.Message.Localize(locale.Default, step.Args...))
     }
-    // An import whose JavaScript file is gone finds nothing. The place it was
-    // looked for in is among the lines.
-    if resolved != nil && resolved.ResolvedFileName != task.ResolvedFile {
+    switch {
+    case resolved != nil && resolved.ResolvedFileName != task.ResolvedFile:
       found.Files = append(found.Files, resolved.ResolvedFileName.AsString())
+    case resolved == nil && task.ResolvedFile != "":
+      // The lines say only that nothing is found, not that program found it.
+      found.Files = append(found.Files, task.ResolvedFile.AsString())
     }
   }
   missing := func(reported []*innerast.Diagnostic) {

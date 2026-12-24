@@ -2,13 +2,16 @@ import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchPaths } from "./WatchPaths";
 
 /**
- * One place the compiler looked at while it failed to resolve an import, whose
- * change can make the import resolve: a file or a directory that did not exist,
- * or a manifest it read, with the metadata it had.
+ * One place the compiler looked at while it failed to load an import, whose
+ * change can make the import resolve otherwise: a file or a directory that did
+ * not exist, or a manifest it read, with the metadata it had.
+ *
+ * A `found` file existed. The import ended at it, but the Program holds no such
+ * file, as with JavaScript without declarations. No member tells when it goes.
  *
  * @evidence contracts/common.md#principled-implementation Each kind names the observation the compiler made, so a change is that observation answered differently.
  * @evidence contracts/common.md#clear-and-simple-design One tagged record crosses the listing thread and serves one predicate.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory never stands for a missing file of the same name, nor the other way around.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A directory never stands for a missing file of the same name, nor the other way around, and only the absence of a found file counts, never its content.
  * @evidence contracts/common.md#meaningful-documentation The summary states what each kind records.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The type holds a native path and executes nothing.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The type chooses no algorithm.
@@ -16,7 +19,7 @@ import { WatchPaths } from "./WatchPaths";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type acquires nothing.
  */
 export type UnresolvedImportPlace =
-  | { kind: "directory" | "file"; path: string }
+  | { kind: "directory" | "file" | "found"; path: string }
   | { kind: "manifest"; path: string; stamp: string };
 
 export namespace UnresolvedImportPlace {
@@ -38,6 +41,8 @@ export namespace UnresolvedImportPlace {
         return WatchPaths.isDirectory(place.path);
       case "file":
         return WatchFileSnapshot.stat(place.path)?.isFile() === true;
+      case "found":
+        return WatchFileSnapshot.stat(place.path)?.isFile() !== true;
       case "manifest":
         return stamp(place.path) !== place.stamp;
     }

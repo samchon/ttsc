@@ -12,7 +12,10 @@
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The type owns no resource.
  */
 export type ResidentCheckLookups = {
-  /** Absolute paths outside the Program that such an import resolves to by now. */
+  /**
+   * Absolute paths outside the Program that show an import to resolve otherwise
+   * by now: the file it resolves to, or the one it ended at that is gone.
+   */
   files: string[];
 
   /**

@@ -15,8 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * until the reader follows it (samchon/ttsc#2231).
  *
  * 1. Lay the recorded trace over a real tree of the same shape. Require the
- *    missing files, directories and manifest of the unresolved imports, and
- *    nothing of the resolved one or above the project's tree.
+ *    missing files, directories and manifest of the unresolved imports, the
+ *    script one of them ended at, and nothing of the resolved one or above the
+ *    project's tree.
  * 2. Read an unresolved type reference directive beside a directory of its name:
  *    the directory counts only when it came after the run began. Read a missing
  *    extended config.
@@ -78,6 +79,11 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
     "node_modules/broken-package/package.json",
     "node_modules/untyped-package/package.json",
   ]);
+  assert.deepEqual(
+    named("found"),
+    ["node_modules/untyped-package/index.js"],
+    "the script that lacks declarations",
+  );
   const files = named("file");
   for (const file of [
     "shared/value.ts",

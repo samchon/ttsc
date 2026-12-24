@@ -13,8 +13,10 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  *
  * Only the sections of unresolved imports count, and of those the files and
  * directories found missing and the manifests read. An import that ended at a
- * JavaScript file outside the Program is one of them: its declarations are what
- * is missing (samchon/ttsc#2383).
+ * file the Program does not load is one of them, as a JavaScript file whose
+ * declarations are missing (samchon/ttsc#2383). The file it ended at is a place
+ * too, since nothing else tells when it goes. Behind a link it has two
+ * spellings, and both count.
  *
  * The trace leaves one place unnamed: where a package or a module has no
  * directory yet, it names the missing `name.ts` beside it, never `name` itself.
@@ -56,6 +58,7 @@ export function unresolvedImportPlaces(
   const missingReferences = new Set<string>();
   const missingDirectories = new Set<string>();
   const manifests = new Set<string>();
+  const foundFiles = new Set<string>();
   // The steps of the import being resolved.
   let section: string[] = [];
   for (const line of lines) {
@@ -84,20 +87,21 @@ export function unresolvedImportPlaces(
       }
       continue;
     }
-    const script =
-      /^=+ Module name '.*' was successfully resolved to '(.+\.[cm]?jsx?)'(?: with Package ID '.*')?\. =+$/.exec(
+    const ended =
+      /^=+ Module name '.*' was successfully resolved to '(.+?)'(?: with Package ID '.*')?\. =+$/.exec(
         line,
       );
     if (
-      script === null
+      ended === null
         ? !/^=+ (?:Module name|Type reference directive) '.*' was not resolved\. =+$/.test(
             line,
           )
-        : members.has(path.resolve(script[1]!))
+        : alwaysLoaded(ended[1]!) || members.has(path.resolve(ended[1]!))
     ) {
       section.push(line);
       continue;
     }
+    if (ended !== null) foundFiles.add(path.resolve(ended[1]!));
     for (const step of section) {
       let match: RegExpExecArray | null;
       if (
@@ -121,6 +125,13 @@ export function unresolvedImportPlaces(
           ))
       )
         manifests.add(path.resolve((match[1] ?? match[2])!));
+      else if (
+        (match =
+          /^File '(.+)' exists - use it as a name resolution result\.$/.exec(
+            step,
+          ))
+      )
+        foundFiles.add(path.resolve(match[1]!));
     }
     section = [];
   }
@@ -145,6 +156,8 @@ export function unresolvedImportPlaces(
     if (awaited(directory)) places.push({ kind: "directory", path: directory });
   for (const file of missingFiles)
     if (awaited(file)) places.push({ kind: "file", path: file });
+  for (const file of foundFiles)
+    if (!members.has(file)) places.push({ kind: "found", path: file });
   for (const manifest of manifests)
     places.push({
       kind: "manifest",
@@ -157,6 +170,14 @@ export function unresolvedImportPlaces(
         : "changed while it was read",
     });
   return places;
+}
+
+/**
+ * Whether the compiler loads a file it resolved an import to whatever the
+ * options are. `name.d.css.ts` declares `name.css` and needs an option.
+ */
+function alwaysLoaded(file: string): boolean {
+  return /\.[cm]?ts$/i.test(file) && !/\.d\.[^./\\]+\.ts$/i.test(file);
 }
 
 /**
