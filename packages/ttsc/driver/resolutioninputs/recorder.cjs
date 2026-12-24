@@ -512,21 +512,51 @@ function exportTargets(exports, request) {
     : new Set(declaredTargets(exports));
 }
 
+/** The target of an array whose first valid item only the resolver can tell. */
+const UNDECIDED = Symbol("undecided");
+
 /**
  * The target a value of a package map gives under `conditions`: a text, `null`
- * when it gives none, or `undefined` when no condition applies. The first valid
- * item of an array counts, which only the resolver can tell, so an array gives
- * none here.
+ * when it gives none, or `undefined` when no condition applies. An array gives
+ * its first item that is a valid target (PACKAGE_TARGET_RESOLVE), whether or
+ * not a file is there, or `UNDECIDED`. An `internal` map is one of `imports`.
  */
-function conditionalTarget(value, captured, conditions) {
+function conditionalTarget(value, captured, conditions, internal) {
   if (typeof value === "string") return value.split("*").join(captured);
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === "string") {
+        const valid = validTarget(item, internal);
+        if (valid === undefined) return UNDECIDED;
+        if (!valid) continue;
+      }
+      const target = conditionalTarget(item, captured, conditions, internal);
+      if (target !== undefined && target !== null) return target;
+    }
+    return null;
+  }
   for (const [condition, item] of Object.entries(value)) {
     if (condition !== "default" && !conditions.has(condition)) continue;
-    const target = conditionalTarget(item, captured, conditions);
+    const target = conditionalTarget(item, captured, conditions, internal);
     if (target !== undefined) return target;
   }
   return undefined;
+}
+
+/**
+ * Whether Node takes a text in an array as a target or passes it over, or
+ * `undefined` for the texts whose validity turns on more than their beginning:
+ * a relative segment, a `node_modules` segment, an escape or a scheme.
+ */
+function validTarget(target, internal) {
+  if (target.startsWith("./"))
+    return /%|\\|\/(?:\.{0,2}|node_modules)(?:\/|$)/i.test(target)
+      ? undefined
+      : true;
+  if (!internal || target.startsWith("../") || target.startsWith("/"))
+    return false;
+  return /^[^.%\\:][^%\\:]*$/.test(target) ? true : undefined;
 }
 
 /**
@@ -538,6 +568,7 @@ function conditionalTarget(value, captured, conditions) {
  * inputs, so whatever it leaves out costs a proof and grants none.
  */
 function chosenTarget({ request, value }, conditions) {
+  const internal = request.startsWith("#");
   if (
     !value ||
     typeof value !== "object" ||
@@ -545,10 +576,10 @@ function chosenTarget({ request, value }, conditions) {
     !Object.keys(value).some((key) => /^[.#]/.test(key))
   )
     return request === "."
-      ? conditionalTarget(value, "*", conditions)
+      ? conditionalTarget(value, "*", conditions, internal)
       : undefined;
   if (Object.hasOwn(value, request) && !/\*|\/$/.test(request))
-    return conditionalTarget(value[request], "*", conditions);
+    return conditionalTarget(value[request], "*", conditions, internal);
   let best;
   for (const key of Object.keys(value)) {
     const star = key.indexOf("*");
@@ -576,6 +607,7 @@ function chosenTarget({ request, value }, conditions) {
           request.length - (best.key.length - best.star - 1),
         ),
         conditions,
+        internal,
       );
 }
 

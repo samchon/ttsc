@@ -590,6 +590,36 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       request: "pkg/index",
       stands: true,
     },
+    // Node takes the first item of a list that can be a target, there or not.
+    "both entries and the first target of a list": {
+      chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: {
+        exports: [
+          "index.cjs",
+          null,
+          { import: "./other.cjs" },
+          "./index.cjs",
+          "./other.cjs",
+        ],
+      },
+      passes: both,
+      stands: true,
+    },
+    "both entries and a later target of a list": {
+      chosen: "other.cjs",
+      conditions: ["require"],
+      manifest: { exports: ["./index.cjs", "./other.cjs"] },
+      passes: both,
+      stands: false,
+    },
+    "both entries and a list with a relative segment": {
+      chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: { exports: ["./lib/../index.cjs", "./index.cjs"] },
+      passes: both,
+      stands: false,
+    },
     "both entries and the text of the file": {
       chosen: "index.cjs",
       loads: "",
@@ -630,6 +660,28 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       },
       proves: "index.cjs",
       stands: true,
+    },
+    // A package that was away gives no other answer than a failure. Without one
+    // the program saw what is recorded.
+    "a package hidden by entries that was away unasked": {
+      chosen: "index.cjs",
+      loads: "",
+      passes: (found) => {
+        away(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: true,
+    },
+    "a package hidden by entries that was away when asked again": {
+      again: true,
+      code: "MODULE_NOT_FOUND",
+      passes: (found) => {
+        away(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: false,
     },
     "folders written just now": {
       chosen: "index.cjs",

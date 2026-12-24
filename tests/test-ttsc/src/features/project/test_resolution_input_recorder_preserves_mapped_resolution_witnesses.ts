@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { RESOLUTION_INPUT_RECORDER_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
 import { createResolutionInputRecorder as openRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 type Recorder = openRecorder.Recorder;
 type Observation = ReturnType<Recorder["finish"]>;
@@ -21,12 +22,21 @@ const native = createRequire(import.meta.url)(
   }): Recorder;
 };
 
-/** A clock far ahead, under which every fixture is old enough to be proven. */
+/**
+ * A clock far ahead, under which every fixture is old enough to be proven. It
+ * tells the recorder that a file and its rewriting cannot share one stamp, so a
+ * case that rewrites a file in place first waits for the next one.
+ */
 const now = (): bigint => 1n << 62n;
 
-const createResolutionInputRecorder = (options: {
-  extensions: string[];
-}): Recorder => native.createResolutionInputRecorder({ ...options, now });
+/** The clock a program has, which leaves a stamp of this moment unproven. */
+const live = (): bigint => BigInt(Date.now()) * 1_000_000n;
+
+const createResolutionInputRecorder = (
+  options: { extensions: string[] },
+  clock = now,
+): Recorder =>
+  native.createResolutionInputRecorder({ ...options, now: clock });
 
 /**
  * Verifies a resolution records what the resolver read, as it was before the
@@ -46,7 +56,7 @@ const createResolutionInputRecorder = (options: {
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the shared production recorder around actual createRequire.resolve, then checks its final input/proof envelope and the records it hands to a caller. The nearer scoped creation is inside an existing scope directory, the missing witness that post-resolution root metadata cannot recover.
  * @evidence contracts/testing.md#independent-expectations Node supplies selected paths; SHA-256 over literal authored bytes and native realpath supply stable proof expectations, and the literal input sets follow Node's documented resolution order over the authored layout. Changed inputs must remain listed without either reusable proof, never acquire the later bytes as an earlier observation.
- * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, file-URL importers, a TypeScript source appearing beside a JavaScript target, local byte mutation, equal-byte replacement, linked target replacement, caught missing resolution, a declared export target that appears, names encoded as a URL in a specifier, a map and a subpath, and repeated first-witness authority. Exact input sets show that unused exports, farther roots and an importer manifest that does not name the package are no inputs.
+ * @evidence contracts/testing.md#distinguishing-cases Covers stable/moved scoped and unscoped mappings, direct scoped resolution, subpaths, conditional unrelated targets, file-URL importers, a TypeScript source appearing beside a JavaScript target, local byte mutation after a clock step and within one, equal-byte replacement, linked target replacement, caught missing resolution, a declared export target that appears, names encoded as a URL in a specifier, a map and a subpath, and repeated first-witness authority. Exact input sets show that unused exports, farther roots and an importer manifest that does not name the package are no inputs.
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit exercises recorder and Node resolution over owned files in process. It installs no consumer or hook, builds no native artifact, and does not claim descriptor or embedded-host acceptance. Cases aggregate failures and cleanup owns only the fresh root.
  */
 export function test_resolution_input_recorder_preserves_mapped_resolution_witnesses(): void {
@@ -85,13 +95,14 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
     target: unknown,
     extensions: string[] = [".cjs"],
     importer: string = parent,
+    clock = now,
   ) => {
     write(parent, "// importer");
     write(
       path.join(path.dirname(parent), "package.json"),
       JSON.stringify({ imports: { "#dep": target } }),
     );
-    const recorder = createResolutionInputRecorder({ extensions });
+    const recorder = createResolutionInputRecorder({ extensions }, clock);
     return {
       recorder,
       begin: () => recorder.beginResolution("#dep", importer),
@@ -210,20 +221,30 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
       recorder.endResolution(token, selected);
       refused(recorder.finish(), source);
     });
-    for (const [name, replaces, settles] of [
-      ["local-changed", false, false],
-      ["local-equal-byte-replacement", true, false],
-      ["repeated-first-witness", false, true],
+    // A text of the same size, written within one step of the filesystem's
+    // clock, leaves the stamps of the first. Only the recorder's own clock tells
+    // that such a file is too new to be proven.
+    for (const [name, replaces, settles, atOnce] of [
+      ["local-changed", false, false, false],
+      ["local-changed-at-once", false, false, true],
+      ["local-equal-byte-replacement", true, false, false],
+      ["repeated-first-witness", false, true, false],
     ] as const)
       check(name, (directory) => {
         const selected = path.join(directory, "local.cjs");
         const { recorder, begin, resolve } = mapped(
           path.join(directory, "entry.cjs"),
           "./local.cjs",
+          undefined,
+          undefined,
+          atOnce ? live : now,
         );
         write(selected, "module.exports=1;");
         const change = (): void => {
-          if (!replaces) return write(selected, "module.exports=2;");
+          if (!replaces) {
+            if (!atOnce) nextFilesystemTick();
+            return write(selected, "module.exports=2;");
+          }
           const before = fs.statSync(selected, { bigint: true });
           fs.renameSync(selected, selected + ".original");
           write(selected, "module.exports=1;");
