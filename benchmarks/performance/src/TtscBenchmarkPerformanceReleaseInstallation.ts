@@ -178,7 +178,16 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         directory,
         ...(variant === "release" ? [release] : []),
       );
-      this.shell.shell("pnpm install --no-frozen-lockfile", directory);
+      // An older pnpm cannot start the one that the clone names on Windows.
+      const { packageManager } =
+        TtscBenchmarkPerformancePackage.parseJsonRecord(
+          fs.readFileSync(path.join(directory, "package.json"), "utf8"),
+          "package.json of AutoMovie",
+        );
+      this.shell.shell(
+        `npx --yes ${this.shell.quote(String(packageManager))} install --no-frozen-lockfile`,
+        directory,
+      );
       this.createState(variant);
     }
   }
