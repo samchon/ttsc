@@ -33,7 +33,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production resolver sends the exact command, stdin program, NODE_PATH, loader directory files and streams, and turns each supplied end of the process into the text with its reported inputs or into the error a user reads. Failing preparations start nothing and leave no directory.
 // @evidence contracts/testing.md#independent-expectations Arguments, the loader module and the stdin program are written out here, with only the embedded sources read from their files. Answers are literal bytes of the loader's protocol, and errors are literal texts.
-// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason and its inputs, with a reason alone, without one, with unreadable output, killed or never found differ, and so does an answer that lacks one observation from an incomplete one and a moved input without proof. The record store variable alone decides where the loader directory lies.
+// @evidence contracts/testing.md#distinguishing-cases Three script and three TypeScript extensions take different commands. A failed process with a reason and its inputs, with a reason alone, without one, with unreadable output, killed or never found differ. Text on the lines before the answer is ignored, and text on its line or after it is refused. An answer that lacks one observation, an incomplete one and a moved input without proof differ too. The record store variable alone decides where the loader directory lies.
 // @evidence contracts/testing.md#execution-ownership The driver runs in the Go test process over ordinary files. The process is a supplied function, and the last step refuses an absent program before any process exists.
 func TestConfigLoaderProcess(t *testing.T) {
   shared.ShedConfigToolEnvironment(t)
@@ -198,6 +198,8 @@ func TestConfigLoaderProcess(t *testing.T) {
     }{
       {strings.Replace(answer, `"value":{"text":"evaluated"}`, `"__ttscLoaderError":"the reason"`, 1), exit, "load KIND: the reason"},
       {`{"__ttscLoaderError":"the reason"}`, exit, "load KIND: the reason"},
+      {"printed\n" + strings.Replace(answer, `"value":{"text":"evaluated"}`, `"__ttscLoaderError":"the reason"`, 1), exit, "load KIND: the reason"},
+      {answer + "\nprinted", nil, "parse KIND output: invalid character 'p' looking for beginning of value"},
       {``, exit, "load KIND: exit status 7"},
       {`half an ans`, exit, "load KIND: exit status 7"},
       {`{"value":{"text":"late"}}`, killed, "load KIND: signal: killed"},
@@ -233,6 +235,10 @@ func TestConfigLoaderProcess(t *testing.T) {
     got, err := load(answering(strings.Replace(answer, "true", "false", 1), nil), format.config)
     if err != nil || !reflect.DeepEqual(got, partial) {
       t.Errorf("an incomplete observation: got %+v err=%v, want %+v", got, err, partial)
+    }
+    // A process the config started prints before the line of the answer.
+    if got, err := load(answering("{\"value\":1}\nprinted\n"+answer, nil), format.config); err != nil || !reflect.DeepEqual(got, evaluated) {
+      t.Errorf("an answer below printed lines: got %+v err=%v, want %+v", got, err, evaluated)
     }
   }
 

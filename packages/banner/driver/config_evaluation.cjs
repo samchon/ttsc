@@ -22,11 +22,18 @@ function runBannerScriptConfigLoader(resolutions, host) {
   );
 }
 
-// runBannerConfigLoader writes one JSON answer to the host's standard output: the
-// value of the config or the reason of a failure, with the inputs the evaluation
-// read. `load` imports the config, and `entry` names a config that no
-// resolution leads to.
+// runBannerConfigLoader writes one JSON answer to the last line of the host's
+// standard output: the value of the config or the reason of a failure, with the
+// inputs the evaluation read. `load` imports the config, and `entry` names a
+// config that no resolution leads to.
 async function runBannerConfigLoader(resolutions, host, load, entry) {
+  // Standard output carries the answer, so what the config prints goes to
+  // standard error (samchon/ttsc#2931). A process the config starts inherits the
+  // descriptor and not this writer. The line break keeps its text off the line
+  // of the answer.
+  const write = host.stdout.write.bind(host.stdout);
+  const answer = (payload, done) => write(`\n${JSON.stringify(payload)}`, done);
+  host.stdout.write = host.stderr.write.bind(host.stderr);
   let recorder;
   try {
     recorder = resolutions.createResolutionInputRecorder();
@@ -37,7 +44,7 @@ async function runBannerConfigLoader(resolutions, host, load, entry) {
     resolutions.observeResolutions(recorder);
     const value = await evaluateBannerConfig(await load());
     // The inputs are complete only after the whole evaluation.
-    host.stdout.write(JSON.stringify({ value, ...observationsOf(recorder) }));
+    answer({ value, ...observationsOf(recorder) });
   } catch (error) {
     // The stack is for the reader and goes to stderr. The reason is for the
     // parent, which reads stdout as the payload channel either way. The exit
@@ -53,12 +60,12 @@ async function runBannerConfigLoader(resolutions, host, load, entry) {
     try {
       observations = observationsOf(recorder);
     } catch {}
-    host.stdout.write(
-      JSON.stringify({
+    answer(
+      {
         __ttscLoaderError:
           error && error.message ? String(error.message) : String(error),
         ...observations,
-      }),
+      },
       () => host.exit(1),
     );
   }

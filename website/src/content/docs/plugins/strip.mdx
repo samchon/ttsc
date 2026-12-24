@@ -60,7 +60,7 @@ When the system temporary directory contains the TypeScript config directory, in
 }
 ```
 
-A resident build (`ttsc --watch` or a bundler adapter) evaluates a script or TypeScript config once and evaluates it again when the config, a module it imports or a file that decides one of those imports changes. A file the config reads itself, for example with `fs.readFileSync`, is read again after a restart or an edit of the config.
+A resident build (`ttsc --watch` or a bundler adapter) evaluates a script or TypeScript config once and evaluates it again when the config, a module it imports or a file that decides one of those imports changes. A file the config reads itself, for example with `fs.readFileSync`, is read again after a restart or an edit of the config. What a config prints, for example with `console.log`, appears on standard error.
 
 ## What "statement-level" means
 
