@@ -393,6 +393,130 @@ jobs:
           node -e 'const fs = require("node:fs"); const file = "packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock.ts"; const text = fs.readFileSync(file, "utf8"); const parts = text.split(/if \(look\(generationDir\) !== generation\) return [^;]*;/); if (parts.length !== 2) throw new Error("not found once"); fs.writeFileSync(file, parts.join(""));'
           expect_failure inspectpluginbuildlock_ties_every_fact_to_its_generation
           exit $failed
+      # The collector closes the file of its own lock before it moves an unused
+      # coordination root aside, and its generation still stands then. A build
+      # asks for the same key right before every step of that removal. This only
+      # tells whether the build keeps what it gets, so it fails no job.
+      - name: A build that asks while its unused lock root is removed
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export TEMP="$RUNNER_TEMP" TMP="$RUNNER_TEMP"; fi
+          name=test_pruneplugincacheroot_leaves_a_build_the_lock_it_got
+          file=tests/test-ttsc/src/features/source-plugin/$name.ts
+          cat > "$file" <<\SCRIPT
+          import assert from "node:assert/strict";
+          import fs from "node:fs";
+          import path from "node:path";
+
+          import { LockRecord } from "../../../../../packages/ttsc/src/internal/LockRecord";
+          import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
+          import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
+          import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
+          import { prunePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePluginCacheRoot";
+          import { reclaimPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/reclaimPluginBuildLock";
+          import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
+          import { TestProject } from "../../../../utils/src/TestProject";
+
+          export function test_pruneplugincacheroot_leaves_a_build_the_lock_it_got(): void {
+            const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-prune-asked-"));
+            const wrong: string[] = [];
+            let step = 0;
+            for (; ; ++step) {
+              const lock = path.join(root, `key-${step}.lock`);
+              leaveUnused(lock);
+              const asked = pruneAsked(root, lock, step);
+              if (asked === null) break;
+              const standing = LockRecord.generation(path.join(`${lock}.v3`, "current"));
+              // A build that got nothing finds the key free after the removal.
+              const later = asked.lease === null ? acquirePluginBuildLock(lock) : null;
+              const kept = asked.lease === null ? later !== null : standing === asked.lease.generation;
+              const row = `step ${step}, before ${asked.operation}: the lock is ${asked.state}, the build ${asked.lease === null ? "waits" : "gets it"} and ${kept ? "has it" : "LOSES IT"} after the removal`;
+              console.log(`ASKED ${process.platform} ${row}`);
+              if (!kept) wrong.push(row);
+              const lease = asked.lease ?? later;
+              if (lease !== null) releasePluginBuildLock(lock, lease);
+            }
+            assert.ok(step >= 2, `the removal showed ${step} steps`);
+            assert.deepEqual(wrong, []);
+          }
+
+          interface Asked {
+            operation: string;
+            state: string;
+            lease: PluginBuildLockLease | null;
+          }
+
+          /** Leave a coordination root without a binary, whose last holder ended. */
+          function leaveUnused(lock: string): void {
+            const lease = acquirePluginBuildLock(lock);
+            assert.ok(lease);
+            assert.equal(releasePluginBuildLock(lock, lease), true);
+            const record = path.join(`${lock}.v3`, "retired", lease.generation, "owner.json");
+            const owner = JSON.parse(fs.readFileSync(record, "utf8")) as object;
+            fs.writeFileSync(record, JSON.stringify({ ...owner, pid: 2_147_483_646 }));
+          }
+
+          /** Prune, and ask for the key right before the given step of its removal. */
+          function pruneAsked(root: string, lock: string, step: number): Asked | null {
+            const { renameSync, rmSync } = fs;
+            const answers: Asked[] = [];
+            const failures: unknown[] = [];
+            let removing = false;
+            let left = step;
+            const before = (name: string, location: fs.PathLike): void => {
+              if (!removing || !String(location).startsWith(`${lock}.v3`) || left-- !== 0) return;
+              removing = false;
+              try {
+                answers.push({ operation: `${name} ${path.basename(String(location))}`, ...ask(lock) });
+              } catch (error) {
+                // The collector would swallow it.
+                failures.push(error);
+              }
+            };
+            Object.assign(fs, {
+              renameSync: (from: fs.PathLike, to: fs.PathLike): void => {
+                before("renameSync", from);
+                renameSync(from, to);
+              },
+              rmSync: (location: fs.PathLike, options?: fs.RmOptions): void => {
+                before("rmSync", location);
+                rmSync(location, options);
+              },
+            });
+            try {
+              prunePluginCacheRoot(root, {
+                acquireRoot: (lockDir, acquire) => {
+                  const lease = acquire(lockDir);
+                  if (lockDir === lock) removing = lease !== null;
+                  return lease;
+                },
+                force: true,
+              });
+            } finally {
+              Object.assign(fs, { renameSync, rmSync });
+            }
+            if (failures.length !== 0) throw failures[0];
+            return answers[0] ?? null;
+          }
+
+          /** Ask as a build does, which takes over what an ended holder left. */
+          function ask(lock: string): Omit<Asked, "operation"> {
+            const free = acquirePluginBuildLock(lock);
+            if (free !== null) return { state: "free", lease: free };
+            const seen = inspectPluginBuildLock(lock);
+            return {
+              state: seen.state,
+              lease:
+                seen.state === "abandoned" && reclaimPluginBuildLock(lock, seen.fence)
+                  ? acquirePluginBuildLock(lock)
+                  : null,
+            };
+          }
+          SCRIPT
+          pnpm run test:units --include="$name" 2>&1 | tee "$RUNNER_TEMP/asked.log" || true
+          grep -E "ASKED|LOSES IT|FAILED" "$RUNNER_TEMP/asked.log" || true
+          if grep -q "$name.*: FAILED" "$RUNNER_TEMP/asked.log"; then echo "=== ASKED $RUNNER_OS: FAILS ON THE PRESENT CODE"; else echo "=== ASKED $RUNNER_OS: no failure"; fi
+          rm "$file"
       - name: The formatter's patch
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.install.outcome == 'success' }}
         run: |
