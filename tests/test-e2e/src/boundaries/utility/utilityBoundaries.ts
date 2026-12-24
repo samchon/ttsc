@@ -13,6 +13,7 @@ import { test_ttsc_utility_plugins_lint_banner_paths_and_strip_run_together_in_t
 import { TestUtilityPlugins } from "../../internal/ttsc/internal/TestUtilityPlugins";
 import { case_banner_ttsx_discovers_an_installed_package_root_config } from "./case_banner_ttsx_discovers_an_installed_package_root_config";
 import { case_lint_checks_and_fixes_with_contributor_options } from "./case_lint_checks_and_fixes_with_contributor_options";
+import { case_paths_and_lint_keep_the_types_of_a_transform } from "./case_paths_and_lint_keep_the_types_of_a_transform";
 import { case_wasm_build_stamps_release_metadata } from "./case_wasm_build_stamps_release_metadata";
 import { prepareUtilityConfigWorkspace } from "./prepareUtilityConfigWorkspace";
 
@@ -26,7 +27,7 @@ import { prepareUtilityConfigWorkspace } from "./prepareUtilityConfigWorkspace";
  * @evidence contracts/e2e.md#necessary-boundary Installation, native registration and output publication, dependency runtime loading and the actual WASM linker output require real product executions.
  * @evidence contracts/e2e.md#shared-execution The callbacks borrow one SDK, compiler and Go object cache. Compatible native compilation inputs reuse the utility plugin cache. The WASM check reads prebuilt artifacts.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each consumer gets a tracked child root and a shared object cache. An unresolved launcher marks its mutable inputs retained. Explicit workspace executable fallback is cleared so compiler resolution remains with the prepared root.
- * @evidence contracts/e2e.md#preserved-coverage Keeps the raw loader, lint write, linked paths, combined utility build, installed banner and WASM release assertions across the named utility/* boundaries on Linux x64 (7.1). The raw host follows the CLI graph epochs and checks failure and recovery in one process.
+ * @evidence contracts/e2e.md#preserved-coverage Keeps the raw loader, lint write, linked paths, types behind a path alias, combined utility build, installed banner and WASM release assertions across the named utility/* boundaries on Linux x64 (7.1). The raw host follows the CLI graph epochs and checks failure and recovery in one process.
  */
 export function utilityBoundaries(installation: {
   root: string;
@@ -154,6 +155,16 @@ export function utilityBoundaries(installation: {
           root,
           run: run(installation.ttsc, root),
         });
+      },
+    },
+    {
+      id: "utility/paths-checked-types",
+      run: () => {
+        const root = TestProject.tmpdir("utility-types-", installation.root);
+        case_paths_and_lint_keep_the_types_of_a_transform(
+          root,
+          run(installation.ttsc, root),
+        );
       },
     },
     {

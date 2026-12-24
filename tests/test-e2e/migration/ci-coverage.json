@@ -553,6 +553,9 @@
           "id": "utility/paths-raw-host"
         },
         {
+          "id": "utility/paths-checked-types"
+        },
+        {
           "id": "unplugin.source-maps"
         },
         {

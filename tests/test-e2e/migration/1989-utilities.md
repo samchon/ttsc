@@ -37,6 +37,7 @@ The installed utility callbacks use one packed compiler root. Their lint, banner
   - The same format command supplies the raw typed format-only payload.
   - Snapshots require unchanged files outside the selected write inputs.
 - `utility/paths-raw-host` retains the marker and rewritten import.
+- `utility/paths-checked-types` builds lint, paths and a transform that asks the checker for an aliased type, with and without `--noCheck false`, and requires equal files (#2911). It reuses the binaries of `utility/lint-transport` and `utility/paths-raw-host`.
 - `utility/linked-emit` reuses the original mixed plugin case. It checks the cold build announcements for lint and its three linked transform contributors, composed JavaScript and declaration effects, source map versions and the executed `hello:ok` value.
 - `utility/banner-package` keeps the installed dependency's banner config selection, cached JavaScript source ownership and exact runtime response.
 - `utility/wasm-release` boots the built Go/WASM artifact once. It checks the runtime API against the package version, Git revision and date, and records the effective OS and architecture returned by the WASM API.
