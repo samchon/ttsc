@@ -135,14 +135,15 @@ env:
       [IO.File]::WriteAllText((Resolve-Path $File), $text.Replace($Old, $New))
     }
 jobs:
-  # What the threads of a watch hold (#2895, #2903), for each variant beside
-  # 0.41.2. The workflow `benchmark` measures the head itself.
+  # What the processes and threads of a watch hold (#2895, #2903), for each
+  # variant beside 0.41.2.
   #
   # - small: a small young generation in the two threads of a watch.
   # - collect: a collection in every thread once the watch rests.
   # - main: the main loop owns the compiler host. It gives up the shutdown beside
   #   a blocked launcher (#1758), so it is a lower bound and not a repair.
-  # - head: nothing, to see when each version collects.
+  # - head: nothing, to see which process holds the memory, and in `automovie`
+  #   when each version collects.
   threads:
     name: threads, ${{ matrix.lane }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -152,12 +153,9 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-latest, lane: automovie, variants: head small collect, runs: "2" }
-          - { runner: ubuntu-latest, lane: watch, variants: small collect main, runs: "5" }
-          - { runner: macos-15, lane: watch, variants: small collect, runs: "5" }
-          - { runner: windows-2025, lane: watch, variants: small collect, runs: "5" }
-          # Which process holds the 34 MiB more at the peak of the edit after a
-          # rest (#2893).
-          - { runner: windows-2025, lane: watch-rest, variants: head, runs: "1" }
+          - { runner: ubuntu-latest, lane: watch, variants: head small collect main, runs: "3" }
+          - { runner: macos-15, lane: watch, variants: head small collect, runs: "3" }
+          - { runner: windows-2025, lane: watch, variants: head small collect, runs: "3" }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -206,26 +204,28 @@ jobs:
               }
               return new Worker(
           '@
-          # Which processes hold the memory of each peak: the launcher first.
+          # Which processes hold the memory of each peak and each rest: the
+          # launcher first.
           $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
           Set-Planted $memory '  private largest: number = 0;' @'
             private largest: number = 0;
             private top: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
-            private tell(): void {
-              const own = this.top.filter((entry) => entry.pid === this.root);
-              const others = this.top.filter((entry) => entry.pid !== this.root);
+            private tell(name: string, table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[]): void {
+              const own = table.filter((entry) => entry.pid === this.root);
+              const others = table.filter((entry) => entry.pid !== this.root);
               console.log(
-                `PEAK ${this.largest.toFixed(1)}: launcher ${own.map((entry) => entry.resident.toFixed(1))}, others ${others.map((entry) => entry.resident.toFixed(1))}`,
+                `${name} ${TtscBenchmarkPerformanceReleaseMemory.sum(table).toFixed(1)}: launcher ${own.map((entry) => entry.resident.toFixed(1))}, others ${others.map((entry) => entry.resident.toFixed(1))}`,
               );
             }
           '@
+          Set-Planted $memory '    return TtscBenchmarkPerformanceReleaseMemory.sum(' "    this.tell(`"REST`", this.current);`n    return TtscBenchmarkPerformanceReleaseMemory.sum("
           Set-Planted $memory '      ++this.taken;' @'
                 if (TtscBenchmarkPerformanceReleaseMemory.sum(this.current) === this.largest)
                   this.top = this.current;
                 ++this.taken;
           '@
-          Set-Planted $memory '    this.largest = 0;' "    this.tell();`n    this.largest = 0;"
-          Set-Planted $memory '    this.source.close();' "    this.source.close();`n    this.tell();"
+          Set-Planted $memory '    this.largest = 0;' "    this.tell(`"PEAK`", this.top);`n    this.largest = 0;"
+          Set-Planted $memory '    this.source.close();' "    this.source.close();`n    this.tell(`"PEAK`", this.top);"
           git --no-pager diff
       - run: pnpm run build --host
       - run: |
