@@ -36,8 +36,42 @@ jobs:
       - name: Print what the formatter would change
         if: runner.os == 'Linux'
         run: |
-          pnpm exec prettier --write tests/test-ttsc/src/features/build/test_packed_modules_find_each_other_without_joining_paths.ts tests/test-ttsc/src/features/build/test_a_patched_package_runs_its_separate_files.ts
+          pnpm exec prettier --write tests/test-ttsc/src/features/build/test_packed_modules_find_each_other_without_joining_paths.ts tests/test-ttsc/src/features/build/test_a_patched_package_runs_its_separate_files.ts tests/test-ttsc/src/features/utility/test_benchmark_memory_counts_only_what_a_command_started.ts "benchmarks/performance/src/TtscBenchmarkPerformanceRelease*.ts"
           git --no-pager diff --exit-code
+      # The follower of the benchmark's memory (#2910): on a real table of each
+      # system, and its test without each part of the repair.
+      - name: Follow a real command
+        if: ${{ !cancelled() }}
+        run: node --experimental-strip-types --import ./config/register-typescript-loader.mjs benchmarks/performance/src/experiment-d/follower.ts
+      - name: Run the test of the follower on the repair and on each fault
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          FOLLOWER: benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts
+        run: |
+          cp "$FOLLOWER" "$RUNNER_TEMP/follower.ts"
+          run() { pnpm --filter @ttsc/test-ttsc start --include=benchmark_memory_counts > "$RUNNER_TEMP/log" 2>&1; }
+          refuse() {
+            echo "=== $1"
+            if cmp -s "$FOLLOWER" "$RUNNER_TEMP/follower.ts"; then echo "the fault changed nothing"; exit 1; fi
+            if run; then echo "the test accepts it"; exit 1; fi
+            cat "$RUNNER_TEMP/log"
+            # A file that does not load proves nothing.
+            grep -q "strictly deep-equal" "$RUNNER_TEMP/log"
+            cp "$RUNNER_TEMP/follower.ts" "$FOLLOWER"
+          }
+          echo "=== repaired"
+          run || { cat "$RUNNER_TEMP/log"; exit 1; }
+          cat "$RUNNER_TEMP/log"
+          sed -i '/^          entry\.started >= since &&$/d' "$FOLLOWER"
+          refuse "a child older than its parent, as before the repair"
+          sed -i '/^          (alive\.get(entry\.parent) ?? since) === since &&$/d' "$FOLLOWER"
+          refuse "a child of the successor of the command"
+          sed -i 's/^      if (pid !== root && alive\.get(pid) !== started)/      if (pid !== root \&\& !alive.has(pid))/' "$FOLLOWER"
+          refuse "an ended member that keeps its identifier"
+          sed -i 's/^      if (pid !== root && alive/      if (alive/' "$FOLLOWER"
+          refuse "a forgotten command"
+          sed -i 's/members\.get(entry\.pid) === entry\.started/members.has(entry.pid)/' "$FOLLOWER"
+          refuse "a successor counted as the command"
       - run: pnpm --filter ttsc run build
         if: ${{ !cancelled() }}
       - name: Measure a start
