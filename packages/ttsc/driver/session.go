@@ -112,33 +112,42 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 }
 
 // rememberMissed takes from the observations of the last construction which
-// files of the Program its resolutions looked for and did not find.
+// files of the Program its resolutions looked for and did not find. A projecting
+// Program is built through sourceInputs, whose answers join the observer's only
+// when it is checked, so both are asked (samchon/ttsc#2925).
 func (s *Session) rememberMissed() {
   s.missed = shimcompiler.MissedMembers{}
-  if s.prog == nil || s.prog.TSProgram == nil || s.prog.inputObserver == nil {
+  if s.prog == nil || s.prog.TSProgram == nil {
     return
   }
   var missed shimcompiler.MissedLookups
-  observer := s.prog.inputObserver
-  observer.mu.Lock()
-  for _, key := range observer.observationOrder {
-    observed := observer.observations[key]
-    if !observed.noFile && !observed.noDirectory {
+  var listed map[string]observedInput
+  for _, observer := range []*inputObservationFS{s.prog.inputObserver, s.prog.sourceInputs} {
+    if observer == nil {
       continue
     }
-    // A key is spelled in lower case only where the disk ignores case.
-    path, ok := shimtspath.TryRootedPathFromNormalized(key)
-    if !ok {
-      continue
+    observer.mu.Lock()
+    for _, key := range observer.observationOrder {
+      observed, before := observer.observations[key], listed[key]
+      noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
+      if !noFile && !noDirectory {
+        continue
+      }
+      // A key is spelled in lower case only where the disk ignores case.
+      path, ok := shimtspath.TryRootedPathFromNormalized(key)
+      if !ok {
+        continue
+      }
+      if noFile {
+        missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
+      }
+      if noDirectory {
+        missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+      }
     }
-    if observed.noFile {
-      missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
-    }
-    if observed.noDirectory {
-      missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
-    }
+    listed = observer.observations
+    observer.mu.Unlock()
   }
-  observer.mu.Unlock()
   s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
 }
 

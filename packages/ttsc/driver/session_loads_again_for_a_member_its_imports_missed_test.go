@@ -37,11 +37,13 @@ func (d hidingDisk) DirectoryExists(path shimtspath.RootedDirectoryPath) bool {
 //  3. Reconstruct the Program by an edit that adds an import: the member is as
 //     any other again.
 //  4. Reconstruct it once more while the name is hidden: the session knows that
-//     from the reconstruction too.
+//     from the reconstruction too. A Program whose plugin projects sources is
+//     reconstructed through a record of its own, which joins the first only when
+//     the Program is checked (samchon/ttsc#2925).
 //
 // @evidence contracts/testing.md#behavioral-verification Session.Accepts, Holds and ApplyAll run on loaded Programs, and the import's error is read from the compiler.
 // @evidence contracts/testing.md#independent-expectations The authored disk says when the member can be found, and TypeScript's code for a missing module says what the Program resolved.
-// @evidence contracts/testing.md#distinguishing-cases A directory that was gone, and a spelling that was gone after the member's own was found; a hidden, a returned and an unaffected member, after a load and after a reconstruction.
+// @evidence contracts/testing.md#distinguishing-cases A directory that was gone, and a spelling that was gone after the member's own was found; a hidden, a returned and an unaffected member, after a load and after a reconstruction, of a Program with one record and with two.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a project in memory.
 func TestSessionLoadsAgainForAMemberItsImportsMissed(t *testing.T) {
   t.Parallel()
@@ -49,10 +51,12 @@ func TestSessionLoadsAgainForAMemberItsImportsMissed(t *testing.T) {
   const text = "export const value: number = 1;\n"
   for _, c := range []struct {
     name, member, gone, spelled string
-    folds                       bool
+    folds, projects             bool
   }{
-    {"directory", "src/nested/index.ts", "/src/nested", "./nested", false},
-    {"spelling", "src/value.ts", "/src/Value.ts", "./Value", true},
+    {"directory", "src/nested/index.ts", "/src/nested", "./nested", false, false},
+    {"spelling", "src/value.ts", "/src/Value.ts", "./Value", true, false},
+    {"directory of a projecting Program", "src/nested/index.ts", "/src/nested", "./nested", false, true},
+    {"spelling of a projecting Program", "src/value.ts", "/src/Value.ts", "./Value", true, true},
   } {
     root := newMemoryProject(t)
     memoryDisk(root).folds = c.folds
@@ -68,6 +72,10 @@ func TestSessionLoadsAgainForAMemberItsImportsMissed(t *testing.T) {
     program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: overlay, LinkedPlugins: &[]PluginEntry{}})
     if err != nil || program == nil {
       t.Fatalf("%s: load: %v %v", c.name, diagnostics, err)
+    }
+    if c.projects {
+      // A load gives a Program this second record only below a snapshot document.
+      program.sourceInputs = newInputObservationFS(program.inputObserver.FS)
     }
     session := NewSessionFromProgram(root, overlay, program)
     t.Cleanup(func() { session.Close() })
