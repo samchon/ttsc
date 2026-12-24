@@ -1217,7 +1217,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * Without the `await`, the surrounding handler unbinds before the promise
    * settles, so a rejection skips the `catch` block entirely and the `finally`
-   * cleanup races the result.
+   * cleanup races the result. Only `async` functions are read, since no other
+   * function can await.
    *
    * @reference https://typescript-eslint.io/rules/return-await
    */

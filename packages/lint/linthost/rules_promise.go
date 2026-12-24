@@ -2765,7 +2765,9 @@ func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type)
 // Returning a Promise from outside any handler is fine: the caller observes
 // the rejection through its own await. The rule is type-aware: it consults
 // `ctx.Checker.GetTypeAtLocation` and `GetPromisedTypeOfPromise` to skip
-// non-Promise returns.
+// non-Promise returns. A function that is not async cannot await, so its returns
+// pass. Each value that a conditional, `&&`, `||`, `??` or comma expression can
+// give is judged by its own type, because the type of the whole is a union.
 type returnAwait struct{}
 
 func (returnAwait) Name() string { return "typescript/return-await" }
@@ -2783,25 +2785,42 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
   if ret == nil || ret.Expression == nil {
     return
   }
-  expr := stripParens(ret.Expression)
-  if expr == nil {
-    return
-  }
-  // Already `return await promise;` — author opted in.
-  if expr.Kind == shimast.KindAwaitExpression {
-    return
-  }
   if !returnAwaitInsideHandler(node) {
     return
   }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if t == nil {
+  if fn := nearestFunctionLike(node); fn == nil || !hasAsyncModifier(fn) {
     return
   }
-  if ctx.Checker.GetPromisedTypeOfPromise(t) == nil {
-    return
+  if givesUnawaitedPromise(ctx, ret.Expression) {
+    ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
   }
-  ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
+}
+
+// givesUnawaitedPromise reports whether the value of node can be a promise that
+// node does not await.
+func givesUnawaitedPromise(ctx *Context, node *shimast.Node) bool {
+  value := stripParens(node)
+  if value == nil {
+    return false
+  }
+  switch value.Kind {
+  case shimast.KindAwaitExpression:
+    return false
+  case shimast.KindConditionalExpression:
+    conditional := value.AsConditionalExpression()
+    return givesUnawaitedPromise(ctx, conditional.WhenTrue) || givesUnawaitedPromise(ctx, conditional.WhenFalse)
+  case shimast.KindBinaryExpression:
+    binary := value.AsBinaryExpression()
+    switch binary.OperatorToken.Kind {
+    case shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      return givesUnawaitedPromise(ctx, binary.Left) || givesUnawaitedPromise(ctx, binary.Right)
+    case shimast.KindAmpersandAmpersandToken, shimast.KindCommaToken:
+      // A promise is truthy, so `&&` never gives the one on its left.
+      return givesUnawaitedPromise(ctx, binary.Right)
+    }
+  }
+  t := ctx.Checker.GetTypeAtLocation(value)
+  return t != nil && ctx.Checker.GetPromisedTypeOfPromise(t) != nil
 }
 
 // returnAwaitInsideHandler walks the parent chain from `node` upward, stops at
@@ -3678,7 +3697,7 @@ func isPromiseExpression(node *shimast.Node) bool {
 }
 
 func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return "", false
   }

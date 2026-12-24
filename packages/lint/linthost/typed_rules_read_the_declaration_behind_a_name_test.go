@@ -172,6 +172,10 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "return-await", source: promise + "async function main(): Promise<number> { try { return await p(); } catch (err) { return 0; } }"},
     {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } finally { p; } }", lines: []int{2}, texts: []string{"return p();"}},
     {rule: "return-await", source: promise + "async function main() { try { return 1; } catch { return p(); } }"},
+    // Only an async function can await, and each part of a value has its own type.
+    {rule: "return-await", source: promise + "function main() { try { return p(); } catch { return null; } }\nasync function outer() { try { return () => { try { return p(); } catch { return null; } }; } catch { return null; } }"},
+    {rule: "return-await", source: promise + "async function main(f: boolean, q?: Promise<number>) {\n  try {\n    if (f) return f ? p() : 1;\n    if (q) return q ?? 1;\n    if (f) return f && p();\n    return p() as Promise<number>;\n  } catch { return 0; }\n}", lines: []int{4, 5, 6, 7}},
+    {rule: "return-await", source: promise + "async function main(f: boolean) {\n  try {\n    if (f) return f ? await p() : 1;\n    if (f) return p() && 1;\n    return (await p()) || 1;\n  } catch { return 0; }\n}"},
 
     {rule: "strict-boolean-expressions", source: "declare const count: number;\nif (count) { count; }", lines: []int{2}},
     {rule: "strict-boolean-expressions", source: "declare const flag: boolean;\nif (flag) { flag; }"},

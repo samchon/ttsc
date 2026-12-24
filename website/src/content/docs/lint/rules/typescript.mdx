@@ -1957,6 +1957,8 @@ Reject `return promise` inside `try`, `catch`, or `finally`; require `return awa
 
 Without the `await`, the surrounding handler unbinds before the promise settles, so a rejection skips the `catch` block entirely and the `finally` cleanup races the result.
 
+The rule reads only `async` functions, since no other function can await. In `flag ? a() : 1`, `a() ?? b()` and similar expressions it judges each part that can become the result.
+
 Example:
 
 ```ts

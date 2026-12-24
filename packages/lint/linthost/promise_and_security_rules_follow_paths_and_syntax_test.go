@@ -73,6 +73,7 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/no-return-wrap", "p.then((() => { return Promise.resolve(1); }));", []string{"Promise.resolve(1)"}},
     {"promise/no-return-wrap", "p.then(() => Promise.resolve(1)); q((() => { return Promise.resolve(1); }));", []string{"Promise.resolve(1)"}},
     {"promise/no-return-wrap", "p.catch(() => Promise.reject(1)); p.then(function () { return Promise.resolve(2); }.bind(this)); p.finally(() => Promise.resolve(3));", []string{"Promise.reject(1)", "Promise.resolve(2)", "Promise.resolve(3)"}},
+    {"promise/no-return-wrap", "p.then(() => Promise.resolve(1) as A); p.then(() => { return Promise.reject(2)!; }); p.then(() => q.resolve(3) as A);", []string{"Promise.resolve(1) as A", "Promise.reject(2)!"}},
     {"promise/no-return-wrap", "p.then(() => Promise.all(a)); p.then(() => { q(() => { return Promise.resolve(1); }); }); p.then(() => { Promise.resolve(1); }); p.then(function () { return Promise.resolve(2); }.call(this));", nil},
 
     {"promise/param-names", "new Promise((a, b) => {}); new Promise((_resolve, _reject) => {}); new Promise((resolve) => {}); new Promise(() => {}); new Promise(run); new Other((a) => {});", []string{"a", "b"}},
