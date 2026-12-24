@@ -117,10 +117,7 @@ func takesTypeFromContext(ctx *Context, expr *shimast.Node) bool {
     return takesTypeFromContext(ctx, binary.Left) || takesTypeFromContext(ctx, binary.Right)
   case shimast.KindCallExpression, shimast.KindNewExpression:
     // `get<T>(): T` infers its result from the asserted type.
-    if arguments, _ := noUnnecessaryTypeArgumentsExtract(expr); len(arguments) != 0 {
-      return false
-    }
-    return len(noUnnecessaryTypeArgumentsResolveParameters(ctx, expr, expr.Expression())) != 0
+    return len(expr.TypeArguments()) == 0 && len(noUnnecessaryTypeArgumentsResolveParameters(ctx, expr)) != 0
   }
   return false
 }

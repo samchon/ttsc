@@ -117,15 +117,6 @@ export class PendingResidentCheckWatchChanges {
   /**
    * Whether {@link lose} was called, so that no result stands because nothing
    * was reported.
-   *
-   * @evidence contracts/common.md#principled-implementation Silence means "unchanged" only for a watch that missed nothing.
-   * @evidence contracts/common.md#clear-and-simple-design It reads the flag that take reads.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer never returns to false.
-   * @evidence contracts/common.md#meaningful-documentation The summary states what the answer forbids.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation It reads a flag without touching a path.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms One read.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller owns the result it keeps or drops.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is acquired.
    */
   public get mayMissChanges(): boolean {
     return this.lost;
