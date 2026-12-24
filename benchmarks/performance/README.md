@@ -61,7 +61,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 - The project is a copy of `packages/ttsc/src`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
-- Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there.
+- Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - A measure is `worse` or `better` when the middle halves of both sample lists lie apart.
 
 ## The matrix

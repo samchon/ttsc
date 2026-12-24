@@ -250,15 +250,16 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     arguments_: readonly string[],
     observed: boolean = false,
   ): Promise<ITtscBenchmarkPerformanceRelease.IRun> {
+    const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
+      ? await TtscBenchmarkPerformanceReleaseMemory.ready()
+      : undefined;
     const started: number = performance.now();
     const child: ChildProcess = spawn(process.execPath, arguments_, {
       cwd: this.project(variant, kind),
       env: this.environment(variant),
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
-      ? new TtscBenchmarkPerformanceReleaseMemory(child.pid!)
-      : undefined;
+    memory?.follow(child.pid!);
     let stdout: string = "";
     let stderr: string = "";
     let idle: Promise<number> | undefined;
@@ -282,7 +283,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     const wall: number = performance.now() - started;
     clearTimeout(limit);
     const kept: number | undefined = await idle;
-    const peak: number = (await memory?.stop()) ?? 0;
+    const peak: number | undefined = await memory?.stop();
     if (status !== 0)
       throw new Error(
         `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +

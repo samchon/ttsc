@@ -10,30 +10,50 @@ import { setTimeout as sleep } from "node:timers/promises";
  * are counted alike. A process stays followed when its parent ends before it.
  */
 export class TtscBenchmarkPerformanceReleaseMemory {
-  /** Largest sum seen since the start or the last reset, in MiB. */
-  public peak: number = 0;
-
-  private readonly members: Set<number>;
-  private readonly root: number;
-  private readonly source: TtscBenchmarkPerformanceReleaseMemory.ISource;
+  private readonly members: Set<number> = new Set();
+  private root: number = 0;
   private running: boolean = true;
   private failure: unknown;
   private taken: number = 0;
   private current: number = 0;
-  private readonly loop: Promise<void>;
+  private largest: number = 0;
+  private loop: Promise<void> = Promise.resolve();
+
+  private constructor(
+    private readonly source: TtscBenchmarkPerformanceReleaseMemory.ISource,
+  ) {}
+
+  /**
+   * Returns a follower that has read one process table. A process started after
+   * that is seen from its start: on Windows the reader itself needs longer to
+   * start than a short command runs.
+   */
+  public static async ready(): Promise<TtscBenchmarkPerformanceReleaseMemory> {
+    const memory = new TtscBenchmarkPerformanceReleaseMemory(this.open());
+    await memory.source.read();
+    return memory;
+  }
 
   /**
    * Starts to follow a process.
    *
    * @param root Identifier of the process at the top of the tree.
    */
-  public constructor(root: number) {
+  public follow(root: number): void {
     this.root = root;
-    this.members = new Set([root]);
-    this.source = TtscBenchmarkPerformanceReleaseMemory.open();
-    this.loop = this.follow().catch((error: unknown): void => {
-      this.failure = error;
+    this.members.add(root);
+    this.loop = this.repeat().catch((error: unknown): void => {
+      // Closing the source ends the read that waits for it.
+      if (this.running) this.failure = error;
     });
+  }
+
+  /**
+   * Largest sum since the start or the last reset, in MiB, or undefined when no
+   * table had the process.
+   */
+  public get peak(): number | undefined {
+    return this.largest === 0 ? undefined : this.largest;
   }
 
   /** Returns the sum of a table that was read after this call, in MiB. */
@@ -49,11 +69,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Forgets the peak, so that the next one belongs to what follows. */
   public reset(): void {
-    this.peak = 0;
+    this.largest = 0;
   }
 
-  /** Stops following and returns the peak, in MiB. */
-  public async stop(): Promise<number> {
+  /** Stops following and returns the {@link peak}. */
+  public async stop(): Promise<number | undefined> {
     this.running = false;
     this.source.close();
     await this.loop;
@@ -61,13 +81,13 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     return this.peak;
   }
 
-  private async follow(): Promise<void> {
+  private async repeat(): Promise<void> {
     while (this.running) {
       const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
         await this.source.read();
       if (!this.running) return;
       this.current = this.sum(table);
-      this.peak = Math.max(this.peak, this.current);
+      this.largest = Math.max(this.largest, this.current);
       ++this.taken;
       await sleep(this.source.pause);
     }
@@ -175,7 +195,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       close: () => void child.kill(),
       read: async () => {
         while (latest === undefined) {
-          if (ended) return [];
+          if (ended) throw new Error("the process table can no longer be read");
           await sleep(5);
         }
         const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] = latest;

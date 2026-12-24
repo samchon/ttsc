@@ -141,6 +141,10 @@ export class TtscBenchmarkPerformanceRelease {
             variant,
             (name, unit, value) => {
               if ((unit === "MiB") !== observed) return;
+              if (value === undefined) {
+                said.push(`${name} not read`);
+                return;
+              }
               said.push(`${name} ${value.toFixed(1)} ${unit}`);
               if (turn >= 0) this.report.record(name, unit, variant, value);
             },
@@ -251,14 +255,15 @@ export class TtscBenchmarkPerformanceRelease {
   ): Promise<void> {
     await this.alternate(async (variant, record, observed) => {
       this.installation.empty(variant);
+      const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
+        ? await TtscBenchmarkPerformanceReleaseMemory.ready()
+        : undefined;
       const session = new TtscBenchmarkPerformanceReleaseWatch(
         this.installation,
         variant,
         kind,
       );
-      const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
-        ? new TtscBenchmarkPerformanceReleaseMemory(session.pid)
-        : undefined;
+      memory?.follow(session.pid);
       try {
         const name: string = `watch, ${kind}`;
         const first: number = await session.first();
@@ -403,11 +408,14 @@ export class TtscBenchmarkPerformanceRelease {
 
 /** Types of the release comparison's own steps. */
 export namespace TtscBenchmarkPerformanceRelease {
-  /** Takes one sample; it ignores a unit that the present turn does not measure. */
+  /**
+   * Takes one sample. It ignores a unit that the present turn does not measure,
+   * and a value that could not be read counts as no sample.
+   */
   export type Recorder = (
     name: string,
     unit: ITtscBenchmarkPerformanceRelease.Unit,
-    value: number,
+    value: number | undefined,
   ) => void;
 
   /** One start of the host process. */
