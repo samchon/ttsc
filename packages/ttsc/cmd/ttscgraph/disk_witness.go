@@ -53,11 +53,13 @@ type diskMetadata struct {
 //
 // A nil witness reads every file, as a one-shot dump does.
 type diskWitness struct {
-  root       string
-  temporary  string
-  references map[uint64]int64
-  rows       map[string]diskRow
-  texts      map[string]diskText
+  root string
+  // temporaries are the temporary directories that may hold the clock
+  // directory, the preferred one first.
+  temporaries []string
+  references  map[uint64]int64
+  rows        map[string]diskRow
+  texts       map[string]diskText
 
   // clockParent is the qualified temporary parent of the clock directory, ""
   // when none qualifies, and nil until the first request decides it.
@@ -90,13 +92,13 @@ type diskText struct {
 
 func newDiskWitness(root string) *diskWitness {
   return &diskWitness{
-    root:      root,
-    temporary: os.TempDir(),
-    rows:      map[string]diskRow{},
-    texts:     map[string]diskText{},
-    metadata:  readDiskMetadata,
-    read:      os.ReadFile,
-    readlink:  os.Readlink,
+    root:        root,
+    temporaries: []string{os.TempDir(), configloaderscratch.PlatformTempDir()},
+    rows:        map[string]diskRow{},
+    texts:       map[string]diskText{},
+    metadata:    readDiskMetadata,
+    read:        os.ReadFile,
+    readlink:    os.Readlink,
   }
 }
 
@@ -112,7 +114,7 @@ func (w *diskWitness) begin() {
   // both fixed, so it is decided once; the directory itself is created again
   // whenever it was removed.
   if w.clockParent == nil {
-    parent := temporaryClockParent(w.root, w.temporary)
+    parent := temporaryClockParent(w.root, w.temporaries)
     w.clockParent = &parent
   }
   if directory := temporaryClockDirectory(*w.clockParent); directory != "" {
@@ -344,15 +346,15 @@ func temporaryClockDirectory(parent string) string {
   return directory
 }
 
-// temporaryClockParent is the system temporary directory that may hold the
+// temporaryClockParent is the first temporary directory that may hold the
 // clock directory of a session at root, or "" when none qualifies. A temporary
 // directory inside the user's repository, even outside root, would put
 // ttscgraph's probes among the repository's untracked files and feed the
 // project's watchers (samchon/ttsc#1888), so the parent passes the same
 // project-boundary check as every other owner of private state
 // (configloaderscratch.PrivateTempBase).
-func temporaryClockParent(root, systemTemp string) string {
-  for _, candidate := range []string{systemTemp, configloaderscratch.PlatformTempDir()} {
+func temporaryClockParent(root string, temporaries []string) string {
+  for _, candidate := range temporaries {
     if parent := configloaderscratch.PrivateTempBase(filepath.Join(root, "tsconfig.json"), candidate); parent != "" {
       return parent
     }

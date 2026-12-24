@@ -17,7 +17,8 @@ import (
 //
 //  1. Author a repository with a package root and a tmp directory beside it.
 //  2. Begin one request of a session whose TEMP is that tmp directory, and
-//     require the directory to stay empty.
+//     require the directory to stay empty and the platform's own temporary
+//     directory to hold the clock directory.
 //     Begin one of another session whose TEMP lies outside the repository, and
 //     require the clock directory there.
 //  3. Begin two requests with TEMP on the project's device and on another one,
@@ -27,7 +28,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real witness's begin mints its references through the filesystem, and the test reads the resulting directories.
 // @evidence contracts/testing.md#independent-expectations The repository marker and the two TEMP placements of the fixture decide each expected listing, without consulting the selector under test.
 // @evidence contracts/testing.md#distinguishing-cases A TEMP inside the repository but outside the root, which the previous root-only check accepted, contrasts with an external TEMP that must still serve as the clock parent.
-// @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. Each session is given its TEMP, so the environment of the test process stays untouched.
+// @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. Each session is given its temporary directories, so the environment of the test process and the directory all processes share stay untouched.
 func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   base, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {
@@ -37,25 +38,33 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   root := filepath.Join(repository, "packages", "app")
   inside := filepath.Join(repository, "tmp")
   outside := filepath.Join(base, "outside")
-  for _, directory := range []string{filepath.Join(repository, ".git"), root, inside, outside} {
+  platform := filepath.Join(base, "platform")
+  for _, directory := range []string{filepath.Join(repository, ".git"), root, inside, outside, platform} {
     if err := os.MkdirAll(directory, 0o755); err != nil {
       t.Fatal(err)
     }
   }
   begin := func(temp string) {
     witness := newDiskWitness(root)
-    witness.temporary = temp
+    witness.temporaries = []string{temp, platform}
     witness.begin()
+  }
+  holdsClock := func(temp string) bool {
+    entry, err := os.Stat(filepath.Join(temp, "ttsc-clock-references"+clockOwnerSuffix()))
+    return err == nil && entry.IsDir()
+  }
+
+  begin(outside)
+  if !holdsClock(outside) || holdsClock(platform) {
+    t.Fatal("an external TEMP did not hold the clock directory alone")
   }
 
   begin(inside)
   if entries, err := os.ReadDir(inside); err != nil || len(entries) != 0 {
     t.Fatalf("a TEMP inside the repository received %v (%v)", entries, err)
   }
-
-  begin(outside)
-  if entry, err := os.Stat(filepath.Join(outside, "ttsc-clock-references"+clockOwnerSuffix())); err != nil || !entry.IsDir() {
-    t.Fatalf("an external TEMP did not hold the clock directory: %v", err)
+  if !holdsClock(platform) {
+    t.Fatal("the platform's directory did not take the place of a TEMP inside the repository")
   }
 
   // The installation serves only a project on another device than TEMP, and
@@ -65,7 +74,7 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
     t.Fatal(err)
   }
   witness := newDiskWitness(root)
-  witness.temporary = outside
+  witness.temporaries = []string{outside}
   for _, request := range []struct {
     temporaryDevice uint64
     clock           int64

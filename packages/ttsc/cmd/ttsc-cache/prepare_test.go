@@ -14,6 +14,7 @@ import (
   "sync"
   "sync/atomic"
   "testing"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
@@ -205,6 +206,8 @@ func TestPreparePacks(t *testing.T) {
       }},
     }
     root := t.TempDir()
+    // The one that waits looks again when the other one is done.
+    done := make(chan time.Time)
     stores := make([]*artifactStore, 2)
     for index := range stores {
       var err error
@@ -213,6 +216,7 @@ func TestPreparePacks(t *testing.T) {
         t.Fatal(err)
       }
       defer stores[index].close()
+      stores[index].lookAgain = func() <-chan time.Time { return done }
     }
     type result struct {
       receipt preparationReceipt
@@ -228,8 +232,11 @@ func TestPreparePacks(t *testing.T) {
     <-started
     close(release)
     var downloads int
-    for range stores {
+    for index := range stores {
       outcome := <-results
+      if index == 0 {
+        close(done)
+      }
       if outcome.err != nil {
         t.Fatal(outcome.err)
       }
