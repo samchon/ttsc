@@ -1,6 +1,9 @@
 package linthost
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 // TestFormatParameterPropertiesBreakTheList verifies two small layout rules:
 // the parameter list of a constructor that declares properties, and the
@@ -89,6 +92,13 @@ func TestFormatParameterPropertiesBreakTheList(t *testing.T) {
   })
   assertFormatRuleCases(t, "format/ternary-nullish-parens", []formatRuleCase{
     {name: "nullish", src: "const r = a ?? b ? c ?? d : e ?? f;\n", want: "const r = (a ?? b) ? (c ?? d) : (e ?? f);\n"},
+    {name: "operands of several bytes", src: "const r = é ?? \"한\" ? 가 ?? 나 : c;\n", want: "const r = (é ?? \"한\") ? (가 ?? 나) : c;\n"},
+    // The edits are applied once, and ttsc gives up after ten passes (#2955).
+    {
+      name: "twelve nested operands",
+      src:  "const r = " + strings.Repeat("c ? a ?? (", 12) + "b" + strings.Repeat(") : e", 12) + ";\n",
+      want: "const r = " + strings.Repeat("c ? (a ?? (", 12) + "b" + strings.Repeat(")) : e", 12) + ";\n",
+    },
     {name: "logical branch", src: "const r = cond ? a || b : (c ?? d);\n"},
     {name: "logical condition", src: "const r = a && b ? c || d : (e ?? f);\n"},
     // Where the parenthesis opens a statement, a semicolon stands before it.

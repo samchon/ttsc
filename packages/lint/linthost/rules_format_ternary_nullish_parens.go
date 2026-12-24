@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "unicode/utf8"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -47,6 +49,8 @@ func (formatTernaryNullishParens) Check(ctx *Context, node *shimast.Node) {
   opts, _ := formatTernaryNullishParensOptionsCache.getForContext(ctx)
   src := ctx.File.Text()
   var edits []TextEdit
+  // The finding stands at the first operand.
+  first, last := 0, 0
   for _, operand := range []*shimast.Node{cond.Condition, cond.WhenTrue, cond.WhenFalse} {
     if !isBareNullishCoalescing(operand) {
       continue
@@ -61,15 +65,27 @@ func (formatTernaryNullishParens) Check(ctx *Context, node *shimast.Node) {
       open = leadingParenthesis(src, node, start, opts.Semi == nil || *opts.Semi)
     }
     if open != "" {
-      edits = append(edits, TextEdit{Pos: start, End: end, Text: open + src[start:end] + ")"})
+      if len(edits) == 0 {
+        first, last = start, end
+      }
+      // Each parenthesis is written with the character beside it. The text
+      // between stays free, so an operand inside of this one takes its own pair
+      // in the same pass (#2955), and a rule that inserts at either end, as
+      // `format/semi` does, does not have to wait either.
+      _, head := utf8.DecodeRuneInString(src[start:end])
+      _, tail := utf8.DecodeLastRuneInString(src[start:end])
+      edits = append(edits,
+        TextEdit{Pos: start, End: start + head, Text: open + src[start:start+head]},
+        TextEdit{Pos: end - tail, End: end, Text: src[end-tail:end] + ")"},
+      )
     }
   }
   if len(edits) == 0 {
     return
   }
   ctx.ReportRangeFix(
-    edits[0].Pos,
-    edits[0].End,
+    first,
+    last,
     "Parenthesize a nullish-coalescing operand of a conditional expression.",
     edits...,
   )
