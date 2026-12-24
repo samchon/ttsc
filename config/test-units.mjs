@@ -21,7 +21,8 @@ await TestExecutor.main(
 refuseClockLoops();
 
 // The unit guard ends no timer by time, but it cannot see a loop that asks the
-// clock whether to go on. `passClock` is the one such loop, and it waits for the
+// clock whether to go on. This finds one whose condition asks it, not one that
+// asks in its body. `passClock` is the one such loop, and it waits for the
 // order of two clocks, not for a period.
 function refuseClockLoops() {
   const { status, stdout, stderr } = spawnSync(

@@ -48,7 +48,8 @@ export async function test_host_process_start_waits_for_the_start_of_another_thr
   Atomics.store(lock, 0, 1);
   const ended = new Int32Array(new SharedArrayBuffer(4));
   const other = new Worker(
-    `const { ended, lock } = require("node:worker_threads").workerData;     Atomics.store(ended, 0, 1);
+    `const { ended, lock } = require("node:worker_threads").workerData;
+     Atomics.store(ended, 0, 1);
      Atomics.store(lock, 0, 0);
      Atomics.notify(lock, 0);`,
     { eval: true, workerData: { ended, lock } },
