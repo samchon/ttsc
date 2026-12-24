@@ -21,7 +21,7 @@ import (
 //     directory back.
 //  3. Rename a file and a directory in letter case alone.
 //  4. Replace a file by a link, unreported and then reported by another path of
-//     its directory.
+//     its directory, which the Program does not know at first and then does.
 //
 // @evidence contracts/testing.md#behavioral-verification The state's own index answers the files of a temporary tree after each change.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each physical path. The counts follow from its two directories, of which an unchanged one is listed and a moved one resolved.
@@ -152,5 +152,19 @@ func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   t.Cleanup(func() { _ = os.Remove(alias) })
   must(os.Remove(file))
   must(os.Symlink(other, file))
-  check("a linked file by another path", true, []string{filepath.Join(alias, "a.ts")}, moved(file, other), 0, 2)
+  aliased := filepath.Join(alias, "a.ts")
+  check("a linked file by another path", true, []string{aliased}, moved(file, other), 0, 2)
+
+  must(os.Remove(file))
+  fill(outer)
+  files = append(files, aliased)
+  unknown("both paths of a directory", moved(alias, leaf), 1, 2)
+  must(os.Remove(file))
+  must(os.Symlink(other, file))
+  check("a linked file named by one of its paths", true, []string{aliased}, func(file string) string {
+    if filepath.Base(file) == filepath.Base(other) {
+      return other
+    }
+    return file
+  }, 0, 0)
 }

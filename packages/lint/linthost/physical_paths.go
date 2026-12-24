@@ -68,11 +68,20 @@ func (p *physicalPaths) advanceUnlisted() {
   }
 }
 
-// forget drops the answer of one file that an event named.
+// forget drops the answer of one file that an event named, also under the other
+// known paths of its directory.
 func (p *physicalPaths) forget(absolute string) {
   delete(p.files, absolute)
-  if directory := p.directories[filepath.Dir(absolute)]; directory != nil {
-    delete(directory.plain, filepath.Base(absolute))
+  named := p.directories[filepath.Dir(absolute)]
+  if named == nil {
+    return
+  }
+  name := filepath.Base(absolute)
+  for path, directory := range p.directories {
+    if directory.physical == named.physical {
+      delete(directory.plain, name)
+      delete(p.files, filepath.Join(path, name))
+    }
   }
 }
 
