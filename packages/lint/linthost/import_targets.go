@@ -340,11 +340,12 @@ func (t *importTargets) refresh(workers int) {
   for i, directory := range directories {
     probed := t.directories[directory]
     probed.proof = listings[i].proof
+    // The cycle can still ask an unchanged directory for another target.
+    t.listings[directory] = listings[i]
     if probed.digest == listings[i].digest && !listings[i].failed {
       continue
     }
     probed.digest = listings[i].digest
-    t.listings[directory] = listings[i]
     for target := range probed.targets {
       moved[target] = struct{}{}
     }

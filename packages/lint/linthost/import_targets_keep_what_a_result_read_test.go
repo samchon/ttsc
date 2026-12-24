@@ -30,7 +30,9 @@ func (e listedEntry) Type() fs.FileMode { return e.mode }
 //     filesystem may map to another entry.
 //  2. Sweep two targets of which one is live. Remove the live one's file and
 //     refresh. It becomes stale, and the other one's directory is gone.
-//  3. Require a sweep only once the targets have doubled.
+//  3. Resolve one target again and a new one after a refresh that found no
+//     change. Require one listing per directory (samchon/ttsc#2987).
+//  4. Require a sweep only once the targets have doubled.
 //
 // @evidence contracts/testing.md#behavioral-verification The listing answers names, and the index resolves, sweeps and refreshes over real directories.
 // @evidence contracts/testing.md#independent-expectations Windows drops a trailing dot or space and offers short names, and some filesystems ignore case or normal form, so such a name needs a question of its own.
@@ -98,9 +100,18 @@ func TestImportTargetsKeepWhatAResultRead(t *testing.T) {
   // The importers keep their object, with what now decides it.
   other := index.resolve(dead)
   other.followed = true
+  before := index.work
   index.refresh(1)
   if index.resolve(dead) != other || other.followed || other.stale {
     t.Errorf("an equal answer kept %+v, want the object a listing decides", other)
+  }
+  // The refresh listed both directories, of which none changed. A target it
+  // resolves again and one that is new find those listings.
+  if index.resolve(filepath.Join(filepath.Dir(dead), "two")).ok {
+    t.Error("an absent file is a target")
+  }
+  if listed, resolved := index.work.listings-before.listings, index.work.resolutions-before.resolutions; listed != len(index.directories) || listed != 2 || resolved != 2 {
+    t.Errorf("a cycle listed directories %d times for %d of them and resolved %d targets, want 2 for 2 and 2", listed, len(index.directories), resolved)
   }
 
   for _, retained := range []int{0, 10} {
