@@ -20,7 +20,7 @@ import (
 const pageSize = 8192
 
 // profileRate is what the probe sets runtime.MemProfileRate to.
-const profileRate = 65536
+const profileRate = 16384
 
 var classSizes = []uint64{8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 1792, 2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192, 9472, 9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576, 27264, 28672, 32768}
 var classPages = []uint64{1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 1, 2, 1, 2, 1, 3, 2, 3, 1, 3, 2, 3, 4, 5, 6, 1, 7, 6, 5, 4, 3, 5, 7, 2, 9, 7, 5, 8, 3, 10, 7, 4}
@@ -262,6 +262,13 @@ func main() {
     }
     self[own] += amount
   }
+  // The same for each of the classes with most spare memory.
+  type part struct{ beside, alive, dead map[string]float64 }
+  parts := map[uint64]part{}
+  for _, c := range ordered[:min(6, len(ordered))] {
+    parts[c.size] = part{map[string]float64{}, map[string]float64{}, map[string]float64{}}
+  }
+  ignored := map[string]float64{}
   for address, bucket := range samples {
     index := sort.Search(len(spans), func(at int) bool { return spans[at].first > address }) - 1
     found := sites[bucket]
@@ -270,10 +277,17 @@ func main() {
     }
     s := spans[index]
     add(kept, keptWhole, found.stack, float64(s.spare())/float64(s.count)*weight(found.size))
+    if p, ok := parts[s.size]; ok {
+      add(p.beside, ignored, found.stack, float64(s.spare())/float64(s.count)*weight(found.size))
+      add(p.alive, ignored, found.stack, float64(s.size)*weight(found.size))
+    }
   }
   for _, s := range sites {
     if s.frees != 0 {
       add(dead, deadWhole, s.stack, float64(s.frees*classOf(s.size))*weight(s.size))
+      if p, ok := parts[classOf(s.size)]; ok {
+        add(p.dead, ignored, s.stack, float64(s.frees*classOf(s.size))*weight(s.size))
+      }
     }
   }
   show := func(title string, amounts map[string]float64, count int) {
@@ -292,4 +306,9 @@ func main() {
   show("spare memory beside the objects of, with callees", keptWhole, 60)
   show("collected objects of", dead, 40)
   show("collected objects of, with callees", deadWhole, 70)
+  for _, c := range ordered[:min(6, len(ordered))] {
+    show(fmt.Sprintf("class %d, spare memory beside the objects of", c.size), parts[c.size].beside, 12)
+    show(fmt.Sprintf("class %d, live objects of", c.size), parts[c.size].alive, 12)
+    show(fmt.Sprintf("class %d, collected objects of", c.size), parts[c.size].dead, 12)
+  }
 }

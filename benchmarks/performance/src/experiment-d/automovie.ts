@@ -439,7 +439,7 @@ func init() {
   if directory := os.Getenv("TTSC_PROBE_DIR"); directory != "" {
     go answerProbe(directory)
     if os.Getenv("TTSC_PROBE_SPANS") != "" {
-      runtime.MemProfileRate = 65536
+      runtime.MemProfileRate = 16384
       if percent, err := strconv.Atoi(os.Getenv("TTSC_PROBE_PERCENT")); err == nil {
         debug.SetGCPercent(percent)
       }
