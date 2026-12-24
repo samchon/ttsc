@@ -7,9 +7,10 @@ import type { ITtscLintTestingLibraryConsistentDataTestIdRuleOptions } from "./I
 /**
  * Testing Library test source rules from `eslint-plugin-testing-library`.
  *
- * Apply to TypeScript test sources that use any `@testing-library/*` package
+ * Apply to TypeScript test sources that import any `@testing-library/*` package
  * and detect Testing Library anti-patterns — `container` access, `ByTestId`
- * overuse, missing `await` on async queries.
+ * overuse, missing `await` on async queries. `consistent-data-testid` reads
+ * every file with JSX.
  *
  * @reference https://github.com/testing-library/eslint-plugin-testing-library
  *
@@ -56,7 +57,8 @@ export interface ITtscLintTestingLibraryRules {
    * Validate JSX `data-testid` attribute values against a regex pattern.
    *
    * The options object names the attribute and the pattern, keeping test ids
-   * consistently formed across components.
+   * consistently formed across components. Only a value written as a string is
+   * checked.
    *
    * @reference https://github.com/testing-library/eslint-plugin-testing-library/blob/main/docs/rules/consistent-data-testid.md
    */

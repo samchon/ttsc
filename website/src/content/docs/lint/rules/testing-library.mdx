@@ -2,7 +2,9 @@
 
 Testing Library test source rules from `eslint-plugin-testing-library`.
 
-They apply to TypeScript test sources that use any `@testing-library/*` package. They detect Testing Library anti-patterns such as `container` access, `ByTestId` overuse, missing `await` on async queries.
+They apply to TypeScript sources that import a `@testing-library/*` package. They detect Testing Library anti-patterns such as `container` access, `ByTestId` overuse, missing `await` on async queries. [`consistent-data-testid`](#rule-testing-library-consistent-data-testid) alone reads every file with JSX, since components carry the attribute.
+
+A name counts as the library's by its declaration: an import under any local name, or a variable, a destructuring or a `render(...)` result that leads back to one. Another function called `render`, `cleanup` or `waitFor` is not reported.
 
 Source: [`eslint-plugin-testing-library`](https://github.com/testing-library/eslint-plugin-testing-library) (MIT).
 
@@ -82,7 +84,7 @@ Require awaiting `findBy*` and `findAllBy*` queries.
 
 They return a Promise that resolves once the element appears; an unawaited query yields a pending Promise that no matcher can assert against meaningfully.
 
-This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, a conditional expression or `Promise.all([...])`.
+This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, an assignment, a conditional or logical expression, or `Promise.all([...])`.
 
 Example:
 
@@ -133,13 +135,13 @@ function testCase() {
 
 Validate JSX `data-testid` attribute values against a regex pattern.
 
-The options object names the attribute and the pattern, keeping test ids consistently formed across components.
+The options object names the attribute and the pattern, keeping test ids consistently formed across components. The rule reads string values only. A value in braces, as in `data-testid={id}`, is not checked.
 
 Options:
 
 - `testIdPattern: string`
 
-  Regular expression string every configured test-id attribute value must match. `{fileName}` is replaced with the basename before the first dot.
+  Regular expression every configured test-id attribute value must match, in Go's RE2 syntax. An invalid one is a configuration error. `{fileName}` stands for the text of the basename before the first dot.
 
 - `testIdAttribute?: string | readonly string[]`
 
@@ -147,13 +149,10 @@ Options:
 
 Example:
 
-```ts
-import { screen } from "@testing-library/react";
-
-function testCase() {
-  // reports: testing-library/consistent-data-testid (error)
-  return screen.getByTestId("Bad Value");
-}
+```tsx
+// "testing-library/consistent-data-testid": ["error", { testIdPattern: "^[a-z-]+$" }]
+// reports: testing-library/consistent-data-testid (error)
+const save = <button data-testid="Bad Value">Save</button>;
 ```
 
 <a id="rule-testing-library-no-await-sync-events"></a>
@@ -239,7 +238,7 @@ function testCase() {
 
 ### `testing-library/no-dom-import`
 
-Reject direct `@testing-library/dom` imports when a framework-specific package is installed.
+Reject direct `@testing-library/dom` imports. Leave the rule off in a project that tests plain DOM without a framework package.
 
 Framework packages (`@testing-library/react`, ...) re-export the same surface plus a `render` that wires the framework's lifecycle, importing `dom` directly skips that wiring.
 
@@ -259,7 +258,7 @@ import { render } from "@testing-library/react";
 
 Reject global RegExp flags (`/foo/g`) inside query text matchers.
 
-The matcher reuses the regex across nodes, so a global regex's persistent `lastIndex` state causes the second call to skip matches the first one found.
+The matcher reuses the regex across nodes, so a global regex's persistent `lastIndex` state causes the second call to skip matches the first one found. The `name` option and a constant that holds the regex are read too.
 
 Example:
 
@@ -385,7 +384,7 @@ function testCase() {
 
 Reject unnecessary `act(...)` wrappers around Testing Library helpers.
 
-`render`, `fireEvent`, and `userEvent` already wrap their work in `act`, so the extra wrapper is dead code that obscures the real state change.
+`render`, `fireEvent`, and `userEvent` already wrap their work in `act`, so the extra wrapper is dead code that obscures the real state change. A callback that also runs other code is reported too: move the helper out and keep the rest in `act`.
 
 Example:
 
@@ -489,6 +488,8 @@ Prefer `findBy*` over `waitFor` wrapping a `getBy*`.
 
 `findBy*` is the dedicated retry-aware query; the manual combination duplicates its semantics and is easy to misconfigure (wrong timeout, missing `await`).
 
+A callback that waits for something else, such as `expect(screen.getByRole("textbox")).toHaveValue("a")`, is not reported.
+
 Example:
 
 ```ts
@@ -504,7 +505,7 @@ async function testCase() {
 
 ### `testing-library/prefer-implicit-assert`
 
-Avoid redundant `toBeInTheDocument()` around `getBy*` queries.
+Avoid redundant `toBeInTheDocument()` and other presence matchers around `getBy*` and `findBy*` queries.
 
 `getBy*` already throws when nothing is found, so the extra matcher only restates what the query promises and adds noise to the failure trace.
 
@@ -526,7 +527,7 @@ function testCase() {
 
 Match presence and absence assertions to the query variant that already encodes the same semantic: `getBy*` for presence (throws when missing), `queryBy*` for absence (returns `null` when missing).
 
-Mixing the two yields confusing failure modes.
+Mixing the two yields confusing failure modes. `toBeInTheDocument`, `toBeOnTheScreen`, `toBeTruthy` and `toBeDefined` assert presence. `toBeNull` and `toBeFalsy` assert absence, and `not` turns each around.
 
 Example:
 
@@ -544,7 +545,7 @@ function testCase() {
 
 ### `testing-library/prefer-query-by-disappearance`
 
-Prefer `queryBy*` inside disappearance waits.
+Prefer `queryBy*` inside disappearance waits: an absence assertion in `waitFor`, or the element of `waitForElementToBeRemoved`.
 
 `waitFor` retries the callback against the disappearing element, but `getBy*` throws on the very state being waited for, which produces a noisy error in the trace each retry.
 
@@ -644,7 +645,7 @@ function testCase() {
 
 ### `testing-library/render-result-naming-convention`
 
-Require the variable assigned from `render(...)` to use one of the conventional names (`view`, `result`, ...).
+Require the variable assigned from `render(...)` to be named `view`, `utils` or `renderResult`, or to be destructured.
 
 The name is a reading cue: a non-conventional one usually signals that the destructured queries are being treated as a component surface instead of a render artifact.
 

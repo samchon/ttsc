@@ -44,16 +44,12 @@ func TestEveryRuleAsksTheScopesForAName(t *testing.T) {
     {"", "undefined"},
     // Bluebird and others are imported by this name and make promises too.
     {"promise/", "Promise"},
-    // A library's name comes from an import, and a file often extends or wraps
-    // it under the same name, as in `const test = base.extend({})`.
-    {"cypress/", ""},
-    {"jest/", ""},
-    {"playwright/", ""},
+    // A fixture hands the page to each test, so only its name tells it.
+    {"playwright/", "page"},
+    // A file often wraps a function of the library under the same name.
     {"react/", ""},
     {"solid/", ""},
     {"storybook/", ""},
-    {"testing-library/", ""},
-    {"vitest/", ""},
     // The rule is about what a value is called: a callback, a secret, a template
     // tag, an error class.
     {"promise/no-callback-in-promise", "cb"},

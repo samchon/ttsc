@@ -41,6 +41,7 @@ func TestRulesRefuseAPatternOptionThatIsNoRegularExpression(t *testing.T) {
     "functional/prefer-immutable-types":        "ignoreIdentifierPattern",
     "functional/prefer-readonly-type":          "ignoreIdentifierPattern",
     "functional/type-declaration-immutability": "ignoreIdentifierPattern",
+    "testing-library/consistent-data-testid":   "testIdPattern",
   } {
     for value, want := range map[string]string{
       `"break(?!s)"`: "must be a valid Go regular expression",
