@@ -33,6 +33,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
 )
 
@@ -257,12 +258,15 @@ func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, fil
     return 2
   }
 
+  // The JavaScript of a file with types alone can be empty, so its text does not
+  // say whether the compiler wrote it (samchon/ttsc#2932).
   var captured string
+  produced := false
   capture := func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
     if !isJavaScriptOutput(string(name)) {
       return nil
     }
-    captured = text
+    captured, produced = text, true
     return nil
   }
   result := prog.tsProgram.Emit(context.Background(), shimcompiler.TargetedEmitOptions(target, shimcompiler.WriteFile(capture)))
@@ -273,7 +277,7 @@ func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, fil
   if len(result.Diagnostics) > 0 {
     shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, result.Diagnostics, resolvedCwd)
   }
-  if captured == "" {
+  if !produced {
     fmt.Fprintf(stderr, "@ttsc/lint transform: no output produced for %s\n", absFile)
     return 3
   }
@@ -445,16 +449,14 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   }, nil
 }
 
-// tsgoArgsEnv mirrors `driver.TsgoArgsEnv`: the environment channel the ttsc
-// launcher publishes forwarded tsgo argv on. The name is duplicated rather
-// than imported because this host deliberately does not depend on the ttsc
-// driver module (see host.go).
-const tsgoArgsEnv = "TTSC_TSGO_ARGS"
+// tsgoArgsEnv is the environment channel the ttsc launcher publishes forwarded
+// tsgo argv on.
+const tsgoArgsEnv = driver.TsgoArgsEnv
 
 // tsgoArgsCwdEnv is the argument base paired with the launcher payload. It does
 // not change the Program/rule root, and an explicit --tsgo-args (including [])
 // retains its own original cwd instead of inheriting an ancestor's base.
-const tsgoArgsCwdEnv = "TTSC_TSGO_ARGS_CWD"
+const tsgoArgsCwdEnv = driver.TsgoArgsCwdEnv
 
 func decodeTsgoArgsCwd(explicit string, args []string) string {
   if explicit != "" || len(args) == 0 {
