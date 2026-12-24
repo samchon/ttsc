@@ -18,8 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * crash leave a directory for good (samchon/ttsc#1483).
  *
  * 1. Open a session beside directories of gone and live owners and foreign names;
- *    compare what remains, the environment, the opened pool and the requests for
- *    the state directory.
+ *    compare what remains, the environment, the opened pool and the requests
+ *    for the state directory.
  * 2. Open it again, with a store that is unusable in each way, with the real
  *    provider below a user directory it must refuse, and beside a leftover
  *    whose removal is refused once.

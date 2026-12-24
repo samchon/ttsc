@@ -13,7 +13,6 @@ import fs from "node:fs";
  * @param left Absolute path.
  * @param right Absolute path.
  * @param stat Reads the numbers of a file, `undefined` for one that is absent.
- *
  * @evidence contracts/common.md#principled-implementation
  *   Device and file number are the file system's identity of a file. Physical
  *   paths decide only where it reports no number.
