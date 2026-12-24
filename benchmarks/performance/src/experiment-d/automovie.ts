@@ -387,65 +387,316 @@ function tree(root: number): number[] {
   return found;
 }
 
+/** A thread in every Go host that answers questions about its own process. */
+const GO_PROBE = `package driver
+
+import (
+  "fmt"
+  "os"
+  "path/filepath"
+  "runtime"
+  "runtime/metrics"
+  "runtime/pprof"
+  "sync/atomic"
+  "time"
+)
+
+// ProbeCounts counts the questions about an entry, by origin and answer.
+var ProbeCounts [6]atomic.Int64
+
+func init() {
+  if directory := os.Getenv("TTSC_PROBE_DIR"); directory != "" {
+    go answerProbe(directory)
+  }
+}
+
+func answerProbe(directory string) {
+  own := func(name string) string {
+    return filepath.Join(directory, fmt.Sprintf("%d.%s", os.Getpid(), name))
+  }
+  var profile *os.File
+  for {
+    time.Sleep(20 * time.Millisecond)
+    question, err := os.ReadFile(own("ask"))
+    if err != nil || os.Remove(own("ask")) != nil {
+      continue
+    }
+    answer := "{}"
+    switch string(question) {
+    case "stats":
+      answer = probeStats()
+    case "heap":
+      runtime.GC()
+      runtime.GC()
+      answer = probeStats()
+      if profile, err = os.Create(own("heap")); err == nil {
+        err = pprof.Lookup("heap").WriteTo(profile, 0)
+        profile.Close()
+      }
+    case "start":
+      if profile, err = os.Create(own("cpu")); err == nil {
+        err = pprof.StartCPUProfile(profile)
+      }
+    case "stop":
+      pprof.StopCPUProfile()
+      err = profile.Close()
+    }
+    if err != nil {
+      answer = fmt.Sprintf("{\\"error\\": %q}", err.Error())
+    }
+    os.WriteFile(own("part"), []byte(answer), 0o644)
+    os.Rename(own("part"), own("answer"))
+  }
+}
+
+func probeStats() string {
+  var memory runtime.MemStats
+  runtime.ReadMemStats(&memory)
+  spent := []metrics.Sample{{Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/cpu/classes/gc/mark/assist:cpu-seconds"}, {Name: "/cpu/classes/user:cpu-seconds"}}
+  metrics.Read(spent)
+  counts := make([]int64, len(ProbeCounts))
+  for index := range counts {
+    counts[index] = ProbeCounts[index].Load()
+  }
+  const mebi = 1 << 20
+  return fmt.Sprintf("{\\"heap\\": %.1f, \\"held\\": %.1f, \\"stacks\\": %.1f, \\"runtime\\": %.1f, \\"goal\\": %.1f, \\"allocated\\": %.1f, \\"collections\\": %d, \\"collecting\\": %.1f, \\"assisting\\": %.1f, \\"working\\": %.1f, \\"asks0\\": %d, \\"asks1\\": %d, \\"asks2\\": %d, \\"asks3\\": %d, \\"asks4\\": %d, \\"asks5\\": %d}",
+    float64(memory.HeapAlloc)/mebi, float64(memory.HeapSys-memory.HeapReleased)/mebi, float64(memory.StackSys)/mebi,
+    float64(memory.MSpanSys+memory.MCacheSys+memory.BuckHashSys+memory.GCSys+memory.OtherSys)/mebi, float64(memory.NextGC)/mebi,
+    float64(memory.TotalAlloc)/mebi, memory.NumGC, 1000*spent[0].Value.Float64(), 1000*spent[1].Value.Float64(), 1000*spent[2].Value.Float64(),
+    counts[0], counts[1], counts[2], counts[3], counts[4], counts[5])
+}
+`;
+
+const LINT_PROBE = `package linthost
+
+import "github.com/samchon/ttsc/packages/ttsc/driver"
+
+func countProbe(origin int, err error) {
+  if err == nil {
+    origin++
+  }
+  driver.ProbeCounts[origin].Add(1)
+}
+`;
+
+/** The same questions for the main thread of a Node process. */
+const NODE_PROBE = `
+const fs = require("node:fs");
+const path = require("node:path");
+const { isMainThread } = require("node:worker_threads");
+if (isMainThread && process.env.TTSC_PROBE_DIR) {
+  const own = (name) => path.join(process.env.TTSC_PROBE_DIR, process.pid + "." + name);
+  setInterval(() => {
+    let question;
+    try {
+      question = fs.readFileSync(own("ask"), "utf8");
+      fs.unlinkSync(own("ask"));
+    } catch {
+      return;
+    }
+    if (question === "heap") global.gc();
+    const { arrayBuffers, external, heapTotal, heapUsed } = process.memoryUsage();
+    const answer = { arrayBuffers, external, heapTotal, heapUsed };
+    for (const name of Object.keys(answer)) answer[name] = Number((answer[name] / 1048576).toFixed(1));
+    fs.writeFileSync(own("part"), JSON.stringify(answer));
+    fs.renameSync(own("part"), own("answer"));
+  }, 50).unref();
+}
+`;
+
+/** Installed copies of a package, whatever peers they were installed for. */
+function copies(variant: Variant, name: string): string[] {
+  const store = path.join(installation.root, variant, "node_modules/.pnpm");
+  const found = fs
+    .readdirSync(store)
+    .filter((entry) => entry.startsWith(`${name.replace("/", "+")}@`))
+    .map((entry) => path.join(store, entry, "node_modules", name))
+    .filter((directory) => fs.existsSync(directory));
+  if (found.length === 0) throw new Error(`${variant} has no ${name}`);
+  return found;
+}
+
+/** Adds the probes to both installations, before their plugins are built. */
+function plant(): void {
+  for (const variant of VARIANTS)
+    for (const directory of copies(variant, "ttsc")) {
+      fs.writeFileSync(path.join(directory, "driver/zz_probe.go"), GO_PROBE);
+      say(`probe planted in ${directory}`);
+    }
+  for (const directory of copies("candidate", "@ttsc/lint")) {
+    const linthost = path.join(directory, "linthost");
+    fs.writeFileSync(path.join(linthost, "zz_probe.go"), LINT_PROBE);
+    for (const [name, line, origin] of [
+      ["workspace_inputs.go", "  c.stats++\n", 0],
+      ["workspace_projects.go", "    info, err := stat(path)\n", 2],
+      [
+        "project_input_reader.go",
+        "  physical, info, err := r.settledEntry(name, os.Stat)\n",
+        4,
+      ],
+    ] as const) {
+      const file = path.join(linthost, name);
+      const text = fs.readFileSync(file, "utf8");
+      if (text.split(line).length !== 2)
+        throw new Error(`${name} has not one line ${line}`);
+      // pnpm links the file from its store.
+      fs.rmSync(file);
+      fs.writeFileSync(
+        file,
+        text.replace(line, `${line}  countProbe(${origin}, err)\n`),
+      );
+    }
+  }
+}
+
+const probes: string = path.join(installation.root, "probes");
+fs.mkdirSync(probes);
+const nodeProbe: string = path.join(probes, "probe.cjs");
+fs.writeFileSync(nodeProbe, NODE_PROBE);
+
+type Answer = Record<string, number>;
+
+/** What a process answers, which it has a minute for. */
+async function ask(pid: number, question: string): Promise<Answer> {
+  const own = (name: string): string => path.join(probes, `${pid}.${name}`);
+  fs.writeFileSync(own("question"), question);
+  fs.renameSync(own("question"), own("ask"));
+  for (let wait = 0; wait < 6_000; ++wait) {
+    await sleep(10);
+    if (!fs.existsSync(own("answer"))) continue;
+    const answer = JSON.parse(fs.readFileSync(own("answer"), "utf8"));
+    fs.rmSync(own("answer"));
+    if (answer.error !== undefined)
+      throw new Error(`${question}: ${answer.error}`);
+    return answer;
+  }
+  throw new Error(`${pid} did not answer ${question}`);
+}
+
+const words = (answer: Answer): string =>
+  Object.entries(answer)
+    .map(([name, value]) => `${name} ${value}`)
+    .join(", ");
+
+/** The Go host that checks the project, which is the only one that answers. */
+function host(session: Session): number {
+  const hosts = [...session.hosts().keys()];
+  if (hosts.length !== 1)
+    throw new Error(`the hosts are ${[...session.hosts()].join("; ")}`);
+  return hosts[0]!;
+}
+
+/** Memory and collections of each process, at rest and during edits. */
 async function rest(turns: number): Promise<void> {
+  const profile = (variant: Variant, moment: string): string =>
+    path.join(installation.root, `${variant}.${moment}.heap`);
   for (let turn = 0; turn < turns; ++turn)
     for (const variant of turn % 2 === 0 ? VARIANTS : [...VARIANTS].reverse()) {
       installation.empty(variant);
-      const heaps = path.join(installation.root, `heaps-${variant}-${turn}`);
-      fs.mkdirSync(heaps);
-      const session = new Session(variant, { TTSC_LINT_WATCH_HEAP_DIR: heaps });
-      const show = (when: string): void => {
-        const names = session.hosts();
-        for (const pid of tree(session.child.pid!))
-          say(
-            `${turn} ${variant}, ${when}: ${names.get(pid) ?? (pid === session.child.pid ? "launcher" : "other")} ${resident(pid)}`,
+      const session = new Session(variant, { TTSC_PROBE_DIR: probes }, [
+        "--expose-gc",
+        "--require",
+        nodeProbe,
+      ]);
+      const launcher = session.child.pid!;
+      const show = async (when: string, question: string): Promise<Answer> => {
+        const go = host(session);
+        if (process.platform === "linux") {
+          const names = session.hosts();
+          for (const pid of tree(launcher))
+            say(
+              `${turn} ${variant}, ${when}: ${names.get(pid) ?? (pid === launcher ? "launcher" : "other")} ${resident(pid)}`,
+            );
+        }
+        const answer = await ask(go, question);
+        say(`${turn} ${variant}, ${when}, ${question}: host ${words(answer)}`);
+        say(
+          `${turn} ${variant}, ${when}, ${question}: launcher ${words(await ask(launcher, question))}`,
+        );
+        if (question === "heap" && turn === 0)
+          fs.copyFileSync(
+            path.join(probes, `${go}.heap`),
+            profile(variant, when.replaceAll(" ", "-")),
           );
+        return answer;
+      };
+      const edits = async (from: number, to: number): Promise<void> => {
+        for (let index = from; index < to; ++index)
+          for (const edit of round(index)) {
+            await session.edit(edit);
+            await session.settle(150);
+          }
       };
       try {
         await session.first();
         await session.settle(5_000);
-        show("5 s after the first build");
-        for (let index = 0; index < 6; ++index)
-          for (const edit of round(index)) {
-            await session.edit(edit);
-            await session.settle(500);
-          }
-        await session.settle(5_000);
-        show("5 s after the edits");
-        await sleep(55_000);
-        show("a minute after the edits");
-        if (turn !== 0) continue;
-        const lint = [...session.hosts()].find(
-          ([, name]) => name === "@ttsc/lint",
-        )?.[0];
-        if (lint === undefined) throw new Error("no lint host answered");
-        process.kill(lint, "SIGUSR1");
-        const written = (): string | undefined =>
-          fs.readdirSync(heaps).find((name) => name.endsWith(".pb.gz"));
-        for (let wait = 0; wait < 1_200 && written() === undefined; ++wait)
-          await sleep(50);
-        const file = path.join(heaps, written()!);
-        fs.copyFileSync(file, path.join(installation.root, `${variant}.heap`));
-        for (const order of [[], ["-cum"]]) {
-          say(`=== live heap of the lint host, ${variant} ${order.join("")}`);
-          say(pprof("-top", ...order, "-nodecount=60", file));
-        }
+        await show("after the first build", "stats");
+        await edits(0, 2);
+        const before = await show("before the edits", "heap");
+        await edits(2, 12);
+        const after = await show("after the edits", "stats");
+        say(
+          `${turn} ${variant}, one of 40 edits: ${words(
+            Object.fromEntries(
+              [
+                "allocated",
+                "collections",
+                "collecting",
+                "assisting",
+                "working",
+                ...[0, 1, 2, 3, 4, 5].map((index) => `asks${index}`),
+              ].map((name) => [
+                name,
+                Number(((after[name]! - before[name]!) / 40).toFixed(2)),
+              ]),
+            ),
+          )}`,
+        );
+        await sleep(60_000);
+        await show("a minute later", "stats");
+        await show("at the end", "heap");
       } finally {
         await session.close();
       }
     }
-  say("=== live heap of the lint host, candidate minus release");
-  for (const order of [[], ["-cum"]])
+  for (const order of [[], ["-cum"]]) {
+    for (const variant of VARIANTS) {
+      say(`=== live heap of the host, ${variant} ${order.join("")}`);
+      say(
+        pprof(
+          "-top",
+          ...order,
+          "-nodecount=60",
+          "-sample_index=inuse_space",
+          profile(variant, "at-the-end"),
+        ),
+      );
+      say(`=== allocated by 40 edits, ${variant} ${order.join("")}`);
+      say(
+        pprof(
+          "-top",
+          ...order,
+          "-nodecount=80",
+          "-sample_index=alloc_space",
+          "-base",
+          profile(variant, "before-the-edits"),
+          profile(variant, "at-the-end"),
+        ),
+      );
+    }
+    say(`=== live heap, candidate minus release ${order.join("")}`);
     say(
       pprof(
         "-top",
         ...order,
         "-nodecount=70",
+        "-sample_index=inuse_space",
         "-diff_base",
-        path.join(installation.root, "release.heap"),
-        path.join(installation.root, "candidate.heap"),
+        profile("release", "at-the-end"),
+        profile("candidate", "at-the-end"),
       ),
     );
+  }
 }
 
 function pprof(...arguments_: string[]): string {
@@ -455,164 +706,62 @@ function pprof(...arguments_: string[]): string {
   });
 }
 
-interface ICpuProfile {
-  nodes: {
-    id: number;
-    callFrame: { functionName: string; url: string; lineNumber: number };
-    children?: number[];
-  }[];
-  startTime: number;
-  samples: number[];
-  timeDeltas: number[];
-}
-
-/** Time of each thread of the launcher between two moments, by function. */
-function threads(
-  folder: string,
-  pid: number,
-  from: number,
-  to: number,
-  edits: number,
-): void {
-  const read = (name: string): ICpuProfile =>
-    JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"));
-  const names = fs
-    .readdirSync(folder)
-    .filter((name) => name.split(".")[3] === String(pid))
-    .sort((a, b) => Number(a.split(".")[4]) - Number(b.split(".")[4]));
-  if (names.length === 0) {
-    say(`no profile of the launcher in ${fs.readdirSync(folder).join(", ")}`);
-    return;
-  }
-  // The main thread's profile starts with the process, and every thread
-  // measures by the same clock.
-  const origin = read(names[0]!).startTime;
-  for (const name of names) {
-    const profile = read(name);
-    const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
-    const parents = new Map<number, number>();
-    for (const node of profile.nodes)
-      for (const child of node.children ?? []) parents.set(child, node.id);
-    const labels = new Map(
-      profile.nodes.map(({ id, callFrame }) => [
-        id,
-        `${callFrame.functionName || "(anonymous)"} ${callFrame.url.split(/[\\/]/).slice(-2).join("/")}:${callFrame.lineNumber + 1}`,
-      ]),
-    );
-    const self = new Map<string, number>();
-    const whole = new Map<string, number>();
-    const add = (to: Map<string, number>, label: string, value: number) =>
-      to.set(label, (to.get(label) ?? 0) + value);
-    let busy = 0;
-    let clock = profile.startTime;
-    profile.samples.forEach((sample, index) => {
-      clock += profile.timeDeltas[index]!;
-      if (clock < origin + from * 1000 || clock > origin + to * 1000) return;
-      // A sample stands for the time until the next one.
-      const took = (profile.timeDeltas[index + 1] ?? 0) / 1000 / edits;
-      const own = nodes.get(sample)!.callFrame.functionName;
-      if (own === "(idle)") return;
-      busy += took;
-      add(self, labels.get(sample)!, took);
-      const seen = new Set<string>();
-      for (
-        let id: number | undefined = sample;
-        id !== undefined;
-        id = parents.get(id)
-      )
-        seen.add(labels.get(id)!);
-      for (const label of seen) add(whole, label, took);
-    });
-    if (busy < 1) continue;
-    const top = (times: Map<string, number>, count: number): string =>
-      [...times]
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, count)
-        .map(([label, value]) => `${value.toFixed(2).padStart(9)}  ${label}`)
-        .join("\n");
-    say(
-      `--- thread ${name.split(".")[4]}: ${busy.toFixed(1)} ms an edit, self`,
-    );
-    say(top(self, 40));
-    say(`--- thread ${name.split(".")[4]}, with callees`);
-    say(top(whole, 90));
-  }
-}
-
-/** Processor time by function without perf: Node's profiler and Go's own. */
+/** Processor time of the Go host during forty edits, by its own profiler. */
 async function cpu(): Promise<void> {
-  const profiles = path.join(installation.root, "go-profiles");
-  fs.mkdirSync(profiles);
-  for (const variant of VARIANTS)
-    // The short session is what the long one is compared with, which leaves
-    // the edits.
-    for (const rounds of [1, 11]) {
-      installation.empty(variant);
-      const folder = path.join(
-        installation.root,
-        `node-profiles-${variant}-${rounds}`,
-      );
-      fs.mkdirSync(folder);
-      const session = new Session(
-        variant,
-        {
-          TTSC_LINT_CPUPROFILE: path.join(
-            profiles,
-            `${variant}-${rounds}.pprof`,
-          ),
-        },
-        rounds === 1 ? [] : ["--cpu-prof", `--cpu-prof-dir=${folder}`],
-      );
-      let from = 0;
-      let to = 0;
-      const took: number[] = [];
-      try {
-        await session.first();
-        await session.settle(500);
-        for (let index = 0; index < rounds; ++index)
-          for (const edit of round(index)) {
-            if (index === 1 && from === 0)
-              from = performance.now() - session.started;
-            const lines = await session.edit(edit);
-            await session.settle(150);
-            took.push(
-              lines.find((line) =>
-                /watch build (complete|failed)/.test(line.text),
-              )!.at,
-            );
-          }
-        to = performance.now() - session.started;
-      } finally {
-        await session.close();
-      }
-      say(
-        `=== ${variant}, ${rounds} rounds: ${took.map((time) => time.toFixed(0)).join(", ")}`,
-      );
-      if (rounds !== 1)
-        threads(folder, session.child.pid!, from, to, (rounds - 1) * 4);
-    }
+  const profile = (variant: Variant): string =>
+    path.join(installation.root, `${variant}.cpu`);
   for (const variant of VARIANTS) {
-    const file = (rounds: number): string =>
-      path.join(profiles, `${variant}-${rounds}.pprof`);
-    say(
-      `lint profiles of ${variant}: ${[1, 11].map((rounds) => (fs.existsSync(file(rounds)) ? fs.statSync(file(rounds)).size : "none")).join(", ")} bytes`,
-    );
-    for (const order of [[], ["-cum"]])
-      try {
-        say(`=== lint host, 40 edits, ${variant} ${order.join("")}`);
-        say(
-          pprof(
-            "-top",
-            ...order,
-            `-nodecount=${order.length === 0 ? 45 : 120}`,
-            "-base",
-            file(1),
-            file(11),
-          ),
-        );
-      } catch (error) {
-        say(`pprof failed: ${String(error).slice(0, 500)}`);
+    installation.empty(variant);
+    const session = new Session(variant, { TTSC_PROBE_DIR: probes });
+    const took: number[] = [];
+    try {
+      await session.first();
+      await session.settle(500);
+      for (let index = 0; index < 11; ++index) {
+        if (index === 1) await ask(host(session), "start");
+        for (const edit of round(index)) {
+          const lines = await session.edit(edit);
+          await session.settle(150);
+          took.push(
+            lines.find((line) =>
+              /watch build (complete|failed)/.test(line.text),
+            )!.at,
+          );
+        }
       }
+      await ask(host(session), "stop");
+      fs.copyFileSync(
+        path.join(probes, `${host(session)}.cpu`),
+        profile(variant),
+      );
+    } finally {
+      await session.close();
+    }
+    say(`=== ${variant}: ${took.map((time) => time.toFixed(0)).join(", ")}`);
+  }
+  for (const order of [[], ["-cum"]]) {
+    for (const variant of VARIANTS) {
+      say(`=== host, 40 edits, ${variant} ${order.join("")}`);
+      say(
+        pprof(
+          "-top",
+          ...order,
+          `-nodecount=${order.length === 0 ? 50 : 140}`,
+          profile(variant),
+        ),
+      );
+    }
+    say(`=== host, 40 edits, candidate minus release ${order.join("")}`);
+    say(
+      pprof(
+        "-top",
+        ...order,
+        "-nodecount=100",
+        "-diff_base",
+        profile("release"),
+        profile("candidate"),
+      ),
+    );
   }
 }
 
@@ -778,6 +927,7 @@ const [mode, amount] = process.argv.slice(2);
 const turns: number = Number(amount ?? 1);
 try {
   installation.installAutomovie();
+  if (mode === "rest" || mode === "cpu") plant();
   await installation.prepare("automovie");
   if (mode === "phases") await phases(turns);
   else if (mode === "profile") await profile();
