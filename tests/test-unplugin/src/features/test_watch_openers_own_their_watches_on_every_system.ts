@@ -332,6 +332,32 @@ async function assertBrokeredTracker(): Promise<void> {
   assert.equal(await unanswered, false, "a lost helper proves nothing");
   assert.equal(references.at(-1), false);
   assert.equal(beside.failed, true);
+
+  // A system can refuse to start the helper, as macOS does with `EBADF` in a
+  // process full of descriptors. The generation then goes on without a watch.
+  WATCH_BROKER.current = undefined;
+  const unstarted = createTracker();
+  await registerBrokeredMutationTracker(
+    unstarted,
+    [{ directory: root, recursive: true }],
+    false,
+    DEFAULT_FILESYSTEM_OPERATIONS,
+    {
+      open: () =>
+        getWatchBroker({
+          execPath: "/supplied/node",
+          fseventsBinding: () => null,
+          platform: "win32",
+          resolveBinary: () => BINARY,
+          spawn: () => {
+            throw Object.assign(new Error("spawn EBADF"), { code: "EBADF" });
+          },
+        }) as never,
+    },
+  );
+  assert.equal(unstarted.failed, true, "a helper that did not start");
+  assert.equal(unstarted.drain, undefined);
+  assert.equal(WATCH_BROKER.current, undefined);
 }
 
 async function assertBrokeredEndings(): Promise<void> {

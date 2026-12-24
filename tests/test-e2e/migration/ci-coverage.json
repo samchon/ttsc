@@ -334,8 +334,7 @@
           "id": "runtime.maps"
         },
         {
-          "id": "unplugin.high-descriptors",
-          "skipReason": "Darwin per-process descriptor cap below libuv threshold"
+          "id": "unplugin.high-descriptors"
         },
         {
           "id": "unplugin.vite-compiler-watch"

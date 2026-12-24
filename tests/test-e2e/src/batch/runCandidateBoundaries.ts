@@ -503,14 +503,7 @@ export async function runCandidateBoundaries(
       await run("unplugin.high-descriptors", async () => {
         const test =
           await import("../features/unplugin/native-plugins/transform/test_transformttsc_survives_high_darwin_descriptors");
-        if (
-          (await test.test_transformttsc_survives_high_darwin_descriptors()) ===
-          false
-        )
-          return {
-            skip: "Darwin per-process descriptor cap below libuv threshold",
-          };
-        return undefined;
+        await test.test_transformttsc_survives_high_darwin_descriptors();
       });
       await run("unplugin.vite-compiler-watch", async () => {
         const {
