@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   # A group of its own, so that the earlier rounds run on.
-  group: ${{ github.workflow }}-waits-${{ github.ref }}
+  group: ${{ github.workflow }}-untyped-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -21,6 +21,8 @@ jobs:
   # here, and a launch that is still there after a minute is looked into.
   hang:
     name: hang (${{ matrix.name }})
+    # Answered by 51547296467 and 51548654832.
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -281,16 +283,11 @@ jobs:
             git checkout --quiet HEAD -- packages
           }
           watch=packages/ttsc/src/launcher/internal/watch
-          cases="a_waiting_build_continues_from_what_its_holder_left,member_link_watch_tells_a_link_moved_during_a_build_once,watch_topology_follows_links_after_it_applied_the_report,failed_plugin_load_of_a_dependency_is_not_repeated_per_file"
           echo "=== REPAIRED"
-          pnpm run test:units --include="$cases,member_link,waitforpluginbinary,sourcenativeretirement,watch_topology" || failed=1
+          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology || failed=1
 
-          git checkout 8726c0409~1 -- packages/ttsc/src/plugin/internal/source/waitForPluginBinary.ts
-          expect_failure a_waiting_build_continues_from_what_its_holder_left
-          git checkout 9a2274800~1 -- packages/ttsc/src/compiler/internal/build/BuildExecution.ts
-          expect_failure failed_plugin_load_of_a_dependency_is_not_repeated_per_file
-          for name in member_link_watch_tells_a_link_moved_during_a_build_once watch_topology_follows_links_after_it_applied_the_report; do
-            git checkout 9b66b8064~1 -- $watch/MemberLinkWatch.ts
+          for name in unresolved_import_places_follow_the_compilers_trace watch_topology_hears_when_a_file_an_import_ended_at_goes; do
+            git checkout 9a2274800 -- $watch/unresolvedImportPlaces.ts
             expect_failure $name
           done
           exit $failed
@@ -303,19 +300,18 @@ jobs:
           git checkout -- .
   measure:
     name: measure (${{ matrix.runner }}, ${{ matrix.part }})
-    if: false
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
+        # Part 0 only counts builds. Parts 1 and 2 are answered by 51546208788.
         include:
-          - { runner: windows-2025, part: 1 }
-          - { runner: macos-15, part: 1 }
-          - { runner: macos-15, part: 2 }
-          - { runner: ubuntu-latest, part: 1 }
+          - { runner: windows-2025, part: 0 }
+          - { runner: macos-15, part: 0 }
+          - { runner: ubuntu-latest, part: 0 }
     env:
       ROUNDS: 20
-      NAMES: before,base,now
+      NAMES: now
       PROFILE: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
@@ -492,7 +488,7 @@ jobs:
           SCRIPT
       # Windows and Linux are answered by run 51542611489.
       - name: The first report
-        if: ${{ runner.os == 'macOS' }}
+        if: ${{ runner.os == 'macOS' && matrix.part != 0 }}
         run: |
           cat > "$RUNNER_TEMP/first.cjs" <<\SCRIPT
           const fs = require("node:fs");
@@ -552,7 +548,7 @@ jobs:
           SCRIPT
           node "$RUNNER_TEMP/first.cjs"
       - name: The build after an edit
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part != 0 && steps.prepare.outcome == 'success' }}
         run: |
           cat > "$RUNNER_TEMP/edit.cjs" <<\SCRIPT
           const fs = require("node:fs");
@@ -583,10 +579,10 @@ jobs:
           });
           SCRIPT
           node "$RUNNER_TEMP/edit.cjs"
-      # An untyped import resolves to a JavaScript file. Its end starts one build,
-      # and its return another one.
+      # An untyped import resolves to a JavaScript file. Every step below changes
+      # what the import finds, or its manifest, and starts exactly one build.
       - name: An untyped file that goes and returns
-        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part != 2 && steps.prepare.outcome == 'success' }}
         run: |
           cat > "$RUNNER_TEMP/untyped.cjs" <<\SCRIPT
           const fs = require("node:fs");
@@ -594,32 +590,42 @@ jobs:
           const { install, run, sleep, temp, watch } = require("./watch.cjs");
           run(async () => {
             let wrong = 0;
-            for (const name of ["before", "now"])
-              for (const strict of [false, true]) {
+            await Promise.all([false, true].map(async (strict) => {
+                const name = "now";
                 const project = path.join(temp, `untyped-${name}-${strict}`);
                 const file = path.join(project, "node_modules", "untyped", "index.js");
                 fs.mkdirSync(path.dirname(file), { recursive: true });
                 fs.mkdirSync(path.join(project, "src"));
                 install(project);
                 fs.writeFileSync(path.join(project, "package.json"), '{"private":true}');
-                fs.writeFileSync(path.join(path.dirname(file), "package.json"), '{"name":"untyped","version":"1.0.0","main":"./index.js"}');
+                const manifest = path.join(path.dirname(file), "package.json");
+                const described = '{"name":"untyped","version":"1.0.0","main":"./index.js"}';
+                fs.writeFileSync(manifest, described);
                 fs.writeFileSync(file, "exports.one = 1;\n");
                 fs.writeFileSync(path.join(project, "src", "main.ts"), 'import * as untyped from "untyped";\nexport const one = untyped;\n');
                 fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict }, include: ["src"] }));
-                const watching = watch(name, project);
+                const watching = watch(name, project, { TTSC_WATCH_DEBUG_INPUTS: "1" });
                 await watching.until(1);
+                const counts = {};
+                const count = async (title, change) => {
+                  const former = watching.builds.length;
+                  change();
+                  await sleep(2500);
+                  (counts[title] ??= []).push(watching.builds.length - former);
+                };
                 await sleep(2500);
                 const started = watching.builds.length;
-                fs.rmSync(file);
-                await sleep(3000);
-                const gone = watching.builds.length - started;
-                fs.writeFileSync(file, "exports.one = 1;\n");
-                await sleep(3000);
-                const back = watching.builds.length - started - gone;
+                for (let round = 0; round < 5; ++round) {
+                  await count("file gone", () => fs.rmSync(file));
+                  await count("file back", () => fs.writeFileSync(file, "exports.one = 1;\n"));
+                  await count("manifest edited", () => fs.writeFileSync(manifest, described + "\n".repeat(round + 1)));
+                  await count("package gone", () => fs.rmSync(path.dirname(file), { recursive: true }));
+                  await count("package back", () => { fs.mkdirSync(path.dirname(file)); fs.writeFileSync(manifest, described); fs.writeFileSync(file, "exports.one = 1;\n"); });
+                }
                 await watching.stop();
-                console.log(`UNTYPED ${process.platform} ${name} strict=${strict}: ${started} at first, ${gone} after it went, ${back} after it returned`);
-                if (name === "now" && (started !== 1 || gone !== 1 || back !== 1)) { ++wrong; console.log(watching.text()); }
-              }
+                console.log(`UNTYPED ${process.platform} ${name} strict=${strict}: ${started} at first, ${JSON.stringify(counts)}`);
+                if (started !== 1 || Object.values(counts).flat().some((builds) => builds !== 1)) { ++wrong; console.log(watching.text()); }
+              }));
             if (wrong !== 0) throw new Error(`${wrong} watches built another number of times`);
           });
           SCRIPT
