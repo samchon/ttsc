@@ -35,8 +35,11 @@ const PACKAGES = {
     kept: [".gitignore", "build/", "scripts/", "test/", "testdata/"],
     inert: ["src/launcher/internal/runtime/CommonJsRuntimeSource.ts"],
     reached: [
-      // Processes and threads.
-      ...ENTRIES.map((file) => file.replace(/^lib(.*)\.js$/, "src$1.ts")),
+      // Processes and threads. A consumer starts the other entries by their
+      // names in "bin" and "exports", which have to stay there.
+      ...ENTRIES.filter((file) => file.includes("/internal/")).map((file) =>
+        file.replace(/^lib(.*)\.js$/, "src$1.ts"),
+      ),
       // `scripts/gen-flags.mts`.
       "src/flags/buildGoAllowList.ts",
       // E2E cases about the plugin cache.
@@ -315,12 +318,11 @@ function findFaults(manifest, read, consumed) {
     for (const file of [...(owner?.runtime ?? []), ...(owner?.types ?? [])])
       if (!files.includes(file)) report("exports", `${subpath} lacks ${file}`);
   }
-  const known = new Set([
-    ...exported,
+  const started = new Set([
     ...leaves(manifest.bin).map((file) => owners.get(file)),
     ...reached,
-    ...findImported(modules),
   ]);
+  const known = new Set([...exported, ...started, ...findImported(modules)]);
   for (const file of modules.keys())
     if (!known.has(file))
       report("exports", `lacks ${file}, which nothing else reaches`);
@@ -342,9 +344,9 @@ function findFaults(manifest, read, consumed) {
     for (const file of named)
       if (!exists(file)) report("sideEffects", missing(file));
     for (const [file, { acts, runtime }] of modules) {
-      // What only a path reaches is started, and no bundler can drop it.
+      // What is only started by its path or as a program, no bundler can drop.
       if (!acts || inert.includes(file)) continue;
-      if (reached.includes(file) && !exported.has(file)) continue;
+      if (started.has(file) && !exported.has(file)) continue;
       for (const output of [file, ...runtime])
         if (!named.has(output) && (output !== file || targets.has(file)))
           report("sideEffects", `lacks ${output}, which acts on import`);
