@@ -196,11 +196,15 @@ export namespace PluginContentIdentities {
       );
       if (!fs.existsSync(identities)) {
         fs.mkdirSync(identities, { recursive: true });
-        createdRoots.add(root);
+        createdRoots.add(fs.realpathSync.native(root));
       }
       // Creating the cache added an entry to the project's own folder. In the
       // reference's tick, that would read as a folder that moved after it.
-      if (props.ordered === true && createdRoots.delete(root))
+      if (
+        props.ordered === true &&
+        createdRoots.size !== 0 &&
+        createdRoots.delete(fs.realpathSync.native(root))
+      )
         settled(root, identities, 50);
       const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
@@ -814,9 +818,10 @@ export namespace PluginContentIdentities {
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   /**
-   * Roots whose folders this process created before any ordered store of theirs.
-   * A `ttsx` launch opens plain stores first, so part of the tick has ended when
-   * its ordered store asks.
+   * Physical roots whose folders this process created before any ordered store of
+   * theirs. A `ttsx` launch opens plain stores first, so part of the tick has
+   * ended when its ordered store asks. That store names its root by the runtime
+   * directory, which spells a linked installation in another way.
    */
   const createdRoots = new Set<string>();
 

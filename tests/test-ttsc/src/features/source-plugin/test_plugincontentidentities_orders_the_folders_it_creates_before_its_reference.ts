@@ -24,11 +24,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Open both kinds again: they find their folders and wait for none.
  * 5. In a second project, let the ordered store create the folders itself. It
  *    waits once as well.
+ * 6. In a third project, `node_modules` is a link. The ordered store names the
+ *    root through the link, and still waits for the folders of the plain one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store is opened over real folders with its real wait, and the folder's own stamps are compared with the reference it hands out.
  * @evidence contracts/testing.md#independent-expectations The folder was last changed by the store itself, so its stamps are older than a reference that was minted afterwards. The waits of each kind of store are literals.
  * @evidence contracts/testing.md#distinguishing-cases A fine clock orders the stamps without a wait, so the recorded waits tell the stores apart on every filesystem. The plain store before the ordered one tells a wait of the creator from a wait of the store that needs it.
- * @evidence contracts/testing.md#execution-ownership One in-process unit over folders of its own, below two temporary directories.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over folders of its own, below four temporary directories.
  */
 export function test_plugincontentidentities_orders_the_folders_it_creates_before_its_reference(): void {
   const waits: { root: string; settled: boolean; minted: string[] }[] = [];
@@ -45,9 +47,10 @@ export function test_plugincontentidentities_orders_the_folders_it_creates_befor
   const open = (
     projectRoot: string,
     ordered?: boolean,
+    cacheDir?: string,
   ): PluginContentIdentities.Store => {
     const store = PluginContentIdentities.open(
-      { projectRoot, env: {}, ordered },
+      { projectRoot, cacheDir, env: {}, ordered },
       undefined,
       (root, directory, limit) => {
         const minted = fs.readdirSync(directory);
@@ -57,9 +60,11 @@ export function test_plugincontentidentities_orders_the_folders_it_creates_befor
       },
     );
     assert.ok(store !== undefined);
-    assert.ok(
-      store.root.startsWith(path.join(projectRoot, "node_modules") + path.sep),
-      store.root,
+    assert.equal(
+      fs.realpathSync.native(store.root),
+      fs.realpathSync.native(
+        path.join(projectRoot, "node_modules", ".cache", "ttsc"),
+      ),
     );
     return store;
   };
@@ -95,4 +100,13 @@ export function test_plugincontentidentities_orders_the_folders_it_creates_befor
     { root: own.root, settled: true, minted: [] },
   ]);
   assert.equal(precedes(direct, own), true);
+
+  const linked = create();
+  const installation = path.join(create(), "node_modules");
+  fs.mkdirSync(installation);
+  fs.symlinkSync(installation, path.join(linked, "node_modules"), "junction");
+  open(linked);
+  assert.equal(waits.length, 2);
+  open(linked, true, path.join(linked, "node_modules", ".cache", "ttsc"));
+  assert.equal(waits.length, 3, "one root, whatever its spelling");
 }
