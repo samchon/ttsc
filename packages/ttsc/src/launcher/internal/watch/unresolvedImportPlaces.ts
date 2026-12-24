@@ -20,7 +20,9 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  *
  * The trace leaves one place unnamed: where a package or a module has no
  * directory yet, it names the missing `name.ts` beside it, never `name` itself.
- * That directory is added while it does not exist.
+ * That directory is added while it does not exist, or when it came too late for
+ * the run. One the import was looked for in stood already, however recently its
+ * content changed.
  *
  * A path reference, a `files` entry and a project reference are looked up
  * without a trace; the run's own errors name those that were not found
@@ -57,6 +59,8 @@ export function unresolvedImportPlaces(
   const missingFiles = new Set<string>();
   const missingReferences = new Set<string>();
   const missingDirectories = new Set<string>();
+  // Directories an import may have passed over without a word.
+  const unnamed = new Set<string>();
   const manifests = new Set<string>();
   const foundFiles = new Set<string>();
   // The steps of the import being resolved.
@@ -102,6 +106,8 @@ export function unresolvedImportPlaces(
       continue;
     }
     if (ended !== null) foundFiles.add(path.resolve(ended[1]!));
+    const absent: string[] = [];
+    const entered = new Set<string>();
     for (const step of section) {
       let match: RegExpExecArray | null;
       if (
@@ -109,9 +115,12 @@ export function unresolvedImportPlaces(
           /^File '(.+)' does not exist(?: according to earlier cached lookups)?\.$/.exec(
             step,
           ))
-      )
-        missingFiles.add(path.resolve(match[1]!));
-      else if (
+      ) {
+        const file = path.resolve(match[1]!);
+        absent.push(file);
+        missingFiles.add(file);
+        entered.add(path.dirname(file));
+      } else if (
         (match =
           /^Directory '(.+)' does not exist, skipping all lookups in it\.$/.exec(
             step,
@@ -123,9 +132,11 @@ export function unresolvedImportPlaces(
           /^(?:Found 'package\.json' at '(.+)'|File '(.+[\\/]package\.json)' exists according to earlier cached lookups)\.$/.exec(
             step,
           ))
-      )
-        manifests.add(path.resolve((match[1] ?? match[2])!));
-      else if (
+      ) {
+        const manifest = path.resolve((match[1] ?? match[2])!);
+        manifests.add(manifest);
+        entered.add(path.dirname(manifest));
+      } else if (
         (match =
           /^File '(.+)' exists - use it as a name resolution result\.$/.exec(
             step,
@@ -133,21 +144,26 @@ export function unresolvedImportPlaces(
       )
         foundFiles.add(path.resolve(match[1]!));
     }
+    for (const file of absent) {
+      const stem = file.replace(/(?:\.d)?\.[cm]?[jt]sx?$/i, "");
+      if (stem !== file && !entered.has(stem)) unnamed.add(stem);
+    }
     section = [];
   }
-  for (const file of missingFiles) {
-    const stem = file.replace(/(?:\.d)?\.[cm]?[jt]sx?$/i, "");
-    if (stem === file || missingDirectories.has(stem)) continue;
-    // One that stood before the run was entered, or is of no use to it.
+  const readAsItIs = (location: string): boolean =>
+    changedBeforeRead(
+      WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(location)),
+      since,
+      CLOCK_LAG_MS,
+    );
+  // One that stood before the run is of no use to it. The directory above tells
+  // when it came, since its own time also moves with what it holds.
+  for (const directory of unnamed)
     if (
-      !WatchPaths.isDirectory(stem) ||
-      !changedBeforeRead(
-        WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(stem)),
-        since,
-      )
+      !WatchPaths.isDirectory(directory) ||
+      !readAsItIs(path.dirname(directory))
     )
-      missingDirectories.add(stem);
-  }
+      missingDirectories.add(directory);
   // A reference names its file outright; no directory can stand for it.
   for (const file of missingReferences) missingFiles.add(file);
   const places: UnresolvedImportPlace[] = [];
@@ -162,15 +178,20 @@ export function unresolvedImportPlaces(
     places.push({
       kind: "manifest",
       path: manifest,
-      stamp: changedBeforeRead(
-        WatchFileSnapshot.changedAt(WatchFileSnapshot.stat(manifest)),
-        since,
-      )
+      stamp: readAsItIs(manifest)
         ? UnresolvedImportPlace.stamp(manifest)
         : "changed while it was read",
     });
   return places;
 }
+
+/**
+ * How far the clock of a file time can lag: two ticks of the slowest kernel
+ * clock, 15.6 ms on Windows. What started a build changed at least the 60 ms
+ * before it that a batch waits (`scheduleWatchBuild`). So it never counts as
+ * changed during the question that follows the build.
+ */
+const CLOCK_LAG_MS = 32;
 
 /**
  * Whether the compiler loads a file it resolved an import to whatever the

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { UnresolvedImportPlace } from "../../../../../packages/ttsc/src/launcher/internal/watch/UnresolvedImportPlace";
+import { WatchFileSnapshot } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot";
 import { unresolvedImportPlaces } from "../../../../../packages/ttsc/src/launcher/internal/watch/unresolvedImportPlaces";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -19,8 +21,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    script one of them ended at, and nothing of the resolved one or above the
  *    project's tree.
  * 2. Read an unresolved type reference directive beside a directory of its name:
- *    the directory counts only when it came after the run began. Read a missing
- *    extended config.
+ *    the directory counts only when it came after the run began, and never when
+ *    the trace looked in it. A manifest changed 60 ms before the run was read as
+ *    it is, and one changed during it was not. Read a missing extended config.
  * 3. Require the declarations a JavaScript package lacks, unless its script is a
  *    member of the Program.
  * 4. Read the recorded errors of missing references, printed from the project's
@@ -123,6 +126,36 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
       })),
       { kind: "file", path: at("shared", "entered.d.ts") },
     ]);
+
+  // What the trace looked in stood, although it changed since the run began.
+  const packaged = directive.toSpliced(
+    3,
+    1,
+    `Found 'package.json' at '${at("shared", "entered", "package.json")}'.`,
+  );
+  const manifest = at("shared", "entered", "package.json");
+  fs.writeFileSync(manifest, "{}\n");
+  const changedAt = WatchFileSnapshot.changedAt(
+    WatchFileSnapshot.stat(manifest),
+  )!;
+  for (const [since, stands] of [
+    [changedAt + 60, true],
+    [changedAt - 1, false],
+  ] as const) {
+    const [missing, read, ...others] = unresolvedImportPlaces(
+      packaged,
+      at("project"),
+      since,
+    );
+    assert.deepEqual(missing, {
+      kind: "file",
+      path: at("shared", "entered.d.ts"),
+    });
+    assert.ok(read?.kind === "manifest" && read.path === manifest);
+    // A change that started a build came the 60 ms before it that a batch waits.
+    assert.equal(UnresolvedImportPlace.moved(read), !stands);
+    assert.deepEqual(others, []);
+  }
   assert.deepEqual(
     unresolvedImportPlaces(
       ["error TS6053: File '../base/tsconfig.json' not found."],

@@ -32,6 +32,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 3. Delete the file between the build and the answer: one build starts, and the
  *    same report starts no other.
  * 4. Point a package's manifest at another JavaScript file: one build starts.
+ *    Delete that file and create it again: one build each, and the report that
+ *    follows at once starts none.
  * 5. Lose the names of the events that deleted a file: one build starts.
  * 6. Leave a path reference missing under a localized report, which the compiler's
  *    listing does not name: its file is waited for.
@@ -81,7 +83,10 @@ export async function test_watch_topology_hears_when_a_file_an_import_ended_at_g
         `======== Resolving module 'subject' from '${spelled(main)}'. ========`,
         ...(manifest === undefined
           ? []
-          : [`Found 'package.json' at '${spelled(manifest)}'.`]),
+          : [
+              `Found 'package.json' at '${spelled(manifest)}'.`,
+              `File '${spelled(path.dirname(manifest))}.ts' does not exist.`,
+            ]),
         ...(fs.existsSync(declared(root))
           ? []
           : [`File '${spelled(declared(root))}' does not exist.`]),
@@ -278,6 +283,14 @@ export async function test_watch_topology_hears_when_a_file_an_import_ended_at_g
         assert.deepEqual(await moving.event(first), [], "no import ends there");
         fs.rmSync(second);
         assert.deepEqual(await moving.event(second), once(second), message);
+        assert.deepEqual(
+          await moving.build(),
+          [],
+          `${message}: the package was looked in, however new its change is`,
+        );
+        write(second, "");
+        assert.deepEqual(await moving.event(second), once(second), message);
+        assert.deepEqual(await moving.build(), [], `${message}: it returned`);
       } finally {
         moving.topology.close();
       }

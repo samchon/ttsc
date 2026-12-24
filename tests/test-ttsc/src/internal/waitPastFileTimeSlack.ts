@@ -40,8 +40,8 @@ function install(): void {
     settled !== undefined &&
     changedAt < settled.stamp &&
     since >= settled.at;
-  plan.changedBeforeRead = (changedAt, since) =>
-    before(changedAt, since) || changedBeforeRead(changedAt, since);
+  plan.changedBeforeRead = (changedAt, since, fine) =>
+    before(changedAt, since) || changedBeforeRead(changedAt, since, fine);
   // The plan compares by its own reference to the rule.
   plan.planCompilerDirectoryWatchEvent = (input) =>
     planCompilerDirectoryWatchEvent({
