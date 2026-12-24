@@ -49,9 +49,9 @@ type checkServeTelemetry struct {
   // IncrementalDiagnostics reports that the resident Program carries per-file
   // semantic diagnostics to its next generation (#2011).
   IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
-  // CheckedFiles counts the files this cycle type-checked, including those a
-  // build-serve emit checked again for its plugins; an edit costs the
-  // files it affects, not the project.
+  // CheckedFiles counts the files this cycle's diagnostics type-checked, which
+  // are those an edit affects, and those of a whole check a build-serve emit
+  // needed.
   CheckedFiles int `json:"checkedFiles"`
 }
 

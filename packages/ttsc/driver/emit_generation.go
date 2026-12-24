@@ -42,7 +42,7 @@ var errReadOnlyProgram = errors.New("driver: linked plugins cannot change a Prog
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Plugins qualify by the hooks they implement, not by name, and an unknown hook gets the whole check.
 // @evidence contracts/common.md#meaningful-documentation Native prose states ownership, what is shared, and why resolution precedes the plugins.
 // @evidence contracts/portability.md#os-neutral-implementation Files come from the kept Program, or through its filesystem and compiler host; no path is interpreted here.
-// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed once without another disk read, and checked only where its imports alone cannot answer what a plugin or the emit asks.
+// @evidence contracts/performance.md#efficient-algorithms Each project source is parsed at most once without another disk read. An unknown plugin, noEmitOnError or build information costs a whole check. For a projecting plugin an `import()` call costs a dropped emit, or a check of its file if declarations are written.
 // @evidence contracts/performance.md#reuse-equivalent-work Declaration files, options and content mappers of the kept Program serve the generation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Close releases the generation's checker; the kept Program still owns the shared files and mapper processes.
 func (p *Program) EmitGeneration() (*Program, error) {
@@ -132,9 +132,9 @@ func (p *Program) resolveBeforePlugins() {
   if resolved {
     return
   }
-  // resolveImports checks each file with an `import()` call for the type of that
-  // call. JavaScript needs no such type, and an emit whose output is dropped
-  // costs less than checking every lazily loaded page.
+  // resolveImports would check each file with an `import()` call for the type of
+  // that call. JavaScript output needs no such type, so an emit whose output is
+  // dropped resolves the imports instead.
   p.TSProgram.Emit(ctx, shimcompiler.EmitOptions{
     TargetSourceFiles: files,
     WriteFile:         func(shimtspath.RootedFilePath, string, *shimcompiler.WriteFileData) error { return nil },

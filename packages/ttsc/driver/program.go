@@ -1405,7 +1405,7 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. Imports are resolved only for a ProgramPlugin and only in files that no check of this generation covered.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. A ProgramPlugin adds resolveImports, which states its cost.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
 func (p *Program) ApplyLinkedPlugins() error {
@@ -1456,7 +1456,7 @@ func (p *Program) ApplyLinkedPlugins() error {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; hooks do their own work.
+// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; a mutating plugin adds resolveImports, and hooks do their own work.
 // @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger as for ApplyLinkedPlugins; nothing else is retained.
 func (p *Program) CheckLinkedPlugins() error {

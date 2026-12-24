@@ -29,7 +29,8 @@ type plugin struct{}
 // lasts longer: a resident host reuses it until one of its inputs changes.
 // Filtering compacts each statement list in its own backing array and clears
 // removed tail references, avoiding a replacement allocation per block. The
-// remaining dominant work is visiting AST nodes and matching configured calls.
+// remaining work is visiting AST nodes, matching configured calls and, without
+// an earlier check, checking the files keepTypes names.
 //
 // Only configured expression statements and debugger statements are removed.
 // Matching recognizes dotted identifiers rather than evaluating expressions;
@@ -41,10 +42,10 @@ func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error
   if err != nil {
     return err
   }
-  // The rewrite reads the statements in front of it and the configured
-  // patterns, never the checker and never another file, so what a file's
-  // output depends on is that file's own text plus strip.config.*, which was
-  // reported above as a host input (samchon/ttsc#1263).
+  // The statements in front of it and the configured patterns decide the
+  // rewrite, never a type and never another file, so what a file's output
+  // depends on is that file's own text plus strip.config.*, which was reported
+  // above as a host input (samchon/ttsc#1263).
   ctx.ReportDependenciesComplete()
   for _, file := range prog.SourceFiles() {
     if prog.Checker != nil {

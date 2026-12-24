@@ -20,10 +20,11 @@ import (
 // (samchon/ttsc#2911). The same holds for each file a check leaves out, such as
 // one under `// @ts-nocheck`.
 //
-// Files that a check of this generation covered cost one test each. In any
-// other file only names are resolved, except where the checker keeps no answer
-// for an import: the type of an `import()` call lives in the declarations that
-// use it, so a file with one is checked. No finding of this pass is reported.
+// Files of a check that called markResolved cost one test each. Any other file
+// has its imports resolved. Where the emit drops unused imports, the file is
+// walked too, which can infer the type of a name whose property it reads. A file
+// with an `import()` call is checked instead, since the type of that call lives
+// in the declarations that use it. No finding of this pass is reported.
 func (p *Program) resolveImports() {
   if p.TSProgram == nil || p.Checker == nil {
     return
