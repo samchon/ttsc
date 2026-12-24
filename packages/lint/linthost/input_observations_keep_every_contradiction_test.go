@@ -195,7 +195,9 @@ func TestInputObservationsShareAReadWithItsAlias(t *testing.T) {
 // call of a contributor leaves, and which calls leave the check without proof.
 //
 //  1. Ask a missing path, a file, a directory and links with every call that
-//     reads no text. Compare what the ledger holds with the authored tree.
+//     reads no text. Compare what the ledger holds with the authored tree, and
+//     require that asking for the kind of a missing path resolves no physical
+//     one (samchon/ttsc#2903).
 //  2. Read a file and list a directory through a directory link.
 //  3. Replace a file by a directory and ask for its link target again.
 //
@@ -265,8 +267,17 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
     }
     label := row.call + " of a " + row.name
     reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    resolve, resolved := reader.physicalPath, 0
+    reader.physicalPath = func(name string) *string {
+      resolved++
+      return resolve(name)
+    }
     if err := calls[row.call](reader, at(row.name)); row.name == "missing" && !errors.Is(err, os.ErrNotExist) {
       t.Errorf("%s answered %v", label, err)
+    }
+    // Resolving walks the whole path, which a missing file has to be spared.
+    if row.stat == "missing" && resolved != 0 {
+      t.Errorf("%s resolved a physical path", label)
     }
     if reader.incomplete != row.withdrawn {
       t.Errorf("%s: withdrawn = %t, want %t", label, reader.incomplete, row.withdrawn)
@@ -346,13 +357,17 @@ func TestProjectInputReaderRecordsWhatEachCallAnswered(t *testing.T) {
 //  1. Give a file read and a listing another physical path at their end, and
 //     every call none at all. Require the native answer without proof.
 //  2. Remove the file as soon as a call resolved its path. Require that the call
-//     asked for its answer only afterwards.
-//  3. Move a directory link at the same moment. Require the old path beside the
+//     asked for its answer only afterwards, and that Stat and Lstat record the
+//     file as missing.
+//  3. Put a file in place of its directory at the same moment. Require that Stat
+//     and Lstat withdraw the proof unless the system calls the entry missing, as
+//     Windows does.
+//  4. Move a directory link at the same moment. Require the old path beside the
 //     answer of the new target, and that the next call refuses that pair.
 //
 // @evidence contracts/testing.md#behavioral-verification Each production call runs on real entries, while the resolver it takes moves them or authors the path.
 // @evidence contracts/testing.md#independent-expectations An answer belongs to the physical path that both ends of its call name, so any other pair proves nothing.
-// @evidence contracts/testing.md#distinguishing-cases One path that stays keeps the proof beside a moved path, a path without a physical name and a removed file. Both targets of the link hold the same name as different kinds, which tells whose answer was recorded.
+// @evidence contracts/testing.md#distinguishing-cases One path that stays keeps the proof beside a moved path, a path without a physical name, a removed file and one whose directory became a file. Both targets of the link hold the same name as different kinds, which tells whose answer was recorded.
 // @evidence contracts/testing.md#execution-ownership In-process filesystem calls on one temporary directory. The directory link is a junction on Windows.
 func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
   directory := t.TempDir()
@@ -405,6 +420,34 @@ func TestProjectInputReaderProvesNoAnswerOfAMovedPath(t *testing.T) {
     }
     if err := calls[call](reader, file); !errors.Is(err, os.ErrNotExist) {
       t.Errorf("%s asked for its answer before the physical path: %v", call, err)
+    }
+    if call != "Stat" && call != "Lstat" {
+      continue
+    }
+    proof, failure := reader.compiler.predicateProof(file)
+    if reader.incomplete || failure != "" || proof.Stat == nil || *proof.Stat != "missing" || proof.Realpath != nil {
+      t.Errorf("%s of a file that vanished recorded %+v (%q, withdrawn: %t)", call, proof, failure, reader.incomplete)
+    }
+  }
+
+  folder := filepath.Join(directory, "folder")
+  for _, call := range []string{"Stat", "Lstat"} {
+    entry := filepath.Join(folder, "entry")
+    writeFile(t, entry, "text")
+    reader := newProjectInputReader(newInputObservationFS(osvfs.FS()))
+    reader.physicalPath = func(string) *string {
+      if err := os.RemoveAll(folder); err != nil {
+        t.Fatal(err)
+      }
+      writeFile(t, folder, "text")
+      return &one
+    }
+    err := calls[call](reader, entry)
+    if err == nil || reader.incomplete == os.IsNotExist(err) {
+      t.Errorf("%s below a file answered %v, withdrawn = %t", call, err, reader.incomplete)
+    }
+    if err := os.Remove(folder); err != nil {
+      t.Fatal(err)
     }
   }
 

@@ -151,8 +151,7 @@ func (r *projectInputReader) ReadFile(name string) ([]byte, error) {
 // Stat records native target kind and resolved spelling beside its actual
 // result. Nonregular unsupported kinds and non-absence errors withdraw proof.
 func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
-  physical := r.physicalPath(name)
-  info, err := os.Stat(name)
+  physical, info, err := r.settledEntry(name, os.Stat)
   if err != nil {
     if os.IsNotExist(err) {
       r.observe(name, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
@@ -171,13 +170,28 @@ func (r *projectInputReader) Stat(name string) (os.FileInfo, error) {
   return info, err
 }
 
+// settledEntry asks stat about name and names the physical path that observeEntry
+// takes with the answer. A missing entry has no path to name, so it costs one
+// call: the search for the package that owns a source asks for several names in
+// each directory above it, and nearly all are missing (samchon/ttsc#2903).
+func (r *projectInputReader) settledEntry(name string, stat func(string) (os.FileInfo, error)) (physical *string, info os.FileInfo, err error) {
+  if info, err = stat(name); err != nil {
+    return nil, info, err
+  }
+  // Asked again, since an answer from before the path proves nothing about it.
+  physical = r.physicalPath(name)
+  info, err = stat(name)
+  return physical, info, err
+}
+
 // observeEntry records the kind of an existing input, when the call asked for
 // it, with the physical path Node and the compiler name. filepath.EvalSymlinks
 // does not follow Windows junctions, so its answer could not be compared.
 //
-// The caller resolves physical before it asks for its answer. A link that moves
-// in between then leaves the old path here, which a later comparison refuses.
-// The other order would certify the new target with an answer from the old one.
+// The caller resolves physical before it asks for the answer it records, even if
+// an earlier answer told it that the entry exists. A link that moves in between
+// then leaves the old path here, which a later comparison refuses. The other
+// order would certify the new target with an answer from the old one.
 func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
   if physical == nil {
     r.Unavailable()
@@ -189,8 +203,7 @@ func (r *projectInputReader) observeEntry(name string, kind, physical *string) {
 // Lstat preserves entry metadata; a link entry cannot be represented by the
 // compiler's target-kind predicate, so it returns normally but withdraws proof.
 func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
-  physical := r.physicalPath(name)
-  info, err := os.Lstat(name)
+  physical, info, err := r.settledEntry(name, os.Lstat)
   if err != nil {
     if os.IsNotExist(err) {
       r.observe(name, observedInput{proof: transformInputObservation{Stat: stringPointer("missing")}})
