@@ -16,9 +16,10 @@ import (
 //
 // Creating, deleting or renaming a file moves an answer without any event the
 // host is sure to receive: the target can lie outside the Program. Each cycle
-// therefore lists every directory an answer read once, and resolves again only
-// the targets of directories whose entries changed. A target with another
-// answer becomes stale, which makes its importers run their rules again.
+// therefore lists every directory an answer read once. It resolves again the
+// targets of directories whose entries changed or could not be listed, and those
+// no listing decides alone, such as a link. A target with another answer becomes
+// stale, which makes its importers run their rules again.
 type importTargets struct {
   mu          sync.Mutex
   targets     map[string]*importTarget
@@ -30,7 +31,8 @@ type importTargets struct {
   // retained is the number of targets the last sweep left.
   retained int
   // inputs records the directories and links this cycle's answers rest on. It is
-  // nil where nobody asked for them, and between two cycles of a resident host.
+  // nil in a check that records no inputs, and between two cycles of a resident
+  // host. A linked check always records them.
   inputs *projectInputReader
   // paths and pathsGeneration name the state of the host's physical paths the
   // kept proofs belong to, since each holds the physical path of its directory.
@@ -301,10 +303,10 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
 // followPaths drops the kept proofs whose directory has another physical path
 // now. A link that leads to equal names elsewhere leaves every listing as it is.
 //
-// The host's path index answers for the directories. It asks the disk for each at
-// most once in a cycle, and nearly all hold sources, which the cycle asks it for
-// anyway. The caller lists the directories afterwards, so a link that moves in
-// between leaves the old path in a proof, which a later comparison refuses.
+// The host's path index answers for the directories. It keeps only those that hold
+// sources, which the cycle asks it for anyway, and resolves any other one again.
+// The caller lists the directories afterwards, so a link that moves in between
+// leaves the old path in a proof, which a later comparison refuses.
 func (t *importTargets) followPaths(paths *physicalPaths, workers int) {
   if t.paths == paths && t.pathsGeneration == paths.generation {
     return

@@ -16,10 +16,11 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
-// projectInputReader records only contributor operations actually performed in
-// one loaded Program cycle. Raw bytes stay independent of decoded compiler
-// text. Unsupported native link predicates withdraw completeness; they never
-// become guessed file content or an assumed successful enumeration.
+// projectInputReader records what one check read outside the Program. For an
+// answer kept from an earlier check it takes the proof made then, once this check
+// has confirmed it. Raw bytes stay independent of decoded compiler text.
+// Unsupported native link predicates withdraw completeness; they never become
+// guessed file content or an assumed successful enumeration.
 type projectInputReader struct {
   compiler        *inputObservationFS
   mu              sync.Mutex

@@ -81,8 +81,8 @@ type LoadedProgramHistory struct {
 // @evidence contracts/common.md#meaningful-documentation The prose describes initialization, ownership, serialization and release.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
-// @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Per-sibling state follows the same rules.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Per-sibling state follows the same rules. Import targets and their proofs stand while the listings and physical paths of their directories do, and a physical path while no part of it leads elsewhere.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. The path index holds the directories of the current Program's sources, and import targets no result reads are swept once their number has doubled. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   ownership        workspaceOwnership
@@ -276,7 +276,8 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // these synchronous rules. The caller has already checked compiler options
 // and project identity and provides the same argv as the lint check command.
 // history says what moved since the previous call; without it every edited file
-// counts as changed for its importers, and workspace ownership is probed again.
+// counts as changed for its importers, workspace ownership is probed again, and
+// so is every directory of a source.
 //
 // @evidence contracts/common.md#principled-implementation Rule loading and workspace scoping use the same code as ordinary lint. Checker queries stay on one borrowed lease and no compiler load or diagnostic pass runs here.
 // @evidence contracts/common.md#clear-and-simple-design The borrowed value enters the existing lint cycle while the host retains compiler and result ownership.
@@ -285,7 +286,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
 // @evidence contracts/portability.md#os-neutral-implementation The existing argument parser, project identity and runtime filesystem choose paths and workspace boundaries.
 // @evidence contracts/performance.md#efficient-algorithms One rule cycle runs over the selected sources. Its observed config and rule inputs are projected once, without another Program load, checker allocation or compiler-input scan.
 // @evidence contracts/performance.md#reuse-equivalent-work The caller supplies an equivalent Program generation and checker. The registration reuses its validated consumer and sibling engines, pure AST and unaffected type-scoped file results, whole-sibling results and workspace membership without extending the lease.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A fresh input reader records only the current call; unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Each call has its own input reader. Unreached sibling states and dropped SourceFiles are pruned on return. Diagnostics may reference source files that the caller already owns. No new checker lease, native handle or subprocess is owned by this operation.
 func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, checker *shimchecker.Checker, fs vfs.FS, args []string, history LoadedProgramHistory) (LoadedProgramCheck, error) {
   opts, err := parseSubcommandFlagsWithIO("check-serve", args, io.Discard, io.Discard)
   if err != nil {

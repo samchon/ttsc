@@ -272,8 +272,8 @@ type cycleMemo struct {
   // targets is the resident host's index, or one made for this cycle.
   targets     *importTargets
   targetsOnce sync.Once
-  // inputs records what the rules read outside the Program, and is nil while
-  // nobody asked for the inputs of the check.
+  // inputs records what the rules read outside the Program, and is nil in a
+  // check that records no inputs. A linked check always records them.
   inputs *projectInputReader
 }
 
