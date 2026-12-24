@@ -47,13 +47,17 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  */
 export async function test_build_locks_deny_a_second_acquisition_until_the_live_holder_releases(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-lock-contended-rename-");
-  // 4. This row comes first, because the oldest interval is the one that ends:
+  // 4. These rows come first, because the oldest interval is the one that ends:
   // the second lock gets its turn only once the release ended the first one's.
-  for (const protocol of ["plugin", "dependency"] as const) {
+  // Both are held from the start, so they never share a descriptor.
+  const idle = (["plugin", "dependency"] as const).map((protocol) => {
     const lock = path.join(root, `idle-${protocol}.lock`);
     const plugin = protocol === "plugin" ? acquirePluginBuildLock(lock) : null;
     const lease = plugin ?? acquireDependencyBuildLock(lock);
     assert.ok(lease);
+    return { lease, lock, plugin, protocol };
+  });
+  for (const { lease, lock, plugin, protocol } of idle) {
     const directory = plugin === null ? lock : `${lock}.v3`;
     const signs = path.join(directory, `holder-${lease.generation}`);
     fs.utimesSync(signs, new Date(0), new Date(0));
