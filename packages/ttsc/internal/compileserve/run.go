@@ -180,11 +180,13 @@ func libraryDirectory(disk shimvfs.FS, executable shimtspath.RootedPath) string 
 
 // serve runs the request loop for one command.
 func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
-  // A running release is not joined on return: exit returns the memory anyway.
+  // The end of the loop cancels a release that has not started and joins no
+  // running one: exit returns the memory anyway.
   memory := residentmemory.New(func() {
     held.rest()
     debug.FreeOSMemory()
   }, residentmemory.IdlePeriod)
+  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {

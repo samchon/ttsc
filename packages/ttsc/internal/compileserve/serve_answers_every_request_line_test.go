@@ -209,12 +209,15 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
 }
 
 // TestServeRestsTheIdleCompilation verifies the host gives up the checkers of
-// its Program once no request came for the idle period, and not before.
+// its Program once no request came for the idle period, and not before or after
+// the end of its input.
 //
 //  1. Ask for one build, as a watch without a further edit does, and let the
 //     idle period pass but for a moment: the Program is the one that was built.
 //  2. Let the moment pass: another Program stands in its place, and the next
 //     request is answered from it without a load.
+//  3. Build again, end the input and let the idle period pass: the Program is
+//     the one the host ended with.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
 // @evidence contracts/testing.md#independent-expectations residentmemory.IdlePeriod states when a host is idle; a Program keeps its checkers for life, so only another one is without them.
@@ -274,15 +277,25 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     if next := ask(`{"complete":true}`); !next.Telemetry.Reused || next.Telemetry.ProgramLoads != 1 || next.Telemetry.CheckedFiles != 0 {
       t.Errorf("after the rest: %+v", next)
     }
+    // Only a file to check gives the rested Program its checkers back.
+    if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte("const main = 2;\n"), 0o644); err != nil {
+      t.Fatal(err)
+    }
+    if edited := ask(`{"invalidate":true}`); edited.Declined {
+      t.Fatalf("the edit: %+v", edited)
+    }
+    left := program()
     if err := requests.Close(); err != nil {
       t.Fatal(err)
     }
     if code := <-done; code != 0 {
       t.Errorf("exit status %d", code)
     }
-    // The last answer scheduled a release, which ends before the test does.
     time.Sleep(residentmemory.IdlePeriod)
     synctest.Wait()
+    if now := program(); now != left {
+      t.Errorf("a release ran after the end: %#x became %#x", left, now)
+    }
   })
 }
 
