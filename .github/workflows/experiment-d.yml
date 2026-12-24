@@ -10,6 +10,64 @@ permissions:
   contents: read
 
 jobs:
+  # What a start saves when the pack holds the module that each request names,
+  # and that the tests refuse a pack without it (#2896).
+  starts:
+    name: starts (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      # The last commit whose pack joins the paths at every start.
+      BEFORE: c42762284
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Print what the formatter would change
+        if: runner.os == 'Linux'
+        run: |
+          pnpm exec prettier --write tests/test-ttsc/src/features/build/test_packed_modules_find_each_other_without_joining_paths.ts
+          git --no-pager diff --exit-code
+      - run: pnpm --filter ttsc run build
+        if: ${{ !cancelled() }}
+      - name: Tests on the repair
+        if: ${{ !cancelled() }}
+        run: pnpm --filter @ttsc/test-ttsc start --include=test_packed_modules_find_each_other,test_built_entries_start_from_one_packed_file,test_a_patched_package_runs_its_separate_files
+      - name: Tests on each fault
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          packer=packages/ttsc/build/pack.cjs
+          cp "$packer" "$RUNNER_TEMP/pack.cjs"
+          refuse() {
+            echo "=== $1"
+            if cmp -s "$packer" "$RUNNER_TEMP/pack.cjs"; then echo "the fault changed nothing"; exit 1; fi
+            if pnpm --filter @ttsc/test-ttsc start --include=test_packed_modules_find_each_other > "$RUNNER_TEMP/log" 2>&1; then echo "the test accepts it"; exit 1; fi
+            grep -E "AssertionError|Error:|^[+-] " "$RUNNER_TEMP/log"
+            cp "$RUNNER_TEMP/pack.cjs" "$packer"
+          }
+          git show "$BEFORE:$packer" > "$packer"
+          sed -i 's/^module\.exports = { ENTRIES, afterStart, contents, pack };$/module.exports = { ENTRIES, afterStart, contents, load, pack };/' "$packer"
+          refuse "every path joined, as before the repair"
+          sed -i 's/^        requests\.add(token\.value);$/        void 0;/' "$packer"
+          refuse "no prepared request"
+          sed -i 's/^    const place = \[key, `${key}\.js`, `${key}\/index\.js`\]$/    const place = [key, `${key}\/index.js`, `${key}.js`]/' "$packer"
+          refuse "a folder before the file of its name"
+      - name: Measure a start
+        if: ${{ !cancelled() }}
+        run: node benchmarks/performance/src/experiment-d/starts.mjs ${{ env.BEFORE }} 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-2025, macos-15]
+
   # Which process holds the peak of a plain `ttsc`, and whether it follows the
   # launcher's version or the project's directory (#2896). Earlier jobs: runs
   # 51542611473 and 51546208827 (the unrepaired state of #2903), 51554414463
