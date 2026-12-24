@@ -112,21 +112,30 @@ func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Sessi
 }
 
 // rememberMissed takes from the observations of the last construction which
-// files of the Program its resolutions looked for and did not find. A projecting
-// Program is built through sourceInputs, whose answers join the observer's only
-// when it is checked, so both are asked (samchon/ttsc#2925).
+// files of the Program its resolutions looked for and did not find.
 func (s *Session) rememberMissed() {
   s.missed = shimcompiler.MissedMembers{}
   if s.prog == nil || s.prog.TSProgram == nil {
     return
   }
+  missed := s.prog.missedLookups()
+  s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
+}
+
+// missedLookups lists the paths that the last construction did not find. A
+// projecting Program is built through sourceInputs, whose answers join the
+// observer's only when it is checked, so both are asked (samchon/ttsc#2925).
+func (p *Program) missedLookups() shimcompiler.MissedLookups {
   var missed shimcompiler.MissedLookups
   var listed map[string]observedInput
-  for _, observer := range []*inputObservationFS{s.prog.inputObserver, s.prog.sourceInputs} {
+  for _, observer := range []*inputObservationFS{p.inputObserver, p.sourceInputs} {
     if observer == nil {
       continue
     }
+    // The second round reads the first record too, so both stay locked until the
+    // end. Nothing else holds one of these locks while it takes the other.
     observer.mu.Lock()
+    defer observer.mu.Unlock()
     for _, key := range observer.observationOrder {
       observed, before := observer.observations[key], listed[key]
       noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
@@ -146,9 +155,8 @@ func (s *Session) rememberMissed() {
       }
     }
     listed = observer.observations
-    observer.mu.Unlock()
   }
-  s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
+  return missed
 }
 
 // SessionEdit is the new content of one file of a resident Program.
