@@ -22,6 +22,7 @@ import (
   "time"
   "unicode"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
@@ -2116,16 +2117,13 @@ func findLintConfigFileFromWith(dir string, stat func(string) (os.FileInfo, erro
   }
 }
 
-// pluginConfigDirEnv mirrors driver.PluginConfigDirEnv from
-// `packages/ttsc/driver`: the environment variable through which the ttsc
+// pluginConfigDirEnv is the environment variable through which the ttsc
 // launcher passes the project root that plugin config-file discovery and
 // relative "configFile" resolution anchor at. It matters when the compiled
 // tsconfig is a generated wrapper outside the project (e.g. @ttsc/unplugin's
 // compiler-options overlay in the system temp directory) — the tsconfig
-// directory then no longer identifies the project. The constant is inlined
-// here instead of imported because @ttsc/lint deliberately avoids a
-// dependency on the in-tree ttsc module (see host.go).
-const pluginConfigDirEnv = "TTSC_PLUGIN_CONFIG_DIR"
+// directory then no longer identifies the project.
+const pluginConfigDirEnv = driver.PluginConfigDirEnv
 
 // explicitPluginConfigDir returns the launcher-provided config anchor from
 // pluginConfigDirEnv, resolved against cwd, or "" when the channel is unset.
@@ -2346,17 +2344,26 @@ const configCacheVersion = "v14"
 // lifetime of its owner; the on-disk cache (directory) extends the same
 // memoization across the separate `ttsc` processes a monorepo build spawns.
 type configEvaluations struct {
-  mu      sync.Mutex
-  entries map[string]cachedConfigEvaluation
+  mu sync.Mutex
+  // entries holds the evaluation of one text for each config, named by the kind
+  // of the evaluation and the path. A daemon outlives any number of edits of its
+  // configs, and the disk keeps the other texts (samchon/ttsc#2933).
+  entries map[string]keptConfigEvaluation
   // temporaries names the folders the disk cache may lie in, by preference.
   temporaries func() []string
   // run executes the finished command of an evaluation.
   run func(*exec.Cmd) error
 }
 
+// keptConfigEvaluation is an evaluation with the configCacheKey of its text.
+type keptConfigEvaluation struct {
+  key       string
+  evaluated cachedConfigEvaluation
+}
+
 func newConfigEvaluations(temporaries func() []string, run func(*exec.Cmd) error) *configEvaluations {
   return &configEvaluations{
-    entries:     map[string]cachedConfigEvaluation{},
+    entries:     map[string]keptConfigEvaluation{},
     temporaries: temporaries,
     run:         run,
   }
@@ -2372,17 +2379,21 @@ func systemTemporaryFolders() []string {
   return []string{os.TempDir(), configloaderscratch.PlatformTempDir()}
 }
 
-func (e *configEvaluations) find(key string) (cachedConfigEvaluation, bool) {
+func (e *configEvaluations) find(config, key string) (cachedConfigEvaluation, bool) {
   e.mu.Lock()
   defer e.mu.Unlock()
-  cached, ok := e.entries[key]
-  return cached, ok
+  kept, ok := e.entries[config]
+  if !ok || kept.key != key {
+    return cachedConfigEvaluation{}, false
+  }
+  return kept.evaluated, true
 }
 
-func (e *configEvaluations) keep(key string, cached cachedConfigEvaluation) {
+// keep replaces what was kept for another text of config.
+func (e *configEvaluations) keep(config, key string, cached cachedConfigEvaluation) {
   e.mu.Lock()
   defer e.mu.Unlock()
-  e.entries[key] = cached
+  e.entries[config] = keptConfigEvaluation{key: key, evaluated: cached}
 }
 
 // directory is shared by this Go sidecar and the JS plugin factory
@@ -2535,8 +2546,9 @@ func loadCachedConfigEvaluationWithPolicy(
     kind += "\x00" + cacheNamespace
   }
   key := configCacheKey(kind, abs, content)
+  config := kind + "\x00" + abs
   kept := proofs.evaluations()
-  cached, ok := kept.find(key)
+  cached, ok := kept.find(config, key)
   if ok &&
     cached.DependenciesTracked == dependenciesRequired &&
     proofs.current(cached.Dependencies) {
@@ -2549,7 +2561,7 @@ func loadCachedConfigEvaluationWithPolicy(
   if disk, hit := kept.readDisk(abs, key); hit &&
     disk.DependenciesTracked == dependenciesRequired &&
     proofs.current(disk.Dependencies) {
-    kept.keep(key, disk)
+    kept.keep(config, key, disk)
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "disk-hit", "value": disk.Value,
       "dependencies": disk.Dependencies, "dependenciesTracked": disk.DependenciesTracked,
@@ -2591,7 +2603,7 @@ func loadCachedConfigEvaluationWithPolicy(
         Dependencies:        append([]configDependencyFingerprint(nil), evaluated.dependencyDigests...),
         DependenciesTracked: evaluated.dependenciesTracked,
       }
-      kept.keep(key, cached)
+      kept.keep(config, key, cached)
       diskWriteAttempted := kept.writeDisk(abs, key, cached)
       evaluated.traceInvocation.record("config-cache-outcome", map[string]any{
         "location": location, "key": key, "attempt": attempt + 1,
@@ -3360,10 +3372,8 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
 // One policy in three Go copies: everything between these markers is
 // duplicated verbatim in packages/lint/linthost/config.go,
 // packages/banner/driver/banner.go and packages/strip/driver/config.go. #1169
-// decided against extracting it — the only home the three modules could share
-// is the public `packages/ttsc/driver` seam, and packages/lint's go.mod
-// deliberately requires no in-tree ttsc module — so a change to one copy must
-// be made to all three.
+// decided against extracting it, so a change to one copy must be made to all
+// three.
 //
 // The code between the markers must stay identical. Comments may differ, the
 // `@ttsc/<pkg>:` error prefix may differ, and @ttsc/strip spells each name with

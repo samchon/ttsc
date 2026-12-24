@@ -49,8 +49,8 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
     }
   }
   const text = "export default authored;\n"
-  // keep stores an evaluation that read files as they are now.
-  keep := func(key string, files ...string) {
+  // keep stores an evaluation of config that read files as they are now.
+  keep := func(kind, config string, files ...string) {
     t.Helper()
     kept := cachedConfigEvaluation{
       Value:               map[string]any{"rules": map[string]any{"no-var": "error"}},
@@ -71,7 +71,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
         Scope:          configDependencyWatch,
       })
     }
-    evaluations.keep(key, kept)
+    evaluations.keep(kind+"\x00"+config, configCacheKey(kind, config, []byte(text)), kept)
   }
   for extension, shared := range map[string]bool{
     ".ts": true, ".cts": true, ".mts": true,
@@ -83,7 +83,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
     if !shared {
       kind += "\x00" + first
     }
-    keep(configCacheKey(kind, config, []byte(text)), config)
+    keep(kind, config, config)
     for project, kept := range map[string]bool{first: true, second: shared} {
       evaluated, err := loadConfigFileEvaluationWithin(config, project, &configProofs{kept: evaluations})
       if (err == nil) != kept || !kept && !strings.Contains(err.Error(), started.Error()) || kept && !isConfigObject(evaluated.value) {
@@ -98,7 +98,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
   config, helper := filepath.Join(workspace, "lint.config.ts"), filepath.Join(workspace, "level.js")
   writeFile(t, config, text)
   writeFile(t, helper, "first")
-  keep(configCacheKey("config-graph", config, []byte(text)), config, helper)
+  keep("config-graph", config, config, helper)
   // load answers as a package without a memo, which has to take the evaluation.
   load := func(project string, proofs *configProofs) (uint64, error) {
     _, generation, err := (&siblingLintState{}).loadSiblingRules(
