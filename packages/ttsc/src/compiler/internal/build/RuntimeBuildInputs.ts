@@ -209,6 +209,7 @@ export namespace RuntimeBuildInputs {
     }
     const openContents = (
       stamped?: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): RuntimeInputContents.Session =>
       RuntimeInputContents.open(
         execution.tsconfig,
@@ -216,6 +217,7 @@ export namespace RuntimeBuildInputs {
         RuntimeInputProof.textCodec,
         stamped,
         library,
+        inPlace,
       );
     let inspected: ReturnType<typeof CompilerArgumentsInspection.inspect>;
     try {
@@ -333,6 +335,8 @@ export namespace RuntimeBuildInputs {
     // The emitting run's own resolution trace, hashed when its result is
     // published rather than before the program starts.
     let tracedOutput: string | undefined;
+    // The folders that run read in, as they lay when it ended.
+    let tracedFolders: ReadonlyMap<string, string> | undefined;
     // A build whose inputs cannot all be bracketed by a clock reference traces
     // before its compile instead; this marker, named by its identity, says so.
     const pretraceMarker = (): string | undefined =>
@@ -345,16 +349,18 @@ export namespace RuntimeBuildInputs {
     const observeTrace = (
       output: string,
       stamped: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): void => {
-      const steps = observeTraceSteps(output, stamped);
+      const steps = observeTraceSteps(output, stamped, inPlace);
       while (steps.next().done !== true);
     };
     // Bounded steps, so a launcher records a build while its program runs.
     function* observeTraceSteps(
       output: string,
       stamped: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): Generator<void, void> {
-      const contents = openContents(stamped);
+      const contents = openContents(stamped, inPlace);
       const manifests: Record<string, string> = {};
       try {
         traced = yield* CompilerTraceObservations.observeSteps({
@@ -463,6 +469,7 @@ export namespace RuntimeBuildInputs {
       | undefined => {
       traced = undefined;
       tracedOutput = undefined;
+      tracedFolders = undefined;
       if (execution.nativePlugins.length !== 0) return undefined;
       const marker = pretraceMarker();
       if (marker === undefined || !fs.existsSync(marker)) {
@@ -475,7 +482,14 @@ export namespace RuntimeBuildInputs {
         // and post-compile proofs compare against pre-compile stamps.
         PluginContentIdentities.ensureTemporaryReference(identities);
         return (output, status) => {
-          if (status === 0) tracedOutput = output;
+          if (status !== 0) return;
+          tracedOutput = output;
+          // The program starts after this and may write beside its sources.
+          tracedFolders = CompilerTraceObservations.foldersInPlace(
+            output,
+            execution.project.configPaths,
+            identities.references,
+          );
         };
       }
       // An input of this build lives where no clock reference shows its bytes
@@ -521,6 +535,7 @@ export namespace RuntimeBuildInputs {
         String(device),
         String(stamp),
       ]),
+      folders: [...(tracedFolders ?? [])],
       observations: traced,
       manifests: tracedManifests,
     });
@@ -531,9 +546,11 @@ export namespace RuntimeBuildInputs {
       traced = undefined;
       tracedManifests = undefined;
       tracedOutput = undefined;
+      tracedFolders = undefined;
       const parked = state as {
         trace?: unknown;
         references?: unknown;
+        folders?: unknown;
         observations?: unknown;
         manifests?: unknown;
       } | null;
@@ -548,6 +565,9 @@ export namespace RuntimeBuildInputs {
               BigInt(stamp),
             ]),
           ),
+          Array.isArray(parked.folders)
+            ? new Map(parked.folders as [string, string][])
+            : undefined,
         );
       else if (
         parked?.observations !== null &&
@@ -614,8 +634,10 @@ export namespace RuntimeBuildInputs {
       // the clock references minted before its compile.
       if (tracedOutput !== undefined) {
         const output = tracedOutput;
+        const folders = tracedFolders;
         tracedOutput = undefined;
-        yield* observeTraceSteps(output, true);
+        tracedFolders = undefined;
+        yield* observeTraceSteps(output, true, folders);
       }
       const result =
         traced === undefined || fresh.compilerObservations !== undefined

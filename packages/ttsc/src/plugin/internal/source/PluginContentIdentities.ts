@@ -138,6 +138,11 @@ export namespace PluginContentIdentities {
    * build rejects such a cache (`SourcePluginAdmission`), and a record written
    * there would change the very source it describes.
    *
+   * The first store of a root creates its folders, up to `node_modules` of the
+   * project. The reference is then minted once their clock tick has ended, or
+   * after 50 ms on a coarser clock, so the project's folder stays older than
+   * the reference (samchon/ttsc#2897).
+   *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
    *   `cacheDir` and environment; without it the root is selected here.
@@ -151,7 +156,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The optional second step validates each temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source; creating a root adds a wait of about one clock tick, once. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store.
    */
@@ -178,9 +183,17 @@ export namespace PluginContentIdentities {
         props.cacheDir || SidecarEnvironment.read(props.env, "TTSC_CACHE_DIR")
           ? selected
           : SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(selected);
-      const owned = mint(
-        path.join(root, SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME),
+      const identities = path.join(
+        root,
+        SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME,
       );
+      // Creating the cache adds an entry to the project's own folder. In the
+      // reference's tick, that would read as a folder that moved after it.
+      if (!fs.existsSync(identities)) {
+        fs.mkdirSync(identities, { recursive: true });
+        settle(root, identities, 50);
+      }
+      const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
       // the toolchain bundled with them. A runtime or SDK installed elsewhere,

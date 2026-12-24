@@ -25,12 +25,13 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *    that the compile read another file (samchon/ttsc#2807).
  * 4. Rename an old folder into place above an input (samchon/ttsc#2818), alone and
  *    with an entry added to it afterwards, which hides its own unmoved
- *    modification time. Add an entry to another folder, which stays
- *    recordable.
+ *    modification time. Add an entry to another folder, which stays recordable.
+ *    Add one to a folder and to its parent, or put another folder there, during
+ *    the compile, after it, and while the input is read.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session stats and reads a real file; the returned hash and the thrown refusal and its reason are observed directly.
  * @evidence contracts/testing.md#independent-expectations The references are derived from the file's own device and modification stamp, so each expectation follows from ordering alone.
- * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal; each link place and a renamed folder, with and without a new entry, are admitted before the move and refused after, beside a folder that gains an entry and stays admitted.
+ * @evidence contracts/testing.md#distinguishing-cases A reference after the stamps, one before them, a map without the file's device, an unstamped session and an absent input separate admission from each refusal; each link place and a renamed folder, with and without a new entry, are admitted before the move and refused after, beside a folder that gains an entry and stays admitted. The same two entries are admitted after the compile and refused during it.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export; the test owns its temporary file and removes it in finally.
  */
 export function test_runtimeinputcontents_refuses_inputs_the_clock_cannot_order(): void {
@@ -273,5 +274,78 @@ function ordersEveryPath(temporary: string): void {
       ["ordered", outcome, outcome],
       place,
     );
+  }
+
+  // The program writes once the compile has ended, and only what the compile
+  // left in place tells its entries from a rename.
+  const entries = (): void => {
+    add();
+    fs.writeFileSync(at("holder", `${added++}.log`), "");
+  };
+  // The files of the other folder are as old as the input.
+  fs.cpSync(at("holder/plain"), at("holder/twin"), { recursive: true });
+  const swap = (): void => {
+    fs.renameSync(at("holder/plain"), at("holder/away"));
+    fs.renameSync(at("holder/twin"), at("holder/plain"));
+  };
+  const back = (): void => {
+    fs.renameSync(at("holder/plain"), at("holder/twin"));
+    fs.renameSync(at("holder/away"), at("holder/plain"));
+  };
+  const input = at("holder/plain/main.ts");
+  const moments: Record<
+    string,
+    {
+      compiling?: () => void;
+      started?: () => void;
+      reading?: () => void;
+      /** Whether the end of the compile told nothing. */
+      unknown?: boolean;
+      /** Whether the caller's listings read the same again. */
+      relisted?: boolean;
+      outcome: "moved" | "ordered";
+    }
+  > = {
+    "entries of the program": { started: entries, outcome: "ordered" },
+    "entries while the input is read": { reading: entries, outcome: "ordered" },
+    "entries nobody told apart": {
+      started: entries,
+      unknown: true,
+      outcome: "moved",
+    },
+    "entries during the compile": { compiling: entries, outcome: "moved" },
+    "entries and another listing": {
+      started: entries,
+      relisted: false,
+      outcome: "moved",
+    },
+    "another folder for the reading": {
+      started: swap,
+      reading: back,
+      outcome: "moved",
+    },
+    "another folder since": { started: swap, outcome: "moved" },
+  };
+  for (const [moment, row] of Object.entries(moments)) {
+    const stamped = new Map([[device, nextFilesystemTick()]]);
+    row.compiling?.();
+    const inPlace = RuntimeInputContents.foldersInPlace(
+      [input, at("gone/main.ts")],
+      stamped,
+    );
+    row.started?.();
+    const session = RuntimeInputContents.open(
+      at("tsconfig.json"),
+      undefined,
+      undefined,
+      stamped,
+      undefined,
+      row.unknown ? undefined : inPlace,
+    );
+    assert.notEqual(session.observe([input])[0]![2], null, moment);
+    row.reading?.();
+    const settled = (): void => session.settlePaths(() => row.relisted ?? true);
+    if (row.outcome === "ordered") assert.doesNotThrow(settled, moment);
+    else assert.throws(settled, RuntimeInputContents.UnsettledInput, moment);
   }
 }

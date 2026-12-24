@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTarget";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -10,7 +11,7 @@ import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { CompilerRootNames } from "./CompilerRootNames";
-import type { RuntimeInputContents } from "./RuntimeInputContents";
+import { RuntimeInputContents } from "./RuntimeInputContents";
 
 /**
  * Turn what the upstream compiler says about one project into the filesystem
@@ -62,7 +63,9 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
  * compile may have read other files there (samchon/ttsc#2807,
- * samchon/ttsc#2818).
+ * samchon/ttsc#2818). The program runs by then and may write beside its
+ * sources, so the end of the compile says which folders were still in place
+ * ({@link foldersInPlace}).
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
@@ -316,8 +319,69 @@ export namespace CompilerTraceObservations {
         at(configPaths[configPaths.length - 1]!).sourceRoot = root;
     }
     // After every read, so no path moved between two of them either.
-    props.contents.settlePaths();
+    props.contents.settlePaths(() => {
+      const again: typeof observations = Object.create(null);
+      const into = (
+        file: string,
+      ): ITtscCompilerTransformation.IInputObservation =>
+        (again[path.resolve(file)] ??= {});
+      for (const root of project.typeRoots)
+        list(root, undefined, into, props.contents, undefined);
+      for (const { base, recursive } of project.includes)
+        list(
+          base,
+          recursive ? project.descends : undefined,
+          into,
+          props.contents,
+          extensions,
+        );
+      return Object.entries(again).every(([file, listing]) =>
+        isDeepStrictEqual(
+          [listing.directoryExists, listing.accessibleEntries],
+          [
+            observations[file]?.directoryExists,
+            observations[file]?.accessibleEntries,
+          ],
+        ),
+      );
+    });
     return observations;
+  }
+
+  /**
+   * The folders above everything `output` says the compile read that were in
+   * their place when it ended (`RuntimeInputContents.foldersInPlace`).
+   *
+   * @param output Standard output of a run that listed its files and traced its
+   *   resolution.
+   * @param configPaths The project's config chain.
+   * @param references The clock references minted before that run.
+   * @evidence contracts/common.md#principled-implementation The files come from the lines {@link observe} takes its population from, so the folders are those the later reading walks.
+   * @evidence contracts/common.md#clear-and-simple-design The owner of the trace's grammar names the files; the content session judges their folders.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A folder missing here is judged by the clock alone, which only costs reuse.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the question's owner and each parameter's origin.
+   * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve.
+   * @evidence contracts/performance.md#efficient-algorithms One pattern pass over the output and one metadata request per distinct folder.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each compile ends at its own instant.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The map transfers to the caller; one path per folder is kept while it is made.
+   */
+  export function foldersInPlace(
+    output: string,
+    configPaths: readonly string[],
+    references: ReadonlyMap<bigint, bigint>,
+  ): Map<string, string> {
+    // One file stands for its folder.
+    const files = new Map<string, string>();
+    const add = (file: string): void => {
+      const folder = path.dirname(file);
+      if (!files.has(folder)) files.set(folder, path.resolve(file));
+    };
+    for (const file of configPaths) add(file);
+    for (const [, manifest, listed] of output.matchAll(
+      /^[^\S\n]*(?:Found 'package\.json' at '(.+)'\.|((?:[a-z]:)?[\\/].*\.(?:[cm]?[jt]sx?|json)))[^\S\n]*$/gim,
+    ))
+      add((manifest ?? listed)!);
+    return RuntimeInputContents.foldersInPlace(files.values(), references);
   }
 
   /**
