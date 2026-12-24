@@ -36,7 +36,8 @@ type Watch = ReturnType<typeof open>;
  *    printed lines in order, from the owner thread that opens before the inputs
  *    are registered to its end when no host took it.
  * 2. A build's request carries the publications, the delegated checks and the
- *    memory of its Program; their arguments and promises pass unchanged.
+ *    memory of its Program; their arguments and promises pass unchanged. The
+ *    topology hears which build may only repeat the last result.
  * 3. A part that may have missed a change is reported, and no later batch claims
  *    to be complete.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
@@ -289,6 +290,24 @@ function requests(root: string): Rows {
         await watch.settle();
         watch.beforeIdle(() => watch.delegation.onChange());
         assert.equal(await watch.settle(), 2);
+        await watch.stop();
+      },
+    ],
+    [
+      // Such a cycle need not read the root project (samchon/ttsc#2924).
+      "which cycles may repeat the last result",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        watch.delegation.onChange();
+        assert.equal(await watch.settle(), 2);
+        watch.delegation.onChange();
+        watch.edit();
+        assert.equal(await watch.settle(), 3);
+        assert.deepEqual(
+          watch.log.filter((line) => line.startsWith("begin")),
+          ["begin", "begin or repeat", "begin"],
+        );
         await watch.stop();
       },
     ],
@@ -688,8 +707,8 @@ function open(root: string, parts: Parts = {}) {
   };
   let hearing!: Hearing;
   const topology = {
-    beginBuild: (): number => {
-      log.push("begin");
+    beginBuild: (mayRepeat?: boolean): number => {
+      log.push(mayRepeat === true ? "begin or repeat" : "begin");
       return topology.membershipRevision;
     },
     close: () => close("topology closed", 1),

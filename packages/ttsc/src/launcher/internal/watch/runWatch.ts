@@ -153,9 +153,10 @@ export function runWatch(
 
   const runOnce = async () => {
     const watch = topology!;
-    const membershipRevision = watch.beginBuild();
-    settlement.changed();
     const change = pendingChanges.take();
+    // A cycle for delegated projects alone may repeat the root's last result.
+    const membershipRevision = watch.beginBuild(change.delegated === true);
+    settlement.changed();
     if (host.env.TTSC_WATCH_DEBUG_INPUTS)
       debugWatchInputs(host, `cycle ${JSON.stringify(change)}`);
     let completed = false;

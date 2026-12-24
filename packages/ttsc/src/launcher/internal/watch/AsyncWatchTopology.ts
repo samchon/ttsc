@@ -64,7 +64,10 @@ export class AsyncWatchTopology {
   >();
   private sequence = 0;
   private observedMembershipRevision = 0;
-  /** The build started last, in epoch milliseconds. */
+  /**
+   * The build started last, in epoch milliseconds. One that may only have
+   * repeated a result keeps the start of the last build that surely read.
+   */
   private build:
     | { endedAt?: number; sequence: number; startedAt: number }
     | undefined;
@@ -218,24 +221,28 @@ export class AsyncWatchTopology {
    * to its former bytes while it runs requests one more build, since it may
    * have read what stood between (samchon/ttsc#2305, samchon/ttsc#2306).
    *
+   * @param mayRepeat Whether the build may answer with an earlier result and
+   *   read nothing. The start of the last build that surely read then stands, or
+   *   a file restored since would count as read (samchon/ttsc#2924).
    * @returns The membership revision the build's report has to match.
-   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; the revision is the one delivered at that moment.
+   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; a build that may read nothing does not move it. The revision is the one delivered at that moment.
    * @evidence contracts/common.md#clear-and-simple-design One call pairs the two facts every report needs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The time belongs to the actual build rather than to an earlier notification.
-   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start and the return value.
+   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start, when an earlier one stands and the return value.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
    * @evidence contracts/performance.md#efficient-algorithms It visits the files rewritten during the last two builds, normally none.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One build record is kept. Rewrites older than the previous build are dropped here, and so is a file in doubt whose requested build passed without another rewrite.
    */
-  public beginBuild(): number {
+  public beginBuild(mayRepeat = false): number {
     const sequence = (this.build?.sequence ?? 0) + 1;
     for (const [file, last] of this.rewrites)
       if (last < sequence - 1) this.rewrites.delete(file);
     for (const [file, { next }] of this.doubts)
       if (typeof next === "number" && next < sequence - 1)
         this.doubts.delete(file);
-    this.build = { sequence, startedAt: Date.now() };
+    const read = mayRepeat ? this.build?.startedAt : undefined;
+    this.build = { sequence, startedAt: read ?? Date.now() };
     return this.observedMembershipRevision;
   }
 
