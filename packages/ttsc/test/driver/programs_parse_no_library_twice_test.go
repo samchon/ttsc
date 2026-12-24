@@ -1,7 +1,6 @@
 package driver_test
 
 import (
-  "os"
   "path/filepath"
   "sync/atomic"
   "testing"
@@ -11,7 +10,6 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/internal/compilerhost"
   "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
@@ -25,28 +23,18 @@ import (
 //     another text ask for and what they parse.
 //  2. Require no library to be parsed again, and each Program to hold its own
 //     source with its own text.
-//  3. Let a test parse for itself, and require the libraries to be parsed again
-//     and the sharing to return after it.
+//  3. Let a test parse for itself, and require a library of its own in its
+//     folder alone, while the test runs and after it.
 //
-// @evidence contracts/testing.md#behavioral-verification Two counting hosts, one above and one below the shared libraries, observe real driver loads through the seam every host passes.
+// @evidence contracts/testing.md#behavioral-verification Two counting hosts, one above and one below the shared libraries, observe real driver loads through the seam every host passes. The trees of the loaded Programs show which of them share a library.
 // @evidence contracts/testing.md#independent-expectations The compiler carries the text of its libraries, so one parse serves the process. A project's source is parsed once by each Program that reads it.
-// @evidence contracts/testing.md#distinguishing-cases A library against an authored source, a sharing against a self-parsing test, and the state after the latter.
-// @evidence contracts/testing.md#execution-ownership An in-process Go test that runs alone, because it counts what the process parses, and that puts the shared libraries back. Its project is a temporary directory.
+// @evidence contracts/testing.md#distinguishing-cases A library against an authored source, a sharing against a self-parsing folder, a folder beside the latter, and the state after the latter.
+// @evidence contracts/testing.md#execution-ownership An in-process Go test beside others. Its projects are temporary directories, and it counts only their Programs.
 func TestProgramsParseNoLibraryTwice(t *testing.T) {
-  runAlone(t)
-  t.Cleanup(func() { libraryfixture.Use(libraryfixture.Share) })
-  root := t.TempDir()
-  source := filepath.Join(root, "main.ts")
-  write := func(file, text string) {
+  load := func(t *testing.T, root, text string) (source, library *shimast.SourceFile) {
     t.Helper()
-    if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
-      t.Fatal(err)
-    }
-  }
-  write(filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"types":[],"lib":["es5"],"skipDefaultLibCheck":true,"noEmit":true},"files":["main.ts"]}`)
-  load := func(t *testing.T, text string) *shimast.SourceFile {
-    t.Helper()
-    write(source, text)
+    writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"types":[],"lib":["es5"],"skipDefaultLibCheck":true,"noEmit":true},"files":["main.ts"]}`)
+    writeProjectFile(t, root, "main.ts", text)
     program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{LinkedPlugins: &[]driver.PluginEntry{}})
     if err != nil || program == nil || len(diagnostics) != 0 {
       t.Fatalf("load: %v %v", err, diagnostics)
@@ -55,55 +43,39 @@ func TestProgramsParseNoLibraryTwice(t *testing.T) {
     if findings := program.Diagnostics(); len(findings) != 0 {
       t.Fatalf("check: %v", findings)
     }
-    file := program.SourceFile(source)
+    file := program.SourceFile(filepath.Join(root, "main.ts"))
     if file == nil || file.Text() != text {
       t.Fatalf("the Program lost its own source: %v", file)
     }
-    return file
+    return file, libraryFile(t, program)
   }
-  first := load(t, "export const value: number = 1;\n")
+  root := t.TempDir()
+  first, shared := load(t, root, "export const value: number = 1;\n")
 
   var asked, parsed, sources atomic.Int64
-  count := func(share func(shimcompiler.CompilerHost) shimcompiler.CompilerHost) {
-    asked.Store(0)
-    parsed.Store(0)
-    sources.Store(0)
-    libraryfixture.Use(func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
-      return countingHost{share(countingHost{host, &parsed, &sources}), &asked, new(atomic.Int64)}
-    })
-  }
-  // countPresent counts around what the seam does now.
-  countPresent := func() {
-    present := compilerhost.Wrap
-    count(func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
-      if present == nil {
-        return host
-      }
-      return present(host).(shimcompiler.CompilerHost)
-    })
-  }
-  count(libraryfixture.Share)
-  if load(t, "export const value: number = 1;\n") == first {
+  libraryfixture.Use(t, root, func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+    return countingHost{libraryfixture.Share(countingHost{host, &parsed, &sources}), &asked, new(atomic.Int64)}
+  })
+  if again, _ := load(t, root, "export const value: number = 1;\n"); again == first {
     t.Error("two Programs shared a project's source")
   }
-  load(t, "export const other: string = \"other\";\n")
+  load(t, root, "export const other: string = \"other\";\n")
   if asked.Load() == 0 || parsed.Load() != 0 || sources.Load() != 2 {
     t.Errorf("two loads asked for %d libraries, parsed %d and parsed %d sources; want some, 0 and 2", asked.Load(), parsed.Load(), sources.Load())
   }
-  libraryfixture.Use(libraryfixture.Share)
 
+  own := t.TempDir()
   t.Run("a test that parses for itself", func(t *testing.T) {
-    libraryfixture.ParseOwn(t)
-    countPresent()
-    load(t, "export const own = 1;\n")
-    if asked.Load() == 0 || parsed.Load() != asked.Load() {
-      t.Errorf("the test asked for %d libraries and parsed %d", asked.Load(), parsed.Load())
+    libraryfixture.ParseOwn(t, own)
+    if _, library := load(t, filepath.Join(own, "below"), "export const own = 1;\n"); library == shared {
+      t.Error("the folder that parses for itself took the shared library")
+    }
+    if _, library := load(t, own+"-beside", "export const beside = 1;\n"); library != shared {
+      t.Error("a folder with a longer name parsed a library of its own")
     }
   })
-  countPresent()
-  load(t, "export const after = 1;\n")
-  if parsed.Load() != 0 {
-    t.Errorf("after that test %d libraries were parsed again", parsed.Load())
+  if _, library := load(t, own, "export const after = 1;\n"); library != shared {
+    t.Error("after that test a library was parsed again")
   }
 }
 

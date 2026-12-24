@@ -6,11 +6,15 @@ import { promisify } from "node:util";
 
 import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 
-// Guards the Go unit tests in the functions of the standard library that reach
-// real time, other machines, programs and files. A guarded function asks the
-// code of config/go-unit-guard/os, which joins package os and records what a
-// unit test may not do with its callers. As the test binary ends, it prints them
-// and fails.
+// Guards the Go unit tests in the functions of the standard library and of
+// golang.org/x/sys that reach real time, other machines, programs and files. A
+// guarded function asks the code of config/go-unit-guard/os, which joins package
+// os and records what a unit test may not do with its callers. As the test binary
+// ends, it prints them and fails.
+//
+// golang.org/x/sys has far more such functions than this repository uses. So
+// config/go-unit-guard/check refuses code that names another function than the
+// guarded ones and those that do nothing of this kind.
 //
 // Only the linker gets the guarded packages, in place of the plain ones. Given
 // to the compiler, they would compile the TypeScript compiler and every other
@@ -21,8 +25,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const sources = path.join(root, "config", "go-unit-guard");
 const windows = process.platform === "win32";
 const linux = process.platform === "linux";
+// The package of golang.org/x/sys for this system.
+const native = `golang.org/x/sys/${windows ? "windows" : "unix"}`;
 
-// The functions of the guard that each other package declares.
+// The functions of the guard in package os that each other package declares.
 const QUESTIONS = {
   runtime: [
     "unitRecord(what string)",
@@ -40,6 +46,15 @@ const QUESTIONS = {
     "unitConnects(network, address string) error",
     "unitResolves(name string) error",
     "unitAsks(name string) error",
+  ],
+  [native]: [
+    "unitHold(now, when int64) int64",
+    "unitEnds(when int64)",
+    "unitWrites(op, name string, follow bool) error",
+    ...(windows ? ["unitStarts(program string) error"] : []),
+    ...(linux
+      ? ["unitWritesAt(op string, from int, name string, follow bool) error"]
+      : []),
   ],
 };
 
@@ -59,6 +74,62 @@ const refuseOpen = (folder) =>
   )} }`;
 // No name in a root leaves its folder, so that folder decides.
 const refuseRoot = (op) => refuse(`unitWrites("${op}", r.Name(), true)`);
+// A wait of the system has a limit of its own, which no timer of Go knows. It is
+// held as a timer is, and only a wait that reached its limit is a deed. So one
+// guard stands before the wait and another before the function returns.
+const refuseLimit = (limit, reached) => [
+  `${limit}, held := unitLimit(${limit})`,
+  `if ${reached} { unitEnds(held) }`,
+];
+
+// The functions of golang.org/x/sys that this repository uses for such deeds.
+const nativeHooksOf = (architecture) =>
+  windows
+    ? {
+        [`${native}/zsyscall_windows.go`]: {
+          "CreateFile(name *uint16, access uint32, mode uint32, sa *SecurityAttributes, createmode uint32, attrs uint32, templatefile Handle) (handle Handle, err error)":
+            refuse(
+              "unitOpens(name, access, createmode, attrs)",
+              "InvalidHandle, err",
+            ),
+          "NtCreateFile(handle *Handle, access uint32, oa *OBJECT_ATTRIBUTES, iosb *IO_STATUS_BLOCK, allocationSize *int64, attributes uint32, share uint32, disposition uint32, options uint32, eabuffer uintptr, ealength uint32) (ntstatus error)":
+            refuse("unitOpensNative(oa, access, disposition, options)"),
+          "SetFileInformationByHandle(handle Handle, class uint32, inBuffer *byte, inBufferLen uint32) (err error)":
+            refuse("unitRenames(class, inBuffer)"),
+          "SetNamedSecurityInfo(objectName string, objectType SE_OBJECT_TYPE, securityInformation SECURITY_INFORMATION, owner *SID, group *SID, dacl *ACL, sacl *ACL) (ret error)": `if objectType == SE_FILE_OBJECT { ${refuse('unitWrites("protect", objectName, true)')} }`,
+          "CreateProcess(appName *uint16, commandLine *uint16, procSecurity *SecurityAttributes, threadSecurity *SecurityAttributes, inheritHandles bool, creationFlags uint32, env *uint16, currentDir *uint16, startupInfo *StartupInfo, outProcInfo *ProcessInformation) (err error)":
+            refuse("unitRuns(appName, commandLine)"),
+          "WaitForSingleObject(handle Handle, waitMilliseconds uint32) (event uint32, err error)":
+            refuseLimit("waitMilliseconds", "event == uint32(WAIT_TIMEOUT)"),
+          "GetQueuedCompletionStatus(cphandle Handle, qty *uint32, key *uintptr, overlapped **Overlapped, timeout uint32) (err error)":
+            refuseLimit("timeout", "err == WAIT_TIMEOUT"),
+        },
+      }
+    : linux
+      ? {
+          [`${native}/zsyscall_linux.go`]: {
+            "openat(dirfd int, path string, flags int, mode uint32) (fd int, err error)": `if flags&(O_WRONLY|O_RDWR|O_APPEND|O_CREAT|O_TRUNC) != 0 { ${refuse('unitWritesAt("open", dirfd, path, true)', "-1, err")} }`,
+            "Mknodat(dirfd int, path string, mode uint32, dev int) (err error)":
+              refuse('unitWritesAt("mknod", dirfd, path, false)'),
+            "ppoll(fds *PollFd, nfds int, timeout *Timespec, sigmask *Sigset_t) (n int, err error)":
+              refuseLimit("timeout", "n == 0 && err == nil"),
+          },
+        }
+      : {
+          [`${native}/zsyscall_darwin_${architecture}.go`]: {
+            "Open(path string, mode int, perm uint32) (fd int, err error)": `if mode&(O_WRONLY|O_RDWR|O_APPEND|O_CREAT|O_TRUNC) != 0 { ${refuse('unitWrites("open", path, true)', "-1, err")} }`,
+            "Mkfifo(path string, mode uint32) (err error)": refuse(
+              'unitWrites("mkfifo", path, false)',
+            ),
+            // Without room for an event, it only registers and returns.
+            "kevent(kq int, change unsafe.Pointer, nchange int, event unsafe.Pointer, nevent int, timeout *Timespec) (n int, err error)":
+              refuseLimit("timeout", "nevent != 0 && n == 0 && err == nil"),
+            "poll(fds *PollFd, nfds int, timeout int) (n int, err error)": [
+              "held := unitHold(0, int64(timeout)*1_000_000); timeout = int(held / 1_000_000)",
+              "if n == 0 && err == nil { unitEnds(held) }",
+            ],
+          },
+        };
 
 // Each entry names a function of the standard library and the code it begins
 // with, or a line and the code after it. The code joins that line, because
@@ -283,25 +354,59 @@ export async function prepareGoUnitGuard() {
   // Go replaces no file below its module cache, where it also puts a toolchain
   // that it downloaded. A link outside of it names the same files.
   const goroot = path.join(folder, GOVERSION);
-  if (fs.lstatSync(goroot, { throwIfNoEntry: false })) fs.unlinkSync(goroot);
-  fs.symlinkSync(GOROOT, goroot, "junction");
+  const relink = (link, target) => {
+    if (fs.lstatSync(link, { throwIfNoEntry: false })) fs.unlinkSync(link);
+    fs.symlinkSync(target, link, "junction");
+  };
+  relink(goroot, GOROOT);
+  // golang.org/x/sys lies in the module cache too. This module names it by such a
+  // link and has the version of the workspace. A test that links another version
+  // fails its link.
+  const [version, cached] = (
+    await go("go", ["list", "-f", "{{.Module.Version}}\n{{.Module.Dir}}", native])
+  ).split(/\r?\n/);
+  const module = path.join(folder, "module");
+  fs.mkdirSync(module, { recursive: true });
+  relink(path.join(module, "sys"), cached);
+  fs.writeFileSync(
+    path.join(module, "go.mod"),
+    [
+      "module guard",
+      `go ${GOVERSION.slice(2)}`,
+      `require golang.org/x/sys ${version}`,
+      "replace golang.org/x/sys => ./sys",
+      "",
+    ].join("\n"),
+  );
 
   const replacements = {};
+  const place = (name) =>
+    name.startsWith("golang.org/x/")
+      ? path.join(module, name.slice("golang.org/x/".length))
+      : path.join(goroot, "src", name);
   const add = (name, text) => {
     const file = path.join(folder, name.replaceAll("/", "-"));
     fs.writeFileSync(file, text);
-    replacements[path.join(goroot, "src", name)] = file;
+    replacements[place(name)] = file;
   };
-  for (const [name, functions] of Object.entries(hooksOf(GOARCH))) {
-    let text = fs.readFileSync(path.join(goroot, "src", name), "utf8");
-    for (const [place, code] of Object.entries(functions)) {
-      const line = place.startsWith("\t") ? place : `func ${place} {`;
+  for (const [name, functions] of Object.entries({
+    ...hooksOf(GOARCH),
+    ...nativeHooksOf(GOARCH),
+  })) {
+    let text = fs.readFileSync(place(name), "utf8");
+    for (const [start, code] of Object.entries(functions)) {
+      const line = start.startsWith("\t") ? start : `func ${start} {`;
       const parts = text.split(`\n${line}\n`);
-      if (parts.length !== 2)
+      const [first, last] = [code].flat();
+      const end = "\n\treturn\n}\n";
+      const returned = parts.at(-1).indexOf(end);
+      if (parts.length !== 2 || (last && returned < 0))
         throw new Error(
-          `${name} of ${GOVERSION} has ${parts.length - 1} lines "${line.trim()}". Name in config/go-unit-guard.mjs what took its place.`,
+          `${name} of ${GOVERSION} has ${parts.length - 1} lines "${line.trim()}"${last ? `, ${returned < 0 ? "without" : "with"} a return at the end` : ""}. Name in config/go-unit-guard.mjs what took its place.`,
         );
-      text = parts.join(`\n${line}${line.endsWith("{") ? "" : ";"} ${code}\n`);
+      if (last)
+        parts[1] = `${parts[1].slice(0, returned)}\n\t${last}; return\n}\n${parts[1].slice(returned + end.length)}`;
+      text = parts.join(`\n${line}${line.endsWith("{") ? "" : ";"} ${first}\n`);
     }
     add(name, text);
   }
@@ -309,13 +414,16 @@ export async function prepareGoUnitGuard() {
   // numbers of its functions and types, so a package of its own for the guard, or
   // a function that takes a number, would show. They also know which arguments a
   // function keeps, so the guard promises the other packages to keep none.
-  for (const file of fs.readdirSync(path.join(sources, "os")))
-    add(`os/${file}`, fs.readFileSync(path.join(sources, "os", file), "utf8"));
+  for (const name of ["os", native]) {
+    const own = path.join(sources, path.basename(name));
+    for (const file of fs.readdirSync(own))
+      add(`${name}/${file}`, fs.readFileSync(path.join(own, file), "utf8"));
+  }
   for (const [name, questions] of Object.entries(QUESTIONS))
     add(
       `${name}/unit_guard.go`,
       [
-        `package ${name}`,
+        `package ${path.basename(name)}`,
         'import _ "unsafe"',
         ...questions.flatMap((question) => {
           const asked = question.slice(0, question.indexOf("("));
@@ -351,7 +459,8 @@ export async function prepareGoUnitGuard() {
         "os",
         ...Object.keys(QUESTIONS),
       ],
-      { GOROOT: goroot, GOTOOLCHAIN: "local" },
+      { GOROOT: goroot, GOTOOLCHAIN: "local", GOWORK: "off" },
+      module,
     ),
     go("go", [
       "build",
@@ -371,9 +480,27 @@ export async function prepareGoUnitGuard() {
   ];
 }
 
-async function go(command, args, environment) {
+/**
+ * Compile the program that checks the source of the packages and return its
+ * path. Its arguments are those of `go list`.
+ */
+export async function prepareGoUnitCheck() {
+  const folder = path.join(root, "node_modules", ".cache", "ttsc-go-unit");
+  fs.mkdirSync(folder, { recursive: true });
+  const program = path.join(folder, windows ? "check.exe" : "check");
+  await go("go", [
+    "build",
+    ...platformPackage.COMPILE.flags,
+    "-o",
+    program,
+    path.join(sources, "check", "main.go"),
+  ]);
+  return program;
+}
+
+async function go(command, args, environment, folder = root) {
   const { stdout } = await promisify(execFile)(command, args, {
-    cwd: root,
+    cwd: folder,
     encoding: "utf8",
     env: { ...process.env, ...platformPackage.COMPILE.env, ...environment },
     maxBuffer: 64 * 1024 * 1024,

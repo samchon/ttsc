@@ -52,9 +52,8 @@ func (sharedFilesCheckingProbe) CheckProgram(program *driver.Program, _ driver.P
 // @evidence contracts/testing.md#distinguishing-cases Programs without plugins share, a Program with a ProgramPlugin parses its own copy, and a later Program takes the clean tree rather than that copy.
 // @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; each load is handed its own plugins.
 func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
-  runAlone(t)
-  libraryfixture.ParseOwn(t)
   root := t.TempDir()
+  libraryfixture.ParseOwn(t, root)
   config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
   writeProjectFile(t, root, "alpha/tsconfig.json", config)
   writeProjectFile(t, root, "alpha/src/index.ts", "export const alpha = 1;\n")

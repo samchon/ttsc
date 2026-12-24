@@ -6,6 +6,8 @@
 package libraryfixture
 
 import (
+  "path/filepath"
+  "strings"
   "sync"
   "testing"
 
@@ -20,27 +22,53 @@ import (
 // under. The compiler carries the text, so a parsed one never becomes stale.
 var libraries sync.Map
 
+// projects holds the wrap of each folder that a running test gave its own one,
+// by the spelling of folderKey.
+var projects sync.Map
+
 func init() {
-  Use(Share)
+  compilerhost.WrapEvery(func(directory string, host any) any {
+    wrap := Share
+    projects.Range(func(folder, own any) bool {
+      if key := folderKey(directory); key == folder || strings.HasPrefix(key, folder.(string)+"/") {
+        wrap = own.(func(shimcompiler.CompilerHost) shimcompiler.CompilerHost)
+        return false
+      }
+      return true
+    })
+    return wrap(host.(shimcompiler.CompilerHost))
+  })
 }
 
-// Use has wrap make the host of every Program from now on. A nil wrap leaves
-// each host as the driver made it.
+// Use has wrap make the host of every Program that works in folder or below it,
+// until the test ends. Every other Program keeps the shared libraries, so the
+// test can run beside others.
 //
-// @evidence contracts/common.md#principled-implementation The driver passes a CompilerHost and takes one back, so both conversions name the type the seam states.
-// @evidence contracts/common.md#clear-and-simple-design One function gives the untyped seam its type for every test.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Another type on either side panics instead of being passed over.
-// @evidence contracts/common.md#meaningful-documentation Native prose states how long it holds and what nil means.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Assigning the seam performs no native operation.
-// @evidenceExclude contracts/performance.md#efficient-algorithms One assignment.
+// @evidence contracts/common.md#principled-implementation The driver names the working directory of each Program, and a test's temporary folder is its own, so the folder identifies the test.
+// @evidence contracts/common.md#clear-and-simple-design One map from a folder to its wrap.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No variable of the product changes, so nothing has to be put back for another test.
+// @evidence contracts/common.md#meaningful-documentation Native prose states which Programs it covers and for how long.
+// @evidence contracts/portability.md#os-neutral-implementation The folder is known by its given and by its physical spelling, because a temporary folder can lie behind a link or a short name.
+// @evidence contracts/performance.md#efficient-algorithms A Program compares its folder with the few that running tests registered.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Share owns the reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The seam holds one function until the next call.
-func Use(wrap func(shimcompiler.CompilerHost) shimcompiler.CompilerHost) {
-  if wrap == nil {
-    compilerhost.Wrap = nil
-    return
+// @evidence contracts/performance.md#bound-retention-and-release-resources The cleanup of the test removes its folder.
+func Use(t testing.TB, folder string, wrap func(shimcompiler.CompilerHost) shimcompiler.CompilerHost) {
+  t.Helper()
+  physical, err := filepath.EvalSymlinks(folder)
+  if err != nil {
+    t.Fatal(err)
   }
-  compilerhost.Wrap = func(host any) any { return wrap(host.(shimcompiler.CompilerHost)) }
+  for _, spelling := range []string{folder, physical} {
+    key := folderKey(spelling)
+    projects.Store(key, wrap)
+    t.Cleanup(func() { projects.Delete(key) })
+  }
+}
+
+// folderKey ignores case and the kind of the separators. Two temporary folders
+// never differ in these alone.
+func folderKey(folder string) string {
+  return strings.ToLower(filepath.ToSlash(folder))
 }
 
 // Share wraps host so it takes each default library from the process's one
@@ -58,20 +86,21 @@ func Share(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
   return sharedLibraryHost{host}
 }
 
-// ParseOwn lets the Programs of one sequential test parse their libraries
-// themselves. A case about the product's own sharing of parsed files calls it.
+// ParseOwn lets the Programs that work in folder or below it parse their
+// libraries themselves until the test ends. A case about the product's own
+// sharing of parsed files calls it.
 //
-// @evidence contracts/common.md#principled-implementation The product's own value of the seam is put back for the test, and the shared one afterwards.
-// @evidence contracts/common.md#clear-and-simple-design One call at the start of a test.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The test's cleanup restores the seam, so no later test runs without the sharing.
-// @evidence contracts/common.md#meaningful-documentation Native prose names the sequential requirement and the cases that need it.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Assigning the seam performs no native operation.
-// @evidenceExclude contracts/performance.md#efficient-algorithms Two assignments.
+// @evidence contracts/common.md#principled-implementation The Programs get the very host the driver made, as in a process of the product.
+// @evidence contracts/common.md#clear-and-simple-design One call before the first load of a test.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Only the folder of the test is excepted, so the sharing of every other test stays.
+// @evidence contracts/common.md#meaningful-documentation Native prose names the cases that need it.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Use owns the spelling of the folder.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One registration.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The calling test asks for the repeated parse on purpose.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-func ParseOwn(t testing.TB) {
-  Use(nil)
-  t.Cleanup(func() { Use(Share) })
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Use removes the folder.
+func ParseOwn(t testing.TB, folder string) {
+  t.Helper()
+  Use(t, folder, func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host })
 }
 
 type sharedLibraryHost struct{ shimcompiler.CompilerHost }

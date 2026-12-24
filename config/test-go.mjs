@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 import { createGoTestReport } from "./go-test-report.mjs";
-import { prepareGoUnitGuard } from "./go-unit-guard.mjs";
+import { prepareGoUnitCheck, prepareGoUnitGuard } from "./go-unit-guard.mjs";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -77,6 +77,9 @@ if (!["test", "programs", "vet"].includes(mode))
 const report = createGoTestReport();
 const populations = mode === "vet" ? [] : [refuseUnlistedLintTests()];
 const guard = mode === "vet" ? [] : await prepareGoUnitGuard();
+// go-unit-guard/check refuses a test that replaces a package variable, and a
+// function of the system that the guard does not know.
+const check = process.env.TTSC_CI_GO_CHECK ? await prepareGoUnitCheck() : undefined;
 if (mode === "programs") populations.push(refuseSystemFiles());
 populations.push(await run([
   ...(mode === "programs" ? [] : firstParty),
@@ -188,40 +191,49 @@ async function run(packages, module) {
         ]),
     ...packages,
   ];
-  const child = spawn("go", args, {
-    cwd: root,
-    env: {
-      ...process.env,
-      ...COMPILE.env,
-      ...(module ? { GOWORK: "off" } : {}),
-    },
-    stdio: ["inherit", tested ? "pipe" : "inherit", "inherit"],
-  });
-  const exited = new Promise((resolve) => {
-    child.once("error", (error) => {
-      console.error(error);
-      resolve(1);
+  const start = (command, words, folder, output) => {
+    const child = spawn(command, words, {
+      cwd: folder,
+      env: {
+        ...process.env,
+        ...COMPILE.env,
+        ...(module ? { GOWORK: "off" } : {}),
+      },
+      stdio: ["inherit", output, "inherit"],
     });
-    child.once("close", (code, signal) => {
-      if (signal) console.error(`Go ${mode} terminated by ${signal}`);
-      resolve(code ?? 1);
+    const exited = new Promise((resolve) => {
+      child.once("error", (error) => {
+        console.error(error);
+        resolve(1);
+      });
+      child.once("close", (code, signal) => {
+        if (signal) console.error(`Go ${mode} terminated by ${signal}`);
+        resolve(code ?? 1);
+      });
     });
-  });
-  if (tested) {
-    const sink = json ? fs.openSync(json, "a") : undefined;
-    const stream = report.open();
-    try {
-      for await (const line of readline.createInterface({
-        input: child.stdout,
-        crlfDelay: Infinity,
-      })) {
-        if (sink !== undefined) fs.writeSync(sink, line + "\n");
-        stream.line(line);
-      }
-      stream.end();
-    } finally {
-      if (sink !== undefined) fs.closeSync(sink);
+    return { child, exited };
+  };
+  const { child, exited } = start("go", args, root, tested ? "pipe" : "inherit");
+  if (!tested) return exited;
+  const sink = json ? fs.openSync(json, "a") : undefined;
+  const stream = report.open();
+  try {
+    for await (const line of readline.createInterface({
+      input: child.stdout,
+      crlfDelay: Infinity,
+    })) {
+      if (sink !== undefined) fs.writeSync(sink, line + "\n");
+      stream.line(line);
     }
+    stream.end();
+  } finally {
+    if (sink !== undefined) fs.closeSync(sink);
   }
-  return exited;
+  const verdict = await exited;
+  if (!check) return verdict;
+  // The tests just compiled what the check reads, so it takes that from Go's
+  // cache.
+  const words = [...COMPILE.flags, ...packages];
+  const refused = await start(check, words, path.join(root, module ?? ""), "inherit").exited;
+  return verdict || refused;
 }
