@@ -82,9 +82,7 @@ function pack(root, entries, companions) {
     );
   }
 
-  const texts = [];
-  const ranges = {};
-  let length = 0;
+  const packs = [];
   const digests = {};
   const modules = fs
     .readdirSync(path.join(root, "lib"), { recursive: true })
@@ -98,10 +96,8 @@ function pack(root, entries, companions) {
     let source = fs.readFileSync(location, "utf8");
     if (!entries.includes(file)) {
       const link = /\n\/\/# sourceMappingURL=[^\n]*\n?$/.exec(source);
-      const code = strip(file, source.slice(0, link?.index));
-      const text = Buffer.from(code);
-      texts.push(text);
-      ranges[file] = [length, (length += text.length)];
+      const { code, requests } = strip(file, source.slice(0, link?.index));
+      packs.push({ code, file, requests });
       // A companion is a file of the repository, not of the build.
       if (!companions.includes(file)) {
         source = code + (link?.[0] ?? "");
@@ -109,6 +105,21 @@ function pack(root, entries, companions) {
       }
     }
     digests[file] = crypto.createHash("sha256").update(source).digest("base64");
+  }
+
+  const texts = [];
+  const ranges = {};
+  let length = 0;
+  const names = packs.map(({ file }) => file);
+  for (const { code, file, requests } of packs) {
+    const links = Buffer.from(JSON.stringify(linksOf(names, file, requests)));
+    const text = Buffer.from(code);
+    texts.push(links, text);
+    ranges[file] = [
+      length,
+      length + links.length,
+      (length += links.length + text.length),
+    ];
   }
 
   const packed = Buffer.concat([
@@ -157,11 +168,31 @@ function afterStart(
 }
 
 /**
+ * Decide which packed module each written request of `file` names: its place in
+ * `names`. A request that leaves the pack is left out. The order of the
+ * candidates is the one of `locate` in the pack.
+ */
+function linksOf(names, file, requests) {
+  const links = {};
+  for (const request of requests) {
+    if (!/^\.\.?\//.test(request)) continue;
+    const key = path.posix.join(path.posix.dirname(file), request);
+    const place = [key, `${key}.js`, `${key}/index.js`]
+      .map((candidate) => names.indexOf(candidate))
+      .find((index) => index !== -1);
+    if (place !== undefined) links[request] = place;
+  }
+  return links;
+}
+
+/**
  * Remove every comment that has its lines to itself, keeping the line breaks.
- * The remaining code keeps its line and its column.
+ * The remaining code keeps its line and its column. Beside it stand the
+ * requests that the source writes as `require("...")`.
  */
 function strip(file, source) {
   const comments = [];
+  const requests = new Set();
   let previous = [];
   acorn.parse(source, {
     allowReturnOutsideFunction: true,
@@ -171,11 +202,18 @@ function strip(file, source) {
       // The pack compiles a module without a dynamic import callback.
       if (
         token.type === acorn.tokTypes.parenL &&
-        previous.at(-1) === acorn.tokTypes._import &&
-        previous.at(-2) !== acorn.tokTypes.dot
+        previous.at(-1)?.type === acorn.tokTypes._import &&
+        previous.at(-2)?.type !== acorn.tokTypes.dot
       )
         throw new Error(`${file} uses import(), which the pack cannot serve.`);
-      previous = [previous.at(-1), token.type];
+      if (
+        token.type === acorn.tokTypes.string &&
+        previous.at(-1)?.type === acorn.tokTypes.parenL &&
+        previous.at(-2)?.type === acorn.tokTypes.name &&
+        previous.at(-2).value === "require"
+      )
+        requests.add(token.value);
+      previous = [previous.at(-1), token];
     },
     sourceType: "script",
   });
@@ -196,7 +234,7 @@ function strip(file, source) {
     output += source.slice(start, end).replace(/[^\n]+/g, "");
     position = after;
   }
-  return output + source.slice(position);
+  return { code: output + source.slice(position), requests };
 }
 
 /**
@@ -208,11 +246,16 @@ function strip(file, source) {
  * real filename. A module already loaded from its file is therefore shared, and
  * a later load of the file finds the packed one.
  *
- * The first line of `lib/pack.txt` tells where the text of each module begins
- * and ends, in bytes behind that line. The file is read once, so the places and
- * the texts are of one version, also when another one is installed under the
- * running process. Its bytes stay outside the heap of V8, which gets only the
- * text of the modules that run.
+ * The first line of `lib/pack.txt` tells where the links of each module begin,
+ * where its text begins and where that ends, in bytes behind that line. The
+ * file is read once, so the places and the texts are of one version, also when
+ * another one is installed under the running process. Its bytes stay outside
+ * the heap of V8, which gets only the text of the modules that run.
+ *
+ * The links of a module tell which packed module each request in its text
+ * names, by its place in the first line. Joining the paths of all of them on
+ * every start took several MiB (samchon/ttsc#2896). Only a request that the
+ * text does not hold, such as a computed one, is located while it runs.
  *
  * A thread takes the bytes its creator has: they are shared memory in the
  * environment data, which Node hands to every new thread (samchon/ttsc#2350).
@@ -257,12 +300,17 @@ function load(native, owner, digest) {
   const packed = Buffer.from(threads.getEnvironmentData(name) ?? read());
   const line = packed.indexOf("\n");
   const ranges = JSON.parse(packed.toString("utf8", 0, line));
+  const names = Object.keys(ranges);
   const texts = packed.subarray(line + 1);
   // Behind the load hooks of another preload, some Node releases give an
   // imported module a `require` without its cache.
   const cache = native.cache ?? Module.createRequire(owner.filename).cache;
 
-  /** Filename of the packed module that `request` names, if it names one. */
+  const filenames = {};
+  /** Filename of a packed module, made once. */
+  const filenameOf = (key) => (filenames[key] ??= path.join(root, key));
+
+  /** The packed module that `request` names, if it names one. */
   const locate = (directory, request) => {
     if (typeof request !== "string") return undefined;
     if (!path.isAbsolute(request) && !/^\.\.?[\\/]/.test(request))
@@ -271,29 +319,30 @@ function load(native, owner, digest) {
     if (!file.startsWith(root)) return undefined;
     const key = file.slice(root.length).split(path.sep).join("/");
     for (const candidate of [key, `${key}.js`, `${key}/index.js`])
-      if (Object.hasOwn(ranges, candidate)) return path.join(root, candidate);
+      if (Object.hasOwn(ranges, candidate)) return candidate;
     return undefined;
   };
 
-  const evaluate = (filename) => {
+  const evaluate = (key) => {
+    const filename = filenameOf(key);
     const cached = cache[filename];
     if (cached !== undefined) return cached.exports;
-    const key = filename.slice(root.length).split(path.sep).join("/");
     // Node loads the edited file, and what that file requires, from the disk.
     if (edited(key)) return native(filename);
     const module = new Module(filename, owner);
     module.filename = filename;
     module.paths = owner.paths;
     cache[filename] = module;
+    const [links, text, end] = ranges[key];
     try {
       vm.compileFunction(
-        texts.toString("utf8", ...ranges[key]),
+        texts.toString("utf8", text, end),
         ["exports", "require", "module", "__filename", "__dirname"],
         { filename },
       ).call(
         module.exports,
         module.exports,
-        requireFrom(filename),
+        requireFrom(filename, JSON.parse(texts.toString("utf8", links, text))),
         module,
         filename,
         path.dirname(filename),
@@ -306,7 +355,8 @@ function load(native, owner, digest) {
     return module.exports;
   };
 
-  const requireFrom = (filename) => {
+  /** The `require` of a module; an entry is not packed and has no links. */
+  const requireFrom = (filename, links = {}) => {
     const directory = path.dirname(filename);
     let own;
     // A package name resolves alike from the whole package. A path does not,
@@ -316,14 +366,18 @@ function load(native, owner, digest) {
         ? (own ??= Module.createRequire(filename))
         : native;
     const require = (request) => {
-      const packed = locate(directory, request);
+      const packed = names[links[request]] ?? locate(directory, request);
       return packed === undefined
         ? outside(request)(request)
         : evaluate(packed);
     };
-    require.resolve = (request, options) =>
-      (options === undefined ? locate(directory, request) : undefined) ??
-      outside(request).resolve(request, options);
+    require.resolve = (request, options) => {
+      const packed =
+        options === undefined ? locate(directory, request) : undefined;
+      return packed === undefined
+        ? outside(request).resolve(request, options)
+        : filenameOf(packed);
+    };
     require.resolve.paths = (request) =>
       outside(request).resolve.paths(request);
     require.cache = cache;
@@ -540,7 +594,7 @@ function contents(native, owner, digests, now, configured, later) {
   };
 }
 
-module.exports = { ENTRIES, afterStart, contents, pack };
+module.exports = { ENTRIES, afterStart, contents, load, pack };
 
 if (require.main === module)
   pack(path.resolve(__dirname, ".."), ENTRIES, COMPANIONS);
