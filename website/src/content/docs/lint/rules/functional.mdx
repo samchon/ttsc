@@ -104,7 +104,7 @@ function variadic(...args: number[]): number {
 
 Reject property assignment (`obj.x = ...`), element assignment (`arr[0] = ...`), array and `Map`/`Set` mutation methods, and `Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf` of an existing object.
 
-A method called on an array, map or set created in the same expression, such as `[...a].sort()`, changes no existing value and is allowed.
+A method called on an array, map or set created in the same expression, such as `[...a].sort()`, changes no existing value and is allowed. So is `this.x = ...` directly in a constructor, which builds the new object.
 
 Options:
 

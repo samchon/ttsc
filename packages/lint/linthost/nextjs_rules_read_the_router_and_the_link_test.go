@@ -11,9 +11,10 @@ import (
 // router that owns a file and the place a link or a script points to.
 //
 // The rules once reported `beforeInteractive` in the app router, a stylesheet
-// of another host and a link that opens a new tab. They missed an inline script
-// in a self-closing element, and read a project in the folder `/app` as an app
-// router.
+// of another host, a link that opens a new tab or calls an API route, and the
+// `<img>` of a drawn preview image. They missed `export { Page as default }` and
+// an inline script in a self-closing element, and read a project in the folder
+// `/app` as an app router.
 //
 //  1. Give each path-bound rule one source under every router.
 //  2. Give each element rule the forms it reports beside the correct ones.
@@ -51,6 +52,9 @@ func TestNextjsRulesReadTheRouterAndTheLink(t *testing.T) {
     {"nextjs/no-async-client-component", app, "'use client'; export default async function load() {}", nil},
     {"nextjs/no-async-client-component", app, "import 'a'; 'use client'; export default async function Page() {}", nil},
     {"nextjs/no-async-client-component", app, "'use server'; export default async function Page() {}", nil},
+    {"nextjs/no-async-client-component", app, "'use client'; const Page = async () => {}; export { load, Page as default };", []string{"Page"}},
+    {"nextjs/no-async-client-component", app, "'use client'; const Page = async () => {}; const View = () => {}; export { Page, View as default };", nil},
+    {"nextjs/no-async-client-component", app, "'use client'; const Page = async () => {}; export { Page as default } from './page';", nil},
 
     {"nextjs/no-before-interactive-script-outside-document", page, script + "<Script strategy='beforeInteractive' />; <Script strategy={'beforeInteractive'} />; <Script strategy='lazyOnload' />; <Script />; <script strategy='beforeInteractive' />;", []string{"<Script strategy='beforeInteractive' />", "<Script strategy={'beforeInteractive'} />"}},
     {"nextjs/no-before-interactive-script-outside-document", document, script + "<Script strategy='beforeInteractive' />;", nil},
@@ -75,8 +79,15 @@ func TestNextjsRulesReadTheRouterAndTheLink(t *testing.T) {
 
     {"nextjs/no-html-link-for-pages", page, "<a href='/a'>b</a>; <a href={'/a?b=c#d'} />; <a href='/' target='_self' />;", []string{"<a href='/a'>", "<a href={'/a?b=c#d'} />", "<a href='/' target='_self' />"}},
     {"nextjs/no-html-link-for-pages", page, "<a href='/a' target='_blank' />; <a href='/a' download />; <a href='/a' download='b' />; <a href='/a.pdf' />; <a href='//a/b' />; <a href='https://a/b' />; <a href='#c' />; <a href={d} />; <Link href='/a' />; <a />;", nil},
+    {"nextjs/no-html-link-for-pages", page, "<a href='/api/logout' />; <a href='/api' />; <a href='/api?a=b' />; <a href='/apiary' />; <a href='/docs/api' />;", []string{"<a href='/apiary' />", "<a href='/docs/api' />"}},
 
     {"nextjs/no-img-element", page, "<img />; <a><img src='b'></img></a>; <picture><source /><img /></picture>; <picture><b><img /></b></picture>; <Image />;", []string{"<img />", "<img src='b'>"}},
+    {"nextjs/no-img-element", "/work/app/opengraph-image.tsx", "<img />;", nil},
+    {"nextjs/no-img-element", "/work/src/app/blog/twitter-image2.tsx", "<img />;", nil},
+    {"nextjs/no-img-element", "/work/app/icon.tsx", "<img />;", nil},
+    {"nextjs/no-img-element", "/work/app/apple-icon.js", "<img />;", nil},
+    {"nextjs/no-img-element", "/work/components/icon.tsx", "<img />;", []string{"<img />"}},
+    {"nextjs/no-img-element", "/work/app/icons.tsx", "<img />;", []string{"<img />"}},
 
     {"nextjs/no-page-custom-font", page, "<link href='" + fonts + "' />; <link href='https://a.b/css' />; <a href='" + fonts + "' />;", []string{"<link href='" + fonts + "' />"}},
     {"nextjs/no-page-custom-font", document, "<link href='" + fonts + "' />;", nil},

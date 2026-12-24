@@ -302,7 +302,7 @@ func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
     if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
       return
     }
-    if isMemberMutationTarget(expr.Left) {
+    if isMemberMutationTarget(expr.Left) && !functionalBuildsInstance(node) {
       if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Left, functionalIdentifierTexts(expr.Left)...) {
         return
       }
@@ -698,6 +698,19 @@ func isMemberMutationTarget(node *shimast.Node) bool {
   }
   node = stripParens(node)
   return node != nil && (node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression)
+}
+
+// functionalBuildsInstance reports whether an assignment gives a field to the
+// object that the constructor around it makes, as `this.size = 1` does. A
+// function inside the constructor can run later, when the object is in use.
+func functionalBuildsInstance(assignment *shimast.Node) bool {
+  target := unwrapReferenceExpression(assignment.AsBinaryExpression().Left)
+  member, ok := referenceMemberParts(target)
+  if !ok || unwrapReferenceExpression(member.object).Kind != shimast.KindThisKeyword {
+    return false
+  }
+  fn := nearestFunction(assignment)
+  return fn != nil && fn.Kind == shimast.KindConstructor
 }
 
 func functionalShouldIgnore(ctx *Context, opts functionalPatternOptions, node *shimast.Node, identifiers ...string) bool {

@@ -86,6 +86,9 @@ func TestFunctionalRulesJudgeTheSyntaxTheyDocument(t *testing.T) {
     {"no-mixed-types", "", "interface A { [a: string]: number; new (): A; }", []string{"new (): A;"}},
 
     {"immutable-data", "", "a.b++; --a.c; delete a.d; a[0] += 1; (a.e) = 1; a.f ??= 1; a++; --a; -a.g; a = 1; a.h === 1;", []string{"a.b", "a.c", "a.d", "a[0]", "(a.e)", "a.f"}},
+    {"immutable-data", "", "class A { constructor(b) { this.a = 1; (this['c']) = 2; if (b) { this.d = 3; } } }", nil},
+    {"immutable-data", "", "class A { constructor(b) { b.a = 1; this.c.d = 2; delete this.e; this.f++; g(() => { this.h = 3; }); } m() { this.i = 4; } static { this.j = 5; } }",
+      []string{"b.a", "this.c.d", "this.e", "this.f", "this.h", "this.i", "this.j"}},
     {"immutable-data", "", "a.copyWithin(1); a.fill(1); a.pop(); a.push(1); a.reverse(); a.shift(); a.sort(); a.splice(1); a.unshift(1); a.add(1); a.clear(); a.delete(1); a.set(1, 2); a.map(b);",
       []string{"a.copyWithin", "a.fill", "a.pop", "a.push", "a.reverse", "a.shift", "a.sort", "a.splice", "a.unshift", "a.add", "a.clear", "a.delete", "a.set"}},
     {"immutable-data", `{"ignoreMapsAndSets":true}`, "a.add(1); a.clear(); a.delete(1); a.set(1, 2); a.push(1);", []string{"a.push"}},
