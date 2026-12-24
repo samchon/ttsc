@@ -15,36 +15,55 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * the folder then looked renamed, and the build of an unchanged program was
  * never recorded (samchon/ttsc#2897).
  *
- * 1. Open the first store of twenty projects without a cache.
- * 2. Compare the stamps of each project's folder with the reference of its device.
+ * 1. Open the first store of a project without a cache. It waits once, for the
+ *    folders it created and before it minted anything.
+ * 2. Compare the stamps of the project's folder with the reference of its device.
+ * 3. Open a second store: it creates no folder and waits for none.
  *
- * @evidence contracts/testing.md#behavioral-verification The production store is opened over real folders, and their own stamps are compared with the reference it hands out.
+ * @evidence contracts/testing.md#behavioral-verification The production store is opened over real folders with its real wait, and the folder's own stamps are compared with the reference it hands out.
  * @evidence contracts/testing.md#independent-expectations The folder was last changed by the store itself, so its stamps are older than a reference that was minted afterwards.
- * @evidence contracts/testing.md#distinguishing-cases A clock with steps of some milliseconds gives one of twenty openings both stamps in one step unless the store waits. A finer clock orders them by itself.
+ * @evidence contracts/testing.md#distinguishing-cases A fine clock orders the stamps without a wait, so the recorded wait tells the repaired store on every filesystem. The second store tells a wait for new folders from a wait for each store.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over folders of its own, below one temporary directory.
  */
 export function test_plugincontentidentities_orders_the_folders_it_creates_before_its_reference(): void {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-first-store-"));
-  for (let index = 0; index < 20; ++index) {
-    const projectRoot = path.join(root, `project-${index}`);
-    TestProject.writeFiles(projectRoot, {
-      "package.json": '{"private":true}',
-      "tsconfig.json": "{}",
-    });
-    const store = PluginContentIdentities.open({ projectRoot, env: {} });
+  const projectRoot = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-first-store-"),
+  );
+  TestProject.writeFiles(projectRoot, {
+    "package.json": '{"private":true}',
+    "tsconfig.json": "{}",
+  });
+  const waits: { root: string; settled: boolean; minted: string[] }[] = [];
+  const open = (): PluginContentIdentities.Store => {
+    const store = PluginContentIdentities.open(
+      { projectRoot, env: {} },
+      undefined,
+      (root, directory, limit) => {
+        const minted = fs.readdirSync(directory);
+        const settled = PluginContentIdentities.settle(root, directory, limit);
+        waits.push({ root, settled, minted });
+        return settled;
+      },
+    );
     assert.ok(store !== undefined);
-    assert.ok(
-      store.root.startsWith(path.join(projectRoot, "node_modules") + path.sep),
-      store.root,
-    );
-    assert.equal(
-      PluginContentIdentities.separable(
-        store.references,
-        fs.statSync(projectRoot, { bigint: true }),
-        true,
-      ),
+    return store;
+  };
+
+  const store = open();
+  assert.ok(
+    store.root.startsWith(path.join(projectRoot, "node_modules") + path.sep),
+    store.root,
+  );
+  assert.deepEqual(waits, [{ root: store.root, settled: true, minted: [] }]);
+  assert.equal(
+    PluginContentIdentities.separable(
+      store.references,
+      fs.statSync(projectRoot, { bigint: true }),
       true,
-      `project ${index}`,
-    );
-  }
+    ),
+    true,
+  );
+
+  open();
+  assert.equal(waits.length, 1, "a store that finds its folders waits for none");
 }

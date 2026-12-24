@@ -151,6 +151,7 @@ export namespace PluginContentIdentities {
    * @param props.sources Plugin source directories the root must lie outside.
    * @param temporary Mints the other references, given the devices the cache
    *   root's own probe covers.
+   * @param settled Waits until folders created here are older than a reference.
    * @evidence contracts/common.md#principled-implementation The root is marked before its first default write and an owned probe provides its reference. Cross-device proofs lazily mint the other references with owned precedence and union listing semantics.
    * @evidence contracts/common.md#clear-and-simple-design Root selection and probe creation delegate to their existing owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
@@ -169,6 +170,7 @@ export namespace PluginContentIdentities {
       sources?: readonly string[];
     },
     temporary: typeof temporaryReference = temporaryReference,
+    settled: typeof settle = settle,
   ): Store | undefined {
     try {
       const { root: selected } =
@@ -191,7 +193,7 @@ export namespace PluginContentIdentities {
       // reference's tick, that would read as a folder that moved after it.
       if (!fs.existsSync(identities)) {
         fs.mkdirSync(identities, { recursive: true });
-        settle(root, identities, 50);
+        settled(root, identities, 50);
       }
       const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
