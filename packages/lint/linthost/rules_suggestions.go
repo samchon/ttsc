@@ -1,9 +1,10 @@
-// Bulk implementation of ESLint's "Suggestions" category — rules that
-// don't catch outright bugs but flag stylistic or maintainability
-// patterns. AST-only, no scope analysis.
+// Rules of ESLint's "Suggestions" category — rules that don't catch outright
+// bugs but flag stylistic or maintainability patterns. None asks for a type.
+// The ones that name a global or follow a variable ask the scopes of the file.
 package linthost
 
 import (
+  "bytes"
   "encoding/json"
   "strings"
 
@@ -89,7 +90,7 @@ func (noCaller) Check(ctx *Context, node *shimast.Node) {
   if access == nil {
     return
   }
-  if identifierText(access.Expression) != "arguments" {
+  if identifierText(stripParens(access.Expression)) != "arguments" {
     return
   }
   switch identifierText(access.Name()) {
@@ -408,8 +409,12 @@ func (noLoneBlocks) Check(ctx *Context, node *shimast.Node) {
   if len(block.Statements.Nodes) == 0 {
     return
   }
-  // Allow blocks whose only contents are block-scoped declarations
-  // (`{ const x = 1; }` is occasionally used to limit scope).
+  // A block that declares something limits its scope, unless it is all that the
+  // block around it holds and that one limits the same scope.
+  if parent.Kind == shimast.KindBlock && len(parentStatements(parent)) == 1 {
+    ctx.Report(node, "Block is redundant.")
+    return
+  }
   for _, stmt := range block.Statements.Nodes {
     if stmt == nil {
       continue
@@ -614,17 +619,15 @@ func (noObjectConstructor) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// noOctalEscape: `"\251"` — octal escapes in string literals are
-// deprecated and forbidden in template literals.
+// noOctalEscape: `"\251"` — octal escapes in string literals are deprecated.
+// Only a tagged template can hold `\1`, and its tag reads the raw text there. A
+// backslash in a JSX attribute is that character.
 type noOctalEscape struct{}
 
-func (noOctalEscape) Name() string { return "no-octal-escape" }
-func (noOctalEscape) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral}
-}
+func (noOctalEscape) Name() string           { return "no-octal-escape" }
+func (noOctalEscape) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindStringLiteral} }
 func (noOctalEscape) Check(ctx *Context, node *shimast.Node) {
-  src := nodeText(ctx.File, node)
-  if hasOctalEscape(src) {
+  if node.Parent.Kind != shimast.KindJsxAttribute && hasOctalEscape(nodeText(ctx.File, node)) {
     ctx.Report(node, "Don't use octal escape sequences.")
   }
 }
@@ -894,8 +897,9 @@ func (noSequences) Check(ctx *Context, node *shimast.Node) {
 }
 
 // noShadowRestrictedNames: redeclaring `undefined`, `NaN`, `Infinity`,
-// `arguments`, or `eval`. A signature without a body binds none of its names,
-// and an `undefined` that never gets a value still holds what its name says.
+// `arguments`, `eval`, or `globalThis`. A signature without a body binds none of
+// its names, and an `undefined` that never gets a value still holds what its
+// name says.
 // https://eslint.org/docs/latest/rules/no-shadow-restricted-names
 type noShadowRestrictedNames struct{}
 
@@ -920,7 +924,7 @@ func (noShadowRestrictedNames) Check(ctx *Context, node *shimast.Node) {
     return
   }
   switch name {
-  case "undefined", "NaN", "Infinity", "arguments", "eval":
+  case "undefined", "NaN", "Infinity", "arguments", "eval", "globalThis":
     if !declaresNothing(node) && !(name == "undefined" && staysUndefined(ctx, node)) {
       ctx.Report(node, "Shadowing of global property '"+name+"'.")
     }
@@ -1037,8 +1041,8 @@ func nodesShareLoc(a, b *shimast.Node) bool {
   return a == b || (a.Pos() == b.Pos() && a.End() == b.End())
 }
 
-// noUnneededTernary: `x ? true : false` → `Boolean(x)` / `!!x`, and
-// `x ? true : true` → `true` where reading `x` does nothing.
+// noUnneededTernary: `x ? true : false` → `!!x`, `a > b ? true : false` →
+// `a > b`, and `x ? true : true` → `true` where reading `x` does nothing.
 type noUnneededTernary struct{}
 
 func (noUnneededTernary) Name() string { return "no-unneeded-ternary" }
@@ -1073,24 +1077,26 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  condText := src[condStart:cond.Condition.End()]
-  var replacement string
-  if tBool {
-    // `cond ? true : false` → `!!cond`, grouped when necessary.
-    // Intrinsic coercion must not resolve a shadowable Boolean binding.
-    if needsParensForUnaryNegation(cond.Condition) {
-      replacement = "!!(" + condText + ")"
-    } else {
-      replacement = "!!" + condText
+  replacement := src[condStart:cond.Condition.End()]
+  // `a > b ? true : false` → `a > b`. Any other condition needs an operator that
+  // makes it a boolean, `cond ? true : false` → `!!cond` and
+  // `cond ? false : true` → `!cond`. It cannot be a call of `Boolean`, a name the
+  // program may declare anew.
+  if tBool && isBooleanOperation(cond.Condition) {
+    // `f(a < b, c > (d))` calls `a` with type arguments.
+    if cond.Condition.Kind == shimast.KindBinaryExpression &&
+      cond.Condition.AsBinaryExpression().OperatorToken.Kind == shimast.KindLessThanToken &&
+      strings.HasPrefix(src[shimscanner.SkipTrivia(src, node.End()):], ",") {
+      replacement = "(" + replacement + ")"
     }
   } else {
-    // `cond ? false : true` → `!cond`. Wrap the condition in parentheses
-    // when it is not already a primary expression so operator precedence
-    // does not flip the meaning (e.g. `a || b` must become `!(a || b)`).
     if needsParensForUnaryNegation(cond.Condition) {
-      replacement = "!(" + condText + ")"
+      replacement = "(" + replacement + ")"
+    }
+    if tBool {
+      replacement = "!!" + replacement
     } else {
-      replacement = "!" + condText
+      replacement = "!" + replacement
     }
   }
   editPos := shimscanner.SkipTrivia(src, node.Pos())
@@ -1098,7 +1104,7 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  edit := TextEdit{Pos: editPos, End: node.End(), Text: replacement}
+  edit := TextEdit{Pos: editPos, End: node.End(), Text: spliceText(src, editPos, node.End(), replacement)}
   if hasCommentBetween(src, cond.Condition.End(), node.End()) {
     ctx.ReportSuggestion(
       node,
@@ -1111,16 +1117,26 @@ func (noUnneededTernary) Check(ctx *Context, node *shimast.Node) {
   ctx.ReportFix(node, message, edit)
 }
 
+// isBooleanOperation reports whether the operator of node always gives a boolean:
+// a comparison, `in`, `instanceof` or `!`.
+func isBooleanOperation(node *shimast.Node) bool {
+  node = stripParens(node)
+  switch node.Kind {
+  case shimast.KindPrefixUnaryExpression:
+    return node.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken
+  case shimast.KindBinaryExpression:
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    return isComparisonOperator(operator) || operator == shimast.KindInKeyword || operator == shimast.KindInstanceOfKeyword
+  }
+  return false
+}
+
 // needsParensForUnaryNegation reports whether `cond` must be wrapped in
 // parentheses before prefixing with `!`. Anything looser than a unary /
-// member / primary expression flips precedence when negated. Mirrors
-// ESLint's `no-unneeded-ternary` autofix safety check.
+// member / primary expression flips precedence when negated. A condition that
+// has its own parentheses needs no second pair.
 func needsParensForUnaryNegation(node *shimast.Node) bool {
-  inner := stripParens(node)
-  if inner == nil {
-    return false
-  }
-  switch inner.Kind {
+  switch node.Kind {
   case shimast.KindBinaryExpression,
     shimast.KindConditionalExpression,
     shimast.KindYieldExpression,
@@ -1447,70 +1463,67 @@ func computedKeyChangesMeaning(member *shimast.Node, key string) bool {
   return false
 }
 
-// noUselessRename: `import { x as x } from ...` / `const { x: x } = obj`
-// — the rename is a no-op.
+// noUselessRename: `import { x as x } from ...`, `const { x: x } = obj` or
+// `({ x: x } = obj)` — the rename is a no-op. A string can spell either name.
 type noUselessRename struct{}
 
 func (noUselessRename) Name() string { return "no-useless-rename" }
 func (noUselessRename) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindImportSpecifier, shimast.KindExportSpecifier, shimast.KindBindingElement}
+  return []shimast.Kind{
+    shimast.KindImportSpecifier,
+    shimast.KindExportSpecifier,
+    shimast.KindBindingElement,
+    shimast.KindPropertyAssignment,
+  }
 }
 func (noUselessRename) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindImportSpecifier:
-    spec := node.AsImportSpecifier()
-    if spec == nil || spec.PropertyName == nil {
-      return
-    }
-    if sameIdentifierRename(spec.PropertyName, spec.Name()) {
-      reportUselessRenameFix(ctx, node, spec.PropertyName, spec.Name(), "Import { x as x } is redundant.")
+    if sameName(node.PropertyName(), node.Name()) {
+      reportUselessRenameFix(ctx, node, node.PropertyName(), node.Name(), "Import { x as x } is redundant.")
     }
   case shimast.KindExportSpecifier:
-    spec := node.AsExportSpecifier()
-    if spec == nil || spec.PropertyName == nil {
-      return
-    }
-    if sameIdentifierRename(spec.PropertyName, spec.Name()) {
-      reportUselessRenameFix(ctx, node, spec.PropertyName, spec.Name(), "Export { x as x } is redundant.")
+    if sameName(node.PropertyName(), node.Name()) {
+      reportUselessRenameFix(ctx, node, node.PropertyName(), node.Name(), "Export { x as x } is redundant.")
     }
   case shimast.KindBindingElement:
-    el := node.AsBindingElement()
-    if el == nil || el.PropertyName == nil {
-      return
+    if sameName(node.PropertyName(), node.Name()) {
+      reportUselessRenameFix(ctx, node, node.PropertyName(), node.Name(), "Destructuring rename to the same name is redundant.")
     }
-    if sameIdentifierRename(el.PropertyName, el.Name()) {
-      reportUselessRenameFix(ctx, node, el.PropertyName, el.Name(), "Destructuring rename to the same name is redundant.")
+  case shimast.KindPropertyAssignment:
+    target := node.AsPropertyAssignment().Initializer
+    if isAssignmentExpression(target) && target.AsBinaryExpression().OperatorToken.Kind == shimast.KindEqualsToken {
+      target = target.AsBinaryExpression().Left
+    }
+    if sameName(node.Name(), stripParens(target)) && isDestructuringAssignmentTarget(node.Parent) {
+      reportUselessRenameFix(ctx, node, node.Name(), target, "Destructuring rename to the same name is redundant.")
     }
   }
 }
 
-// sameIdentifierRename gates the rename-tail collapse on both sides being
-// real Identifier nodes that lex to the same text. Without the kind guard
-// a `{ "foo" as "bar" }` pair would compare via `identifierText` ➜ `""`
-// on both sides, collapse to `"" == ""`, and the fix would delete
-// ` as "bar"` — rebinding the local symbol. Both sides must be
-// KindIdentifier (the redundant rename shape ESLint targets).
-func sameIdentifierRename(propertyName, name *shimast.Node) bool {
-  if propertyName == nil || name == nil {
+// sameName reports whether two names, each an identifier or a string, are the
+// same one. No other node gives a name here, and two of those are never equal.
+func sameName(first, second *shimast.Node) bool {
+  if first == nil || second == nil {
     return false
   }
-  if propertyName.Kind != shimast.KindIdentifier || name.Kind != shimast.KindIdentifier {
-    return false
+  for _, name := range [...]*shimast.Node{first, second} {
+    if name.Kind != shimast.KindIdentifier && name.Kind != shimast.KindStringLiteral {
+      return false
+    }
   }
-  return identifierText(propertyName) == identifierText(name)
+  return first.Text() == second.Text()
 }
 
-// reportUselessRenameFix deletes the rename tail (`<separator> name`) so
-// `{ x as x }` collapses to `{ x }` and `{ x: x }` to `{ x }`. The
-// separator (` as ` for import/export, `: ` for binding) lives between
-// the propertyName's end and the name's start; deleting up to name's End
-// removes it without touching surrounding tokens.
+// reportUselessRenameFix keeps one of the two names, so `{ x as x }` and
+// `{ x: x }` collapse to `{ x }`. It is the first one, unless only the second is
+// the identifier that a local name has to be.
 func reportUselessRenameFix(ctx *Context, node, propertyName, name *shimast.Node, message string) {
-  if propertyName == nil || name == nil {
-    ctx.Report(node, message)
-    return
-  }
   edit := TextEdit{Pos: propertyName.End(), End: name.End(), Text: ""}
+  if local := stripParens(name); propertyName.Kind == shimast.KindStringLiteral && local.Kind == shimast.KindIdentifier {
+    edit.Pos, _ = tokenRange(ctx.File, propertyName)
+    edit.Text = nodeText(ctx.File, local)
+  }
   // A comment between the two names (`{ a as /* c */ a }`) sits inside the
   // deleted rename tail; imposing that loss is unacceptable, so the autofix
   // declines. ESLint no-useless-rename also withholds comment-discarding edits.
@@ -1528,40 +1541,49 @@ func reportUselessRenameFix(ctx *Context, node, propertyName, name *shimast.Node
   ctx.ReportFix(node, message, edit)
 }
 
-// objectShorthand: `{ x: x }` → `{ x }`.
+// objectShorthand: `{ x: x }` → `{ x }`, and `{ f: function () {} }` →
+// `{ f() {} }`. A destructuring target spells a rename that way, which
+// no-useless-rename reports.
+// https://eslint.org/docs/latest/rules/object-shorthand
 type objectShorthand struct{}
 
 func (objectShorthand) Name() string           { return "object-shorthand" }
 func (objectShorthand) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindPropertyAssignment} }
 func (objectShorthand) Check(ctx *Context, node *shimast.Node) {
   prop := node.AsPropertyAssignment()
-  if prop == nil || prop.Name() == nil || prop.Initializer == nil {
-    return
-  }
-  keyName := identifierText(prop.Name())
-  valueName := identifierText(prop.Initializer)
-  if keyName == "" || valueName == "" {
-    return
-  }
-  if keyName != valueName {
+  name, value := prop.Name(), stripParens(prop.Initializer)
+  if name == nil || value == nil {
     return
   }
   // A colon-form __proto__ property sets the object's prototype. Shorthand
   // instead creates an own data property, even when both names are identical.
-  if keyName == "__proto__" {
+  if name.Kind != shimast.KindComputedPropertyName && namesKey(name, "__proto__") {
+    return
+  }
+  if value.Kind == shimast.KindFunctionExpression {
+    if value.Name() == nil {
+      reportMethodShorthand(ctx, node, value)
+    }
+    return
+  }
+  if value.Kind != shimast.KindIdentifier || !sameName(name, value) || isDestructuringAssignmentTarget(node.Parent) {
     return
   }
   // Delete `: <value>` so `{ x: x }` becomes `{ x }`. The range starts
   // at the end of the property name and ends at the end of the
   // initializer; any whitespace between `:` and the value is part of
-  // that range.
+  // that range. Of `{ "x": x }`, the value is the name that stays.
   //
   // A comment inside that range (`{ x: /* c */ x }`) would be dropped by the
   // deletion, so the autofix declines. ESLint object-shorthand also withholds
   // edits when the identifier property contains comments. The edit is instead
   // offered as an opt-in suggestion that names the loss.
-  edit := TextEdit{Pos: prop.Name().End(), End: prop.Initializer.End(), Text: ""}
-  if hasCommentBetween(ctx.File.Text(), prop.Name().End(), prop.Initializer.End()) {
+  edit := TextEdit{Pos: name.End(), End: prop.Initializer.End(), Text: ""}
+  if name.Kind == shimast.KindStringLiteral {
+    edit.Pos, _ = tokenRange(ctx.File, name)
+    edit.Text = nodeText(ctx.File, value)
+  }
+  if hasCommentBetween(ctx.File.Text(), name.End(), prop.Initializer.End()) {
     ctx.ReportSuggestion(
       node,
       "Expected property shorthand.",
@@ -1571,6 +1593,37 @@ func (objectShorthand) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.ReportFix(node, "Expected property shorthand.", edit)
+}
+
+// reportMethodShorthand reports a property whose value is the function without a
+// name. The edit is a suggestion, because a method is no constructor: `new o.f()`
+// throws, and `o.f.prototype` is missing.
+func reportMethodShorthand(ctx *Context, property, function *shimast.Node) {
+  const message = "Expected method shorthand."
+  src := ctx.File.Text()
+  start, _ := tokenRange(ctx.File, property)
+  head, _ := tokenRange(ctx.File, function)
+  prefix := ""
+  if modifiers := function.Modifiers(); modifiers != nil {
+    prefix = "async "
+    head = shimscanner.SkipTrivia(src, modifiers.End())
+  }
+  head += len("function")
+  if asterisk := function.AsFunctionExpression().AsteriskToken; asterisk != nil {
+    prefix += "*"
+    head = asterisk.End()
+  }
+  // The parameters follow, or the type parameters before them.
+  head = shimscanner.SkipTrivia(src, head)
+  title := "Use method shorthand."
+  if hasCommentBetween(src, property.Name().End(), head) || hasCommentBetween(src, function.End(), property.End()) {
+    title = "Use method shorthand, discarding the comment before the function."
+  }
+  ctx.ReportSuggestion(property, message, title, TextEdit{
+    Pos:  start,
+    End:  property.End(),
+    Text: prefix + nodeText(ctx.File, property.Name()) + src[head:function.End()],
+  })
 }
 
 // operatorAssignment: `x = x + 1` → `x += 1`.
@@ -1658,20 +1711,10 @@ type preferTemplate struct{}
 func (preferTemplate) Name() string           { return "prefer-template" }
 func (preferTemplate) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
-    return
-  }
-  if expr.OperatorToken.Kind != shimast.KindPlusToken {
-    return
-  }
   // A directly enclosing addition owns the whole contiguous tree. Skip its
   // children before computing shape, so long numeric chains remain linear.
-  if node.Parent != nil && node.Parent.Kind == shimast.KindBinaryExpression {
-    parent := node.Parent.AsBinaryExpression()
-    if parent.OperatorToken != nil && parent.OperatorToken.Kind == shimast.KindPlusToken {
-      return
-    }
+  if asAddition(node) == nil || asAddition(node.Parent) != nil {
+    return
   }
   hasString, hasOther := concatChainShape(node)
   if !(hasString && hasOther) {
@@ -1690,27 +1733,30 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  // Skip when the parent is also a string-concat — only the topmost
-  // `+` chain emits one finding.
-  for parent := node.Parent; parent != nil; parent = parent.Parent {
+  // Only the topmost chain is reported. This one stands in parentheses there, as
+  // an operand that is no string literal, so the outer chain is a concatenation
+  // as soon as another operand is a string. Every step up adds one operand.
+  // Taking the shape of the whole outer chain at each step would read a long one
+  // once per operand.
+  for child, parent := node, node.Parent; parent != nil; child, parent = parent, parent.Parent {
     if parent.Kind == shimast.KindParenthesizedExpression {
       continue
     }
-    if parent.Kind != shimast.KindBinaryExpression {
+    outer := asAddition(parent)
+    if outer == nil {
       break
     }
-    parentBin := parent.AsBinaryExpression()
-    if parentBin == nil || parentBin.OperatorToken == nil || parentBin.OperatorToken.Kind != shimast.KindPlusToken {
-      break
+    added := outer.Right
+    if added == child {
+      added = outer.Left
     }
-    parentString, parentOther := concatChainShape(parent)
-    if parentString && parentOther {
+    if hasString, _ := concatChainShape(added); hasString {
       return
     }
   }
   message := "Unexpected string concatenation."
   src := ctx.File.Text()
-  operands := flattenConcatOperands(node)
+  operands, _ := appendConcatOperands(nil, node)
   template, ok := renderConcatAsTemplate(src, operands)
   if !ok {
     ctx.Report(node, message)
@@ -1727,14 +1773,9 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  // A comment in an operator seam (`"a" + /* c */ b`) is dropped by the
-  // template rebuild, so the autofix declines and the rendered literal is
-  // offered as an opt-in suggestion that names the loss. The native guard
-  // scans only the seams:
-  // operand interiors are copied verbatim (their comments survive) and string
-  // contents are cooked, so scanning the whole span would misread a `//` or
-  // `/*` inside a string literal (`"https://" + host`) as a comment.
-  if concatOperandSeamsHaveComment(src, operands) {
+  // The template has no place for a comment in an operator seam
+  // (`"a" + /* c */ b`), so the edit becomes a suggestion that names the loss.
+  if concatSeamsHaveComment(src, operands) {
     ctx.ReportSuggestion(
       node,
       message,
@@ -1746,38 +1787,32 @@ func (preferTemplate) Check(ctx *Context, node *shimast.Node) {
   ctx.ReportFix(node, message, edit)
 }
 
-// concatOperandSeamsHaveComment reports whether a comment sits in any seam
-// between the flattened concat operands — the `+`-operator gaps the template
-// rebuild collapses. A leading comment before an operand is skipped by the
-// renderer (both string and expression operands begin at their trimmed token),
-// so a seam comment would be lost and the fix must decline. Operand interiors
-// are excluded because the renderer copies expression operands verbatim and
-// cooks string operands, so their contents — including a `//`-bearing URL
-// string — never trigger a false positive.
-func concatOperandSeamsHaveComment(src string, operands []*shimast.Node) bool {
-  for i := 0; i+1 < len(operands); i++ {
-    left, right := operands[i], operands[i+1]
-    if left == nil || right == nil {
-      continue
+// concatSeamsHaveComment reports whether the template drops a comment: one
+// between two operands, or one beside a string in its own parentheses. The
+// renderer copies the inside of every operand, so a `//` in a URL is no comment
+// here.
+func concatSeamsHaveComment(src string, operands []*shimast.Node) bool {
+  from := shimscanner.SkipTrivia(src, operands[0].Pos())
+  for _, operand := range operands {
+    kept := operand
+    if inner := stripParens(operand); isStringLikeLiteral(inner) {
+      kept = inner
     }
-    if hasCommentBetween(src, left.End(), shimscanner.SkipTrivia(src, right.Pos())) {
+    if hasCommentBetween(src, from, shimscanner.SkipTrivia(src, kept.Pos())) {
       return true
     }
+    from = kept.End()
   }
-  return false
+  return hasCommentBetween(src, from, operands[len(operands)-1].End())
 }
 
+// concatChainShape reports whether the addition chain node holds a string
+// literal, and whether it holds anything else. Parentheses end a chain.
 func concatChainShape(node *shimast.Node) (hasString bool, hasOther bool) {
-  if node == nil {
-    return false, false
-  }
-  if node.Kind == shimast.KindBinaryExpression {
-    bin := node.AsBinaryExpression()
-    if bin != nil && bin.OperatorToken != nil && bin.OperatorToken.Kind == shimast.KindPlusToken {
-      ls, lo := concatChainShape(bin.Left)
-      rs, ro := concatChainShape(bin.Right)
-      return ls || rs, lo || ro
-    }
+  if addition := asAddition(node); addition != nil {
+    ls, lo := concatChainShape(addition.Left)
+    rs, ro := concatChainShape(addition.Right)
+    return ls || rs, lo || ro
   }
   if isStringLikeLiteral(stripParens(node)) {
     return true, false
@@ -1785,85 +1820,72 @@ func concatChainShape(node *shimast.Node) (hasString bool, hasOther bool) {
   return false, true
 }
 
-// flattenConcatOperands preserves addition evaluation and coercion order.
-// A subtree may split only when its left result is already a string, or its
-// right operand is an inert string literal. Otherwise its complete addition
-// stays inside one interpolation: evaluating an effectful right operand must
-// precede coercing an object-valued left operand. Numeric subchains and
-// parenthesized operands likewise remain grouped. The renderer retains the
-// default ToPrimitive hint in every dynamic slot.
-func flattenConcatOperands(node *shimast.Node) []*shimast.Node {
-  if node == nil {
-    return nil
+// appendConcatOperands appends the operands of the addition tree node to out,
+// and reports whether the syntax proves that the tree results in a string.
+//
+// It keeps the order in which an addition evaluates and coerces. A subtree may
+// split only when its left result is already a string, or its right operand is
+// an inert string literal. Otherwise the complete addition stays inside one
+// interpolation, because the right operand runs before an object on the left
+// becomes a primitive. Numeric subchains and parenthesized operands likewise
+// stay grouped.
+//
+// One walk answers both questions. Asking for the left result again at every
+// `+` would read a chain of n operands n times.
+func appendConcatOperands(out []*shimast.Node, node *shimast.Node) ([]*shimast.Node, bool) {
+  addition := asAddition(node)
+  if addition == nil {
+    return append(out, node), resultsInString(node)
   }
-  if node.Kind == shimast.KindBinaryExpression {
-    bin := node.AsBinaryExpression()
-    if bin != nil && bin.OperatorToken != nil && bin.OperatorToken.Kind == shimast.KindPlusToken &&
-      (concatChainContainsString(bin.Left) || isStringLikeLiteral(stripParens(bin.Right))) {
-      out := flattenConcatOperands(bin.Left)
-      out = append(out, flattenConcatOperands(bin.Right)...)
-      return out
-    }
+  first := len(out)
+  out, leftIsString := appendConcatOperands(out, addition.Left)
+  if !leftIsString && !isStringLikeLiteral(stripParens(addition.Right)) {
+    return append(out[:first], node), resultsInString(addition.Right)
   }
-  // Splitting an object-valued left operand from an effectful right string
-  // expression would coerce the left before evaluating the right. Keep that
-  // complete addition inside one slot so its original evaluation order survives.
-  return []*shimast.Node{node}
+  out, _ = appendConcatOperands(out, addition.Right)
+  return out, true
 }
 
-// concatChainContainsString proves a string result for a literal, template,
-// or addition tree containing one. Parentheses preserve that result; other
-// operators do not. The flattener uses this only on the left operand, whose
-// complete evaluation must already have finished before the right begins.
-func concatChainContainsString(node *shimast.Node) bool {
+// asAddition returns node as an addition, or nil for any other node.
+func asAddition(node *shimast.Node) *shimast.BinaryExpression {
+  if node == nil || node.Kind != shimast.KindBinaryExpression {
+    return nil
+  }
+  if binary := node.AsBinaryExpression(); binary.OperatorToken.Kind == shimast.KindPlusToken {
+    return binary
+  }
+  return nil
+}
+
+// resultsInString proves a string result for a literal, a template, or an
+// addition tree that holds one. Parentheses preserve that result; other
+// operators do not.
+func resultsInString(node *shimast.Node) bool {
   node = stripParens(node)
   if node == nil {
     return false
   }
-  if node.Kind == shimast.KindBinaryExpression {
-    bin := node.AsBinaryExpression()
-    if bin != nil && bin.OperatorToken != nil && bin.OperatorToken.Kind == shimast.KindPlusToken {
-      return concatChainContainsString(bin.Left) || concatChainContainsString(bin.Right)
-    }
+  if addition := asAddition(node); addition != nil {
+    return resultsInString(addition.Left) || resultsInString(addition.Right)
   }
   return isStringLikeLiteral(node) || node.Kind == shimast.KindTemplateExpression
 }
 
-// renderConcatAsTemplate renders the flattened concat operands as a single
-// backtick template literal. String-like literals contribute their value
-// directly (with template-specific escaping). Other expressions retain
-// default-hint concatenation coercion inside a `${…}` placeholder copied verbatim from the source text. Returns ok=false
-// when an operand cannot be rendered (typically because its source range is
-// unavailable), so the caller falls back to detection-only.
-//
-// Adjacent literal operands are merged into one cooked run BEFORE
-// escaping. Escaping each literal on its own cannot see across the seam,
-// so `"$" + "{"` would emit `$` then `{` — fusing into a live `${`
-// interpolation opener in the rendered template. Escaping the merged run
-// makes escapeTemplateLiteralBody's `${` lookahead total over the body.
-// The only other seam, a literal's trailing `$` followed by an emitted
-// `${…}` placeholder, is safe: `$${expr}` parses as a literal `$` plus
-// the interpolation, which matches the original `"$" + expr` value.
+// renderConcatAsTemplate renders the operands of a concatenation as one
+// template literal. A string contributes the text the source spells for it,
+// every other operand a `${…}` placeholder with its own text. The answer is
+// false where a template cannot spell a string the same way.
 func renderConcatAsTemplate(src string, operands []*shimast.Node) (string, bool) {
-  if len(operands) == 0 {
-    return "", false
-  }
-  var sb strings.Builder
-  var literal strings.Builder
-  flushLiteral := func() {
-    if literal.Len() > 0 {
-      sb.WriteString(escapeTemplateLiteralBody(literal.String()))
-      literal.Reset()
-    }
-  }
-  sb.WriteByte('`')
+  template := []byte{'`'}
   for _, operand := range operands {
-    if operand == nil {
-      return "", false
-    }
-    inner := stripParens(operand)
-    if isStringLikeLiteral(inner) {
-      literal.WriteString(stringLiteralText(inner))
+    if inner := stripParens(operand); isStringLikeLiteral(inner) {
+      text, ok := literalTemplateText(src, inner)
+      if ok {
+        template, ok = appendTemplateText(template, text)
+      }
+      if !ok {
+        return "", false
+      }
       continue
     }
     pos := shimscanner.SkipTrivia(src, operand.Pos())
@@ -1871,57 +1893,74 @@ func renderConcatAsTemplate(src string, operands []*shimast.Node) (string, bool)
     if pos < 0 || pos >= end || end > len(src) {
       return "", false
     }
-    flushLiteral()
-    sb.WriteString("${")
     // Concatenation uses ToPrimitive's default hint; interpolation uses the
     // string hint. Keep the original coercion before interpolating its string.
-    sb.WriteString("\"\" + (")
-    sb.WriteString(src[pos:end])
-    sb.WriteByte(')')
-    sb.WriteByte('}')
+    template = append(template, `${"" + (`...)
+    template = append(template, src[pos:end]...)
+    template = append(template, ")}"...)
   }
-  flushLiteral()
-  sb.WriteByte('`')
-  return sb.String(), true
+  return string(append(template, '`')), true
 }
 
-// escapeTemplateLiteralBody escapes the characters that would otherwise
-// terminate or interpolate a template literal body: backslash, backtick,
-// and the `${` sequence. Matches the canonical ESLint `prefer-template`
-// fixer escape set.
-//
-// The input is the COOKED string value, so it carries decoded line
-// terminators. A raw CR (or CRLF) emitted into a template body is
-// normalized to LF by the ECMAScript template-literal grammar, and a raw
-// LF/TAB would change the literal's whitespace layout, so those control
-// characters are emitted as backslash escapes (`\r`, `\n`, `\t`) to keep
-// the template's cooked value byte-for-byte identical to the original.
-func escapeTemplateLiteralBody(text string) string {
+// appendTemplateText puts text behind the part of a template written so far. At
+// the seam `$` and `{` would open a placeholder, and `\0` and a digit would be
+// an octal escape, which no template may hold.
+func appendTemplateText(template []byte, text string) ([]byte, bool) {
+  if text == "" {
+    return template, true
+  }
+  before := template[:len(template)-1]
+  escaped := (len(before)-len(bytes.TrimRight(before, `\`)))%2 == 1
+  switch last := template[len(template)-1]; {
+  case last == '$' && text[0] == '{' && !escaped:
+    template = append(before, `\$`...)
+  case last == '0' && escaped && isAsciiDigit(text[0]):
+    return nil, false
+  case last == '\r' && text[0] == '\n':
+    // The two would read as one line break.
+    return nil, false
+  }
+  return append(template, text...), true
+}
+
+// literalTemplateText returns the text between the quotes of a string or a
+// plain template as a template spells it. It copies the escapes of the source,
+// so `\u00e9` stays readable and a line continuation stays one. The answer is
+// false for an octal escape and for `\8` and `\9`, which a template rejects.
+func literalTemplateText(src string, literal *shimast.Node) (string, bool) {
+  start, end := shimscanner.SkipTrivia(src, literal.Pos()), literal.End()
+  if start < 0 || end > len(src) || start+2 > end || src[start] != src[end-1] {
+    return "", false
+  }
+  quote, text := src[start], src[start+1:end-1]
+  if quote == '`' || !strings.ContainsAny(text, "\\`$") {
+    return text, true
+  }
+  digitAt := func(at int) bool {
+    return at < len(text) && isAsciiDigit(text[at])
+  }
   var sb strings.Builder
-  sb.Grow(len(text))
+  sb.Grow(len(text) + 1)
   for i := 0; i < len(text); i++ {
     ch := text[i]
-    switch ch {
-    case '\\', '`':
+    switch {
+    case ch == '\\' && digitAt(i+1) && (text[i+1] != '0' || digitAt(i+2)):
+      return "", false
+    case ch == '\\' && i+1 < len(text):
+      i++
+      // A backtick closes a template where the quote closed the string.
+      if text[i] != quote {
+        sb.WriteByte('\\')
+      }
+      sb.WriteByte(text[i])
+    case ch == '`', ch == '$' && i+1 < len(text) && text[i+1] == '{':
       sb.WriteByte('\\')
       sb.WriteByte(ch)
-    case '\r':
-      sb.WriteString("\\r")
-    case '\n':
-      sb.WriteString("\\n")
-    case '\t':
-      sb.WriteString("\\t")
-    case '$':
-      if i+1 < len(text) && text[i+1] == '{' {
-        sb.WriteString("\\$")
-      } else {
-        sb.WriteByte('$')
-      }
     default:
       sb.WriteByte(ch)
     }
   }
-  return sb.String()
+  return sb.String(), true
 }
 
 // requireYield: `function* gen() { return 1; }` — generators that
@@ -1964,6 +2003,9 @@ func hasAsteriskModifier(node *shimast.Node) bool {
   return false
 }
 
+// subtreeContainsYield reports whether the code of node hands a value to the
+// caller of the generator around it. A nested function yields for itself, but
+// the generator evaluates the computed name and the decorators of a method.
 func subtreeContainsYield(node *shimast.Node) bool {
   if node == nil {
     return false
@@ -1971,11 +2013,12 @@ func subtreeContainsYield(node *shimast.Node) bool {
   if node.Kind == shimast.KindYieldExpression {
     return true
   }
-  if isFunctionLikeKind(node) && node.Parent != nil {
-    return false
-  }
+  nested := isFunctionLikeKind(node)
   found := false
   node.ForEachChild(func(child *shimast.Node) bool {
+    if nested && child.Kind != shimast.KindComputedPropertyName && child.Kind != shimast.KindDecorator {
+      return false
+    }
     if subtreeContainsYield(child) {
       found = true
       return true
@@ -1986,13 +2029,14 @@ func subtreeContainsYield(node *shimast.Node) bool {
 }
 
 // varsOnTop: `var` declarations should appear at the top of their
-// function/script scope, after directives and imports.
+// function/script scope, after directives and imports. A `declare var` declares
+// nothing that the program hoists.
 type varsOnTop struct{}
 
 func (varsOnTop) Name() string           { return "vars-on-top" }
 func (varsOnTop) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindVariableDeclarationList} }
 func (varsOnTop) Check(ctx *Context, node *shimast.Node) {
-  if !shimast.IsVar(node) || node.Parent == nil {
+  if !shimast.IsVar(node) || node.Parent == nil || isAmbientDeclaration(node) {
     return
   }
   if node.Parent.Kind == shimast.KindVariableStatement {

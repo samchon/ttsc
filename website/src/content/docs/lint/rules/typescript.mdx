@@ -571,7 +571,7 @@ enum E {
 
 ### `typescript/no-dynamic-delete`
 
-Reject computed bracket-key `delete` expressions (`delete obj[x]`) where `x` is not a string literal, since these escape type tracking.
+Reject computed bracket-key `delete` expressions (`delete obj[x]`) where `x` is no string or number literal, since these escape type tracking.
 
 Example:
 

@@ -11,7 +11,7 @@ import "testing"
 // numbers. Flattening it into `${"" + (a)}${"" + (b)}` silently changes the runtime
 // value (3 becomes "12" for a=1, b=2). Upstream ESLint prefer-template
 // embeds the non-string sub-chain as a single expression; this pins the
-// flattening gate in `flattenConcatOperands`.
+// flattening gate of the operands.
 //
 // 1. Snapshot a chain whose left sub-chain contains no string literal.
 // 2. Apply `prefer-template` fix.

@@ -328,7 +328,7 @@ export interface ITtscLintTypeScriptRules {
 
   /**
    * Reject computed bracket-key `delete` expressions (`delete obj[x]`) where
-   * `x` is not a string literal, since these escape type tracking.
+   * `x` is no string or number literal, since these escape type tracking.
    *
    * @reference https://typescript-eslint.io/rules/no-dynamic-delete
    */

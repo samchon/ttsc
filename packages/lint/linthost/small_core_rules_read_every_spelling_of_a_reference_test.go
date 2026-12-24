@@ -102,6 +102,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-bitwise", "a & b; a | b; a ^ b; a << b; a >> b; a >>> b; a &= b; a |= b; a ^= b; a <<= b; a >>= b; a >>>= b; ~a;", []string{"a & b", "a | b", "a ^ b", "a << b", "a >> b", "a >>> b", "a &= b", "a |= b", "a ^= b", "a <<= b", "a >>= b", "a >>>= b", "~a"}},
     {"no-bitwise", "!a; -a; a && b; a || b; a &&= b; a < b; type A = B | C;", nil},
     {"no-caller", "arguments.callee; arguments.caller;", []string{"arguments.callee", "arguments.caller"}},
+    {"no-caller", "(arguments).callee;", []string{"(arguments).callee"}},
     {"no-caller", "arguments.length; a.callee; a.arguments.callee;", nil},
     {"no-case-declarations", "switch (a) { case 1: const b = 1; let c; default: function d() {} class E {} }", []string{"const b = 1;", "let c;", "function d() {}", "class E {}"}},
     {"no-case-declarations", "switch (a) { case 1: var b; { let c; } case 2: { class D {} } default: f(); }", nil},
@@ -110,6 +111,9 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-lone-blocks", "{ a(); } { var b; } { { c(); } } namespace N { { d(); } }", []string{"{ a(); }", "{ var b; }", "{ { c(); } }", "{ c(); }", "{ d(); }"}},
     {"no-lone-blocks", "{} { const a = 1; } { let b; } { class A {} } { function f() {} } { enum E {} } { type T = 1; } { interface I {} } if (a) { b(); } a: { b(); }", nil},
     {"no-lone-blocks", "switch (a) { case 1: { b(); } break; case 2: { b(); } case 3: { let c; } break; default: c(); { d(); } }", []string{"{ b(); }", "{ d(); }"}},
+    // Alone in the body of a function, a block limits no scope of its own.
+    {"no-lone-blocks", "function f() { { let a; } } () => { { class A {} } };", []string{"{ let a; }", "{ class A {} }"}},
+    {"no-lone-blocks", "function f() { { let a; } { let b; } } function g() { h(); { let a; } }", nil},
     {"no-lonely-if", "if (a) {} else { if (b) {} } if (a) {} else { if (b) {} else {} }", []string{"if (b) {}", "if (b) {} else {}"}},
     {"no-lonely-if", "if (a) { if (b) {} } if (a) {} else if (b) {} if (a) {} else { if (b) {} c(); } while (a) { if (b) {} }", nil},
     {"no-negated-condition", "if (!a) {} else {} if (a != b) {} else {} !a ? b : c; (a !== b) ? c : d;", []string{"if (!a) {} else {}", "if (a != b) {} else {}", "!a ? b : c", "(a !== b) ? c : d"}},
@@ -121,6 +125,7 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-new-func", "new Function('a'); Function('a'); new (Function)('a');", []string{"new Function('a')", "Function('a')", "new (Function)('a')"}},
     {"no-new-func", "new Functions(); a.Function(); Function; new A(Function); new Function.call(a); Function.toString();", nil},
     {"no-new-func", "Function.call(a, 'b'); Function.apply(a, ['b']); Function.bind(a)('b'); new globalThis.Function('a');", []string{"Function.call(a, 'b')", "Function.apply(a, ['b'])", "Function.bind(a)", "new globalThis.Function('a')"}},
+    {"no-new-func", "Function['call'](a, 'b'); Function[call](a, 'b');", []string{"Function['call'](a, 'b')"}},
     {"no-object-constructor", "new Object(); new Object; Object(); (Object)();", []string{"new Object()", "new Object", "Object()", "(Object)()"}},
     {"no-object-constructor", "new Object(1); Object(a); a.Object(); new A();", nil},
     {"no-array-constructor", "new Array(); new Array; Array(1, 2); (Array)(); Array(...a); Array?.();", []string{"new Array()", "new Array", "Array(1, 2)", "(Array)()", "Array(...a)", "Array?.()"}},
@@ -135,6 +140,9 @@ func TestSmallCoreRulesReadEverySpellingOfAReference(t *testing.T) {
     {"no-async-promise-executor", "new (Promise)(async () => {});", []string{"async () => {}"}},
     {"use-isnan", "a === Number['NaN']; (NaN) === a;", []string{"a === Number['NaN']", "(NaN) === a"}},
     {"no-undef-init", "let a = (undefined);", []string{"(undefined)"}},
+    // One `var` lives through every turn of a loop, so the value empties it.
+    {"no-undef-init", "for (;;) { var a = undefined; } while (b) { if (c) { var d = undefined; } }", nil},
+    {"no-undef-init", "for (;;) { let a = undefined; } while (b) { f(() => { var c = undefined; }); } for (var d = undefined; ; ) {} var e = undefined;", []string{"undefined", "undefined", "undefined", "undefined"}},
 
     // A declaration of the file takes the name of the built-in, an ambient one
     // states that the built-in exists.

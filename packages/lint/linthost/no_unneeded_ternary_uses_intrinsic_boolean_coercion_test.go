@@ -22,7 +22,7 @@ import "testing"
 func TestNoUnneededTernaryUsesIntrinsicBooleanCoercion(t *testing.T) {
   assertFixSnapshot(t, "no-unneeded-ternary", `function Boolean(){return false}; const out=1 ? true : false;`, `function Boolean(){return false}; const out=!!1;`)
   assertFixSnapshot(t, "no-unneeded-ternary", `function f(Boolean,x){return x ? true : false}`, `function f(Boolean,x){return !!x}`)
-  assertFixSnapshot(t, "no-unneeded-ternary", `const out=(x=y) ? true : false;`, `const out=!!((x=y));`)
+  assertFixSnapshot(t, "no-unneeded-ternary", `const out=(x=y) ? true : false;`, `const out=!!(x=y);`)
   assertFixSnapshot(t, "no-unneeded-ternary", `const out=a || b ? true : false;`, `const out=!!(a || b);`)
   assertFixSnapshot(t, "no-unneeded-ternary", `const out=a || b ? false : true;`, `const out=!(a || b);`)
   // Two equal branches need no condition, unless reading it can have an effect.

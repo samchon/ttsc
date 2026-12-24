@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "fmt"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -12,10 +13,10 @@ import (
 // and commuted conditions; clean controls include executable near-misses and
 // conservative token distinctions; partially shared alternatives remain clean.
 //
-// @evidence contracts/testing.md#behavioral-verification Eighteen named Engine cases compare every finding line and the exact diagnostic message, exposing missed covered branches and broad false reports.
+// @evidence contracts/testing.md#behavioral-verification Twenty named Engine cases compare every finding line and the exact diagnostic message, exposing missed covered branches and broad false reports.
 // @evidence contracts/testing.md#independent-expectations Literal per-case line lists follow earlier-condition coverage and the supported token-structural policy; they are independent of the rule output. Inner expression parentheses remain a conservative token distinction rather than a proof of runtime reachability.
 // @evidence contracts/testing.md#distinguishing-cases Exact, subset, accumulated, nested and commuted logical conditions report; broader or partially shared alternatives, separate if chains and identifier/call differences remain clean.
-// @evidence contracts/testing.md#execution-ownership TestNoDupeElseIfLogicalCoverage is selected in the shared Go unit population. Its eighteen named subtests call parseTS and Engine.Run directly with only no-dupe-else-if enabled, retaining each source and failure identity. No consumer install, native artifact build or real product host runs.
+// @evidence contracts/testing.md#execution-ownership TestNoDupeElseIfLogicalCoverage is selected in the shared Go unit population. Its twenty named subtests call parseTS and Engine.Run directly with only no-dupe-else-if enabled, retaining each source and failure identity. No consumer install, native artifact build or real product host runs.
 func TestNoDupeElseIfLogicalCoverage(t *testing.T) {
   tests := []struct {
     name      string
@@ -126,7 +127,25 @@ else if (b && (a || c)) {}`,
       source: `if (a) {}
 if (a) {}`,
     },
+    {
+      name: "nested chain in a branch is judged by itself",
+      source: `if (a) {} else if (b) {
+  if (a) {}
+  else if (a) {} }
+else if (b) {}`,
+      wantLines: []int{4, 3},
+    },
   }
+  // Every branch has a number of its own, so only the last one repeats another.
+  long := "if (a === 0) {}"
+  for branch := 1; branch < 500; branch++ {
+    long += fmt.Sprintf("\nelse if (a === %d && b || c === %d) {}", branch, branch)
+  }
+  tests = append(tests, struct {
+    name      string
+    source    string
+    wantLines []int
+  }{"long chain compares with its first branch", long + "\nelse if (b && a === 0) {}", []int{501}})
 
   for _, test := range tests {
     t.Run(test.name, func(t *testing.T) {

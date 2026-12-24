@@ -2,9 +2,9 @@
 // "Possible Problems" list and the @typescript-eslint strict/stylistic
 // presets: empty static blocks, setter returns, unused labels, dynamic
 // delete, nullish-coalescing with non-null assertions, unnecessary type
-// constraints, unsafe built-in types, wrapper object types, useless
-// constructors, non-literal enum members, type-assertion style, type
-// definition style, dot notation, and unsafe declaration merging.
+// constraints, unsafe built-in types, wrapper object types, non-literal enum
+// members, type-assertion style, type definition style, dot notation, and
+// unsafe declaration merging.
 // Each rule is registered in init() at the bottom of the file.
 package linthost
 
@@ -43,27 +43,44 @@ func (noEmptyStaticBlock) Check(ctx *Context, node *shimast.Node) {
 // ESLint recommended: https://eslint.org/docs/latest/rules/no-setter-return
 type noSetterReturn struct{}
 
-func (noSetterReturn) Name() string           { return "no-setter-return" }
-func (noSetterReturn) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindReturnStatement} }
+func (noSetterReturn) Name() string { return "no-setter-return" }
+func (noSetterReturn) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindReturnStatement, shimast.KindArrowFunction}
+}
 func (noSetterReturn) Check(ctx *Context, node *shimast.Node) {
-  ret := node.AsReturnStatement()
-  if ret == nil || ret.Expression == nil || !isInsideDirectSetter(node) {
+  const message = "Setter should not return a value."
+  if node.Kind == shimast.KindArrowFunction {
+    // An arrow function without a block returns its expression.
+    if body := node.Body(); body != nil && body.Kind != shimast.KindBlock && isSetterFunction(ctx, node) {
+      ctx.Report(body, message)
+    }
     return
   }
-  ctx.Report(node, "Setter should not return a value.")
+  if ret := node.AsReturnStatement(); ret == nil || ret.Expression == nil {
+    return
+  }
+  // The nearest function decides, so the return of a nested callback is its own.
+  function := node.Parent
+  for function != nil && !isFunctionLikeKind(function) {
+    function = function.Parent
+  }
+  if function != nil && isSetterFunction(ctx, function) {
+    ctx.Report(node, message)
+  }
 }
 
-// isInsideDirectSetter reports whether node is lexically nested inside a
-// SetAccessor without an intervening function boundary. "Direct" means the
-// return value would actually be a setter return, not a nested callback's.
-func isInsideDirectSetter(node *shimast.Node) bool {
-  for p := node.Parent; p != nil; p = p.Parent {
-    if p.Kind == shimast.KindSetAccessor {
-      return true
-    }
-    if isFunctionLikeKind(p) {
-      return false
-    }
+// isSetterFunction reports whether a function sets a property: as an accessor,
+// or as the `set` of a property descriptor.
+func isSetterFunction(ctx *Context, function *shimast.Node) bool {
+  switch function.Kind {
+  case shimast.KindSetAccessor:
+    return true
+  case shimast.KindMethodDeclaration:
+    return descriptorFunction(ctx, function, "set") == function
+  case shimast.KindFunctionExpression, shimast.KindArrowFunction:
+    _, member := outsideWrappers(function)
+    return member != nil && member.Kind == shimast.KindPropertyAssignment &&
+      descriptorFunction(ctx, member, "set") == function
   }
   return false
 }
@@ -83,23 +100,27 @@ func (noUnusedLabels) Check(ctx *Context, node *shimast.Node) {
   if label == "" {
     return
   }
-  used := false
-  walkDescendants(stmt.Statement, func(child *shimast.Node) {
-    if used || child == nil {
-      return
-    }
-    switch child.Kind {
-    case shimast.KindBreakStatement:
-      br := child.AsBreakStatement()
-      used = br != nil && identifierText(br.Label) == label
-    case shimast.KindContinueStatement:
-      cont := child.AsContinueStatement()
-      used = cont != nil && identifierText(cont.Label) == label
-    }
-  })
-  if !used {
+  if !jumpsToLabel(stmt.Statement, label) {
     ctx.Report(stmt.Label, "Label '"+label+"' is defined but never used.")
   }
+}
+
+// jumpsToLabel reports whether node holds a `break` or `continue` that names
+// label. No jump leaves a function or a static block, so a label of the same
+// name in there is another one.
+func jumpsToLabel(node *shimast.Node, label string) bool {
+  if node == nil || isFunctionLikeKind(node) {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindClassStaticBlockDeclaration:
+    return false
+  case shimast.KindBreakStatement:
+    return identifierText(node.AsBreakStatement().Label) == label
+  case shimast.KindContinueStatement:
+    return identifierText(node.AsContinueStatement().Label) == label
+  }
+  return node.ForEachChild(func(child *shimast.Node) bool { return jumpsToLabel(child, label) })
 }
 
 // noDynamicDelete: avoid deleting properties through dynamic keys.

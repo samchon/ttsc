@@ -32,6 +32,9 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"no-useless-call", "a.b.call(undefined, 1); a.b.call(null); a.b.call(c); f.call(a); f.call(); f.apply(undefined, list); f.apply(undefined); f().b.call(f()); super_.call; a.b.call(a as B); a!.b.call(a);", "", nil},
     {"prefer-spread", "f.apply(null, list); f.apply(undefined, list); a.b.apply(a, list);", "", []string{"f.apply(null, list)", "f.apply(undefined, list)", "a.b.apply(a, list)"}},
     {"prefer-spread", "a.b.apply(null, list); a.b.apply(c, list); f.apply(null, [1]); f.apply(null, ...list); f.apply(null); f.apply(a, list); f.call(null, list);", "", nil},
+    // Brackets name the same method.
+    {"no-useless-call", "f['call'](undefined, 1); a.b['apply'](a, [1]); f[call](undefined);", "", []string{"f['call'](undefined, 1)", "a.b['apply'](a, [1])"}},
+    {"prefer-spread", "f['apply'](null, list); f[apply](null, list);", "", []string{"f['apply'](null, list)"}},
 
     {"no-useless-computed-key", "f({ ['a']: 1, [1]: 1, [('b')]() {}, get ['c']() { return 1; }, set ['c'](v) {} });", "", []string{"['a']", "[1]", "[('b')]", "['c']", "['c']"}},
     {"no-useless-computed-key", "class A { ['a'] = 1; static ['constructor']() {} ['prototype']() {} get ['b']() { return 1; } } const { ['c']: d } = e;", "", []string{"['a']", "['constructor']", "['prototype']", "['b']", "['c']"}},
@@ -57,9 +60,13 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"vars-on-top", "'use strict'; var a; import 'b'; var c; 'd'; var e;", "", []string{"var c;", "var e;"}},
     {"vars-on-top", "function f() { 'use strict'; var a; for (var b = 0; ; ) {} for (var c of a) {} { var d; } }", "", []string{"var b = 0", "var c", "var d;"}},
     {"vars-on-top", "class A { static { var a; } } namespace N { var b; } for (let c = 0; ; ) {}", "", nil},
+    {"vars-on-top", "f(); declare var a: 1; declare global { var b: 1; } declare namespace N { let c: 1; var d: 1; }", "", nil},
 
     {"require-yield", "function* f() { a; } f(function* () { () => 1; }); class A { *b() { return 1; } }", "", []string{"function* f() { a; }", "function* () { () => 1; }", "*b() { return 1; }"}},
     {"require-yield", "function* f() {} function* g() { if (a) { yield; } } function h() { a; } declare function* i(): any;", "", nil},
+    // The generator evaluates the key of a method and its decorator, not its body.
+    {"require-yield", "function* f() { a({ [yield]() {} }); } function* g() { class A { @(yield) b() {} } }", "", nil},
+    {"require-yield", "function* f() { a(function* () { yield; }); }", "", []string{"function* f() { a(function* () { yield; }); }"}},
 
     {"no-regex-spaces", "f(/a  b/, /[a]  b/, /a   /, /[[a]  b/);", "", []string{"/a  b/", "/[a]  b/", "/a   /", "/[[a]  b/"}},
     {"no-regex-spaces", "f(/[[a]  b]/v, /[a  b]/, /[[a  b]/, /\\[ a /, /a \\ b/, /a\\ \\ b/, /a {2}/, /][a  b]/, /a  +b/, /a  ?b/, /a  *b/, /a  {2}b/);", "", nil},
@@ -81,6 +88,7 @@ func TestSuggestionRulesAskOnlyForAnEqualForm(t *testing.T) {
     {"no-undefined", "export { undefined };", "", []string{"undefined"}},
     {"no-shadow-restricted-names", "var undefined = 1; var undefined; for (const undefined in a) {} { let undefined; { let undefined; undefined = 1; } }", "", []string{"undefined = 1", "undefined", "undefined", "undefined"}},
     {"no-shadow-restricted-names", "const { NaN: a, b = undefined } = c; f(NaN); class A { undefined = 1; }", "", nil},
+    {"no-shadow-restricted-names", "const globalThis = a; globalThis.b; f({ globalThis: 1 });", "", []string{"globalThis = a"}},
 
     {"no-alert", "alert(); window.confirm(); globalThis['prompt']();", "", []string{"alert()", "window.confirm()", "globalThis['prompt']()"}},
     {"no-alert", "a.alert(); window.open(); window[alert](); window.alert;", "", nil},

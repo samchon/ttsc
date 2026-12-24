@@ -35,8 +35,7 @@ func (noVar) Check(ctx *Context, node *shimast.Node) {
   // the native rule leaves ambient declarations alone. The parser context flag
   // above includes inherited declare-global, namespace and module ambientness.
   // The direct statement modifier also preserves explicitly declared AST input.
-  // Only a
-  // VariableStatement can carry the modifier — loop headers cannot be
+  // Only a VariableStatement can carry the modifier — loop headers cannot be
   // ambient outside declaration files, which returned above.
   if ownedByStatement && owner.ModifierFlags()&shimast.ModifierFlagsAmbient != 0 {
     return
@@ -78,8 +77,8 @@ func (noVar) Check(ctx *Context, node *shimast.Node) {
 // Five corruption holes were patched piecemeal here before (var-vs-var,
 // for-header var, function/class redeclaration, mixed destructuring sibling,
 // object-literal shorthand, use-before-declaration). That whack-a-mole is
-// replaced by one conservative rule with six preconditions; the fix is
-// emitted only if ALL hold:
+// replaced by one conservative rule; the fix is emitted only if ALL these
+// preconditions hold:
 //
 //  1. Single binding in the whole file. The declared name is introduced by
 //     EXACTLY ONE binding position anywhere in the source — counting every
@@ -146,6 +145,10 @@ func (noVar) Check(ctx *Context, node *shimast.Node) {
 //     initializer retains its value when the body re-enters, while let resets
 //     to undefined. An uninitialized for-header inside an outer loop has the
 //     same retention hazard. For-in/of headers assign on each iteration.
+//
+//  8. No use in a function that can run first. A function declaration exists
+//     from the start of its block, so code above the list can call it, or hand
+//     it to someone who does. See hoistedFunctionReadsEarly.
 //
 // Two loop-header-only grammar/TDZ hazards also decline:
 //   - a `for...in` / `for...of` declarator with an initializer (Annex B
@@ -312,7 +315,104 @@ func isNoVarAutoFixSafe(ctx *Context, listNode *shimast.Node) bool {
       return false
     }
   }
-  return true
+  return !hoistedFunctionReadsEarly(names, target, listNode)
+}
+
+// hoistedFunctionReadsEarly reports whether a function declaration that uses the
+// variable can run before the declaration list has. `load(); var cache = {};
+// function load() { cache; }` reads undefined there, and `let` would throw.
+//
+// It follows the functions from the one that uses the variable to those that use
+// that one, each once. A function counts as called wherever its name stands for
+// a value, because whoever holds it can call it.
+func hoistedFunctionReadsEarly(names *noVarNames, target string, list *shimast.Node) bool {
+  // The clause of a switch is the scope here, and another clause can run without
+  // the one that holds the declaration.
+  scopeEnd := list.Parent.Parent.End()
+  var seen map[*shimast.Node]bool
+  var runsEarly func(node *shimast.Node) bool
+  runsEarly = func(node *shimast.Node) bool {
+    function, hoisted := closureBeside(node, list)
+    if !hoisted {
+      // Any other function exists only once the code around it has run.
+      if function != nil {
+        node = function
+      }
+      return node.Pos() < list.End() || node.Pos() >= scopeEnd
+    }
+    if seen[function] {
+      return false
+    }
+    if seen == nil {
+      seen = map[*shimast.Node]bool{}
+    }
+    seen[function] = true
+    if names.importsCode && function.ModifierFlags()&shimast.ModifierFlagsExport != 0 {
+      return true
+    }
+    for _, use := range names.references[identifierText(function.Name())] {
+      switch use.Parent.Kind {
+      case shimast.KindExportSpecifier:
+        if names.importsCode {
+          return true
+        }
+        continue
+      case shimast.KindShorthandPropertyAssignment:
+      default:
+        // The name of a declaration is no use of it.
+        if use.Parent.Name() == use {
+          continue
+        }
+      }
+      if runsEarly(use) {
+        return true
+      }
+    }
+    return false
+  }
+  for _, reference := range names.references[target] {
+    if reference.Pos() >= list.End() && runsEarly(reference) {
+      return true
+    }
+  }
+  return false
+}
+
+// closureBeside returns the outermost function around node that does not hold
+// the declaration list too, or nil. It also reports whether that function is a
+// declaration in a block the list stands in, which exists from the start of it.
+func closureBeside(node, list *shimast.Node) (function *shimast.Node, hoisted bool) {
+  for ancestor := node.Parent; ancestor != nil; ancestor = ancestor.Parent {
+    if ancestor.Pos() <= list.Pos() && list.End() <= ancestor.End() {
+      return function, function != nil && function.Kind == shimast.KindFunctionDeclaration && function.Parent == ancestor
+    }
+    if isFunctionCaptureBoundary(ancestor) {
+      function = ancestor
+    }
+  }
+  return function, false
+}
+
+// importsCode reports whether the file loads another module, which can load this
+// one back and call its exported functions before a statement here has run.
+func importsCode(file *shimast.SourceFile) bool {
+  for _, statement := range file.Statements.Nodes {
+    switch statement.Kind {
+    case shimast.KindImportDeclaration:
+      if clause := statement.AsImportDeclaration().ImportClause; clause == nil || !clause.IsTypeOnly() {
+        return true
+      }
+    case shimast.KindImportEqualsDeclaration:
+      if !statement.IsTypeOnly() {
+        return true
+      }
+    case shimast.KindExportDeclaration:
+      if statement.AsExportDeclaration().ModuleSpecifier != nil && !statement.IsTypeOnly() {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 type noVarNamesKey struct{}
@@ -326,6 +426,8 @@ type noVarNames struct {
   references map[string][]*shimast.Node
   // evals holds the direct calls of eval, whatever the name is bound to.
   evals []*shimast.Node
+  // importsCode tells that the file loads another module.
+  importsCode bool
 }
 
 // bindingKinds are the nodes bindingNamesIntroducedBy returns names for.
@@ -365,6 +467,8 @@ func noVarNamesOf(ctx *Context) *noVarNames {
       names.evals = append(names.evals, node)
     }
   })
+  // A CommonJS module can load others by `require` alone.
+  names.importsCode = importsCode(ctx.File) || len(names.references["require"]) != 0
   ctx.setFileValue(noVarNamesKey{}, names)
   return names
 }
@@ -1236,7 +1340,9 @@ func isSingleDeclarationList(node *shimast.Node) bool {
   return list != nil && list.Declarations != nil && len(list.Declarations.Nodes) == 1
 }
 
-// noUndefInit: forbid `let x = undefined` and `var x = undefined`.
+// noUndefInit: forbid `let x = undefined` and `var x = undefined`. A `var` in a
+// loop is one variable for all turns, and the initializer is what empties it
+// again. A `let` is a new one in every turn.
 // ESLint canonical: https://eslint.org/docs/latest/rules/no-undef-init
 type noUndefInit struct{}
 
@@ -1249,13 +1355,23 @@ func (noUndefInit) Check(ctx *Context, node *shimast.Node) {
   }
   // `const` and `using` declarations must be initialized, so only `let` and
   // `var` have the redundant form.
-  if list := node.Parent; list == nil || list.Kind != shimast.KindVariableDeclarationList ||
-    (!shimast.IsVar(list) && !shimast.IsLet(list)) {
+  list := node.Parent
+  if list == nil || list.Kind != shimast.KindVariableDeclarationList || !shimast.IsVar(list) && !shimast.IsLet(list) {
     return
   }
-  if readsGlobal(ctx, decl.Initializer, "undefined") != "" {
+  if readsGlobal(ctx, decl.Initializer, "undefined") != "" && !isRepeatedVar(list) {
     ctx.Report(decl.Initializer, "It's not necessary to initialize \"undefined\".")
   }
+}
+
+// isRepeatedVar reports whether a loop runs the declaration list of a `var` more
+// than once. A loop runs the head of a `for` once itself.
+func isRepeatedVar(list *shimast.Node) bool {
+  if !shimast.IsVar(list) {
+    return false
+  }
+  loop := enclosingLoopWithinFunction(list)
+  return loop != nil && loop != list.Parent
 }
 
 func init() {

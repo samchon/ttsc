@@ -1,16 +1,15 @@
 // Bulk implementation of ESLint's "Possible Problems" category.
 //
-// Each rule keeps to pure-AST checks (no scope analysis, no checker
-// queries beyond what's already in the rule's own walk) so they remain
-// fast and predictable. Rules that require scope binding or
-// flow-sensitive analysis are intentionally not implemented here —
-// those are upstream's job.
+// The rules read the syntax tree alone. A rule that names a global asks the
+// scopes of the file for it. None follows the flow of control or asks a type.
 package linthost
 
 import (
   "maps"
+  "slices"
   "strconv"
   "strings"
+  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -23,71 +22,127 @@ type noDupeElseIf struct{}
 func (noDupeElseIf) Name() string           { return "no-dupe-else-if" }
 func (noDupeElseIf) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindIfStatement} }
 func (noDupeElseIf) Check(ctx *Context, node *shimast.Node) {
-  statement := node.AsIfStatement()
-  if statement == nil || statement.Expression == nil {
+  next := node.AsIfStatement().ElseStatement
+  if next == nil || next.Kind != shimast.KindIfStatement {
     return
   }
-  if node.Parent == nil || node.Parent.Kind != shimast.KindIfStatement {
-    return
+  if parent := node.Parent; parent != nil && parent.Kind == shimast.KindIfStatement && parent.AsIfStatement().ElseStatement == node {
+    return // The head of the chain judges it.
   }
-  firstParent := node.Parent.AsIfStatement()
-  if firstParent == nil || firstParent.ElseStatement != node || firstParent.Expression == nil {
-    return
-  }
-
-  test := stripParens(statement.Expression)
-  conditionsToCheck := []*shimast.Node{test}
-  if noDupeElseIfLogicalOperator(test) == shimast.KindAmpersandAmpersandToken {
-    conditionsToCheck = append(conditionsToCheck, noDupeElseIfSplit(test, shimast.KindAmpersandAmpersandToken)...)
-  }
-
-  candidates := make([][][]*shimast.Node, 0, len(conditionsToCheck))
-  for _, condition := range conditionsToCheck {
-    orOperands := noDupeElseIfSplit(condition, shimast.KindBarBarToken)
-    conjunctions := make([][]*shimast.Node, 0, len(orOperands))
-    for _, operand := range orOperands {
-      conjunctions = append(conjunctions, noDupeElseIfSplit(operand, shimast.KindAmpersandAmpersandToken))
+  chain := elseIfChain{file: ctx.File, texts: map[string]int{}, pairs: map[[3]int]int{}, earlier: map[int][][]int{}}
+  for branch := node; branch != nil && branch.Kind == shimast.KindIfStatement; {
+    statement := branch.AsIfStatement()
+    test := chain.conjunctions(statement.Expression)
+    if chain.covers(test) || slices.ContainsFunc(chain.required(statement.Expression), chain.covers) {
+      ctx.Report(statement.Expression, "This branch can never execute. Its condition is a duplicate or covered by previous conditions in the if-else-if chain.")
     }
-    candidates = append(candidates, conjunctions)
+    chain.add(test)
+    branch = statement.ElseStatement
   }
+}
 
-  current := node
-  for current.Parent != nil && current.Parent.Kind == shimast.KindIfStatement {
-    parent := current.Parent
-    parentStatement := parent.AsIfStatement()
-    if parentStatement == nil || parentStatement.ElseStatement != current || parentStatement.Expression == nil {
-      break
+// elseIfChain holds the conditions of the branches read so far. Every expression
+// has a number that it shares with its equals, so a branch looks its operands up
+// instead of comparing them with those of each earlier branch (#2970).
+type elseIfChain struct {
+  file  *shimast.SourceFile
+  texts map[string]int
+  // pairs numbers a logical expression by its operator and its operands, the
+  // smaller one first. Their order does not change what a condition is.
+  pairs map[[3]int]int
+  count int
+  // earlier holds each conjunction of an earlier branch under its largest
+  // number, which is the operand the chain met last and so the rarest one.
+  earlier map[int][][]int
+}
+
+// number returns the number of an expression.
+func (c *elseIfChain) number(node *shimast.Node) int {
+  node = stripParens(node)
+  if operator := noDupeElseIfLogicalOperator(node); operator != shimast.KindUnknown {
+    expression := node.AsBinaryExpression()
+    left, right := c.number(expression.Left), c.number(expression.Right)
+    key := [3]int{int(operator), min(left, right), max(left, right)}
+    if known, ok := c.pairs[key]; ok {
+      return known
     }
-
-    earlierOrOperands := noDupeElseIfSplit(stripParens(parentStatement.Expression), shimast.KindBarBarToken)
-    earlierConjunctions := make([][]*shimast.Node, 0, len(earlierOrOperands))
-    for _, operand := range earlierOrOperands {
-      earlierConjunctions = append(earlierConjunctions, noDupeElseIfSplit(operand, shimast.KindAmpersandAmpersandToken))
-    }
-
-    for i, disjunction := range candidates {
-      remaining := disjunction[:0]
-      for _, conjunction := range disjunction {
-        covered := false
-        for _, earlier := range earlierConjunctions {
-          if noDupeElseIfSubset(ctx.File, earlier, conjunction) {
-            covered = true
-            break
-          }
-        }
-        if !covered {
-          remaining = append(remaining, conjunction)
-        }
-      }
-      candidates[i] = remaining
-      if len(remaining) == 0 {
-        ctx.Report(statement.Expression, "This branch can never execute. Its condition is a duplicate or covered by previous conditions in the if-else-if chain.")
-        return
-      }
-    }
-
-    current = parent
+    c.count++
+    c.pairs[key] = c.count
+    return c.count
   }
+  // A missing expression has no text and equals no other.
+  text := ""
+  if node != nil {
+    text = tokenKey(c.file, node)
+  }
+  if known, ok := c.texts[text]; ok && text != "" {
+    return known
+  }
+  c.count++
+  c.texts[text] = c.count
+  return c.count
+}
+
+// conjunctions returns the operands of a condition's `||`, each as the sorted
+// numbers of its `&&` operands. One of them holds where the condition does.
+func (c *elseIfChain) conjunctions(node *shimast.Node) [][]int {
+  var all [][]int
+  noDupeElseIfOperands(node, shimast.KindBarBarToken, func(operand *shimast.Node) {
+    var conjunction []int
+    noDupeElseIfOperands(operand, shimast.KindAmpersandAmpersandToken, func(operand *shimast.Node) {
+      conjunction = append(conjunction, c.number(operand))
+    })
+    slices.Sort(conjunction)
+    all = append(all, slices.Compact(conjunction))
+  })
+  return all
+}
+
+// required returns the conjunctions of each operand of a condition's `&&`. The
+// branch needs every operand, so one that cannot hold there is enough.
+func (c *elseIfChain) required(node *shimast.Node) [][][]int {
+  if noDupeElseIfLogicalOperator(node) != shimast.KindAmpersandAmpersandToken {
+    return nil
+  }
+  var operands [][][]int
+  noDupeElseIfOperands(node, shimast.KindAmpersandAmpersandToken, func(operand *shimast.Node) {
+    operands = append(operands, c.conjunctions(operand))
+  })
+  return operands
+}
+
+// covers reports whether an earlier branch takes every case of a condition: each
+// of its conjunctions holds all operands of an earlier one.
+func (c *elseIfChain) covers(condition [][]int) bool {
+  for _, conjunction := range condition {
+    if !slices.ContainsFunc(conjunction, func(number int) bool {
+      return slices.ContainsFunc(c.earlier[number], func(earlier []int) bool {
+        return isSortedSubset(earlier, conjunction)
+      })
+    }) {
+      return false
+    }
+  }
+  return true
+}
+
+func (c *elseIfChain) add(condition [][]int) {
+  for _, conjunction := range condition {
+    last := conjunction[len(conjunction)-1]
+    c.earlier[last] = append(c.earlier[last], conjunction)
+  }
+}
+
+// isSortedSubset reports whether set holds every number of subset. Both ascend.
+func isSortedSubset(subset, set []int) bool {
+  for _, number := range subset {
+    at, found := slices.BinarySearch(set, number)
+    if !found {
+      return false
+    }
+    set = set[at+1:]
+  }
+  return true
 }
 
 func noDupeElseIfLogicalOperator(node *shimast.Node) shimast.Kind {
@@ -107,53 +162,17 @@ func noDupeElseIfLogicalOperator(node *shimast.Node) shimast.Kind {
   }
 }
 
-func noDupeElseIfSplit(node *shimast.Node, operator shimast.Kind) []*shimast.Node {
+// noDupeElseIfOperands visits the operands of a chain of one logical operator in
+// their order, or node itself when it is no such chain.
+func noDupeElseIfOperands(node *shimast.Node, operator shimast.Kind, visit func(*shimast.Node)) {
   node = stripParens(node)
   if noDupeElseIfLogicalOperator(node) != operator {
-    return []*shimast.Node{node}
+    visit(node)
+    return
   }
   expression := node.AsBinaryExpression()
-  operands := noDupeElseIfSplit(expression.Left, operator)
-  return append(operands, noDupeElseIfSplit(expression.Right, operator)...)
-}
-
-func noDupeElseIfSubset(file *shimast.SourceFile, subset, set []*shimast.Node) bool {
-  for _, candidate := range subset {
-    matched := false
-    for _, element := range set {
-      if noDupeElseIfEqual(file, candidate, element) {
-        matched = true
-        break
-      }
-    }
-    if !matched {
-      return false
-    }
-  }
-  return true
-}
-
-// noDupeElseIfEqual compares boolean expressions structurally. Logical AND
-// and OR are commutative in a condition's truth table; every other expression
-// must retain the same token kinds and values.
-func noDupeElseIfEqual(file *shimast.SourceFile, left, right *shimast.Node) bool {
-  left = stripParens(left)
-  right = stripParens(right)
-  if left == nil || right == nil || left.Kind != right.Kind {
-    return false
-  }
-
-  operator := noDupeElseIfLogicalOperator(left)
-  if operator != shimast.KindUnknown && operator == noDupeElseIfLogicalOperator(right) {
-    leftExpression := left.AsBinaryExpression()
-    rightExpression := right.AsBinaryExpression()
-    return noDupeElseIfEqual(file, leftExpression.Left, rightExpression.Left) &&
-      noDupeElseIfEqual(file, leftExpression.Right, rightExpression.Right) ||
-      noDupeElseIfEqual(file, leftExpression.Left, rightExpression.Right) &&
-        noDupeElseIfEqual(file, leftExpression.Right, rightExpression.Left)
-  }
-
-  return equalTokens(file, left, right)
+  noDupeElseIfOperands(expression.Left, operator, visit)
+  noDupeElseIfOperands(expression.Right, operator, visit)
 }
 
 // equalTokens reports whether two nodes are written with the same tokens, with
@@ -193,14 +212,13 @@ func equalTokens(file *shimast.SourceFile, left, right *shimast.Node) bool {
 }
 
 func holdsRawText(node *shimast.Node) bool {
-  found := false
-  walkDescendants(node, func(child *shimast.Node) {
+  return containsNode(node, func(child *shimast.Node) bool {
     switch child.Kind {
     case shimast.KindRegularExpressionLiteral, shimast.KindTemplateExpression, shimast.KindJsxText:
-      found = true
+      return true
     }
+    return false
   })
-  return found
 }
 
 // noExAssign: `try { } catch (e) { e = 1; }` — reassigning the catch
@@ -345,17 +363,158 @@ func (noEmptyCharacterClass) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// noMisleadingCharacterClass: `/[👍]/` — surrogate pairs in regex.
+// noMisleadingCharacterClass reports a character class that spells one visible
+// character with several code points, as `/[👍]/` without the `u` flag, `/[é]/`
+// with a combining accent, or a joined emoji. The class matches each part alone.
+//
+// A class that uses the set notation of the `v` flag is not read. An expression
+// has one finding for each kind of character, wherever it stands in it.
+// https://eslint.org/docs/latest/rules/no-misleading-character-class
 type noMisleadingCharacterClass struct{}
 
 func (noMisleadingCharacterClass) Name() string { return "no-misleading-character-class" }
 func (noMisleadingCharacterClass) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+  return []shimast.Kind{shimast.KindRegularExpressionLiteral, shimast.KindCallExpression, shimast.KindNewExpression}
 }
 func (noMisleadingCharacterClass) Check(ctx *Context, node *shimast.Node) {
-  src := nodeText(ctx.File, node)
-  if regexHasSurrogatePair(src) {
-    ctx.Report(node, "Unexpected surrogate pair in character class. Use the 'u' flag.")
+  if node.Kind != shimast.KindRegularExpressionLiteral {
+    arguments := globalRegExpArguments(ctx, node)
+    if len(arguments) == 0 {
+      return
+    }
+    pattern, flags := stripParens(arguments[0]), ""
+    if len(arguments) > 1 {
+      written := stripParens(arguments[1])
+      if !isStringLikeLiteral(written) {
+        return
+      }
+      flags = stringLiteralText(written)
+    }
+    text := ""
+    switch {
+    case isStringLikeLiteral(pattern):
+      text = stringLiteralText(pattern)
+    case pattern.Kind == shimast.KindRegularExpressionLiteral && len(arguments) > 1:
+      // The flags of the call replace those of the literal.
+      parts, ok := parseRegexpLiteralParts(ctx, pattern)
+      if !ok {
+        return
+      }
+      text = parts.pattern
+    }
+    if !mayMisleadInClass(text) {
+      return
+    }
+    if tree, err := regexParsePattern(text, flags, false); err == nil {
+      reportMisleadingClasses(ctx, pattern, tree)
+    }
+    return
+  }
+  parts, ok := parseRegexpLiteralParts(ctx, node)
+  if !ok || !mayMisleadInClass(parts.pattern) {
+    return
+  }
+  if argument, call := outsideWrappers(node); call != nil && (call.Kind == shimast.KindCallExpression || call.Kind == shimast.KindNewExpression) {
+    if arguments := globalRegExpArguments(ctx, call); len(arguments) > 1 && arguments[0] == argument {
+      return // Judged with the call's own flags.
+    }
+  }
+  if tree := parts.tree(); tree != nil {
+    reportMisleadingClasses(ctx, node, tree)
+  }
+}
+
+// mayMisleadInClass reports whether a pattern has a class and a character
+// outside ASCII, written out or as `\u`. Any other pattern needs no tree.
+func mayMisleadInClass(pattern string) bool {
+  return strings.IndexByte(pattern, '[') >= 0 &&
+    (strings.Contains(pattern, `\u`) || strings.ContainsFunc(pattern, func(r rune) bool { return r >= 0x80 }))
+}
+
+// misleadingClassMessages names each kind misleadingSequence finds.
+var misleadingClassMessages = [...]string{
+  "Unexpected surrogate pair in character class. Use the 'u' flag.",
+  "Unexpected surrogate pair in character class.",
+  "Unexpected combined character in character class.",
+  "Unexpected modified Emoji in character class.",
+  "Unexpected national flag in character class.",
+  "Unexpected joined character sequence in character class.",
+}
+
+func reportMisleadingClasses(ctx *Context, node *shimast.Node, tree *regexRegExpNode) {
+  var found [len(misleadingClassMessages)]bool
+  unicodeMode := strings.ContainsAny(tree.Flags, "uv")
+  regexWalk(tree, func(node regexNode, _ *regexSlot) {
+    class, ok := node.(*regexClassNode)
+    if !ok {
+      return
+    }
+    // The ends of a range stand beside other characters, not beside each other.
+    var sequence []int
+    judge := func() {
+      misleadingSequence(sequence, unicodeMode, &found)
+      sequence = nil
+    }
+    push := func(character *regexCharNode) {
+      if character.CodePointState == regexFieldValue {
+        sequence = append(sequence, character.CodePoint)
+      } else {
+        judge() // A class such as `\d`.
+      }
+    }
+    for _, expression := range class.Expressions {
+      switch member := expression.(type) {
+      case *regexCharNode:
+        push(member)
+      case *regexClassRangeNode:
+        push(member.From)
+        judge()
+        push(member.To)
+      default:
+        judge()
+      }
+    }
+    judge()
+  })
+  for kind, message := range misleadingClassMessages {
+    if found[kind] {
+      ctx.Report(node, message)
+    }
+  }
+}
+
+// misleadingSequence marks in found what neighboring characters of a class form.
+// Without Unicode mode the engine reads a character beyond U+FFFF as two halves,
+// so only its surrogates count and it modifies nothing.
+func misleadingSequence(sequence []int, unicodeMode bool, found *[len(misleadingClassMessages)]bool) {
+  between := func(character, first, last int) bool { return first <= character && character <= last }
+  combines := func(character int) bool { return unicode.Is(unicode.M, rune(character)) }
+  const joiner = 0x200D
+  for i, character := range sequence {
+    if !unicodeMode && character > 0xFFFF {
+      found[0] = true
+    }
+    if i == 0 {
+      continue
+    }
+    previous := sequence[i-1]
+    if between(previous, 0xD800, 0xDBFF) && between(character, 0xDC00, 0xDFFF) {
+      if unicodeMode {
+        found[1] = true // One of them is written as `\u{…}`.
+      } else {
+        found[0] = true
+      }
+    }
+    if combines(character) && !combines(previous) {
+      found[2] = true
+    }
+    if unicodeMode {
+      found[3] = found[3] || between(character, 0x1F3FB, 0x1F3FF) && !between(previous, 0x1F3FB, 0x1F3FF)
+      found[4] = found[4] || between(character, 0x1F1E6, 0x1F1FF) && between(previous, 0x1F1E6, 0x1F1FF)
+    }
+    if character == joiner && previous != joiner && i+1 < len(sequence) && sequence[i+1] != joiner {
+      found[5] = true
+    }
   }
 }
 

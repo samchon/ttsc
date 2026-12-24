@@ -16,6 +16,7 @@ import (
 //
 //  1. Run each rule on silent and reported forms.
 //  2. Require the exact text of every finding, in order.
+//  3. Require the form that no-implicit-coercion proposes for each coercion.
 //
 // @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed source and returns its findings.
 // @evidence contracts/testing.md#independent-expectations The run-time meaning of each authored form decides its row, as ESLint documents it.
@@ -79,6 +80,8 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"prefer-object-spread", "globalThis.Object.assign({}, a); function f(Object) { Object.assign({}, b); }", []string{"globalThis.Object.assign({}, a)"}},
 
     {"prefer-object-has-own", "Object.prototype.hasOwnProperty.call(a, k); Object.hasOwnProperty.call(a, k); ({}).hasOwnProperty.call(a, k);", []string{"Object.prototype.hasOwnProperty.call(a, k)", "Object.hasOwnProperty.call(a, k)", "({}).hasOwnProperty.call(a, k)"}},
+    {"prefer-object-spread", "Object['assign']({}, a); Object[assign]({}, a);", []string{"Object['assign']({}, a)"}},
+    {"prefer-object-has-own", "Object['prototype']['hasOwnProperty']['call'](a, k); Object.prototype[hasOwnProperty].call(a, k);", []string{"Object['prototype']['hasOwnProperty']['call'](a, k)"}},
     {"prefer-object-has-own", "a.hasOwnProperty.call(b, k); A.prototype.hasOwnProperty.call(b, k); ({ c: 1 }).hasOwnProperty.call(b, k); Object.hasOwn(a, k);", nil},
     {"prefer-object-has-own", "function f(Object) { Object.hasOwnProperty.call(a, k); Object.prototype.hasOwnProperty.call(a, k); }", nil},
 
@@ -91,9 +94,15 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"no-unsafe-optional-chaining", "(c ? 1 : a?.b).d; (c ?? a?.b).d;", []string{"(c ? 1 : a?.b).d", "(c ?? a?.b).d"}},
     {"no-unsafe-optional-chaining", "async () => (await a?.b).c;", []string{"(await a?.b).c"}},
     {"no-unsafe-optional-chaining", "(a?.b || c).d; (a?.b ?? c).d; (a?.b, c).d; f({ ...a?.b }); a?.b in x; const c = a?.b; c = a?.b; a?.b === c; for (const x in a?.b) {}", nil},
+    {"no-unsafe-optional-chaining", "with (a?.b) {} with (a?.b || c) {}", []string{"a?.b"}},
 
     {"no-implicit-coercion", "'' + x; x + ''; `` + x;", []string{"'' + x", "x + ''", "`` + x"}},
     {"no-implicit-coercion", "'' + 'a'; `${x}` + ''; '' + String(x); '' + ''; 'a' + x; +1; !x; -x;", nil},
+    {"no-implicit-coercion", "!!x; !(!x); +x; - -x; -(-x); x * 1; 1 * x; x - 0; x += '';", []string{"!!x", "!(!x)", "+x", "- -x", "-(-x)", "x * 1", "1 * x", "x - 0", "x += ''"}},
+    {"no-implicit-coercion", "~x.indexOf(y); ~x['lastIndexOf'](y); ~(x?.indexOf(y));", []string{"~x.indexOf(y)", "~x['lastIndexOf'](y)", "~(x?.indexOf(y))"}},
+    {"no-implicit-coercion", "x * 1 / y; Number(x) * 1; 1 * parseInt(x, 10); (x + y) * 1; 1 * 1; x * 2; 0 - x; x - 1; 1 - 0; parseFloat(x) - 0; -(-1); - -Number(x); +Number(x); x += 'a'; x -= 0;", nil},
+    {"no-implicit-coercion", "y / (x * 1); x * 1 * y; function f(Number) { Number(x) * 1; }", []string{"x * 1", "x * 1", "Number(x) * 1"}},
+    {"no-implicit-coercion", "~x; ~f(y); ~indexOf(y); ~x.search(y); ~x[indexOf](y); ~x.indexOf;", nil},
   } {
     file := parseTS(t, row.source)
     findings := NewEngine(RuleConfig{row.rule: SeverityError}).Run([]*shimast.SourceFile{file}, nil)
@@ -109,5 +118,24 @@ func TestCoreLogicRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
   _, _, findings := runRuleFindingsSnapshot(t, "no-extra-boolean-cast", "declare const x: unknown;\nif (!(!x)) {}\n", nil)
   if len(findings) != 1 {
     t.Fatalf("no-extra-boolean-cast has %d findings for a parenthesized negation, want 1", len(findings))
+  }
+
+  // The message holds the form to write instead, which must mean the same.
+  for _, row := range [][2]string{
+    {"!!x;", "Boolean(x)"},
+    {"+x;", "Number(x)"},
+    {"1 * (x);", "Number(x)"},
+    {"+(x, y);", "Number((x, y))"},
+    {"x.y + '';", "String(x.y)"},
+    {"x.y += '';", "x.y = String(x.y)"},
+    {"~x.indexOf(y);", "x.indexOf(y) !== -1"},
+    // `undefined !== -1` would claim a hit in a missing list.
+    {"~x?.indexOf(y);", "x?.indexOf(y) >= 0"},
+  } {
+    _, _, findings := runRuleFindingsSnapshot(t, "no-implicit-coercion", row[0], nil)
+    want := "Unexpected implicit coercion encountered. Use `" + row[1] + "` instead."
+    if len(findings) != 1 || findings[0].Message != want {
+      t.Errorf("no-implicit-coercion on %q reports %+v, want %q", row[0], findings, want)
+    }
   }
 }

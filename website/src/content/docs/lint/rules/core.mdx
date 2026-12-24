@@ -70,7 +70,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-loop-func`](#rule-no-loop-func): Reject loop-created closures that capture bindings which can change between iterations.
 - [`no-loss-of-precision`](#rule-no-loss-of-precision): Reject numeric literals whose source text cannot round-trip through `Number`.
 - [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals that no `const`, property, or enum member names.
-- [`no-misleading-character-class`](#rule-no-misleading-character-class): Reject regex character classes that contain combined Unicode sequences (e.g. surrogate pairs).
+- [`no-misleading-character-class`](#rule-no-misleading-character-class): Reject regex character classes that spell one visible character with several code points.
 - [`no-mixed-operators`](#rule-no-mixed-operators): Reject mixing different operators from one precedence group (e.g. `a && b || c`, `a + b * c`) without parentheses.
 - [`no-multi-assign`](#rule-no-multi-assign): Reject chained assignment such as `a = b = 0`.
 - [`no-multi-str`](#rule-no-multi-str): Reject backslash-newline multiline string literals.
@@ -98,14 +98,14 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-self-assign`](#rule-no-self-assign): Reject `x = x` and destructuring forms.
 - [`no-self-compare`](#rule-no-self-compare): Reject comparing a value to itself.
 - [`no-sequences`](#rule-no-sequences): Reject comma expressions outside the heads of `for` statements.
-- [`no-setter-return`](#rule-no-setter-return): Reject explicit `return` from a setter, setters' return values are ignored.
+- [`no-setter-return`](#rule-no-setter-return): Reject returning a value from a setter, which is ignored.
 - [`no-shadow`](#rule-no-shadow): Reject a variable declaration that shadows a same-name binding in an enclosing scope.
 - [`no-shadow-restricted-names`](#rule-no-shadow-restricted-names): Reject redeclaring restricted globals.
 - [`no-sparse-arrays`](#rule-no-sparse-arrays): Reject array literals with elision.
 - [`no-template-curly-in-string`](#rule-no-template-curly-in-string): Reject `${expr}` inside ordinary single- or double-quoted strings, almost always a missing template-literal backtick.
 - [`no-this-before-super`](#rule-no-this-before-super): Reject `this` references that precede the first `super()` call in a derived constructor.
 - [`no-throw-literal`](#rule-no-throw-literal): Reject throwing non-Error operands.
-- [`no-undef-init`](#rule-no-undef-init): Reject initializing a variable to the literal `undefined` , declaring.
+- [`no-undef-init`](#rule-no-undef-init): Reject initializing a variable to `undefined`, declaring without an initializer has the same effect.
 - [`no-undefined`](#rule-no-undefined): Reject use of the global `undefined` identifier.
 - [`no-unneeded-ternary`](#rule-no-unneeded-ternary): Reject `cond ? true : false` and similar ternaries.
 - [`no-unreachable`](#rule-no-unreachable): Reject statements that no path reaches, such as code after a `return`, an endless loop or a branch that always leaves.
@@ -117,11 +117,11 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-useless-assignment`](#rule-no-useless-assignment): Reject an assignment whose value is immediately overwritten by the very next statement.
 - [`no-useless-call`](#rule-no-useless-call): Reject unnecessary `.call()` / `.apply()` calls.
 - [`no-useless-catch`](#rule-no-useless-catch): Reject `catch (e) { throw e }` patterns that only rethrow the caught error.
-- [`no-useless-computed-key`](#rule-no-useless-computed-key): Reject computed property keys whose expression is a literal identifier.
+- [`no-useless-computed-key`](#rule-no-useless-computed-key): Reject computed property keys whose expression is a string or number literal.
 - [`no-useless-concat`](#rule-no-useless-concat): Reject `"a" + "b"` and similar concatenations.
 - [`no-useless-constructor`](#rule-no-useless-constructor): Reject empty constructor bodies that add nothing over the implicit constructor.
 - [`no-useless-escape`](#rule-no-useless-escape): Reject unnecessary escape sequences in strings and regex literals.
-- [`no-useless-rename`](#rule-no-useless-rename): Reject `{ x: x }` destructuring renames.
+- [`no-useless-rename`](#rule-no-useless-rename): Reject `{ x: x }` destructuring and `{ x as x }` import and export renames.
 - [`no-useless-return`](#rule-no-useless-return): Reject a bare `return;` whose only effect is to end a function body.
 - [`no-var`](#rule-no-var): Reject `var` declarations.
 - [`no-with`](#rule-no-with): Reject `with (...)` statements.
@@ -435,6 +435,8 @@ for (let i = 0; i < 10; i--) {}
 ### `getter-return`
 
 Require a `get` accessor's body to return a value on every reachable exit.
+
+The `get` of a property descriptor counts, too: in `Object.defineProperty`, `Reflect.defineProperty`, `Object.defineProperties` and `Object.create`.
 
 A getter that falls through returns `undefined` to the caller, which is almost never the intent and turns into a silent bug that only surfaces when the property is finally read.
 
@@ -1076,6 +1078,8 @@ class Methods {
 
 Reject `if (a) {} else if (a) {}`, the second branch is unreachable because the first condition already handled it.
 
+Conditions built from `&&` and `||` count as covered, too: after `a || b`, neither `a` nor `b && c` can hold.
+
 Example:
 
 ```ts
@@ -1503,9 +1507,11 @@ g = function () {
 
 ### `no-implicit-coercion`
 
-Reject common implicit-coercion idioms (`!!x`, `+x`, `"" + x`) in favor of the explicit `Boolean(x)` / `Number(x)` / `String(x)` conversions.
+Reject common implicit-coercion idioms in favor of the explicit `Boolean(x)` / `Number(x)` / `String(x)` conversions: `!!x`, `+x`, `-(-x)`, `x * 1`, `x - 0`, `"" + x` and `x += ""`. `~list.indexOf(x)` is rejected in favor of a comparison with `-1`.
 
 The explicit forms are more readable and avoid surprise around primitive edge cases.
+
+An operand that is a number by its syntax, such as `Number(x) * 1`, is not reported, and neither is `x * 1 / y`, which reads as a fraction.
 
 Example:
 
@@ -1637,7 +1643,7 @@ outer: for (let i = 0; i < 3; i++) {
 
 Reject standalone `{ ... }` blocks that introduce no lexical scope distinct from the surrounding block.
 
-Blocks that actually declare `let`, `const`, `class`, or `function` (in strict mode) are exempt, since those declarations need the inner scope.
+Blocks that actually declare `let`, `const`, `class`, or `function` (in strict mode) are exempt, since those declarations need the inner scope. A block that is all another block holds is reported even then, because the outer one already limits that scope.
 
 Example:
 
@@ -1733,7 +1739,9 @@ const total = SECONDS_PER_MINUTE * 60;
 
 ### `no-misleading-character-class`
 
-Reject regex character classes that contain combined Unicode sequences (e.g. surrogate pairs) which most readers will not realize represent multiple code units.
+Reject regex character classes that spell one visible character with several code points, because the class matches each part alone.
+
+The rule finds a character beyond U+FFFF without the `u` or `v` flag, a letter with a combining accent, an emoji with a skin tone, a national flag, and emoji joined by a zero-width joiner. It reads regex literals and the text given to `RegExp`, escapes such as `\u0301` included.
 
 Example:
 
@@ -1929,7 +1937,7 @@ const n = 010;
 
 Reject octal escape sequences in string literals (`"\251"`, `"\07"`).
 
-Deprecated and forbidden in strict mode; use Unicode (`©`) or hex (`\xA9`) escapes.
+Deprecated and forbidden in strict mode; use Unicode (`\u00A9`) or hex (`\xA9`) escapes.
 
 Example:
 
@@ -2252,7 +2260,9 @@ const next = () => (index++, index);
 
 ### `no-setter-return`
 
-Reject explicit `return` from a setter, setters' return values are ignored.
+Reject returning a value from a setter, which is ignored. A bare `return;` is accepted.
+
+The `set` of a property descriptor counts, too: in `Object.defineProperty`, `Reflect.defineProperty`, `Object.defineProperties` and `Object.create`.
 
 Example:
 
@@ -2288,7 +2298,7 @@ function f(): number {
 
 ### `no-shadow-restricted-names`
 
-Reject redeclaring restricted globals (`NaN`, `Infinity`, `undefined`, etc.).
+Reject redeclaring the restricted names `NaN`, `Infinity`, `undefined`, `eval`, `arguments` and `globalThis`.
 
 Example:
 
@@ -2330,7 +2340,7 @@ const s: string = "hello ${name}";
 
 ### `no-this-before-super`
 
-Reject `this` (or `super.x`) references that precede the first `super()` call in a derived constructor.
+Reject `this` (or `super.x`) references that precede the first `super()` call in a derived constructor. The order of the text decides, not the paths through the constructor.
 
 The runtime throws a ReferenceError on the first such access; catching it at lint time avoids a class of bugs that only surface after the constructor is actually called.
 
@@ -2367,7 +2377,9 @@ function f() {
 
 ### `no-undef-init`
 
-Reject initializing a variable to the literal `undefined` (`let x = undefined`), declaring without an initializer has the same effect.
+Reject initializing a variable to `undefined` (`let x = undefined`), declaring without an initializer has the same effect.
+
+A `var` inside a loop is accepted, because it is one variable for all turns and the initializer empties it again.
 
 Example:
 
@@ -2394,6 +2406,8 @@ const x = undefined;
 ### `no-unneeded-ternary`
 
 Reject `cond ? true : false` and similar ternaries that can be simplified to a boolean coercion or the condition itself.
+
+The autofix turns `a > b ? true : false` into `a > b`, and a condition that is not a boolean by its syntax into `!!cond`.
 
 Example:
 
@@ -2464,7 +2478,7 @@ function hasUnsafeNegation(key: string, object: Record<string, unknown>) {
 
 ### `no-unsafe-optional-chaining`
 
-Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe. The rule also rejects a chain where `undefined` throws: `new`, a template tag, a spread into an array or call, the right side of `in` and `instanceof`, `for...of`, `extends`, and destructuring.
+Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe. The rule also rejects a chain where `undefined` throws: `new`, a template tag, a spread into an array or call, the right side of `in` and `instanceof`, `for...of`, `with`, `extends`, and destructuring.
 
 Example:
 
@@ -2530,7 +2544,7 @@ function misplacedDirective(): void {
 
 ### `no-unused-labels`
 
-Reject labels that no `break` or `continue` statement references.
+Reject labels that no `break` or `continue` statement references. A jump inside a nested function belongs to a label in there.
 
 Usually the targeted statement was renamed or removed but the label was left behind.
 
@@ -2601,7 +2615,7 @@ function f() {
 
 ### `no-useless-computed-key`
 
-Reject computed property keys whose expression is a literal identifier (`{ ["foo"]: 1 }`).
+Reject computed property keys whose expression is a string or number literal (`{ ["foo"]: 1 }`).
 
 Example:
 
@@ -2659,7 +2673,7 @@ const value = "ab\cdef";
 
 ### `no-useless-rename`
 
-Reject `{ x: x }` destructuring renames that bind back to the same name. Autofixable, except when a comment sits between the two names: deleting the rename tail would delete the comment, so the collapse is offered as an editor suggestion instead.
+Reject renames to the same name: `{ x: x }` in a destructuring declaration or assignment, and `{ x as x }` in an import or export. A string counts as the name it spells. Autofixable, except when a comment sits between the two names: deleting the rename tail would delete the comment, so the collapse is offered as an editor suggestion instead.
 
 Example:
 
@@ -2697,7 +2711,7 @@ Use `let` for mutable bindings and `const` for immutable ones. Autofixable to `l
 
 Every `var` declaration list reports, whether it appears as a statement or directly in a `for`, `for...in`, or `for...of` header.
 
-The fix only fires when the rewrite cannot change behavior, mirroring ESLint's `no-var` fix conditions: the name binds exactly once in the file, is never read before the declaration or inside its own initializer, every reference stays inside the declaring block scope (a `var` declared in a block but read after it would stop compiling as `let`; a loop-header `var` read after its loop likewise), a loop `var` (declared in the body or in the header itself) is not captured by a function or arrow created inside the loop (those closures share one `var` binding but would capture a fresh per-iteration `let` binding), and the declaration does not sit under a `with` statement. A `for...in`/`for...of` header additionally declines when its declarator carries an Annex-B initializer (`for (var i = 0 in o)`, a SyntaxError under `let`) or when the head expression reads the loop variable (`for (var x of x)`, a TDZ ReferenceError under `let`). Anything else reports without a fix.
+The fix only fires when the rewrite cannot change behavior, mirroring ESLint's `no-var` fix conditions: the name binds exactly once in the file, is never read before the declaration or inside its own initializer, every reference stays inside the declaring block scope (a `var` declared in a block but read after it would stop compiling as `let`; a loop-header `var` read after its loop likewise), a loop `var` (declared in the body or in the header itself) is not captured by a function or arrow created inside the loop (those closures share one `var` binding but would capture a fresh per-iteration `let` binding) and starts with a value (a `var` without one keeps the value of the last turn), no function declaration that uses it can run first (called or handed out above the declaration, or exported by a module that imports another), and the declaration does not sit under a `with` statement. A top-level `var` of a script is a global and keeps its keyword, as does a name that a direct `eval` could read and a name `let` cannot bind, such as `static`. A `for...in`/`for...of` header additionally declines when its declarator carries an Annex-B initializer (`for (var i = 0 in o)`, a SyntaxError under `let`) or when the head expression reads the loop variable (`for (var x of x)`, a TDZ ReferenceError under `let`). Anything else reports without a fix.
 
 Example:
 
@@ -2748,6 +2762,8 @@ function f(scope: Record<string, unknown>) {
 ### `object-shorthand`
 
 Reject `{ foo: foo }` and similar object-literal shorthand candidates in favor of `{ foo }`. Autofixable, except when a comment sits between the key and the value: deleting the `: value` tail would delete the comment, so the collapse is offered as an editor suggestion instead.
+
+`{ foo: function () {} }` is rejected in favor of the method `{ foo() {} }`. That rewrite is an editor suggestion only, because `new` cannot call a method.
 
 Example:
 
@@ -2987,7 +3003,7 @@ f.apply(null, args);
 
 Prefer template literals over string concatenation when any operand is non-literal.
 
-The autofix rewrites the whole `+` chain as one template literal. A comment in an operator seam has nowhere to go in the rebuilt literal, so that case is reported without an autofix and the rendered literal is offered as an editor suggestion (applying it discards the seam comment).
+The autofix rewrites the whole `+` chain as one template literal and keeps the escapes of its strings as they are written. A string with an escape that no template can hold, such as `"\1"`, is reported without one. A comment in an operator seam has nowhere to go in the rebuilt literal, so that case is reported without an autofix and the rendered literal is offered as an editor suggestion (applying it discards the seam comment).
 
 Example:
 
@@ -3096,7 +3112,7 @@ function f(value: unknown) {
 
 Require `var` declarations to be hoisted to the top of their scope by hand, mirroring how the engine treats them.
 
-Has no effect when `no-var` forbids `var` altogether.
+Has no effect when `no-var` forbids `var` altogether. A `declare var` is accepted, because the program hoists nothing for it.
 
 Example:
 

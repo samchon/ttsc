@@ -153,6 +153,9 @@ export interface ITtscLintCoreRules {
    * almost never the intent and turns into a silent bug that only surfaces when
    * the property is finally read.
    *
+   * The `get` of a property descriptor given to `Object.defineProperty` and its
+   * relatives counts, too.
+   *
    * @reference https://eslint.org/docs/latest/rules/getter-return
    */
   "getter-return"?: TtscLintRuleSetting;
@@ -647,8 +650,10 @@ export interface ITtscLintCoreRules {
   "no-func-assign"?: TtscLintRuleSetting;
 
   /**
-   * Reject common implicit-coercion idioms (`!!x`, `+x`, `"" + x`) in favor of
-   * the explicit `Boolean(x)` / `Number(x)` / `String(x)` conversions.
+   * Reject common implicit-coercion idioms in favor of the explicit
+   * `Boolean(x)` / `Number(x)` / `String(x)` conversions: `!!x`, `+x`, `-(-x)`,
+   * `x * 1`, `x - 0`, `"" + x` and `x += ""`. `~list.indexOf(x)` is rejected in
+   * favor of a comparison with `-1`.
    *
    * This is a style preference, with no automatic edits. Number accepts BigInt
    * while unary + rejects it; String uses a string primitive hint instead of
@@ -721,7 +726,8 @@ export interface ITtscLintCoreRules {
    * from the surrounding block.
    *
    * Blocks that actually declare `let`, `const`, `class`, or `function` (in
-   * strict mode) are exempt, since those declarations need the inner scope.
+   * strict mode) are exempt, since those declarations need the inner scope. A
+   * block that is all another block holds is reported even then.
    *
    * @reference https://eslint.org/docs/latest/rules/no-lone-blocks
    */
@@ -762,9 +768,12 @@ export interface ITtscLintCoreRules {
   "no-magic-numbers"?: TtscLintRuleSetting;
 
   /**
-   * Reject regex character classes that contain combined Unicode sequences
-   * (e.g. surrogate pairs) which most readers will not realize represent
-   * multiple code units.
+   * Reject regex character classes that spell one visible character with several
+   * code points, because the class matches each part alone.
+   *
+   * The rule finds a character beyond U+FFFF without the `u` or `v` flag, a
+   * letter with a combining accent, an emoji with a skin tone, a national flag,
+   * and joined emoji, in regex literals and in the text given to `RegExp`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-misleading-character-class
    */
@@ -881,8 +890,8 @@ export interface ITtscLintCoreRules {
   /**
    * Reject octal escape sequences in string literals (`"\251"`, `"\07"`).
    *
-   * Deprecated and forbidden in strict mode; use Unicode (`©`) or hex (`\xA9`)
-   * escapes.
+   * Deprecated and forbidden in strict mode; use Unicode (`\u00A9`) or hex
+   * (`\xA9`) escapes.
    *
    * @reference https://eslint.org/docs/latest/rules/no-octal-escape
    */
@@ -1018,7 +1027,8 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject value-bearing returns from a setter without crossing a nested
-   * function boundary. Bare returns are accepted.
+   * function boundary. Bare returns are accepted. The `set` of a property
+   * descriptor given to `Object.defineProperty` and its relatives counts, too.
    *
    * @reference https://eslint.org/docs/latest/rules/no-setter-return
    */
@@ -1033,8 +1043,8 @@ export interface ITtscLintCoreRules {
   "no-shadow"?: TtscLintRuleSetting;
 
   /**
-   * Reject redeclaring restricted globals (`NaN`, `Infinity`, `undefined`,
-   * etc.).
+   * Reject redeclaring the restricted names `NaN`, `Infinity`, `undefined`,
+   * `eval`, `arguments` and `globalThis`.
    *
    * @reference https://eslint.org/docs/latest/rules/no-shadow-restricted-names
    */
@@ -1062,6 +1072,8 @@ export interface ITtscLintCoreRules {
    * first such access; catching it at lint time avoids a class of bugs that
    * only surface after the constructor is actually called.
    *
+   * The order of the text decides, not the paths through the constructor.
+   *
    * @reference https://eslint.org/docs/latest/rules/no-this-before-super
    */
   "no-this-before-super"?: TtscLintRuleSetting;
@@ -1080,7 +1092,8 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject fresh var/let declarations initialized with the identifier
-   * undefined. Const declarations are exempt; their initializer is required.
+   * undefined. Const declarations are exempt; their initializer is required. So
+   * is a `var` inside a loop, where the initializer empties it in every turn.
    *
    * @reference https://eslint.org/docs/latest/rules/no-undef-init
    */
@@ -1140,6 +1153,10 @@ export interface ITtscLintCoreRules {
    * Reject member access or call expressions that chain off an optional chain
    * without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is
    * null/undefined; the chain must continue with `?.` to remain safe.
+   *
+   * The rule also rejects a chain where `undefined` throws: `new`, a template
+   * tag, a spread into an array or call, the right side of `in` and
+   * `instanceof`, `for...of`, `with`, `extends`, and destructuring.
    *
    * @reference https://eslint.org/docs/latest/rules/no-unsafe-optional-chaining
    */
@@ -1204,8 +1221,8 @@ export interface ITtscLintCoreRules {
   "no-useless-catch"?: TtscLintRuleSetting;
 
   /**
-   * Reject computed property keys whose expression is a literal identifier (`{
-   * ["foo"]: 1 }`).
+   * Reject computed property keys whose expression is a string or number literal
+   * (`{ ["foo"]: 1 }`).
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-computed-key
    */
@@ -1243,8 +1260,8 @@ export interface ITtscLintCoreRules {
   "no-useless-escape"?: TtscLintRuleSetting;
 
   /**
-   * Reject `{ x: x }` destructuring renames that bind back to the same name.
-   * Autofixable.
+   * Reject renames to the same name: `{ x: x }` in a destructuring declaration
+   * or assignment, and `{ x as x }` in an import or export. Autofixable.
    *
    * @reference https://eslint.org/docs/latest/rules/no-useless-rename
    */
@@ -1268,7 +1285,8 @@ export interface ITtscLintCoreRules {
    * Use `let` for mutable bindings and `const` for immutable ones. Automatic
    * replacement with `let` requires local or module ownership and no possible
    * direct eval observation, including erased TypeScript assertions, scope
-   * escape, redeclaration, TDZ or loop capture.
+   * escape, redeclaration, TDZ or loop capture. A use in a function declaration
+   * that can run before the variable has its value counts as TDZ.
    *
    * @reference https://eslint.org/docs/latest/rules/no-var
    */
@@ -1288,6 +1306,9 @@ export interface ITtscLintCoreRules {
    * Reject `{ foo: foo }` and similar object-literal shorthand candidates in
    * favor of `{ foo }`. Autofixable except for comment loss, which is offered
    * as a suggestion. The colon-form `__proto__` prototype setter is excluded.
+   *
+   * `{ foo: function () {} }` is rejected in favor of the method `{ foo() {} }`,
+   * as a suggestion only, because `new` cannot call a method.
    *
    * @reference https://eslint.org/docs/latest/rules/object-shorthand
    */
@@ -1408,7 +1429,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Prefer template literals over string concatenation when any operand is
-   * non-literal.
+   * non-literal. The autofix keeps the escapes of the strings as written.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-template
    */
@@ -1474,7 +1495,8 @@ export interface ITtscLintCoreRules {
    * Require `var` declarations to be hoisted to the top of their scope by hand,
    * mirroring how the engine treats them.
    *
-   * Has no effect when `no-var` forbids `var` altogether.
+   * Has no effect when `no-var` forbids `var` altogether. A `declare var` is
+   * accepted.
    *
    * @reference https://eslint.org/docs/latest/rules/vars-on-top
    */

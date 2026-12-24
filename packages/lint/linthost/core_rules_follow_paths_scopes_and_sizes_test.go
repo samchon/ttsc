@@ -51,6 +51,18 @@ func TestCoreRulesFollowPathsScopesAndSizes(t *testing.T) {
     {"getter-return", "class A { get b() { a: for (;;) { d: for (;;) { if (c) return 1; continue a; } } } }", nil},
     {"getter-return", "class A { get b() { a: { if (c) break a; return 1; } } }", []string{"get b() { a: { if (c) break a; return 1; } }"}},
     {"getter-return", "class A { get b() { a: do { if (c) continue a; return 1; } while (d); } }", []string{"get b() { a: do { if (c) continue a; return 1; } while (d); }"}},
+    {"getter-return", "Object.defineProperty(a, 'b', { get() { c(); } }); Object.defineProperty(a, 'b', { get: function () { c(); } }); Reflect['defineProperty'](a, 'b', ({ 'get': () => { c(); } } as D));", []string{"get() { c(); }", "get: function () { c(); }", "'get': () => { c(); }"}},
+    {"getter-return", "Object.defineProperties(a, { b: { get() { c(); } } }); Object.create(a, { b: { get() { d(); } } });", []string{"get() { c(); }", "get() { d(); }"}},
+    {"getter-return", "Object.defineProperty(a, 'b', { get() { return 1; }, set() {} }); Object.defineProperty(a, 'b', { get: () => c }); Object.defineProperty(a, 'b', { get: c });", nil},
+    {"getter-return", "Object.defineProperty({ get() {} }, 'b', c); Object.defineProperties(a, { get() {} }); f({ get() {} }); f(a, 'b', { get() {} }); function g(Object) { Object.defineProperty(a, 'b', { get() {} }); }", nil},
+
+    {"no-setter-return", "class A { set b(c) { if (d) { return c; } } }", []string{"return c;"}},
+    {"no-setter-return", "Object.defineProperty(a, 'b', { set(c) { return d; } }); Object.defineProperty(a, 'b', { set: function (c) { return e; } }); Object.defineProperty(a, 'b', { set: (c) => g(c) });", []string{"return d;", "return e;", "g(c)"}},
+    {"no-setter-return", "class A { set b(c) { if (d) return; e(() => { return c; }); } } f({ set(c) { return c; }, get: () => c }); Object.defineProperty(a, 'b', { set: (c) => { d(c); }, get() { return 1; } });", nil},
+
+    // A jump leaves no function and no static block, so a label there is another one.
+    {"no-unused-labels", "a: for (;;) { f(() => { a: for (;;) { break a; } }); } b: { class A { static { b: { break b; } } } }", []string{"a", "b"}},
+    {"no-unused-labels", "a: for (;;) { for (;;) { if (c) { continue a; } } } b: { try { break b; } finally { d(); } }", nil},
 
     {"no-unreachable", "switch (a) { case 1: f(); break; g(); default: break; h(); }", []string{"g();", "h();"}},
     {"no-unreachable", "function f() { if (a) { return 1; } else { return 2; } g(); }", []string{"g();"}},

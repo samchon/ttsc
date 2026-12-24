@@ -226,7 +226,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`dot-notation`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/dot-notation.ts): prefers dot property access when a string-literal key is a valid identifier.
 - [`eqeqeq`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/eqeqeq.ts): requires strict equality operators.
 - [`for-direction`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/for-direction.ts): catches loop counters updated in the wrong direction.
-- [`getter-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/getter-return.ts): require a `get` accessor's body to return a value on every reachable exit.
+- [`getter-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/getter-return.ts): require a `get` accessor or the `get` of a property descriptor to return a value on every reachable exit.
 - [`grouped-accessor-pairs`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/grouped-accessor-pairs.ts): require the `get` and `set` accessors of a property to be declared adjacent in the class body.
 - [`guard-for-in`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/guard-for-in.ts): require a `for...in` body to be wrapped in an `if` statement (or to skip iterations with a leading `if (...) continue`) so inherited keys are guarded, matching ESLint core's structural check.
 - [`id-length`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/id-length.ts): reject identifier names shorter than two characters.
@@ -276,7 +276,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-extra-boolean-cast`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-extra-boolean-cast.ts): rejects redundant boolean casts.
 - [`no-fallthrough`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-fallthrough.ts): rejects `switch` cases whose end is reachable and that lack an intentional `// falls through` comment before the next label.
 - [`no-func-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-func-assign.ts): rejects reassignment of function declarations.
-- [`no-implicit-coercion`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-implicit-coercion.ts): prefer named conversions to `!!x`, `+x`, and empty-string concatenation; authors check BigInt acceptance and primitive hints.
+- [`no-implicit-coercion`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-implicit-coercion.ts): prefer named conversions to `!!x`, `+x`, `-(-x)`, `x * 1`, `x - 0`, and empty-string concatenation, and a comparison to `~list.indexOf(x)`; authors check BigInt acceptance and primitive hints.
 - [`no-import-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-import-assign.ts): resolves imported bindings through the checker and rejects assignments, destructuring and loop writes, plus direct namespace mutations such as `ns.x = ...` and `Object.assign(ns, value)`.
 - [`no-inner-declarations`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-inner-declarations.ts): rejects block functions with legacy sloppy semantics; `"both"` also checks nested `var` declarations.
 - [`no-invalid-this`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-invalid-this.ts): reject `this` references outside any function-like, class method, class field, or class-static-block context.
@@ -288,7 +288,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-loop-func`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-loop-func.ts): reject loop-created closures only when they capture bindings that can change between iterations.
 - [`no-loss-of-precision`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-loss-of-precision.ts): rejects number literals that lose precision.
 - [`no-magic-numbers`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-magic-numbers.ts): reject inline numeric literals that no `const`, property, or enum member names. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are exempt.
-- [`no-misleading-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-misleading-character-class.ts): rejects misleading regex character classes.
+- [`no-misleading-character-class`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-misleading-character-class.ts): rejects regex character classes that spell one visible character with several code points.
 - [`no-mixed-operators`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-mixed-operators.ts): reject mixing different operators from one precedence group (e.g. `a && b || c`, `a + b * c`) without parentheses.
 - [`no-multi-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-multi-assign.ts): rejects chained assignments.
 - [`no-multi-str`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-multi-str.ts): rejects multiline string escapes.
@@ -316,14 +316,14 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-self-assign`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-self-assign.ts): rejects assignments to the same value.
 - [`no-self-compare`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-self-compare.ts): rejects comparing a value to itself.
 - [`no-sequences`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-sequences.ts): rejects comma expressions.
-- [`no-setter-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-setter-return.ts): rejects returned values from setters.
+- [`no-setter-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-setter-return.ts): rejects returned values from setters, the `set` of a property descriptor included.
 - [`no-shadow`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-shadow.ts): reject a nested-scope binding that shadows a same-name binding from an outer scope.
 - [`no-shadow-restricted-names`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-shadow-restricted-names.ts): rejects shadowing restricted globals.
 - [`no-sparse-arrays`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-sparse-arrays.ts): rejects sparse arrays.
 - [`no-template-curly-in-string`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-template-curly-in-string.ts): rejects `${...}` text inside normal strings.
 - [`no-this-before-super`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-this-before-super.ts): reject `this` (or `super.x`) references that precede the first `super()` call in a derived constructor.
 - [`no-throw-literal`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-throw-literal.ts): rejects throwing an expression that is never an Error.
-- [`no-undef-init`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-undef-init.ts): rejects initializing to `undefined`.
+- [`no-undef-init`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-undef-init.ts): rejects initializing to `undefined`, except for a `var` inside a loop.
 - [`no-undefined`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-undefined.ts): rejects the global `undefined` identifier.
 - [`no-unneeded-ternary`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-unneeded-ternary.ts): rejects redundant ternary expressions.
 - [`no-unreachable`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-unreachable.ts): reject statements that no path reaches, because the one before them returns, throws, breaks, continues or loops for ever on every path.
@@ -343,7 +343,7 @@ Source: [ESLint core rules](https://eslint.org/docs/latest/rules/).
 - [`no-useless-return`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-useless-return.ts): reject a bare `return;` whose only effect is to end a function body that would have returned anyway.
 - [`no-var`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-var.ts): rejects `var`.
 - [`no-with`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/no-with.ts): rejects `with` statements.
-- [`object-shorthand`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/object-shorthand.ts): requires object property shorthand where possible.
+- [`object-shorthand`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/object-shorthand.ts): requires object property and method shorthand where possible.
 - [`operator-assignment`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/operator-assignment.ts): prefers compound assignment operators.
 - [`prefer-arrow-callback`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-arrow-callback.ts): reject `function() { ... }` expressions passed as callback arguments. Prefer the arrow form.
 - [`prefer-const`](https://github.com/samchon/ttsc/blob/master/packages/lint/test/testdata/corpus/prefer-const.ts): prefers `const` for lexical `let` bindings that are never reassigned, including declaration-only and destructured bindings with ESLint-compatible options.
