@@ -70,7 +70,8 @@ function sha1(value: Buffer | string): string {
  *    environment value, a node_modules type, a sibling type, an unreachable
  *    external path and a reached external path; assert exact transform calls.
  *    Change the shared type between static-key computation and its transform,
- *    then restart unchanged and verify the reused result carries the new state.
+ *    then restart unchanged and verify the reused result carries the new
+ *    state.
  * 3. Add a root file and edit tsconfig; assert both move the static key and
  *    re-transform every module. Restore the shared type and environment and
  *    verify fresh dependent evidence validates again.

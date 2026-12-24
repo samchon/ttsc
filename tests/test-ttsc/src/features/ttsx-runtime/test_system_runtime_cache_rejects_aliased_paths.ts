@@ -23,7 +23,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *    project-owned and read-only cache children, then claim ordinary storage.
  * 3. Retire an abandoned run and preserve another that gained a project marker.
  *    Keep marked trash and its children while draining ordinary retired output.
- *    Keep a nested project inside a dead run and reclaim a proven emitted JSON.
+ *    Keep a nested project inside a dead run and reclaim a proven emitted
+ *    JSON.
  * 4. Collect the caches of projects idle for a month, and none that was used, runs
  *    or holds a project (samchon/ttsc#2862).
  *

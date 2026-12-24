@@ -11,7 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
- * Verifies a failed generation is captured again when any program input changes.
+ * Verifies a failed generation is captured again when any program input
+ * changes.
  *
  * A failed program belongs to all its diagnostic inputs, including a sibling
  * outside the delivered module's graph closure. A replay judged by that closure

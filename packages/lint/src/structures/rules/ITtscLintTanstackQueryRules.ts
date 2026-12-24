@@ -3,9 +3,9 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
 /**
  * TanStack Query rules from `@tanstack/eslint-plugin-query`.
  *
- * Static policies for query hooks, query-options factories, and client creation.
- * `no-rest-destructuring` and `no-void-query-fn` read types; the other rules
- * read imports and syntax alone. No check executes TanStack Query.
+ * Static policies for query hooks, query-options factories, and client
+ * creation. `no-rest-destructuring` and `no-void-query-fn` read types; the
+ * other rules read imports and syntax alone. No check executes TanStack Query.
  *
  * A hook or `QueryClient` counts when it is imported from a package named
  * `@tanstack/*-query`. Unlike upstream, one imported under another name or read
@@ -74,8 +74,8 @@ export interface ITtscLintTanstackQueryRules {
   "tanstack-query/no-unstable-deps"?: TtscLintRuleSetting;
 
   /**
-   * Reject a `queryFn` whose return type, once awaited, is or includes `void` or
-   * `undefined`, so one path without a value is enough.
+   * Reject a `queryFn` whose return type, once awaited, is or includes `void`
+   * or `undefined`, so one path without a value is enough.
    *
    * Upstream reads every file. This rule reads only the files that import
    * TanStack Query, because RTK Query has an option of the same name.

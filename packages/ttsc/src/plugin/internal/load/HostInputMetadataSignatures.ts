@@ -9,8 +9,8 @@ import path from "node:path";
  * metadata changes when the missing branch appears or disappears. That suits a
  * bracket of milliseconds that is taken again when it moved. An evaluation runs
  * for seconds beside programs that write to the same directories, so its proof
- * uses `witness`, in which a directory is told by its identity alone. Within one
- * synchronous observation batch (`createBatch` / `observeAll`), per-path
+ * uses `witness`, in which a directory is told by its identity alone. Within
+ * one synchronous observation batch (`createBatch` / `observeAll`), per-path
  * `lstatSync` and symlink-target `statSync` inspections are shared so sibling
  * missing candidates do not repeatedly stat every shared ancestor. Nothing is
  * retained across batches: bracketing callers create separate batches before
@@ -49,10 +49,11 @@ export namespace HostInputMetadataSignatures {
   }
 
   /**
-   * What tells one filesystem entry from another. A file or a link is told by its
-   * identity, size and both times. A directory is told by its identity alone: a
-   * host input records that a directory is there and never what it holds, so an
-   * entry another program adds or removes changes nothing that was observed.
+   * What tells one filesystem entry from another. A file or a link is told by
+   * its identity, size and both times. A directory is told by its identity
+   * alone: a host input records that a directory is there and never what it
+   * holds, so an entry another program adds or removes changes nothing that was
+   * observed.
    *
    * `driver/resolutioninputs/recorder.cjs` writes the same text, since a Go
    * plugin embeds that file without this one.

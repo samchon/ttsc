@@ -18,8 +18,8 @@ import { openSignalHost } from "../../internal/openSignalHost";
  *    module goes with it.
  * 2. Let two compilers share a generation: assert that only the first tells a
  *    restored module.
- * 3. Take the module paths out of the signals: assert that a change still finds its
- *    reader, so none of them was opened (samchon/ttsc#2831).
+ * 3. Take the module paths out of the signals: assert that a change still finds
+ *    its reader, so none of them was opened (samchon/ttsc#2831).
  *
  * @evidence contracts/testing.md#behavioral-verification A real bridge writes the signals of the last session and another one takes them over. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations Each expected list is written from the import relations of the project and from which modules the new session delivered.

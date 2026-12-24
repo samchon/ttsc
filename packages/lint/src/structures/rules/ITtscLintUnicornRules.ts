@@ -458,8 +458,9 @@ export interface ITtscLintUnicornRules {
   /**
    * Reject `process.exit()`; throw or return a non-zero status instead. Files
    * with a hashbang, files that load `worker_threads` and handlers of
-   * `process.on` / `process.once` are accepted. Unlike upstream, a name imported
-   * from the `process` module is read as `process`, because it is that object.
+   * `process.on` / `process.once` are accepted. Unlike upstream, a name
+   * imported from the `process` module is read as `process`, because it is that
+   * object.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-process-exit.md
    */
@@ -598,8 +599,8 @@ export interface ITtscLintUnicornRules {
    * Reject `Error.captureStackTrace(this, MyError)` in the constructor of a
    * class that extends a built-in error, which captures the stack already. The
    * second argument must be the class itself, `new.target` or
-   * `this.constructor`; a call without it, or with another function, keeps other
-   * frames and is accepted.
+   * `this.constructor`; a call without it, or with another function, keeps
+   * other frames and is accepted.
    *
    * @reference https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-error-capture-stack-trace.md
    */

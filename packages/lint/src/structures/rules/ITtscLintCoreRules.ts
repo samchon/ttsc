@@ -1350,10 +1350,10 @@ export interface ITtscLintCoreRules {
   /**
    * Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
    *
-   * Fires when the first argument is an object literal, also when it is the only
-   * one. A call that changes an existing object, `Object.assign(target, a)`, is
-   * left alone, as are a call with a spread argument, one with a getter or a
-   * setter in a literal and one that copies a literal with a `__proto__`.
+   * Fires when the first argument is an object literal, also when it is the
+   * only one. A call that changes an existing object, `Object.assign(target,
+   * a)`, is left alone, as are a call with a spread argument, one with a getter
+   * or a setter in a literal and one that copies a literal with a `__proto__`.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-object-spread
    */

@@ -26,7 +26,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    arguments, hears every edit. Its errors, files and emitted files are
  *    reported as the compiler's, and a delegated change asks nothing. Emit
  *    behind a check plugin: the host also hears the edits of a cycle whose
- *    check failed, and tells whether it holds another text of a file it heard of.
+ *    check failed, and tells whether it holds another text of a file it heard
+ *    of.
  * 2. Emit a workspace project without transforms: the host answers until a source
  *    of a package with a transform joins. That package's host writes then, so
  *    the compiler's ends, and a new one starts after the source left. Select

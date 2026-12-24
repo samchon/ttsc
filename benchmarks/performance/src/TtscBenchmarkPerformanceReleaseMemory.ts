@@ -133,9 +133,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       }
       // The name in parentheses may hold spaces, so the fields start after it:
       // the state, the parent, and 20 fields later the resident pages.
-      const fields: string[] = text
-        .slice(text.lastIndexOf(")") + 2)
-        .split(" ");
+      const fields: string[] = text.slice(text.lastIndexOf(")") + 2).split(" ");
       table.push({
         pid: Number(name),
         parent: Number(fields[1]),
@@ -213,7 +211,13 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       const [pid, parent, resident] = line.trim().split(/\s+/).map(Number);
       return resident === undefined
         ? []
-        : [{ pid: pid!, parent: parent!, resident: (resident * unit) / 1_048_576 }];
+        : [
+            {
+              pid: pid!,
+              parent: parent!,
+              resident: (resident * unit) / 1_048_576,
+            },
+          ];
     });
   }
 }

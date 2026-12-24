@@ -21,8 +21,8 @@ import webpack from "../../../../../packages/unplugin/src/webpack";
  * same line. An entry copied from another bundler compiles, and its host then
  * calls hooks the plugin does not have.
  *
- * 1. Create the plugin of each entry that returns its hooks, and require the row of
- *    hooks that no other entry has.
+ * 1. Create the plugin of each entry that returns its hooks, and require the row
+ *    of hooks that no other entry has.
  * 2. Apply the webpack and Rspack plugins to a compiler, and require the transform
  *    loader of that host.
  * 3. Require the Next entry and the root to hand out the wrapper and the adapters.
@@ -52,7 +52,11 @@ export function test_each_entry_hands_out_the_plugin_of_its_own_bundler(): void 
     ["rolldown", rolldown(), ["closeWatcher"]],
     ["farm", farm(), ["configureServer", "updateModules"]],
   ] as const)
-    assert.deepEqual(hooks.filter((hook) => hook in plugin), expected, name);
+    assert.deepEqual(
+      hooks.filter((hook) => hook in plugin),
+      expected,
+      name,
+    );
 
   // 2. The loader one compiler runs.
   for (const [name, entry] of [

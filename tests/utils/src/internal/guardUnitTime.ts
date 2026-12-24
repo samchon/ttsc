@@ -7,10 +7,10 @@ import { promisify } from "node:util";
  *
  * A timer or a limited wait of more than one millisecond never ends by itself.
  * A deadline that only ends a hung case therefore changes nothing, whatever the
- * machine's speed, and a case that needs time to pass gets no further. The guard
- * names such a wait after half a minute, which is a limit for a hung case
- * itself. Up to one millisecond is a turn: it lets other work run, and no result
- * can depend on its length.
+ * machine's speed, and a case that needs time to pass gets no further. The
+ * guard names such a wait after half a minute, which is a limit for a hung case
+ * itself. Up to one millisecond is a turn: it lets other work run, and no
+ * result can depend on its length.
  *
  * A case that tests a period ends it with `expire` at a moment of its own
  * choice. The timer then does what it would have done after that period.
@@ -51,11 +51,7 @@ export function guardUnitTime(
   forget(): void;
 } {
   const { atomics, mainThread, promises, signals, timers } = runtime;
-  const {
-    clearTimeout: stop,
-    setInterval: repeat,
-    setTimeout: start,
-  } = timers;
+  const { clearTimeout: stop, setInterval: repeat, setTimeout: start } = timers;
   const { setTimeout: pause } = promises;
   const { timeout: abortAfter } = signals;
   const { wait } = atomics;

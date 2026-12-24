@@ -57,7 +57,10 @@ export class TtscBenchmarkPerformanceRelease {
       throw new Error(`name one lane: ${Object.keys(this.TURNS).join(", ")}`);
     const comparison = new TtscBenchmarkPerformanceRelease(
       lane,
-      TtscBenchmarkPerformanceOption.number("TTSC_BENCH_RUNS", this.TURNS[lane]),
+      TtscBenchmarkPerformanceOption.number(
+        "TTSC_BENCH_RUNS",
+        this.TURNS[lane],
+      ),
     );
     await comparison.execute();
   }
@@ -134,7 +137,9 @@ export class TtscBenchmarkPerformanceRelease {
         const variants =
           turn % 2 === 0
             ? TtscBenchmarkPerformanceReleaseInstallation.VARIANTS
-            : [...TtscBenchmarkPerformanceReleaseInstallation.VARIANTS].reverse();
+            : [
+                ...TtscBenchmarkPerformanceReleaseInstallation.VARIANTS,
+              ].reverse();
         for (const variant of variants) {
           const said: string[] = [];
           await task(

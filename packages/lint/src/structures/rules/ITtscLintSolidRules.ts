@@ -87,9 +87,9 @@ export interface ITtscLintSolidRules {
   "solid/jsx-no-duplicate-props"?: TtscLintRuleSetting;
 
   /**
-   * Reject `javascript:` URLs in the JSX attributes without a namespace (`href`,
-   * `src`, ...) — they evaluate the suffix as code in the page context and are a
-   * long-standing XSS vector.
+   * Reject `javascript:` URLs in the JSX attributes without a namespace
+   * (`href`, `src`, ...) — they evaluate the suffix as code in the page context
+   * and are a long-standing XSS vector.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/jsx-no-script-url.md
    */
@@ -180,13 +180,13 @@ export interface ITtscLintSolidRules {
    *
    * Upstream reports them on components too. This rule leaves components alone,
    * because a component may declare a `className` of its own, which the rename
-   * would break. Where an element repeats such a prop, each one is reported, and
-   * upstream reports the first.
+   * would break. Where an element repeats such a prop, each one is reported,
+   * and upstream reports the first.
    *
    * The two renames are autofixed by rewriting the name token alone, so the
    * value survives untouched. An element that already has the new name gets no
-   * fix. The `key` arm stays diagnostic-only; no deletion or proof of absent DOM
-   * attribute effects is supplied.
+   * fix. The `key` arm stays diagnostic-only; no deletion or proof of absent
+   * DOM attribute effects is supplied.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/no-react-specific-props.md
    */
@@ -219,8 +219,8 @@ export interface ITtscLintSolidRules {
 
   /**
    * Report `.map()` calls with a function argument that are themselves a child
-   * of an element, recommending Solid's `<For>` for reactive list rendering. The
-   * native rule supplies a diagnostic without an automatic rewrite.
+   * of an element, recommending Solid's `<For>` for reactive list rendering.
+   * The native rule supplies a diagnostic without an automatic rewrite.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/prefer-for.md
    */
@@ -247,8 +247,8 @@ export interface ITtscLintSolidRules {
    *   element. `createMemo` may take one, because Solid 2 allows it.
    * - A signal or memo that JSX renders without calling it, as a child or as an
    *   attribute of a DOM element. An event handler and the prop of a component
-   *   may take the function itself. The index of a `<For>` row and the item of an
-   *   `<Index>` row are signals too.
+   *   may take the function itself. The index of a `<For>` row and the item of
+   *   an `<Index>` row are signals too.
    * - `const { a } = props`, or the same with a store, in the function that
    *   declares it. In JSX or in another function, such as an effect, something
    *   else tracks the read.
@@ -266,8 +266,9 @@ export interface ITtscLintSolidRules {
    * not captured, another name for props as in `const d = props`, and an async
    * function in an attribute, in `runWithOwner` and in the function that
    * `createReaction` returns. None of that is reported here. Everything in JSX
-   * counts as tracked, where upstream leaves out what Solid reads once: an event
-   * handler, the `value` of a provider and a `static*` prop of a component.
+   * counts as tracked, where upstream leaves out what Solid reads once: an
+   * event handler, the `value` of a provider and a `static*` prop of a
+   * component.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/reactivity.md
    */
@@ -311,9 +312,9 @@ export interface ITtscLintSolidRules {
    * `<input>` in `<button>`.
    *
    * A stray child of `<html>`, and `<big>`, `<center>`, `<listing>`, `<nobr>`,
-   * `<strike>` and `<tt>` in `<svg>`, are reported although upstream misses them:
-   * it asks the parser only about pairs that its table of HTML's content model
-   * rejects, and the table has no entry for these.
+   * `<strike>` and `<tt>` in `<svg>`, are reported although upstream misses
+   * them: it asks the parser only about pairs that its table of HTML's content
+   * model rejects, and the table has no entry for these.
    *
    * @reference https://github.com/solidjs-community/eslint-plugin-solid/blob/main/packages/eslint-plugin-solid/docs/validate-jsx-nesting.md
    */

@@ -23,8 +23,8 @@ import { NativeTransformEnvelopeFixture } from "../../internal/NativeTransformEn
  *    text a failure without diagnostics falls back to.
  * 2. Assert each advisory record is handed on as the same object, and stays absent
  *    when the producer named none.
- * 3. Adapt valid, filtered and malformed decoder outputs and assert their records or
- *    exception.
+ * 3. Adapt valid, filtered and malformed decoder outputs and assert their records
+ *    or exception.
  * 4. Assert thrown values are classified and described without calling a getter.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production-used runProject/runTransformation/toCompilerTransformation and normalizeError/classifyException, including actual decoder outputs and thrown decoder errors. Literal status/category outcomes, process diagnostics, callback counts and source/advisory reference identity distinguish adaptation decisions.

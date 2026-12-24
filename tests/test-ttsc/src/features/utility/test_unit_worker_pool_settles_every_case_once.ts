@@ -15,13 +15,13 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  * its worker, and starts each worker the same way.
  *
  * 1. Let one lane meet every end a worker can have, and compare each outcome, its
- *    output, the workers it took and the exact start of each. An end after other
- *    files fails the run, and the file runs again in a new worker. Refuse the
- *    start itself, with and without streams, and let a worker end before its
- *    first case.
+ *    output, the workers it took and the exact start of each. An end after
+ *    other files fails the run, and the file runs again in a new worker. Refuse
+ *    the start itself, with and without streams, and let a worker end before
+ *    its first case.
  * 2. Report refused deeds of the running case, of an earlier one during another
- *    case, of the last one after the last file, and of no known case. Each names
- *    its own case or none. Let one of an earlier case end the worker, and
+ *    case, of the last one after the last file, and of no known case. Each
+ *    names its own case or none. Let one of an earlier case end the worker, and
  *    require the innocent file's own outcome.
  * 3. Let a case wait after its refused deed, and a worker stay after its last
  *    file, and require the end of both by the shorter limit.

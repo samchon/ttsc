@@ -72,11 +72,11 @@ interface Row {
  * 1. Settle one request per form of a map, a manifest, a path, an importer and a
  *    failure, and look for the files it names. Refuse the requests that name no
  *    file.
- * 2. Let a file appear beside a request whose resolver chose freely, unrelated ones
- *    in the directories a search passed, and a state that only the resolver met
- *    before it was gone. Look which answers stay proven, for a caller that ends
- *    the evaluation, one that verifies it early and one that learns of a file
- *    late.
+ * 2. Let a file appear beside a request whose resolver chose freely, unrelated
+ *    ones in the directories a search passed, and a state that only the
+ *    resolver met before it was gone. Look which answers stay proven, for a
+ *    caller that ends the evaluation, one that verifies it early and one that
+ *    learns of a file late.
  * 3. Ask which base a selected file belongs to.
  * 4. Install the hooks on hosts that support, lack and refuse them.
  *

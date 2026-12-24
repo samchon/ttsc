@@ -12,8 +12,8 @@ import { TestLintPlugin } from "../internal/TestLintPlugin";
  *
  * 1. Resolve a config in cwd while the disjoint wrapper has no config.
  * 2. Create a wrapper config and verify its precedence and exact fingerprint.
- * 3. Reject an ambiguous wrapper, repair it, then remove its winning config. Verify
- *    the repaired wrapper and restored cwd have different input sets.
+ * 3. Reject an ambiguous wrapper, repair it, then remove its winning config.
+ *    Verify the repaired wrapper and restored cwd have different input sets.
  * 4. Name a config that both directories hold, and refuse a name that is none.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual descriptor on one context through every edit and checks which origin contributes observed config paths, hashes and physical paths. An ambiguous wrapper must throw before cwd fallback. A named config must be the only observed input, beside the tsconfig or in the declared project folder, and a name that is no path must throw.

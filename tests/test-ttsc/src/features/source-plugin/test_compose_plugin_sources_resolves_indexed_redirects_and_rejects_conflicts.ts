@@ -10,7 +10,8 @@ import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/IT
  * An aggregate builds its members into its own binary. Two owners of one
  * member, or a member with contributors of its own, have no one binary to run.
  *
- * 1. Redirect a member that one aggregate lists twice, and keep a chain to one hop.
+ * 1. Redirect a member that one aggregate lists twice, and keep a chain to one
+ *    hop.
  * 2. Reject a cycle, two owners, a member with contributors and a blank target.
  * 3. Keep the source of an aggregate that lists itself, and return a list without
  *    aggregates unchanged.

@@ -22,8 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Every module of a program watches its global declarations, so a comparison
  * per module would cost their product.
  *
- * 1. Deliver four modules that share two declarations, and require two
- *    comparisons and an untainted snapshot.
+ * 1. Deliver four modules that share two declarations, and require two comparisons
+ *    and an untainted snapshot.
  * 2. Deliver them from a generation with other evidence, and require two more
  *    comparisons and a tainted snapshot.
  *

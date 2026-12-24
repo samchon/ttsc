@@ -18,8 +18,8 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  * 1. Capture the bundler loader with relative and absolute `files` entries.
  * 2. Assert both are left to Bun, whichever separator Bun reports.
  * 3. Assert differently cased, relative, and dot-segment keys do not claim a disk
- *    path, not even the one a relative key names in the current directory, while
- *    Windows-equivalent spellings stay owned by Bun.
+ *    path, not even the one a relative key names in the current directory,
+ *    while Windows-equivalent spellings stay owned by Bun.
  *
  * @evidence contracts/testing.md#behavioral-verification Captured loaders leave virtual and relative files to Bun, but resolve disk options for differing case and spelling; Windows-equivalent drive/separator spellings bypass disk transform.
  * @evidence contracts/testing.md#independent-expectations Configured in-memory ownership forbids reading absent virtual paths; option counters expose entry into disk transformation.

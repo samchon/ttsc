@@ -29,9 +29,9 @@ import {
  * 1. Compile a markerless project by its custom config from another directory,
  *    with ambient temp inside the selected project. Observe the temp directory
  *    during compilation, then restore the normal config and transform.
- * 2. Declare it only through a dependency package; compile and transform. Place the
- *    project below a workspace manifest and assert it is discovered, then add a
- *    manifest beside the project and assert it no longer is.
+ * 2. Declare it only through a dependency package; compile and transform. Place
+ *    the project below a workspace manifest and assert it is discovered, then
+ *    add a manifest beside the project and assert it no longer is.
  * 3. Retain a missing explicit config in the exact host-input list while excluding
  *    an unrelated notes file.
  * 4. Compare a worker's invalid scoped temp parent with an ambient positive.

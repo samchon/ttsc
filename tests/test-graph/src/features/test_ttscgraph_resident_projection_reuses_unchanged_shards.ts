@@ -28,8 +28,8 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *    result. Edit one project many times without a question, and compare every
  *    generation afterwards, the newest first.
  * 3. Advance a generation of 200 other shards by one shard, with rows and
- *    components that fail when anything reads or copies them. The store hands on
- *    the other records themselves. Count the comparisons that place one row
+ *    components that fail when anything reads or copies them. The store hands
+ *    on the other records themselves. Count the comparisons that place one row
  *    among 1024: none before a read (samchon/ttsc#2694). Leave the manifest and
  *    a universe the store holds out of each delta, and count how often the
  *    projection serializes that universe (samchon/ttsc#2667).

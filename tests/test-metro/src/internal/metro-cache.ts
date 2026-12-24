@@ -1811,8 +1811,8 @@ export async function assertCacheKeyIgnoresOutputInAnUnlistedDirectory(): Promis
  * The worker compiles each module with the project the solution config
  * references, while the solution config itself declares `"files": []`. A key
  * that read only the solution would reuse output compiled under an earlier
- * referenced config. An edited source moves no key, because the evidence of each
- * result covers contents.
+ * referenced config. An edited source moves no key, because the evidence of
+ * each result covers contents.
  */
 export async function assertCacheKeyFollowsSolutionReferences(): Promise<void> {
   const root = createBareProject();

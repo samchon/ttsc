@@ -219,8 +219,8 @@ export interface ITtscLintJestRules {
    * function, as in `test("test a", f)`. The title of `test.each(rows)` may use
    * only the format specifiers that Jest knows.
    *
-   * Unlike upstream, a text inside parentheses counts, as in
-   * `a + ("b" + c)`, because grouping does not remove it.
+   * Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`,
+   * because grouping does not remove it.
    *
    * Empty titles produce unreadable failure output and break filter-by-name
    * flags like `--testNamePattern`.

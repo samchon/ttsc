@@ -26,9 +26,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    answers from its one reading of it, and reads a moved subject anew.
  * 3. Run `digest` with a separable observation whose signature moves during
  *    `read`; assert `observe` runs twice and nothing is recorded.
- * 4. Follow the listing a record hands to its observations, also a damaged one. Ask
- *    for populations that hold the store, and judge authored file and directory
- *    stamps against authored references.
+ * 4. Follow the listing a record hands to its observations, also a damaged one.
+ *    Ask for populations that hold the store, and judge authored file and
+ *    directory stamps against authored references.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls PluginContentIdentities.digest with a real opened store and counting observe/read callbacks, checking callback counts, returned digests and whether a record is subsequently reused.
  * @evidence contracts/testing.md#independent-expectations Literal digest strings and exact observe/read counts follow the before/after publication contract directly, independent of implementation internals.

@@ -30,9 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Write a project's record, overwrite it with half of its bytes as a writer
  *    caught mid-write leaves it, and signal it, and assert the signal wrote a
  *    bare signal rather than a record. Refresh without a bridge and then with
- *    one, and assert each moves the bytes again, which still read as no
- *    record. Remove the file and signal it, as a start that listed it before
- *    another process removed it does, and assert it stays removed.
+ *    one, and assert each moves the bytes again, which still read as no record.
+ *    Remove the file and signal it, as a start that listed it before another
+ *    process removed it does, and assert it stays removed.
  * 2. Signal readable records starting at zero, nine and two finite values whose
  *    binary64 successor cannot be obtained by adding one. Each of two requests
  *    must move bytes and preserve readable finite signal/project evidence. Then

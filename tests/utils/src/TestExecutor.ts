@@ -144,9 +144,10 @@ export namespace TestExecutor {
    * Files are selected before any runs. Each must export a callable named after
    * its basename. An import, registration or test failure, or a worker that
    * ends early, fails only that file; all others still execute. An end that
-   * another file can have caused fails the run instead, and the file runs again. A file's output
-   * and nested causes are printed together when it settles. A case may skip, by
-   * returning `false`, only where the population expects it to.
+   * another file can have caused fails the run instead, and the file runs
+   * again. A file's output and nested causes are printed together when it
+   * settles. A case may skip, by returning `false`, only where the population
+   * expects it to.
    *
    * @param props One package's trees, or those of several packages that share
    *   one pool.

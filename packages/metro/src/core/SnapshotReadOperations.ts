@@ -121,8 +121,8 @@ export interface SnapshotReadOperations {
   readdirSync: (directory: string) => string[];
 
   /**
-   * Block for the given milliseconds before the next attempt, so a compaction in
-   * another process can finish.
+   * Block for the given milliseconds before the next attempt, so a compaction
+   * in another process can finish.
    *
    * @evidence contracts/common.md#principled-implementation
    *   The reader is synchronous, so its wait blocks the thread as well.

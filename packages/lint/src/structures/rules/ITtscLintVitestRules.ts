@@ -147,15 +147,16 @@ export interface ITtscLintVitestRules {
   "vitest/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty Vitest test and `describe` titles. A title that a template
-   * or a concatenation with a text completes at run time passes. A variable, a
-   * property, a call and a concatenation without a text are reported.
+   * Require non-empty Vitest test and `describe` titles. A title that a
+   * template or a concatenation with a text completes at run time passes. A
+   * variable, a property, a call and a concatenation without a text are
+   * reported.
    *
    * A title may not start or end with a space, nor start with the name of its
    * function, as in `test("test a", f)`.
    *
-   * Unlike upstream, a text inside parentheses counts, as in
-   * `a + ("b" + c)`, because grouping does not remove it.
+   * Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`,
+   * because grouping does not remove it.
    *
    * Empty titles produce unreadable failure output and break filter-by-name
    * flags.

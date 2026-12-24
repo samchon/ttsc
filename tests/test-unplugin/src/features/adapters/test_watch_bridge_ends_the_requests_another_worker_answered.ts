@@ -4,8 +4,8 @@ import { createSignalProject } from "../../internal/createSignalProject";
 import { openSignalHost } from "../../internal/openSignalHost";
 
 /**
- * Verifies one worker's delivery ends the requests of another worker of the same
- * pool, and only an answer to the change itself does.
+ * Verifies one worker's delivery ends the requests of another worker of the
+ * same pool, and only an answer to the change itself does.
  *
  * Pooled workers hold the same modules and share their signals, but not their
  * memory. A worker that waited for a delivery of its own would run a finished

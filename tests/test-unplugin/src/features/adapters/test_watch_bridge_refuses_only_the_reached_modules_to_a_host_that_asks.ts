@@ -6,8 +6,9 @@ import { createSignalProject } from "../../internal/createSignalProject";
 import { openSignalHost } from "../../internal/openSignalHost";
 
 /**
- * Verifies a host that asks before it serves a cached module gets one signal for
- * its build and a refusal for the reached modules alone (samchon/ttsc#2669).
+ * Verifies a host that asks before it serves a cached module gets one signal
+ * for its build and a refusal for the reached modules alone
+ * (samchon/ttsc#2669).
  *
  * Such a host watches one file for the whole project. If every module were
  * refused after it moved, one edit would still run all of them.
@@ -20,8 +21,8 @@ import { openSignalHost } from "../../internal/openSignalHost";
  * 3. Edit an input nothing reads, and let the host drop each module that is asked
  *    for: assert that the next one takes over, and that a dropped module is
  *    refused when it returns.
- * 4. Fail a build, delete the signals, and let the last module leave: assert that a
- *    failure is not repeated and that one more build answers the rest.
+ * 4. Fail a build, delete the signals, and let the last module leave: assert that
+ *    a failure is not repeated and that one more build answers the rest.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge and its signal file run over a temporary project, and every refusal is the bridge's own answer.
  * @evidence contracts/testing.md#independent-expectations Each refusal follows from the import relations of the project and from which modules the host was served since the change.

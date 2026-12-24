@@ -35,12 +35,12 @@ import { createGraphProject } from "../../internal/transform-project-cache/creat
  *    a file, and compile after each step. Restate the record without a config
  *    that only routed a restored module, before and after that config changed.
  *    Restate it without the list of its globals, with a signal that names no
- *    module, and with a matcher that throws. Assert which signals moved in
- *    each step.
+ *    module, and with a matcher that throws. Assert which signals moved in each
+ *    step.
  * 4. Let a start tell all modules, take the edit back and deliver one module from
- *    the kept generation. Assert that the record no longer counts them as
- *    told, that only a difference no start told lists the signals, and that a
- *    module deleted while nothing ran loses its signal without a listing
+ *    the kept generation. Assert that the record no longer counts them as told,
+ *    that only a difference no start told lists the signals, and that a module
+ *    deleted while nothing ran loses its signal without a listing
  *    (samchon/ttsc#2852). Delete the project's config, and assert that a start
  *    removes the record with every signal.
  *

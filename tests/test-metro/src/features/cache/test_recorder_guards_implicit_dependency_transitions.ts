@@ -10,8 +10,8 @@ import { assertRecorderGuardsImplicitDependencyTransitions } from "../../interna
  *
  * 1. Match ancestor config candidates against a prepared run baseline.
  * 2. Replace a directory link and restore it, then swap targets between aliases.
- * 3. Capture a temporarily unavailable nearer config, and change one field of a key
- *    baseline at a time.
+ * 3. Capture a temporarily unavailable nearer config, and change one field of a
+ *    key baseline at a time.
  * 4. Assert exact taint, input retention, stable controls and epoch/key changes.
  *
  * @evidence contracts/testing.md#behavioral-verification Authored recorder and fingerprint operations preserve unchanged ancestor-config coverage, reject A-to-B-to-A topology reuse, separate swapped lexical aliases, freeze config-selection evidence and retain inputs when a key baseline is malformed or belongs to another run.

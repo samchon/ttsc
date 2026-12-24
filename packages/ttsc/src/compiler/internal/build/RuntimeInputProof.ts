@@ -135,9 +135,9 @@ export namespace RuntimeInputProof {
    * codec. Descriptor resolution can declare directories as presence inputs;
    * those are distinct from compiler source reads and directory enumeration.
    * Native identity and metadata bracket existing inputs; a directory is
-   * bracketed by its identity alone, since the entries it holds are not observed
-   * (`HostInputMetadataSignatures.identity`). An absent lexical entry needs one
-   * lstat. A link still needs its target checked separately.
+   * bracketed by its identity alone, since the entries it holds are not
+   * observed (`HostInputMetadataSignatures.identity`). An absent lexical entry
+   * needs one lstat. A link still needs its target checked separately.
    *
    * @evidence contracts/common.md#principled-implementation Raw file bytes and the existing ttsc:host-input:directory domain marker reproduce the descriptor/native host-input contract, with physical identity and the metadata that witnesses the observed fact checked before and after.
    * @evidence contracts/common.md#clear-and-simple-design One observer supplies the same declared-host codec to input capture and retained-result admission, independently of compiler text and enumeration predicates.

@@ -17,7 +17,8 @@ import { authorMemberLinks } from "../../internal/authorMemberLinks";
  *    that holds the same package in the package's own folder: only the second
  *    is told. The topology hears what the first holds.
  * 3. Create the package's directory in the nearer one, then put another in its
- *    place: each is told once as an arrival, not as a move (samchon/ttsc#2515).
+ *    place: each is told once as an arrival, not as a move
+ *    (samchon/ttsc#2515).
  * 4. Move the link, and replace the whole directory that holds it
  *    (samchon/ttsc#2516): each is told as a move.
  *

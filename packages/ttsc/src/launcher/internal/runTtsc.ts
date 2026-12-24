@@ -49,8 +49,8 @@ import { runWatch } from "./watch/runWatch";
  * @param argv - Command-line arguments (defaults to `process.argv.slice(2)`).
  * @param host - Streams of the reports, and the environment and directories the
  *   `cache`, `clean` and `prepare` commands read; those of the process by
- *   default. A build always reads the process's environment, and a watch reports
- *   its cycles to the process.
+ *   default. A build always reads the process's environment, and a watch
+ *   reports its cycles to the process.
  * @returns The selected lane's status, or `2` for an error caught by this
  *   entry.
  * @evidence contracts/common.md#principled-implementation Command and schema identities select the declared build, check, edit and cache lanes; emit tri-state and ordered passthrough values preserve compiler authority. Cleanup prevalidates the complete target population and protected physical identities before removals, without atomic replacement or rollback guarantees.

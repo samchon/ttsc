@@ -11,11 +11,11 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * The bundler or Metro process of a measure, which loads one variant's adapter.
  *
  * Node runs this module by removing its types alone, without the harness's
- * loader, which would otherwise run inside the measured process and its workers.
- * So it declares no namespace and imports only types and packages.
+ * loader, which would otherwise run inside the measured process and its
+ * workers. So it declares no namespace and imports only types and packages.
  *
- * It works in the current directory, says `IDLE` when it has nothing left to do,
- * and ends with a line `RESULT` that holds its times.
+ * It works in the current directory, says `IDLE` when it has nothing left to
+ * do, and ends with a line `RESULT` that holds its times.
  */
 export class TtscBenchmarkPerformanceReleaseHost {
   /** Bundlers that the comparison builds with. */

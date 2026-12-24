@@ -28,10 +28,10 @@ import { waitPastFileTimeSlack } from "./waitPastFileTimeSlack";
  * A whole watch whose surroundings the test authors.
  *
  * The loop, the topology, its port and the workspace watch are the real ones.
- * File events, builds, signals, the wait of a batch and the parent's channel are
- * supplied, so every order they can arrive in is authored. A step ends when the
- * watch answers the parent's settle request, which also says how many builds
- * there were.
+ * File events, builds, signals, the wait of a batch and the parent's channel
+ * are supplied, so every order they can arrive in is authored. A step ends when
+ * the watch answers the parent's settle request, which also says how many
+ * builds there were.
  */
 export namespace AuthoredWatchLoop {
   /** One opened watch. */

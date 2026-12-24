@@ -45,8 +45,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    member, as its edit, and the second throw, with nothing waiting, lists
  *    nothing. Create a source while the first build runs, then fail that build
  *    and the listing after it, twice, and edit a source below the root: assert
- *    the creation waits, starts one build after the first failure and none after
- *    the second, and the edit starts one (samchon/ttsc#2304).
+ *    the creation waits, starts one build after the first failure and none
+ *    after the second, and the edit starts one (samchon/ttsc#2304).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects with recorded watchers; listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which project a report covers (the root), when each build began relative to each write, and which file appeared without an event, so listing counts, rebuilds and the heard edit are authored from the issue's contract.

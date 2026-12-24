@@ -11,14 +11,15 @@ import { routeLinuxWatchHelperLine } from "../../../../../packages/unplugin/src/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies the Linux observer claims coverage only of directories it could read.
+ * Verifies the Linux observer claims coverage only of directories it could
+ * read.
  *
  * An acknowledged watch says nothing about the children of a directory whose
  * listing failed, and a failed inspection is not a deletion. A claim made from
  * either would leave a later edit unreported.
  *
- * 1. Open a tree whose listing succeeds, fails at the root or fails at a child, and
- *    require readiness and the exact watches of what was read.
+ * 1. Open a tree whose listing succeeds, fails at the root or fails at a child,
+ *    and require readiness and the exact watches of what was read.
  * 2. After readiness, refuse the listing of a widened subtree, the inspection of a
  *    renamed, lost or tracked directory, and require withdrawn coverage. A real
  *    deletion retires its watches without an error (samchon/ttsc#2367).

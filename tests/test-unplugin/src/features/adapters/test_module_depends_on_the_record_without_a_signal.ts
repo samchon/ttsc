@@ -15,7 +15,8 @@ import { createSignalProject } from "../../internal/createSignalProject";
  * 1. Put a folder in the signal's place and register a module: assert that the
  *    host is handed the record.
  * 2. Move a signal that does not exist and the folder: assert that the first moves
- *    nothing and the second is refused. Ask which record each signal belongs to.
+ *    nothing and the second is refused. Ask which record each signal belongs
+ *    to.
  *
  * @evidence contracts/testing.md#behavioral-verification The real registration and signal functions meet a folder where the signal belongs.
  * @evidence contracts/testing.md#independent-expectations The record is the file every module depended on before there were signals.

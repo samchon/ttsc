@@ -108,9 +108,9 @@ export namespace PluginDescriptorInputRecorder {
   }
 
   /**
-   * Record a file the evaluation loads outside a resolution. One that was loaded
-   * before this call names the earliest moment `since` when that can have been,
-   * in milliseconds of the system clock.
+   * Record a file the evaluation loads outside a resolution. One that was
+   * loaded before this call names the earliest moment `since` when that can
+   * have been, in milliseconds of the system clock.
    *
    * @evidence contracts/common.md#principled-implementation A file loaded without a resolution decides the evaluation as much as a resolved module does.
    * @evidence contracts/common.md#clear-and-simple-design One recorder call and one report.

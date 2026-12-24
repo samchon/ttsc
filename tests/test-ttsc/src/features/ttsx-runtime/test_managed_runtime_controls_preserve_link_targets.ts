@@ -14,8 +14,8 @@ import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/
  * Verifies that managed runtime control files stay within the qualified run.
  *
  * 1. Refuse a linked hint store, then publish a prebuild manifest on the ordinary
- *    store. Preserve outside bytes behind both hard-linked and symbolic manifest
- *    names.
+ *    store. Preserve outside bytes behind both hard-linked and symbolic
+ *    manifest names.
  * 2. Refresh an owner record without changing another hard link to the old inode,
  *    and publish none into a run that stopped qualifying meanwhile.
  * 3. Claim an inherited run beside its running owner, beside one that ended and

@@ -22,8 +22,8 @@ const RESOLVE_FAIL = /could not resolve the ttscgraph binary/u;
  * 2. Reach a real native configuration failure through the installation's viewer
  *    and loader.
  * 3. Require the actionable missing-binary diagnostic from the installation
- *    without its platform package. That installation also lacks the packages only
- *    the MCP server loads, so no command here may load them
+ *    without its platform package. That installation also lacks the packages
+ *    only the MCP server loads, so no command here may load them
  *    (samchon/ttsc#2691).
  *
  * @evidence contracts/testing.md#behavioral-verification The installation's dump produces NativeTargetControl from an unrelated cwd, the missing installation returns status one with the resolution error, and an absolute override through the missing installation produces NativeOverrideControl. The installation's viewer and loadGraph reach a genuine invalid-config failure; the missing installation's viewer and loadGraph retain the owned resolution error.

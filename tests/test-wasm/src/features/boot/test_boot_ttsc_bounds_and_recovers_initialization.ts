@@ -36,7 +36,8 @@ function signal(): { promise: Promise<void>; resolve: () => void } {
  * 3. Join and cancel a shared same-key fetch and retry it, and cancel a
  *    different-URL pre-runtime boot and retry after its predecessor.
  * 4. Abort during Go readiness and prove queued and later boots are terminal. Fire
- *    stale Ready and Failed signals and prove no replacement bridge is exposed.
+ *    stale Ready and Failed signals and prove no replacement bridge is
+ *    exposed.
  *
  * @evidence contracts/testing.md#behavioral-verification bootTtsc releases canceled pre-runtime cache and queue entries, forwards fetch cancellation, and terminally rejects a started runtime rather than exposing a replacement bridge. Exact promise identity, cause, callback absence and run count detect poisoned retries or stale readiness.
  * @evidence contracts/testing.md#independent-expectations The caller cancellation contract permits retry only before go.run; after it starts the Worker must be replaced. Authored cause objects, expected error code, one runtime invocation and absent Ready/Failed slots are independent state oracles, not results copied from bootTtsc.

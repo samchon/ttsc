@@ -52,9 +52,9 @@ type Row = {
  *    not count, a deferred input and a proven input do not.
  * 2. When a second load is needed anyway, a report or a plugin that differs in any
  *    one part starts over, and one that lists the same in another order does
- *    not. A reload file edited after the second report starts over too, and
- *    so does an input that moved during the second load (samchon/ttsc#2883).
- *    One that no load proves is accepted while it stands.
+ *    not. A reload file edited after the second report starts over too, and so
+ *    does an input that moved during the second load (samchon/ttsc#2883). One
+ *    that no load proves is accepted while it stands.
  * 3. A config the caller named in another folder is judged from that folder, in
  *    the first attempt and in a later one. A config nobody named that is
  *    missing, or lacks its base, starts without plugins and hands over the

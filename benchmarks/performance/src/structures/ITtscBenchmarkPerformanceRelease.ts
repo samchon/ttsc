@@ -74,8 +74,8 @@ export namespace ITtscBenchmarkPerformanceRelease {
 
     /**
      * Largest resident memory of the process and its descendants, in MiB. It is
-     * undefined for a command that ran without observation, or that ended before
-     * its memory was read.
+     * undefined for a command that ran without observation, or that ended
+     * before its memory was read.
      */
     peak: number | undefined;
 

@@ -25,8 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    project: a second question, the same plan file. Let a new project join:
  *    another plan file.
  * 2. Emit the entry alone and let a sibling's source join it. Break the host, and
- *    have no private place: one one-shot build over a fresh listing, and no plan
- *    file left.
+ *    have no private place: one one-shot build over a fresh listing, and no
+ *    plan file left.
  * 3. Break a package: its error stands while the Program holds it, and the emit
  *    succeeds once its source left (samchon/ttsc#2510). A watch that refuses a
  *    registration is not listed for.

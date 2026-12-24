@@ -32,7 +32,8 @@ interface Edges {
  *
  * 1. Refuse or move one fact after another while a build is published, then none.
  *    Ask for another request's build, for a build whose input moved, without a
- *    name and without a store: each builds, and only the moved one is replaced.
+ *    name and without a store: each builds, and only the moved one is
+ *    replaced.
  * 2. Rewrite the outputs between two reads of a deferred publication, and let one
  *    fail: both report it, finish and free the request.
  * 3. Follow the order in which moved inputs are asked first.

@@ -284,8 +284,8 @@ export namespace PluginBuildEnvironmentWitness {
    * Two states that differ in nothing but the change time keep the older one.
    * It holds no more, so the combination is as unproved as a refused one, but
    * {@link renew} can still settle it by the content. Which one is older is read
-   * from the change times, so this assumes a clock that was not set back between
-   * the two observations.
+   * from the change times, so this assumes a clock that was not set back
+   * between the two observations.
    *
    * @evidence contracts/common.md#principled-implementation New observations extend the caller's proof. Conflicting or refused observations leave proof of the combined reading unavailable; a moved change time alone leaves the state a later reading of the content is compared with.
    * @evidence contracts/common.md#clear-and-simple-design The witness owner interprets the refusal sentinel when composing readings.

@@ -72,7 +72,9 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   public async first(): Promise<number> {
     await this.until("first build", () => this.builds.length > 0);
     if (this.text.includes("error TS") || this.text.includes("build failed"))
-      throw new Error(`the first watch build failed\n${this.text.slice(-3000)}`);
+      throw new Error(
+        `the first watch build failed\n${this.text.slice(-3000)}`,
+      );
     return this.builds[0]! - this.started;
   }
 

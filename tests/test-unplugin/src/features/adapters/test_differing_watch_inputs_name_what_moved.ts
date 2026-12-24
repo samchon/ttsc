@@ -7,8 +7,8 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies which inputs differ between two generations of a project, by name and
- * not by place.
+ * Verifies which inputs differ between two generations of a project, by name
+ * and not by place.
  *
  * The bridge runs the modules that read a differing input. One named too many
  * runs a module for nothing, and one left out keeps an old result.

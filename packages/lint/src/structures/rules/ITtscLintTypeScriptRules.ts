@@ -102,8 +102,8 @@ export interface ITtscLintTypeScriptRules {
    * the setter's side effects cannot be reproduced by a field — and when the
    * getter has `override`, because a field cannot override an accessor.
    *
-   * Unlike upstream, a negative number (`-1`) counts as a literal, because it has
-   * a literal type as well.
+   * Unlike upstream, a negative number (`-1`) counts as a literal, because it
+   * has a literal type as well.
    *
    * @reference https://typescript-eslint.io/rules/class-literal-property-style
    */
@@ -173,11 +173,12 @@ export interface ITtscLintTypeScriptRules {
    * accepted. So is one with import attributes that holds only types, because a
    * type import may not have them.
    *
-   * The rule does not read the compiler options, so two forms pass that upstream
-   * decides by them. The type of a decorated signature counts as a value, where
-   * upstream skips every import of a file that emits decorator metadata. In a
-   * file with JSX, an import that may be the JSX factory passes: `React`, a name
-   * without a written use, or one that qualifies a type, as `h` in `h.JSX`.
+   * The rule does not read the compiler options, so two forms pass that
+   * upstream decides by them. The type of a decorated signature counts as a
+   * value, where upstream skips every import of a file that emits decorator
+   * metadata. In a file with JSX, an import that may be the JSX factory passes:
+   * `React`, a name without a written use, or one that qualifies a type, as `h`
+   * in `h.JSX`.
    *
    * @reference https://typescript-eslint.io/rules/consistent-type-imports
    */
@@ -260,8 +261,9 @@ export interface ITtscLintTypeScriptRules {
    * plain functions are clearer than `class Util { static foo() {} }` — the
    * class adds indirection without providing instance behavior.
    *
-   * A class that extends another one is accepted. Unlike upstream, so is one that
-   * `implements` an interface, because its instances stand for that interface.
+   * A class that extends another one is accepted. Unlike upstream, so is one
+   * that `implements` an interface, because its instances stand for that
+   * interface.
    *
    * @reference https://typescript-eslint.io/rules/no-extraneous-class
    */

@@ -6,11 +6,11 @@ import { isWatchLimit } from "./isWatchLimit";
  * Missing watchers are created first and the ones no longer desired are closed
  * afterwards, so a change of coverage leaves no gap. A creation that fails
  * keeps an obsolete watcher only while that one hears the place left without
- * its own, which `covers` tells. Every other obsolete watcher is closed whatever
- * failed, or one directory that never opens would keep them all for the
- * session. This ordering alone does not prove native coverage during backend
- * failure. A watcher that later errors removes itself and reports through
- * `onError`.
+ * its own, which `covers` tells. Every other obsolete watcher is closed
+ * whatever failed, or one directory that never opens would keep them all for
+ * the session. This ordering alone does not prove native coverage during
+ * backend failure. A watcher that later errors removes itself and reports
+ * through `onError`.
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A

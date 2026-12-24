@@ -98,7 +98,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       );
     const installed = (name: string): string =>
       `${name}@${TtscBenchmarkPerformancePackage.readRequiredVersion(
-        path.join(repository, "packages/ttsc/node_modules", name, "package.json"),
+        path.join(
+          repository,
+          "packages/ttsc/node_modules",
+          name,
+          "package.json",
+        ),
       )}`;
     for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
       const directory: string = path.join(this.root, variant);
@@ -115,10 +120,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ]
         .map((spec) => this.shell.quote(spec.replaceAll("\\", "/")))
         .join(" ");
-      this.shell.shell(
-        `npm install --no-audit --no-fund ${specs}`,
-        directory,
-      );
+      this.shell.shell(`npm install --no-audit --no-fund ${specs}`, directory);
       for (const name of ["tmp", "go", "gotmp"])
         fs.mkdirSync(path.join(this.state(variant), name), { recursive: true });
       for (const kind of ["plain", "strip", "lint"] as const)
@@ -289,7 +291,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         `${variant} ${kind} ${arguments_.join(" ")} ended with ${status}\n` +
           `${stdout.slice(-3000)}\n${stderr.slice(-5000)}`,
       );
-    return { wall, peak, stdout, ...(kept === undefined ? {} : { idle: kept }) };
+    return {
+      wall,
+      peak,
+      stdout,
+      ...(kept === undefined ? {} : { idle: kept }),
+    };
   }
 
   /**
@@ -328,7 +335,10 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     write("package.json", { name: kind, private: true, version: "0.0.0" });
     const { compilerOptions } = TtscBenchmarkPerformancePackage.parseJsonRecord(
       fs.readFileSync(
-        path.join(TtscBenchmarkConstant.REPOSITORY_ROOT, "config/tsconfig.json"),
+        path.join(
+          TtscBenchmarkConstant.REPOSITORY_ROOT,
+          "config/tsconfig.json",
+        ),
         "utf8",
       ),
       "config/tsconfig.json",

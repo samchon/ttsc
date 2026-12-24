@@ -4,8 +4,8 @@ import fs from "node:fs";
 import type { HostWatchBridge } from "../../../../packages/unplugin/src/core/bridge/HostWatchBridge";
 import { openHostWatchBridge } from "../../../../packages/unplugin/src/core/bridge/openHostWatchBridge";
 import { registerProjectRecord } from "../../../../packages/unplugin/src/core/bridge/registerProjectRecord";
-import type { createSignalProject } from "./createSignalProject";
 import { createScriptedTimers } from "./createScriptedTimers";
+import type { createSignalProject } from "./createSignalProject";
 
 type Project = ReturnType<typeof createSignalProject>;
 type Module = Project["modules"][number];

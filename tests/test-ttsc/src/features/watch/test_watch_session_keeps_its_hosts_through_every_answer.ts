@@ -167,7 +167,11 @@ async function asksWhoeverHoldsAText(): Promise<void> {
     assert.equal((await ask(b))[1].length, 1, "nor is one before a new load");
 
     watch.answer("lint", new Error("pipe closed"));
-    assert.deepEqual(await ask(c), [false, [byLint]], "a failure tells nothing");
+    assert.deepEqual(
+      await ask(c),
+      [false, [byLint]],
+      "a failure tells nothing",
+    );
   } finally {
     await watch.session.close().catch(() => {});
   }

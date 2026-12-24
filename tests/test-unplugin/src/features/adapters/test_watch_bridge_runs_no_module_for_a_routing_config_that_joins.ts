@@ -9,8 +9,8 @@ import { createSignalProject } from "../../internal/createSignalProject";
 import { openSignalHost } from "../../internal/openSignalHost";
 
 /**
- * Verifies the routing config of a folder runs no delivered module when it joins
- * the inputs with the first module of that folder.
+ * Verifies the routing config of a folder runs no delivered module when it
+ * joins the inputs with the first module of that folder.
  *
  * Which project a file belongs to is asked folder by folder, while a build
  * runs. Taken for a change, each new folder would run every module delivered so

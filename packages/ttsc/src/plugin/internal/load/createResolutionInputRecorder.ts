@@ -10,7 +10,6 @@ import { RESOLUTION_INPUT_RECORDER_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH
  *
  * @param options Another clock than the system's for the stamps of the inputs,
  *   in nanoseconds.
- *
  * @evidence contracts/common.md#principled-implementation Every caller receives the ledger of the one shared recorder, whose searches follow the resolver's order and stop where it stops.
  * @evidence contracts/common.md#clear-and-simple-design A typed adapter over the recorder's own factory; callers supply only the resolutions they bracket.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The adapter adds no candidate, extension or resolver rule and replaces no resolver method.
@@ -75,9 +74,9 @@ export namespace createResolutionInputRecorder {
     ): void;
 
     /**
-     * Record a file loaded outside a resolution, with its package scope. `since`
-     * is the earliest moment it can have been loaded, in milliseconds of the
-     * system clock, when that was before this call.
+     * Record a file loaded outside a resolution, with its package scope.
+     * `since` is the earliest moment it can have been loaded, in milliseconds
+     * of the system clock, when that was before this call.
      */
     recordFile(file: string, since?: number): void;
 

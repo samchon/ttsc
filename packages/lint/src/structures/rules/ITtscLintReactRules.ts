@@ -155,16 +155,16 @@ export interface ITtscLintReactRules {
    * Reject `key={index}` patterns inside JSX lists — array index keys reorder
    * incorrectly on insertion.
    *
-   * A key built from the index is reported too: a template, an operation such as
-   * `index + 1`, `String(index)` or `index.toString()`. The rule knows the index
-   * that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`, `every`,
-   * `some`, `reduce`, `reduceRight`, `Children.map` and `Children.forEach` hand
-   * to a callback, at any depth inside it. It reads the `key` of
-   * `React.createElement` and `React.cloneElement` as well.
+   * A key built from the index is reported too: a template, an operation such
+   * as `index + 1`, `String(index)` or `index.toString()`. The rule knows the
+   * index that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`,
+   * `every`, `some`, `reduce`, `reduceRight`, `Children.map` and
+   * `Children.forEach` hand to a callback, at any depth inside it. It reads the
+   * `key` of `React.createElement` and `React.cloneElement` as well.
    *
-   * Upstream compares spellings, while this rule asks what a name stands for. So
-   * it also reports `index!`, `index as number`, a quoted `"key"` and the two
-   * functions in a variable, and leaves alone a parameter that shadows the
+   * Upstream compares spellings, while this rule asks what a name stands for.
+   * So it also reports `index!`, `index as number`, a quoted `"key"` and the
+   * two functions in a variable, and leaves alone a parameter that shadows the
    * index.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md

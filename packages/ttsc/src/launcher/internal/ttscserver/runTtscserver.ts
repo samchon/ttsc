@@ -516,10 +516,7 @@ function selectLSPCompiler(
 
 type LoadedHostInputs = Pick<
   ReturnType<typeof loadProjectPlugins>,
-  | "deferredHostInputs"
-  | "hostInputHashes"
-  | "hostInputRealpaths"
-  | "hostInputs"
+  "deferredHostInputs" | "hostInputHashes" | "hostInputRealpaths" | "hostInputs"
 >;
 
 /**

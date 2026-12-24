@@ -38,8 +38,8 @@ import { scheduleWatchBuild } from "./scheduleWatchBuild";
  * @param options The parsed command line.
  * @param checkOnly Whether no build of this watch may write output.
  * @param buildFile Build the one named file, for a watch of a single file.
- * @param edges The watchers, build owners, signals, process and timer this watch
- *   works through; the real ones by default.
+ * @param edges The watchers, build owners, signals, process and timer this
+ *   watch works through; the real ones by default.
  * @returns The status known so far, which is a failure only when nothing could
  *   be started.
  * @evidence contracts/common.md#principled-implementation A cycle's report stands only at the membership revision it began with, and everything heard meanwhile requests the next cycle; the marker follows the registration of the cycle's inputs.

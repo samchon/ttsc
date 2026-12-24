@@ -13,8 +13,8 @@ import { openSignalHost } from "../../internal/openSignalHost";
  * 1. Edit the declaration all modules read, with one host: assert that the
  *    project's signal alone moves, also on a retry, and that the modules' own
  *    move once the running build has served them.
- * 2. Edit it with two workers: assert that an answer from before the project's move
- *    ends no request of the other, and a later one does.
+ * 2. Edit it with two workers: assert that an answer from before the project's
+ *    move ends no request of the other, and a later one does.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge and signal files run over a temporary project. Every assertion reads the files a host would watch.
  * @evidence contracts/testing.md#independent-expectations All modules read the declaration, so all must run, and the order of the case's deliveries states which of them are too old.

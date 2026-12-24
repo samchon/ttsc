@@ -317,7 +317,10 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       complete: true,
       lines: ["row\n"],
     });
-    const partial = await evaluate(kind, { complete: false, load: () => clean });
+    const partial = await evaluate(kind, {
+      complete: false,
+      load: () => clean,
+    });
     assert.deepEqual(partial.payload.observation, {
       complete: false,
       lines: ["row\n"],

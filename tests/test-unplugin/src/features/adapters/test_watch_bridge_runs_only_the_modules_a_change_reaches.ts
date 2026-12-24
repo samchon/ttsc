@@ -8,8 +8,8 @@ import { createSignalProject } from "../../internal/createSignalProject";
 import { openSignalHost } from "../../internal/openSignalHost";
 
 /**
- * Verifies which signals a watch bridge moves for a change, and when, for a host
- * that watches one signal per module (samchon/ttsc#2669).
+ * Verifies which signals a watch bridge moves for a change, and when, for a
+ * host that watches one signal per module (samchon/ttsc#2669).
  *
  * All modules of a project shared one file, so one edit ran all of them. The
  * delivery wrote that file while the host was still building, so it ran them

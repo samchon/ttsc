@@ -783,7 +783,9 @@ export class ResidentCheckWatchSession {
       const entry = this.textHosts.get(host);
       if (entry === undefined) return false;
       const next = this.pendingChanges.get(entry);
-      return next?.invalidate !== true && next?.changed?.includes(file) !== true;
+      return (
+        next?.invalidate !== true && next?.changed?.includes(file) !== true
+      );
     });
     const answers = await Promise.all(
       asked.map((host) =>

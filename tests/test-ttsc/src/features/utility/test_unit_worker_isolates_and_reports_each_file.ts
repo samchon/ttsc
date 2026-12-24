@@ -21,8 +21,8 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    it returned, and read them in the next. Let a case leave a deed for after
  *    its report, while the next file runs and after the last one, and require
  *    its own name, file and stack on the report.
- * 4. End the work by command, end the pipe as POSIX and as Windows do, and fail
- *    it in another way.
+ * 4. End the work by command, end the pipe as POSIX and as Windows do, and fail it
+ *    in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state and the trace, and reads what arrives there. A real record of refusals, of the case's own, tells whose each deed is.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.

@@ -21,9 +21,9 @@ import {
  * that leaves its native session behind keeps a compiler in memory after the
  * editor closed.
  *
- * 1. Shake hands, list the tool and send an escape over supplied streams. Ask about
- *    a declaration of the shared contract twice. End the input: the native
- *    session is asked to end and joined.
+ * 1. Shake hands, list the tool and send an escape over supplied streams. Ask
+ *    about a declaration of the shared contract twice. End the input: the
+ *    native session is asked to end and joined.
  * 2. Repeat with a session that ends by a signal, one whose process dies under
  *    every other question or every one, one that refuses the project and an
  *    installation without a producer.

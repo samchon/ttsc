@@ -90,8 +90,8 @@ export namespace UnitWorkerPool {
   }
 
   /**
-   * Tells the pool that a worker settled the file it was given, or that the unit
-   * guard refused a deed.
+   * Tells the pool that a worker settled the file it was given, or that the
+   * unit guard refused a deed.
    *
    * `by` names the file and case that caused the deed, which need not be the
    * running ones. It is absent where nothing tells the case. `stack` shows the

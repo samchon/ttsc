@@ -24,9 +24,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    once.
  * 2. Close a watch and let its unread events finish the burst. The open watch is
  *    told, the closed one hears nothing, and its handle closes after the read.
- *    Refuse a registration for lack of watches while a closed handle still holds
- *    one. The handle is released, the registration succeeds and a possible loss
- *    is told. A refusal with nothing to release, or for another reason, throws.
+ *    Refuse a registration for lack of watches while a closed handle still
+ *    holds one. The handle is released, the registration succeeds and a
+ *    possible loss is told. A refusal with nothing to release, or for another
+ *    reason, throws.
  * 3. Take the thread's watch of each platform: Linux counts all its watches
  *    together, and the others use the system's own watch as it is.
  * 4. Edit a member of a watched project without any event of its own while other

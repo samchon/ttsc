@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    creation precedes ancestor closure.
  * 2. Replace two watchers by two others in a system that grants two, and assert
  *    both open without a report.
- * 3. Desire three in a system that grants one and assert one report that names
- *    the system's limit under the refusal's own code, and no further attempt.
+ * 3. Desire three in a system that grants one and assert one report that names the
+ *    system's limit under the refusal's own code, and no further attempt.
  * 4. Reject the descendant root and assert retry selection falls back upward.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls syncWatchers with a fake watcher map and a creator that throws or succeeds, and compares the order of creations and closures, the live keys, the reports and the result; then calls projectInputAvailableWatchDirectory with a rejected descendant and asserts it returns the existing parent.

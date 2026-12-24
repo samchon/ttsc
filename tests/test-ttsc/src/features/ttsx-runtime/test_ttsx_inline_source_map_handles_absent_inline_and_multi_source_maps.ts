@@ -25,8 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    encoding and for whichever source it serves.
  * 2. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs. Replace
- *    that map under the same text with ones whose sources are URLs, then with an
- *    index map, and at last the text under the same map.
+ *    that map under the same text with ones whose sources are URLs, then with
+ *    an index map, and at last the text under the same map.
  * 3. Assert a template that ends like a trailer is returned unchanged. Put
  *    comments behind the trailer: it is rewritten all the same.
  *

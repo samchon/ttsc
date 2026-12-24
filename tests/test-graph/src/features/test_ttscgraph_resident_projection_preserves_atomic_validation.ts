@@ -15,10 +15,10 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  * validation identical for immutable and mutable consumers.
  *
  * 1. Start from one valid committed population of a configuration, a metadata and
- *    a source shard, break each rule a delta must keep, and compare the
- *    reason. Contradict a shard the delta does not touch: own its node, source
- *    or config, or drop a node its edge still names (samchon/ttsc#2217). Throw
- *    an original cancellation or projection error after validation.
+ *    a source shard, break each rule a delta must keep, and compare the reason.
+ *    Contradict a shard the delta does not touch: own its node, source or
+ *    config, or drop a node its edge still names (samchon/ttsc#2217). Throw an
+ *    original cancellation or projection error after validation.
  * 2. Apply a valid successor of the same base after each refusal and require the
  *    old model and base coordinates to remain intact.
  * 3. Leave out the manifest and the universe, and require the generation to refuse

@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    past a missing candidate, a package, a manifest imported as JSON, `types:
  *    ["*"]`, an excluded directory and a referenced project.
  * 2. Make one change at a time and replay: the replay names the moved input, or
- *    nothing. Replay an unread manifest edit without the projections: it moves.
+ *    nothing. Replay an unread manifest edit without the projections: it
+ *    moves.
  * 3. Record without `types`, whose type roots the compiler never lists, and with
  *    `--types` restated, which leaves nothing recorded. Add a JavaScript file
  *    without `allowJs`, with an inherited one and with a restated one: only the

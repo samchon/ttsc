@@ -18,8 +18,8 @@ import { createCachedDeliveryUnitFixture } from "../../internal/transform-projec
  * instead of adopting output lowered for the publisher's value.
  *
  * 1. Publish a compile whose envelope recorded the variable as `production`.
- * 2. Claim it under `test` and assert the worker gets the lock to compile. Claim it
- *    under `production` and assert it adopts the publication.
+ * 2. Claim it under `test` and assert the worker gets the lock to compile. Claim
+ *    it under `production` and assert it adopts the publication.
  * 3. Publish a compile that read nothing and assert any environment adopts it.
  * 4. Admit the adopted envelope as a generation, the proof capture applies to
  *    every adoption, under both values and assert only the recorded one

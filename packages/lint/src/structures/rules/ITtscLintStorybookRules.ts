@@ -54,8 +54,8 @@ export interface ITtscLintStorybookRules {
 
   /**
    * Require a default export unless the source imports `storiesOf` from a
-   * Storybook package or has a CSF4 meta call. Unlike upstream, a `storiesOf` of
-   * another module is not the Storybook builder and exempts nothing.
+   * Storybook package or has a CSF4 meta call. Unlike upstream, a `storiesOf`
+   * of another module is not the Storybook builder and exempts nothing.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/default-exports.md
    */
@@ -163,7 +163,8 @@ export interface ITtscLintStorybookRules {
    * letter.
    *
    * Exports with a leading underscore, exports that a story filter leaves out,
-   * and files that import `storiesOf` from a Storybook package are not checked.
+   * and files that import `storiesOf` from a Storybook package are not
+   * checked.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/prefer-pascal-case.md
    */

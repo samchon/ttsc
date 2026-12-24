@@ -17,8 +17,8 @@ import {
  * edits.
  *
  * 1. Initialize the candidate's launcher on an authored TypeScript project.
- * 2. Open the source and check its diagnostic and upstream language queries. Repair
- *    the assignment in the editor and require no findings.
+ * 2. Open the source and check its diagnostic and upstream language queries.
+ *    Repair the assignment in the editor and require no findings.
  * 3. Join shutdown and require a pending notification wait to reject.
  * 4. Require independent exits with open stdin and with EOF before initialize.
  *
