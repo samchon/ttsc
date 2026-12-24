@@ -542,7 +542,8 @@ func jsxNamesSVG(node *shimast.Node) bool {
 }
 
 // jsxImplicitRole returns the role that HTML-AAM gives the element, or "" when
-// it gives none or this table does not hold the element.
+// it gives none, the file does not show the type of an input or this table does
+// not hold the element.
 func jsxImplicitRole(info jsxElementInfo) string {
   switch info.tag {
   case "a", "area":
@@ -599,6 +600,8 @@ func jsxImplicitRole(info jsxElementInfo) string {
       case "color", "date", "datetime-local", "file", "hidden", "month", "password", "time", "week":
         return ""
       }
+    } else if jsxHasAttr(info.attrs, "type") {
+      return ""
     }
     if jsxHasAttr(info.attrs, "list") {
       return "combobox"
@@ -1039,7 +1042,7 @@ func (jsxA11yAriaProptypes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   switch name {
-  case "aria-hidden", "aria-disabled", "aria-expanded", "aria-modal", "aria-multiline", "aria-multiselectable", "aria-readonly", "aria-required", "aria-selected":
+  case "aria-atomic", "aria-busy", "aria-hidden", "aria-disabled", "aria-expanded", "aria-modal", "aria-multiline", "aria-multiselectable", "aria-readonly", "aria-required", "aria-selected":
     if value != "true" && value != "false" {
       ctx.Report(node, name+" must be true or false.")
     }
@@ -1055,7 +1058,29 @@ func (jsxA11yAriaProptypes) Check(ctx *Context, node *shimast.Node) {
     if _, err := strconv.Atoi(value); err != nil {
       ctx.Report(node, name+" must be numeric.")
     }
+  case "aria-dropeffect", "aria-relevant":
+    // These take a list of tokens.
+    if slices.ContainsFunc(strings.Fields(value), func(token string) bool { return !slices.Contains(jsxAriaTokens[name], token) }) {
+      ctx.Report(node, name+" must be of "+strings.Join(jsxAriaTokens[name], ", ")+".")
+    }
+  default:
+    if tokens := jsxAriaTokens[name]; tokens != nil && !slices.Contains(tokens, value) {
+      ctx.Report(node, name+" must be one of "+strings.Join(tokens, ", ")+".")
+    }
   }
+}
+
+// jsxAriaTokens lists the tokens WAI-ARIA 1.2 gives a property.
+var jsxAriaTokens = map[string][]string{
+  "aria-autocomplete": {"inline", "list", "both", "none"},
+  "aria-current":      {"page", "step", "location", "date", "time", "true", "false"},
+  "aria-dropeffect":   {"copy", "execute", "link", "move", "none", "popup"},
+  "aria-haspopup":     {"false", "true", "menu", "listbox", "tree", "grid", "dialog"},
+  "aria-invalid":      {"grammar", "false", "spelling", "true"},
+  "aria-live":         {"assertive", "off", "polite"},
+  "aria-orientation":  {"horizontal", "undefined", "vertical"},
+  "aria-relevant":     {"additions", "all", "removals", "text"},
+  "aria-sort":         {"ascending", "descending", "none", "other"},
 }
 
 type jsxA11yAriaRole struct{}
@@ -1065,6 +1090,10 @@ func (jsxA11yAriaRole) Visits() []shimast.Kind { return []shimast.Kind{shimast.K
 func (jsxA11yAriaRole) Check(ctx *Context, node *shimast.Node) {
   attr := node.AsJsxAttribute()
   if attr == nil || attr.Name() == nil || jsxAttrName(attr.Name()) != "role" || !jsxAttrValueKnown(attr.Initializer) {
+    return
+  }
+  // The `role` of a component can be any prop of its own.
+  if !jsxIsDOMElement(jsxElementFromNode(node.Parent.Parent)) {
     return
   }
   value := jsxAttrValue(attr.Initializer)
@@ -1729,11 +1758,8 @@ func (jsxA11yRoleHasRequiredAriaProps) Visits() []shimast.Kind {
 func (jsxA11yRoleHasRequiredAriaProps) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   role, ok := jsxRole(info.attrs)
-  if !ok {
-    return
-  }
   // The required ARIA props may arrive through a spread.
-  if info.spread {
+  if !ok || info.spread || !jsxIsDOMElement(info) {
     return
   }
   for _, required := range jsxRoleRequiredProps[role] {
@@ -1752,9 +1778,21 @@ func (jsxA11yRoleSupportsAriaProps) Visits() []shimast.Kind {
 }
 func (jsxA11yRoleSupportsAriaProps) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  role, ok := jsxRole(info.attrs)
-  if !ok {
+  if !jsxIsDOMElement(info) {
     return
+  }
+  role, _ := jsxRole(info.attrs)
+  if !jsxHasAttr(info.attrs, "role") {
+    switch info.tag {
+    case "td", "th", "tr":
+      // In a grid these have the properties of a gridcell and of its row.
+      return
+    }
+    if info.spread {
+      // The spread may bring the role.
+      return
+    }
+    role = jsxImplicitRole(info)
   }
   // `aria-role` reports a role that does not exist.
   if !jsxA11yRoles[role] {

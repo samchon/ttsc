@@ -177,18 +177,22 @@ func reactExtrasIsDisplayNameWrapperCall(call *shimast.CallExpression) bool {
 // reactExtrasCallHasNamedHost reports whether the call is initializing
 // a named binding that supplies the component's display name — a
 // variable declaration `const Foo = memo(...)`, an object property
-// `{ Foo: memo(...) }`, a class property `Foo = memo(...)`, or
-// `export default memo(...)`. In those shapes the wrapper still
-// produces a debuggable component, so the rule abstains.
+// `{ Foo: memo(...) }`, a class property `Foo = memo(...)`, an assignment
+// `Menu.Item = memo(...)`, or `export default memo(...)`. In those shapes the
+// wrapper still produces a debuggable component, so the rule abstains. The name
+// of an outer wrapper, as in `const Foo = memo(forwardRef(...))`, serves too.
 func reactExtrasCallHasNamedHost(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
+  child, parent := outsideWrappers(node)
   if parent == nil {
     return false
   }
   switch parent.Kind {
+  case shimast.KindCallExpression:
+    call := parent.AsCallExpression()
+    return call.Expression != child && reactExtrasIsDisplayNameWrapperCall(call) && reactExtrasCallHasNamedHost(parent)
+  case shimast.KindBinaryExpression:
+    assignment := parent.AsBinaryExpression()
+    return assignment.Right == child && assignment.OperatorToken.Kind == shimast.KindEqualsToken
   case shimast.KindVariableDeclaration:
     v := parent.AsVariableDeclaration()
     if v != nil && identifierText(v.Name()) != "" {

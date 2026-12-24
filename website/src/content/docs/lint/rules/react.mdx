@@ -74,7 +74,7 @@ const a = <button>Submit</button>;
 
 ### `react/display-name`
 
-Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named. Pass a named function, assign the call to a variable or property, or export it as the default.
+Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named. Pass a named function, assign the call to a variable or property, or export it as the default. The name of an outer `memo` or `forwardRef` call serves the inner one too.
 
 Anonymous wrappers leave the resulting component nameless in React DevTools and runtime stack frames. The rule does not follow a later `displayName` assignment.
 
@@ -173,7 +173,7 @@ function Component(props: { value: { count: number } }) {
 
 Require `key` props on JSX elements produced from arrays or `.map(...)` calls, React uses the key to track list identity across renders.
 
-The callbacks of `.flatMap(...)` and `Array.from(items, callback)` count as well.
+The callbacks of `.flatMap(...)` and `Array.from(items, callback)` count as well. An element deeper in an array, such as the one in `[{ element: <Home /> }]`, needs no key.
 
 Example:
 
@@ -216,7 +216,7 @@ const a = <div className="x" className="y" />;
 
 Reject `javascript:` URLs in JSX URL-like props such as `href` and `src`.
 
-Such URLs evaluate the URL body as script, the same code-execution surface as `eval`, and a common XSS vector when the value is user-controlled.
+Browsers ignore spaces in front of the scheme and line breaks or tabs inside it, and so does the rule. Such URLs evaluate the URL body as script, the same code-execution surface as `eval`, and a common XSS vector when the value is user-controlled.
 
 Example:
 
@@ -234,6 +234,8 @@ Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that do
 Without those tokens the opened page can navigate the originating window through `window.opener`, a phishing and tab-nabbing vector.
 
 A literal `href` without a scheme or host, such as `/about`, stays on the same site and needs no `rel`. An `href` the rule cannot read counts as external.
+
+A condition counts when one of its arms is `"_blank"`, as in `target={external ? "_blank" : undefined}`. The `rel` may then follow the same condition.
 
 Example:
 
@@ -502,6 +504,8 @@ function Component() {
 Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook, never inside conditionals, loops, or nested functions.
 
 The right side of `&&`, `||` and `??` and the code after a possible `return` are conditional too. The condition of an `if` always runs, so a Hook may stand there.
+
+A member of a class can call no Hook. A callback without a name is reported only inside a component or Hook. Elsewhere its receiver decides, as `renderHook(() => useCounter())` does. A Hook read from an object counts only behind a name in PascalCase, such as `React.useState`.
 
 Example:
 
