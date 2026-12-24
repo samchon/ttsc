@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { userStateDirectory } from "../../../../../packages/unplugin/src/core/transform/filesystem/userStateDirectory";
 import { TTSC_TRANSFORM_SESSION_ENV } from "../../../../../packages/unplugin/src/core/transform/session/TTSC_TRANSFORM_SESSION_ENV";
 import { openTtscTransformSession } from "../../../../../packages/unplugin/src/core/transform/session/openTtscTransformSession";
 import { sweepAbandonedWatchProbes } from "../../../../../packages/unplugin/src/core/transform/tracker/broker/sweepAbandonedWatchProbes";
@@ -17,14 +18,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * crash leave a directory for good (samchon/ttsc#1483).
  *
  * 1. Open a session beside directories of gone and live owners and foreign names;
- *    compare what remains, the environment and the opened pool.
- * 2. Open it again, with a store that is unusable in each way, and beside a
- *    leftover whose removal is refused once.
+ *    compare what remains, the environment, the opened pool and the requests for
+ *    the state directory.
+ * 2. Open it again, with a store that is unusable in each way, with the real
+ *    provider below a user directory it must refuse, and beside a leftover
+ *    whose removal is refused once.
  * 3. Sweep watch probes beside the same kinds of names.
  *
  * @evidence contracts/testing.md#behavioral-verification Both owners run over real directories; which process ended is supplied.
  * @evidence contracts/testing.md#independent-expectations The remaining names are written by hand from the documented naming rules. The inherited variable is the public name the workers read.
- * @evidence contracts/testing.md#distinguishing-cases Gone, live and this process's own ids, a missing or malformed id, a foreign prefix and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused user directory, a refused store and a failing pool each leave the session closed, while a refused removal leaves it open.
+ * @evidence contracts/testing.md#distinguishing-cases Gone, live and this process's own ids, a missing or malformed id, a foreign prefix and the store itself. An inherited live store contrasts with a relative path, a missing directory and a file. A refused store, a user directory that is a link, a file or open to others, and a failing pool each leave the session closed, while a refused removal leaves it open.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over private directories and a supplied environment. No process runs.
  */
 export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_left(): void {
@@ -51,6 +54,8 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   const foreign = ["41-other", "41", "041-clock", "x41-clock", "notes"];
   make(user, foreign);
   const pools: string[] = [];
+  /** What was asked of the state directory. */
+  const requests: (string | undefined)[] = [];
   /** The leftover another program holds, so that its removal is refused. */
   let held: string | undefined;
   const environment: NodeJS.ProcessEnv = {};
@@ -64,6 +69,7 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
     },
     stateDirectory: (segment?: string): string | undefined => {
       const directory = path.join(user, segment ?? "");
+      requests.push(segment);
       fs.mkdirSync(directory, { recursive: true });
       return directory;
     },
@@ -82,6 +88,8 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
   );
   assert.deepEqual(environment, { [TTSC_TRANSFORM_SESSION_ENV]: store });
   assert.deepEqual(pools, [user]);
+  // Each request selects the temporary directory again (samchon/ttsc#2899).
+  assert.deepEqual(requests, ["shared"]);
 
   // 2. A live store is kept as it is, and an unusable one is opened anew.
   assert.equal(
@@ -100,14 +108,10 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
     assert.equal(environment[TTSC_TRANSFORM_SESSION_ENV], store, unusable);
   }
   for (const [name, change] of [
-    ["no user directory", { stateDirectory: () => undefined }],
-    [
-      "no store",
-      { stateDirectory: (segment?: string) => (segment ? undefined : user) },
-    ],
+    ["no store", { stateDirectory: () => undefined }],
     [
       "an unreadable user directory",
-      { stateDirectory: () => path.join(parent, "missing") },
+      { stateDirectory: () => path.join(parent, "missing", "shared") },
     ],
     [
       "a pool that cannot open",
@@ -125,6 +129,53 @@ export function test_session_and_probe_owners_reclaim_only_what_a_gone_process_l
       name,
     );
     assert.deepEqual(closed, {}, `${name}: the workers inherit nothing`);
+  }
+
+  // The real provider refuses a store below a user directory that is a link, a
+  // file or, where modes exist, open to others. Nothing is written behind it.
+  const real = path.dirname(userStateDirectory("shared")!);
+  const aside = `${real}-aside`;
+  const target = path.join(parent, "target");
+  fs.mkdirSync(target);
+  fs.renameSync(real, aside);
+  try {
+    for (const [name, place] of [
+      ["a link", () => fs.symlinkSync(target, real, "junction")],
+      ["a file", () => fs.writeFileSync(real, "")],
+      ...(process.getuid === undefined
+        ? []
+        : [
+            [
+              "a directory open to others",
+              () => {
+                fs.mkdirSync(real);
+                fs.chmodSync(real, 0o755);
+              },
+            ] as const,
+          ]),
+    ] as const) {
+      place();
+      const closed: NodeJS.ProcessEnv = {};
+      const opened: string[] = [];
+      assert.equal(
+        openTtscTransformSession({
+          environment: closed,
+          openTransformPool: (directory) => void opened.push(directory),
+          ownerGone: gone,
+          remove: host.remove,
+          stateDirectory: userStateDirectory,
+        }),
+        undefined,
+        name,
+      );
+      assert.deepEqual(closed, {}, name);
+      assert.deepEqual(opened, [], name);
+      assert.deepEqual(names(target), [], name);
+      fs.rmSync(real, { recursive: true });
+    }
+  } finally {
+    fs.rmSync(real, { force: true, recursive: true });
+    fs.renameSync(aside, real);
   }
 
   // A leftover that cannot be removed closes no session: the ones on both sides
