@@ -8,6 +8,58 @@ permissions:
   contents: read
 
 jobs:
+  # What the thread that renews a lock's signs costs, by the way it starts.
+  sign:
+    name: sign (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - run: node benchmarks/performance/src/experiment-d/sign.mjs
+
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FILES: >-
+        packages/metro/src/core/sameFile.ts
+        packages/metro/src/index.ts
+        packages/unplugin/src/core/transform/session/openTtscTransformSession.ts
+        tests/test-metro/src/features/config/test_same_file_sees_through_links_without_walking_the_path.ts
+        tests/test-unplugin/src/features/transform/test_session_and_probe_owners_reclaim_only_what_a_gone_process_left.ts
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        id: install
+      - name: Print what the formatter would change
+        run: |
+          pnpm exec prettier --write $FILES
+          git --no-pager diff --exit-code
+      - name: Type-check
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter @ttsc/metro exec tsc
+          pnpm --filter @ttsc/test-metro --filter @ttsc/test-unplugin -r --no-bail exec tsc --noEmit -p tsconfig.json
+      - name: Evidence
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --filter @ttsc/metro --filter @ttsc/unplugin --filter @ttsc/test-metro --filter @ttsc/test-unplugin -r --no-bail --workspace-concurrency=2 run evidence
+
   probe:
     name: ${{ matrix.name }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -19,11 +71,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Run 51531141631 has the jobs peaks, control, inside, all, heap,
-          # profile and entries. These two follow `ttsx` with the strip plugin.
-          - { name: strip, runner: ubuntu-latest, old: "peaks 30" }
-          # Both variants are the published version, which shows the noise.
-          - { name: strip-control, runner: ubuntu-latest, old: "peaks 30" }
+          # Earlier jobs: run 51531141631 (peaks, control, inside, all, heap,
+          # profile, entries) and run 51532344092 (strip, strip-control).
+          # The code without the thread, compared with the published version.
+          - { name: threadless, runner: windows-2025, old: "peaks 20" }
+          - { name: threadless-strip, runner: ubuntu-latest, old: "peaks 30" }
+          - { name: profile, runner: ubuntu-latest, old: "profile 30" }
+          - { name: entries, runner: windows-2025 }
+          - { name: entries, runner: ubuntu-latest }
+          - { name: entries, runner: macos-15 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -42,31 +98,34 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
+      - name: Start no thread for a compile
+        if: startsWith(matrix.name, 'threadless')
+        run: |
+          $file = "packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission.ts"
+          $text = Get-Content $file -Raw
+          $next = $text.Replace('compiling: () => LockHolder.sustain(lockDir, lease.generation),', 'compiling: () => LockHolder.sustain(lockDir, lease.generation, () => () => undefined),')
+          if ($next -eq $text) { throw "nothing replaced" }
+          Set-Content $file $next -NoNewline
       - run: pnpm run build --host
       - name: Take the earlier probe
         if: matrix.old != ''
         run: |
           git fetch --depth=1 origin experiment/d-launch
           git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
-      - name: Install the published version twice
-        if: endsWith(matrix.name, 'control')
-        run: |
-          $file = "benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts"
-          $text = Get-Content $file -Raw
-          $next = $text.Replace('...(variant === "release" ? published : tarballs)', '...published')
-          if ($next -eq $text) { throw "nothing replaced" }
-          Set-Content $file $next -NoNewline
-      - name: Follow ttsx with the strip plugin
-        if: startsWith(matrix.name, 'strip')
+      - name: Follow ttsx alone
+        if: startsWith(matrix.name, 'threadless')
         run: |
           $file = "benchmarks/performance/src/experiment/probe.ts"
           $text = Get-Content $file -Raw
-          foreach ($pair in @(
-            @('"plain"', '"strip"'),
-            @('async function peaks(): Promise<void> {', 'async function peaks(): Promise<void> { await installation.prepare("strip");'),
+          $pairs = @(
             @('["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],', ''),
             @('["ttsc", [ttsc, "-p", "tsconfig.json"]],', '')
-          )) {
+          )
+          if ("${{ matrix.name }}".EndsWith("strip")) {
+            $pairs += ,@('"plain"', '"strip"')
+            $pairs += ,@('async function peaks(): Promise<void> {', 'async function peaks(): Promise<void> { await installation.prepare("strip");')
+          }
+          foreach ($pair in $pairs) {
             if (-not $text.Contains($pair[0])) { throw "nothing to replace: $($pair[0])" }
             $text = $text.Replace($pair[0], $pair[1])
           }
@@ -78,15 +137,13 @@ jobs:
           $mode, $turns = "${{ matrix.old }}".Split(" ")
           node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment/probe.ts $mode $turns
           exit $LASTEXITCODE
-      - name: Probe
-        if: ${{ !cancelled() && matrix.new != '' }}
-        working-directory: benchmarks/performance
-        run: |
-          foreach ($entry in "${{ matrix.new }}".Split(",")) {
-            $mode, $turns = $entry.Split(" ")
-            node --experimental-strip-types --max-old-space-size=8192 --import ../../config/register-typescript-loader.mjs src/experiment-d/trace.ts $mode $turns
-            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          }
-      - name: Entries
+      - name: Cases
         if: matrix.name == 'entries'
+        run: |
+          pnpm --filter @ttsc/test-metro start --include=test_same_file_sees_through_links_without_walking_the_path
+          $metro = $LASTEXITCODE
+          pnpm --filter @ttsc/test-unplugin start --include=test_session_and_probe_owners_reclaim_only_what_a_gone_process_left
+          exit ($metro -bor $LASTEXITCODE)
+      - name: Entries
+        if: ${{ !cancelled() && matrix.name == 'entries' }}
         run: node tests/test-ttsc/experiment-d/entries.mjs
