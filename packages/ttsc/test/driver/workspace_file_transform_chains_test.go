@@ -28,15 +28,17 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 //  3. Check JavaScript, maps and declarations for each file.
 //  4. Check divergent sibling options/files, overlapping/unknown sources, and whole-Program hooks.
 //
-// @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. Registered factories validate their own config coordinates.
+// @evidence contracts/testing.md#behavioral-verification The real driver compiles one graph and reads each output, including ordinary compiler artifacts. The factories registered for its loads validate their own config coordinates.
 // @evidence contracts/testing.md#independent-expectations The authored zero and ordered numeric replacements determine the three JavaScript values. Alpha must see an unrestricted rewrite between its two project hooks. Declaration inference still uses the original zero.
 // @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration fails before load. Overlapping scopes and unclassified dependencies fail before any write, then explicitly unowned sources take the default chain. Divergent sibling module/target/references and unimported sibling roots still run the sibling's own transform chain under the invoking project's compiler options. A sibling whole-Program hook falls back to the default chain, and a default or unrestricted Program hook keeps the whole Program on the project path.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
   runAlone(t)
-  resetLinkedPluginRegistry()
-  defer resetLinkedPluginRegistry()
   root := t.TempDir()
+  registered := []any{workspaceNumberTransform{}, &numericRewritePlugin{from: "1", to: "3"}}
+  load := func() (*driver.Program, []driver.Diagnostic, error) {
+    return loadRegistered(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}, registered...)
+  }
   writeProjectFile(t, root, "tsconfig.json", `{
     "compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
     "files":["app/index.ts"]
@@ -48,8 +50,6 @@ export const value = 0;`)
   var scopes []map[string]any
   var selection []int
   var registrations []int
-  driver.RegisterPlugin(workspaceNumberTransform{})
-  driver.RegisterPlugin(&numericRewritePlugin{from: "1", to: "3"})
   for index, project := range []struct{ name, intermediate, finalInput, result string }{
     {"alpha", "1", "3", "8"},
     {"beta", "2", "2", "9"},
@@ -86,7 +86,7 @@ export const value = 0;`)
   t.Setenv(driver.LinkedPluginsEnv, string(manifest))
   writeProjectFile(t, root, "transform-projects.json", string(projects))
   t.Setenv(workspaceTransformProjectsEnv, filepath.Join(root, "transform-projects.json"))
-  program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  program, diagnostics, err := load()
   if err != nil || len(diagnostics) != 0 || program == nil {
     t.Fatalf("load: diagnostics=%v err=%v", diagnostics, err)
   }
@@ -126,7 +126,7 @@ export const value = 0;`)
     t.Fatal(err)
   }
   writeProjectFile(t, root, "transform-projects.json", string(projects))
-  overlapping, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  overlapping, diagnostics, err := load()
   if err != nil || len(diagnostics) != 0 || overlapping == nil {
     t.Fatalf("load overlapping scopes: diagnostics=%v err=%v", diagnostics, err)
   }
@@ -146,7 +146,7 @@ export const value = 0;`)
     t.Fatal(err)
   }
   writeProjectFile(t, root, "transform-projects.json", string(projects))
-  if _, _, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}); err == nil || !strings.Contains(err.Error(), "entry 0") {
+  if _, _, err := load(); err == nil || !strings.Contains(err.Error(), "entry 0") {
     t.Fatalf("an unregistered position entered file-scoped execution: %v", err)
   }
 
@@ -166,7 +166,7 @@ export const value = 0;`)
       t.Fatal(err)
     }
     writeProjectFile(t, root, "transform-projects.json", string(projects))
-    program, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+    program, diagnostics, err := load()
     if err != nil || len(diagnostics) != 0 || program == nil {
       t.Fatalf("load default plan: diagnostics=%v err=%v", diagnostics, err)
     }
@@ -229,7 +229,7 @@ export const value = 0;`)
 
   // A sibling whose entry implements ProgramPlugin stays off and takes the
   // default chain instead of applying whole-Program mutations from a sibling.
-  driver.RegisterPlugin(&stringRewriteProgramPlugin{from: "0", to: "6"})
+  registered = append(registered, &stringRewriteProgramPlugin{from: "0", to: "6"})
   defaultPlan["entries"] = []int{0, 1}
   defaultPlan["registrations"] = []int{0, 2}
   t.Setenv(driver.LinkedPluginsEnv, `[`+
@@ -238,13 +238,12 @@ export const value = 0;`)
     `]`)
   assertAlpha("5")
 
-  resetLinkedPluginRegistry()
   probe := &workspaceCheckingTransform{stringRewriteProgramPlugin: stringRewriteProgramPlugin{from: "before", to: "after"}}
-  driver.RegisterPlugin(probe)
+  registered = []any{probe}
   writeProjectFile(t, root, "app/index.ts", `export const value = "before";`)
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"program-rewrite","stage":"transform"}]`)
   writeProjectFile(t, root, "transform-projects.json", `{"entries":[-1]}`)
-  whole, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  whole, diagnostics, err := load()
   if err != nil || len(diagnostics) != 0 || whole == nil {
     t.Fatalf("a Program hook left the project path: diagnostics=%v err=%v", diagnostics, err)
   }

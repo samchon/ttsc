@@ -42,11 +42,11 @@ func TestSourceTransformReusesOnlyCompatiblePrograms(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")
   snapshot := filepath.Join(t.TempDir(), "snapshot.json")
   t.Setenv("TTSC_COMPILATION_SNAPSHOT", snapshot)
-  strip, found := registeredPlugin(0)
-  if !found {
+  plugins := registeredPlugins()
+  if len(plugins) == 0 {
     t.Fatal("strip is not registered")
   }
-  driver.RegisterPlugin(strip)
+  driver.RegisterPlugin(plugins[0])
   load := func(owner string, policies []string, resident bool, lender *driver.Program) (*driver.Program, string, string) {
     t.Helper()
     shared.WriteFile(t, snapshot, `{"version":1,"id":"unit","reads":{},"files":{},"directories":{},"entries":{},"realpaths":{},"stats":{}}`)

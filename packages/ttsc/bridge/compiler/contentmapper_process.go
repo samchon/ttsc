@@ -7,9 +7,33 @@ import (
   "time"
 )
 
-// startContentMapper starts a mapper for every host built here. It is a variable
-// so that a test can answer the mapper protocol in its own process.
-var startContentMapper = spawnContentMapper
+// contentMapperStarter opens the connection to one mapper: command is what the
+// mapper package declares, dir its directory, and stderr receives its messages.
+type contentMapperStarter = func(command []string, dir string, stderr io.Writer) (io.ReadWriteCloser, error)
+
+// StartMappersWith makes start open the connection to each content mapper that
+// this value starts from now on, in place of the process a mapper package
+// declares. Its host answers the mapper protocol itself, so it calls this
+// before a Program reads a mapped file. A nil value has no mapper to start.
+//
+// @evidence contracts/common.md#principled-implementation The compiler receives one spawner per mapper host; this value holds which function that spawner calls.
+// @evidence contracts/common.md#clear-and-simple-design One field owned by the value selects between a process and the caller's connection.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The mapper protocol, its permission and its errors stay the compiler's.
+// @evidence contracts/common.md#meaningful-documentation Native prose states when to call this, what start receives and the nil value.
+// @evidence contracts/portability.md#os-neutral-implementation The function receives the resolved package directory; no path or process operation happens here.
+// @evidenceExclude contracts/performance.md#efficient-algorithms One field assignment chooses no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The assignment computes nothing that a later call could share.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The value retains start for its own lifetime; Close closes each connection start returned.
+func (h *ProjectHosts) StartMappersWith(start func(command []string, dir string, stderr io.Writer) (io.ReadWriteCloser, error)) {
+  if h != nil {
+    h.start = start
+  }
+}
+
+// startMapper is the spawner of the value's mapper host.
+func (h *ProjectHosts) startMapper(command []string, dir string, stderr io.Writer) (io.ReadWriteCloser, error) {
+  return h.start(command, dir, stderr)
+}
 
 // spawnContentMapper starts one content-mapper process, the way the tsc
 // command does: command runs in dir, the mapper package's directory, with its

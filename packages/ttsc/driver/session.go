@@ -68,7 +68,7 @@ type Session struct {
 func NewSession(cwd, tsconfig string, options LoadProgramOptions) (*Session, []Diagnostic, error) {
   overlay := NewOverlayFS(DefaultFS())
   options.FS = overlay
-  prog, diags, err := loadProgram(cwd, tsconfig, options, false)
+  prog, diags, err := loadProgram(cwd, tsconfig, options, registeredPlugins(), nil)
   if err != nil {
     return nil, diags, err
   }

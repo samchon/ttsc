@@ -681,11 +681,15 @@ type EmitTransformPlugin interface {
   EmitTransform(PluginContext) (PluginTransform, error)
 }
 
+// linkedPluginState pairs the manifest entries of one Program with their
+// plugins. The registry holds the linked plugins in the order they registered,
+// and serves the entries that carry no plugin of their own.
 type linkedPluginState struct {
   cwd              string
   declarations     *pluginFileDeclarations
   entries          []PluginEntry
   inputs           *pluginHostInputScopes
+  registry         []any
   transformScopes  *linkedTransformProjects
   tsconfig         string
   checkDiagnostics string
@@ -1054,11 +1058,12 @@ func ParsePluginEntries(input string) ([]PluginEntry, error) {
   return entries, nil
 }
 
-func loadLinkedPluginState(cwd, tsconfigPath string, prepared *[]PluginEntry) (linkedPluginState, error) {
+func loadLinkedPluginState(cwd, tsconfigPath string, prepared *[]PluginEntry, registry []any) (linkedPluginState, error) {
   state := linkedPluginState{
     cwd:          cwd,
     declarations: newPluginFileDeclarations(),
     inputs:       newPluginHostInputScopes(),
+    registry:     registry,
     tsconfig:     tsconfigPath,
   }
   var err error
@@ -1071,7 +1076,7 @@ func loadLinkedPluginState(cwd, tsconfigPath string, prepared *[]PluginEntry) (l
     }
   }
   if state.entries != nil {
-    state.transformScopes, err = loadLinkedTransformProjects(state.entries)
+    state.transformScopes, err = loadLinkedTransformProjects(state.entries, registry)
     state.checkDiagnostics = os.Getenv(linkedCheckDiagnosticsEnv)
   }
   return state, err
@@ -1327,14 +1332,10 @@ func (state linkedPluginState) emitTransforms(program *Program, host []PluginTra
   return out, nil
 }
 
-// registeredPlugin returns the plugin registered at position index, or
-// (nil, false) when the index is out of range. Registration order matches
-// the order of linked Go init() calls.
-func registeredPlugin(index int) (any, bool) {
-  if index < 0 || index >= len(pluginRegistry) {
-    return nil, false
-  }
-  return pluginRegistry[index], true
+// registeredPlugins returns the plugins that this process registered, in the
+// order of the linked Go init() calls.
+func registeredPlugins() []any {
+  return pluginRegistry
 }
 
 // contextAt builds the PluginContext the driver passes to one plugin hook.

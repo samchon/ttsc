@@ -14,6 +14,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // serveRequest is one newline-delimited request the resident host reads from its
@@ -97,17 +98,19 @@ type serveUpdateResponse struct {
 // @evidence contracts/portability.md#os-neutral-implementation Overlay keys use the compiler's native cwd resolution and actual filesystem case policy; input and output are explicit stream boundaries.
 // @evidence contracts/performance.md#efficient-algorithms A file request is one lookup by key and, the first time in a generation, one print; a generation's first request also indexes its sources. An update builds one Program for its whole batch, parses only files whose text no lending Program holds, checks the files upstream finds affected and applies the linked hooks to every file. A batch that changes nothing replays the recorded inputs instead.
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed text until an update replaces it, and an update proven to change no input keeps the generation. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory. A residentmemory.Releaser returns garbage to the OS once the host idles after its first build or an answer, and between answers once its heap outgrew the last release.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory. A residentmemory.Releaser returns garbage to the OS once the host idles after its first build or an answer, and between answers once its heap outgrew the last release; the end of the stream cancels a release that waits.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
-  return serveSources(in, out, os.Stderr, args)
+  return serveSources(in, out, os.Stderr, args, nil, newAnswerMemory())
 }
 
-// serveSources is RunServe with its error stream as a value.
-func serveSources(in io.Reader, out, errOut io.Writer, args []string) int {
+// serveSources is RunServe with its error stream, its linked implementations
+// (hostOptions' linked) and the releaser of its answers as values.
+func serveSources(in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int {
   opts, ok := parseHostOptions("serve", args, out, errOut)
   if !ok {
     return 2
   }
+  opts.linked = linked
   opts.incrementalDiagnostics = true
   overlay := driver.NewOverlayFS(driver.DefaultFS())
   opts.fs = overlay
@@ -119,8 +122,8 @@ func serveSources(in io.Reader, out, errOut io.Writer, args []string) int {
     return 2
   }
   // An idle host returns the garbage of its first build and of its answers, as
-  // check-serve does (samchon/ttsc#2334).
-  memory := newAnswerMemory()
+  // check-serve does (samchon/ttsc#2334). A return cancels a waiting release.
+  defer memory.BeforeRequest()
   memory.AfterAnswer()
   encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit. An update request carries a whole

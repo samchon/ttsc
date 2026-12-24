@@ -29,10 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This owning Go unit loads and closes in-process Programs with t.TempDir and t.Setenv; it builds or launches no product host, installs no consumer and emits no files.
 func TestLoadProgramPreservesCompilerArgumentCwd(t *testing.T) {
   runAlone(t)
-  resetLinkedPluginRegistry()
-  defer resetLinkedPluginRegistry()
   probe := &linkedPluginProbe{}
-  driver.RegisterPlugin(probe)
   root := t.TempDir()
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   for _, dir := range []string{a, b} {
@@ -45,7 +42,6 @@ func TestLoadProgramPreservesCompilerArgumentCwd(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"cwd-probe","stage":"transform","config":{}}]`)
   t.Setenv(driver.TsgoArgsEnv, string(payload))
   t.Setenv(driver.TsgoArgsCwdEnv, a)
   cases := []struct {
@@ -63,6 +59,7 @@ func TestLoadProgramPreservesCompilerArgumentCwd(t *testing.T) {
   }
   for _, c := range cases {
     t.Run(c.name, func(t *testing.T) {
+      c.options.LinkedPlugins = linkedPlugins(probe)
       prog, diags, err := driver.LoadProgram(b, "tsconfig.json", c.options)
       if err != nil || len(diags) != 0 || prog == nil {
         t.Fatalf("load: %v / %#v", err, diags)

@@ -54,7 +54,7 @@ type linkedTransformProject struct {
 // file-scoped execution. Only emit hooks run per file. A project with a
 // preamble or Program hook keeps the ordinary project path, and such a hook on
 // the default or unrestricted chain keeps the whole Program on that path.
-func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProjects, error) {
+func loadLinkedTransformProjects(entries []PluginEntry, registry []any) (*linkedTransformProjects, error) {
   file := os.Getenv(linkedTransformProjectsEnv)
   if file == "" {
     return nil, nil
@@ -89,7 +89,7 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
     plan.admitted[index] = true
   }
   for index, project := range plan.Entries {
-    plugin, ok := linkedPluginState{entries: entries, transformScopes: &plan}.pluginAt(index)
+    plugin, ok := linkedPluginState{entries: entries, registry: registry, transformScopes: &plan}.pluginAt(index)
     if !ok {
       return nil, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -128,20 +128,20 @@ func (plan *linkedTransformProjects) hooks(index int) (runs bool, owned bool) {
   return !plan.inactive && plan.admitted[project], true
 }
 
-// pluginAt resolves the registration for a configured entry. The entry index
-// still identifies its own options, project and input observations.
-func (plan *linkedTransformProjects) pluginAt(index int) (any, bool) {
-  if plan != nil && plan.Registrations != nil {
-    index = plan.Registrations[index]
-  }
-  return registeredPlugin(index)
-}
-
+// pluginAt resolves the plugin of a configured entry: its own one, or the
+// registration at the position the plan or the entry order names. The entry
+// index still identifies its own options, project and input observations.
 func (state linkedPluginState) pluginAt(index int) (any, bool) {
   if index < len(state.entries) && state.entries[index].Plugin != nil {
     return state.entries[index].Plugin, true
   }
-  return state.transformScopes.pluginAt(index)
+  if plan := state.transformScopes; plan != nil && plan.Registrations != nil {
+    index = plan.Registrations[index]
+  }
+  if index < 0 || index >= len(state.registry) {
+    return nil, false
+  }
+  return state.registry[index], true
 }
 
 // sourceProjects resolves the plan against the current Program and assigns

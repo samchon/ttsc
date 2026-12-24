@@ -73,7 +73,7 @@ func (c command) writeBuildProgramResponse(prog *driver.Program, diags []driver.
     return 2
   }
   if diags := prog.Diagnostics(); len(diags) > 0 {
-    driver.WritePrettyDiagnostics(c.stderr,diags, request.cwd)
+    driver.WritePrettyDiagnostics(c.stderr, diags, request.cwd)
     if driver.CountErrors(diags) > 0 {
       return 2
     }

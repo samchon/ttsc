@@ -12,6 +12,7 @@ import (
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/residentcwd"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
 )
 
 // transformServeRequest asks the resident transform host for one generation:
@@ -152,9 +153,9 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules; the working directory changes through os.Chdir to the request's native path.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
 // @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive. A residentmemory.Releaser returns the garbage of answers to the OS once the host idles, and between answers once its heap outgrew the last release.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive. A residentmemory.Releaser returns the garbage of answers to the OS once the host idles, and between answers once its heap outgrew the last release; the end of the stream cancels a release that waits.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
-  return runTransformServe(in, out, errOut, args, nil)
+  return runTransformServe(in, out, errOut, args, nil, nil, newAnswerMemory())
 }
 
 type sourceResponse func(*driver.Program, []driver.Diagnostic, string, ...*driver.TransformGraph) int
@@ -171,10 +172,13 @@ type sourceResponse func(*driver.Program, []driver.Diagnostic, string, ...*drive
 // @evidence contracts/performance.md#reuse-equivalent-work The session advances only with a matching generation and complete change evidence. Otherwise the loader checks lending eligibility.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The server closes displaced Programs, releases requested projects and closes the remaining sessions at EOF.
 func RunSourceTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
-  return runTransformServe(in, out, errOut, args, write)
+  return runTransformServe(in, out, errOut, args, write, nil, newAnswerMemory())
 }
 
-func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse) int {
+// runTransformServe runs the request loop of both servers. write is nil for the
+// linked transform, whose implementations linked holds as hostOptions' linked
+// does. memory releases the garbage of the answers.
+func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write sourceResponse, linked []any, memory *residentmemory.Releaser) int {
   if len(args) != 0 {
     fmt.Fprintf(errOut, "ttsc utility transform-serve: unexpected arguments %q; each request carries its own\n", args)
     return 2
@@ -186,14 +190,15 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
   }
   state := &transformServeState{
     source:    write,
+    linked:    linked,
     committed: make(map[string]*driver.Program),
     directory: directory,
     current:   directory,
   }
   defer state.close()
   // An idle host returns the garbage of its answers, as check-serve does
-  // (samchon/ttsc#2334).
-  memory := newAnswerMemory()
+  // (samchon/ttsc#2334). A return cancels a waiting release.
+  defer memory.BeforeRequest()
   // ReadString imposes no line-length limit; a cap would be an arbitrary
   // ceiling at which the resident host dies.
   reader := bufio.NewReader(in)
@@ -225,6 +230,9 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
 // transformServeState holds the Programs the next requests borrow from.
 type transformServeState struct {
   source sourceResponse
+  // linked and startContentMapper are hostOptions' fields of every generation.
+  linked             []any
+  startContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
   // committed is each project's last generation's Program, kept only when it
   // can lend.
   committed map[string]*driver.Program
@@ -297,6 +305,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
   if !ok {
     return 2, "", nil
   }
+  opts.linked, opts.startContentMapper = s.linked, s.startContentMapper
   opts.incrementalDiagnostics = true
   // The generated client carries this manifest once in --plugins-json.
   // Keep it visible to every hook, including those run after loading.
@@ -359,6 +368,7 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
         LendFrom:               opts.lendFrom,
         ParsedFiles:            opts.parsedFiles,
         CountParses:            true,
+        StartContentMapper:     opts.startContentMapper,
       })
       if err != nil {
         fmt.Fprintf(errOut, "ttsc api-transform: %v\n", err)

@@ -30,8 +30,6 @@ import (
 // Program's semantic project root.
 const SemanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
 
-var beginBatchOnce = shimcompiler.BeginBatchOnceForProgram
-
 // Diagnostic is the compilation diagnostic shape ttsc passes around. Its public
 // data members use plain values; private native anchors support richer rendering.
 //
@@ -516,6 +514,12 @@ type LoadProgramOptions struct {
 
   // CountParses enables source load telemetry for resident transforms.
   CountParses bool
+
+  // StartContentMapper opens the connection to each content mapper of this
+  // Program and of the Programs that follow it in a Session. It receives the
+  // command a mapper package declares, the package's directory and the writer of
+  // the mapper's messages. nil starts the command as a process.
+  StartContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -902,10 +906,14 @@ func (p *Program) requireSingleCheckerForEmit() error {
 // @evidence contracts/performance.md#reuse-equivalent-work Each invocation snapshot shares first reads across stages. A serial source host can retain a checked Program when fresh compiler options, root order and replayed observations agree. Failed replay feeds the same snapshot into construction.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Errors before checker acquisition return no lease; an optional synchronous sink receives call-owned recovery metadata once after observation starts. Successful loading transfers checker and mapper ownership plus input/plugin ledgers to Program; Close releases owned native resources and detaches snapshot publication; FS/caller reachability controls captured-memory lifetime, and the invocation coordinator removes transport storage.
 func LoadProgram(cwd, tsconfigPath string, options LoadProgramOptions) (program *Program, diagnostics []Diagnostic, loadError error) {
-  return loadProgram(cwd, tsconfigPath, options, true)
+  return loadProgram(cwd, tsconfigPath, options, registeredPlugins(), shimcompiler.BeginBatchOnceForProgram)
 }
 
-func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatch bool) (program *Program, diagnostics []Diagnostic, loadError error) {
+// loadProgram is LoadProgram over the plugins and the batch gate of its caller.
+// The registry answers the manifest entries that carry no plugin of their own.
+// A resident host passes no gate, and its load takes no part in a batch.
+func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry []any, beginBatch func() func()) (program *Program, diagnostics []Diagnostic, loadError error) {
+  allowBatch := beginBatch != nil
   if !filepath.IsAbs(cwd) {
     if abs, err := filepath.Abs(cwd); err == nil {
       cwd = abs
@@ -916,7 +924,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
-  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins)
+  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins, registry)
   if err != nil {
     return nil, nil, err
   }
@@ -1053,6 +1061,9 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
+  if options.StartContentMapper != nil {
+    hosts.StartMappersWith(options.StartContentMapper)
+  }
   configInputs := len(inputObserver.observationOrder)
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
@@ -1086,7 +1097,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if !reused {
     var onProgramBound func()
     if allowBatch {
-      onProgramBound = beginBatchOnce()
+      onProgramBound = beginBatch()
     }
     constructionHost := countSourceLoads(host, parses)
     if options.ParsedFiles != nil || options.LendFrom != nil {

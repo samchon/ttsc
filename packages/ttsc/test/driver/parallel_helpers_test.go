@@ -14,9 +14,9 @@ var settledTests sync.Map
 // calls it, so a test that owns only its project needs no line of its own.
 //
 // Go holds a parallel test back until every sequential test has ended. A test
-// that changes the environment, the working directory, the plugin registry or
-// the content mapper hook therefore never overlaps one, provided it stays
-// sequential: by calling t.Setenv before its first file, or runAlone.
+// that changes the environment or the working directory therefore never overlaps
+// one, provided it stays sequential: by calling t.Setenv before its first file,
+// or runAlone.
 //
 // A subtest stays in the order of its parent, whose variables it may share.
 func runBesideOthers(t *testing.T) {

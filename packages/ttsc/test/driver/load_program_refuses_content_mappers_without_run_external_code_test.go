@@ -19,9 +19,9 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads an in-process Program over a private temporary project and closes it when one is returned.
 func TestLoadProgramRefusesContentMappersWithoutRunExternalCode(t *testing.T) {
   root := writeContentMapperProject(t)
-  log := serveContentMapper(t)
+  log := serveContentMapper()
 
-  program, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{}})
+  program, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{}, StartContentMapper: log.Start})
   if err != nil {
     t.Fatal(err)
   }

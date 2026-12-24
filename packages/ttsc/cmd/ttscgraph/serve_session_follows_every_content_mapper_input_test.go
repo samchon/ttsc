@@ -32,7 +32,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A denied load starts no mapper. A source, a configuration and an external schema change each reach the graph, while an unchanged request after each sends the mapper nothing.
 // @evidence contracts/testing.md#execution-ownership The mapper answers its protocol in this process, so nothing is started. Each session is closed and the project is the test's own temporary directory.
 func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   config := `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "strict": true, "noEmit": true, "target": "ES2022", "module": "commonjs" },
@@ -51,7 +50,7 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
   "version": "1.0.0",
   "typescript": { "contentMapper": { "exec": ["mapper"], "dynamicConfig": true } }
 }`)
-  log := contentmapper.Serve(t, contentmapper.Mapper{
+  log := contentmapper.Serve(contentmapper.Mapper{
     Open: func(string) map[string]any {
       return map[string]any{"configIdentity": "schema", "watchedFiles": []string{schema}}
     },
@@ -72,7 +71,7 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
     return nil
   }
 
-  denied, err := newGraphSession(root, "tsconfig.json")
+  denied, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{StartContentMapper: log.Start})
   if err != nil {
     t.Fatal(err)
   }
@@ -88,7 +87,7 @@ func TestServeSessionFollowsEveryContentMapperInput(t *testing.T) {
     t.Fatalf("the missing permission was not reported: %+v", dump.Diagnostics)
   }
 
-  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}})
+  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start})
   if err != nil {
     t.Fatal(err)
   }

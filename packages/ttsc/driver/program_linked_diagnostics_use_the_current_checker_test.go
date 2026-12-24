@@ -13,13 +13,14 @@ import "testing"
 // @evidence contracts/testing.md#behavioral-verification A real driver Session runs native diagnostics and a registered checker-backed contributor over each generation. The test observes both findings, callback counts and the current Program and checker pointers. Its contributor requires public source access to leave the apply latch unset.
 // @evidence contracts/testing.md#independent-expectations The literal type mismatch produces TS2322. The authored boolean-to-number edit changes the type queried by the contributor and removes the linked finding.
 // @evidence contracts/testing.md#distinguishing-cases Full diagnostics run a check contributor, repeat reuses both answers and an updated generation obtains its own answer. Applying afterwards must still work. Without the private opt-in, only compiler diagnostics appear.
-// @evidence contracts/testing.md#execution-ownership The Go driver runner loads real temporary project inputs with the usual linked manifest and releases the Session after assertions.
+// @evidence contracts/testing.md#execution-ownership The Go driver runner loads real temporary project inputs with its own linked manifest and releases the Session after assertions.
 func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
-  registry := pluginRegistry
-  t.Cleanup(func() { pluginRegistry = registry })
   probe := &linkedDiagnosticsProbe{t: t}
-  RegisterPlugin(probe)
-  t.Setenv(LinkedPluginsEnv, `[{"name":"probe","stage":"check"}]`)
+  options := LoadProgramOptions{
+    ForceNoEmit:            true,
+    IncrementalDiagnostics: true,
+    LinkedPlugins:          &[]PluginEntry{{Name: "probe", Stage: "check", Plugin: probe}},
+  }
   t.Setenv(linkedCheckDiagnosticsEnv, "1")
 
   root := t.TempDir()
@@ -27,7 +28,7 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
   write("tsconfig.json", `{"compilerOptions":{"strict":true,"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   original := "export let value = false;\nexport const checked: number = value;\n"
   file := write("index.ts", original)
-  session := newIncrementalSession(t, root)
+  session := openResidentSession(t, root, options)
   defer session.Close()
 
   program := session.Program()
@@ -55,7 +56,7 @@ func TestProgramLinkedDiagnosticsUseTheCurrentChecker(t *testing.T) {
 
   t.Setenv(linkedCheckDiagnosticsEnv, "")
   write("index.ts", original)
-  ordinary := newIncrementalSession(t, root)
+  ordinary := openResidentSession(t, root, options)
   defer ordinary.Close()
   diagnostic = ordinary.Program().Diagnostics()
   if !containsCode(diagnostic, 2322) || containsCode(diagnostic, 910001) || probe.calls != 2 {

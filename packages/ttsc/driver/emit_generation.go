@@ -52,7 +52,7 @@ func (p *Program) EmitGeneration() (*Program, error) {
   if !p.readOnly {
     return nil, errors.New("driver: an emit generation needs a Program loaded with ReadOnly")
   }
-  plugins, err := loadLinkedPluginState(p.plugins.cwd, p.plugins.tsconfig, &p.plugins.entries)
+  plugins, err := loadLinkedPluginState(p.plugins.cwd, p.plugins.tsconfig, &p.plugins.entries, p.plugins.registry)
   if err != nil {
     return nil, err
   }

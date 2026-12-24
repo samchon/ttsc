@@ -31,7 +31,7 @@ func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
   writeProjectFile(t, root, "node_modules/sql-mapper/schema.txt", "string")
   writeProjectFile(t, root, "node_modules/sql-mapper/package.json", `{"name":"sql-mapper","version":"1.0.0","typescript":{"contentMapper":{"exec":["mapper"],"dynamicConfig":true}}}`)
   watched := schema
-  contentmapper.Serve(t, contentmapper.Mapper{
+  mapper := contentmapper.Serve(contentmapper.Mapper{
     Open: func(string) map[string]any {
       return map[string]any{"configIdentity": "schema", "watchedFiles": []string{watched}}
     },
@@ -43,7 +43,7 @@ func TestContentMapperDependenciesFollowTheUpstreamProject(t *testing.T) {
       return contentmapper.Query(content, string(kind))
     },
   })
-  options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}}
+  options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: mapper.Start}
   // Both relative and absolute fallback coordinates are valid, including a
   // native mapper resolving a short Windows ancestor to its long spelling.
   checkInputs := func(inputs []string) {

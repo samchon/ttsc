@@ -84,6 +84,8 @@ type hostOptions struct {
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
   // resident transform-serve shares among the projects it serves.
   parsedFiles *shimcompiler.ParsedFileCache
+  // startContentMapper is driver.LoadProgramOptions' StartContentMapper.
+  startContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
   // run is the resident generation this transform answers. A one-shot command
   // has none.
   run *transformRun
@@ -903,6 +905,7 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     ReadOnly:               opts.readOnly,
     ParsedFiles:            opts.parsedFiles,
     CountParses:            opts.residentTransform,
+    StartContentMapper:     opts.startContentMapper,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)

@@ -33,6 +33,18 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
   return nil
 }
 
+// registeredPreamble is a linked package of this test process.
+type registeredPreamble string
+
+func (text registeredPreamble) SourcePreamble(driver.PluginContext) (string, error) {
+  return string(text), nil
+}
+
+func init() {
+  driver.RegisterPlugin(registeredPreamble("// registered first\n"))
+  driver.RegisterPlugin(registeredPreamble("// registered second\n"))
+}
+
 // TestDriverLinkedPluginsRegistersAndAppliesProgram Verifies that each
 // registered package's hooks receive its own manifest entry, and that a build
 // keeps the text it read when a hook writes a source file.
@@ -50,13 +62,14 @@ func (p *linkedPluginProbe) ApplyProgram(_ *driver.Program, ctx driver.PluginCon
 //     in every hook the Program's cwd, the tsconfig name and its own entry.
 //     Require the first text in the output and the second one on disk.
 //  4. Load and emit again without a manifest and require no further hook call.
+//     Load once and open a Session once over the plugins that this package's
+//     init registered through RegisterPlugin, and require both preambles.
 //
-// @evidence contracts/testing.md#behavioral-verification LoadProgram returns both preambles and EmitAllRaw applies each probe once; every captured context holds cwd, tsconfig and its entry, and the output holds the text the load read.
+// @evidence contracts/testing.md#behavioral-verification The load returns both preambles and EmitAllRaw applies each probe once; every captured context holds cwd, tsconfig and its entry, and the output holds the text the load read. LoadProgram and NewSession serve what RegisterPlugin recorded.
 // @evidence contracts/testing.md#independent-expectations The literal manifest, its answers and the two authored source texts establish the expected context fields and output.
 // @evidence contracts/testing.md#distinguishing-cases Two entries distinguish pairing by order from handing every hook the first or last entry; a second read of the source after the hooks would emit the second text.
-// @evidence contracts/testing.md#execution-ownership The Go test/driver unit resets the registry and invokes linked hooks in process with a temporary Program; it builds no linked host.
+// @evidence contracts/testing.md#execution-ownership The Go test/driver unit invokes linked hooks in process with a temporary Program; it hands the probes to its loads, registers two constant preambles as a linked package would and builds no linked host.
 func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
-  resetLinkedPluginRegistry()
   t.Setenv(driver.LinkedPluginsEnv, `[{"name":"whatever","stage":"transform","config":{"answer":42}},{"name":"other","stage":"transform","config":{"answer":43}}]`)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
@@ -69,10 +82,8 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
     return os.WriteFile(filepath.Join(root, "index.ts"), []byte("export const value = 2;\n"), 0o644)
   }}
   second := &linkedPluginProbe{}
-  driver.RegisterPlugin(first)
-  driver.RegisterPlugin(second)
 
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, SourcePreamble: "// host preamble\n"})
+  prog, diags, err := loadRegistered(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true, SourcePreamble: "// host preamble\n"}, first, second)
   if err != nil {
     t.Fatal(err)
   }
@@ -121,9 +132,25 @@ func TestDriverLinkedPluginsRegistersAndAppliesProgram(t *testing.T) {
     }
   }
 
+  loaded, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("load over the registry: %v %v", err, diags)
+  }
+  defer loaded.Close()
+  session, diags, err := driver.NewSession(root, "tsconfig.json", driver.LoadProgramOptions{ForceNoEmit: true})
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("session over the registry: %v %v", err, diags)
+  }
+  defer session.Close()
+  for owner, preamble := range map[string]string{"load": loaded.SourcePreamble, "session": session.Program().SourcePreamble} {
+    if preamble != "// registered first\n// registered second\n" {
+      t.Errorf("the %s served %q", owner, preamble)
+    }
+  }
+
   // Without an entry the linked packages stay idle.
   t.Setenv(driver.LinkedPluginsEnv, "")
-  idle, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
+  idle, diags, err := loadRegistered(root, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true}, first, second)
   if err != nil || len(diags) != 0 {
     t.Fatalf("load without a manifest: %v %v", err, diags)
   }

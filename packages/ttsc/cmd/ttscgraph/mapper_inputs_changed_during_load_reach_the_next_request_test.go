@@ -34,7 +34,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An absent, a rewritten and an edited-around schema each reload once and not again. An unmoved input contrasts with one that moved in content, stamp or directory, and a known one stands even with a stamp from the future.
 // @evidence contracts/testing.md#execution-ownership The mapper answers in this process, so nothing is started. The session is closed and the project is the test's own temporary directory.
 func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   const config = `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "strict": true, "noEmit": true, "target": "ES2022", "module": "commonjs" },
@@ -55,7 +54,7 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
 }`)
   // race is written once the mapper has read the schema.
   race := "1"
-  contentmapper.Serve(t, contentmapper.Mapper{
+  log := contentmapper.Serve(contentmapper.Mapper{
     Open: func(string) map[string]any {
       return map[string]any{"configIdentity": "schema", "watchedFiles": []string{schema}}
     },
@@ -74,7 +73,7 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
     },
   })
 
-  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}})
+  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start})
   if err != nil {
     t.Fatal(err)
   }

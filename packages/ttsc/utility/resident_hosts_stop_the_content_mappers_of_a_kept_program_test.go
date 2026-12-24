@@ -56,7 +56,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
 }
 `)
   serveMapper := func() *contentmapper.Log {
-    return contentmapper.Serve(t, contentmapper.Mapper{Transform: func(_, content string) string {
+    return contentmapper.Serve(contentmapper.Mapper{Transform: func(_, content string) string {
       return contentmapper.Query(content, "string")
     }})
   }
@@ -69,7 +69,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
     }
   }
 
-  state := &transformServeState{}
+  state := &transformServeState{startContentMapper: log.Start}
   defer state.close()
   for index, label := range []string{"transform-serve initial", "transform-serve edit"} {
     if index == 1 {
@@ -92,7 +92,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
     t.Fatal("serve options were refused")
   }
   overlay := driver.NewOverlayFS(driver.DefaultFS())
-  opts.fs = overlay
+  opts.fs, opts.startContentMapper = overlay, log.Start
   serve := &serveState{opts: opts, overlay: overlay}
   defer serve.close()
   if !serve.build() {
@@ -116,7 +116,7 @@ func TestResidentHostsStopTheContentMappersOfAKeptProgram(t *testing.T) {
   if !ok {
     t.Fatal("check-serve options were refused")
   }
-  base.noEmit = true
+  base.noEmit, base.startContentMapper = true, log.Start
   check := &checkServeState{command: "check-serve", base: base}
   defer check.close()
   if first := serveCheckLine(t, check, checkServeRequest{}); first.Status != 0 || log.Count("openProject") != 1 || log.Count("closeProject") != 0 {

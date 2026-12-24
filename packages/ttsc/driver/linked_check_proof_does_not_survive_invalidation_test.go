@@ -27,13 +27,12 @@ func TestLinkedCheckProofDoesNotSurviveInvalidation(t *testing.T) {
   write("tsconfig.json", `{"compilerOptions":{"types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   write("index.ts", "export const value = 1;\n")
   file := write("lint.config.json", `{"rules":{"no-var":"warn"}}`)
-  registry := pluginRegistry
-  t.Cleanup(func() { pluginRegistry = registry })
   probe := &linkedCheckProofProbe{t: t, file: file}
-  pluginRegistry = []any{probe, probe}
-  t.Setenv(LinkedPluginsEnv, `[{"name":"first","stage":"check"},{"name":"second","stage":"check"}]`)
   t.Setenv(linkedCheckDiagnosticsEnv, "1")
-  program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true})
+  program, diagnostics, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{
+    ForceNoEmit:   true,
+    LinkedPlugins: &[]PluginEntry{{Name: "first", Stage: "check", Plugin: probe}, {Name: "second", Stage: "check", Plugin: probe}},
+  })
   if err != nil || program == nil || len(diagnostics) != 0 {
     t.Fatalf("load: diagnostics=%v err=%v", diagnostics, err)
   }

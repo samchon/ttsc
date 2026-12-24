@@ -12,16 +12,7 @@ import (
   "strconv"
   "strings"
   "sync"
-  "testing"
-  _ "unsafe" // for go:linkname
-
-  _ "github.com/microsoft/typescript-go/shim/compiler"
 )
-
-// startContentMapper is where the compiler bridge starts a mapper's process.
-//
-//go:linkname startContentMapper github.com/microsoft/TypeScript/tsc/shim/compiler.startContentMapper
-var startContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
 
 // Mapper answers for every mapper package of the projects a test loads. Its
 // functions receive the package's directory, the process's working directory.
@@ -32,8 +23,9 @@ type Mapper struct {
   Transform func(directory, content string) string
 }
 
-// Log is the sequence of request methods the mapper has received.
+// Log is the sequence of request methods a served mapper has received.
 type Log struct {
+  mapper  Mapper
   mutex   sync.Mutex
   methods []string
   starts  []string
@@ -66,36 +58,35 @@ func (l *Log) Methods() string {
   return strings.Join(l.methods, " ")
 }
 
-// Serve makes mapper answer in place of every mapper process until the test
-// ends. It replaces a process-wide hook, so the test must not run in parallel.
-func Serve(t *testing.T, mapper Mapper) *Log {
-  t.Helper()
-  log := &Log{}
-  original := startContentMapper
-  startContentMapper = func(command []string, directory string, _ io.Writer) (io.ReadWriteCloser, error) {
-    if len(command) == 0 {
-      return nil, fmt.Errorf("content mapper declares no command to run")
-    }
-    log.mutex.Lock()
-    log.starts = append(log.starts, directory+": "+strings.Join(command, " "))
-    log.mutex.Unlock()
-    requests, toMapper := io.Pipe()
-    fromMapper, answers := io.Pipe()
-    served := make(chan struct{})
-    go func() {
-      defer close(served)
-      err := mapper.serve(directory, log, requests, answers)
-      _ = answers.CloseWithError(err)
-      _ = requests.CloseWithError(io.ErrClosedPipe)
-    }()
-    return &connection{Reader: fromMapper, Writer: toMapper, close: func() {
-      _ = toMapper.Close()
-      _ = fromMapper.Close()
-      <-served
-    }}, nil
+// Serve returns the log of mapper, whose Start answers for each mapper of a
+// load that receives it as driver.LoadProgramOptions.StartContentMapper.
+func Serve(mapper Mapper) *Log {
+  return &Log{mapper: mapper}
+}
+
+// Start serves one mapper on goroutines of this process until its connection
+// closes.
+func (l *Log) Start(command []string, directory string, _ io.Writer) (io.ReadWriteCloser, error) {
+  if len(command) == 0 {
+    return nil, fmt.Errorf("content mapper declares no command to run")
   }
-  t.Cleanup(func() { startContentMapper = original })
-  return log
+  l.mutex.Lock()
+  l.starts = append(l.starts, directory+": "+strings.Join(command, " "))
+  l.mutex.Unlock()
+  requests, toMapper := io.Pipe()
+  fromMapper, answers := io.Pipe()
+  served := make(chan struct{})
+  go func() {
+    defer close(served)
+    err := l.mapper.serve(directory, l, requests, answers)
+    _ = answers.CloseWithError(err)
+    _ = requests.CloseWithError(io.ErrClosedPipe)
+  }()
+  return &connection{Reader: fromMapper, Writer: toMapper, close: func() {
+    _ = toMapper.Close()
+    _ = fromMapper.Close()
+    <-served
+  }}, nil
 }
 
 // connection is the compiler's end of one served mapper.

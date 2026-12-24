@@ -59,7 +59,7 @@ func NewHost(currentDirectory innertspath.RootedDirectoryPath, fs innervfs.FS, d
 // @evidence contracts/common.md#clear-and-simple-design One value pairs host construction with the release of the mapper state the hosts share, so incremental hosts keep the project the first host used.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's own runExternalCode gate and mapper resolution decide whether mappers run; no ttsc authorization or mapping policy is added.
 // @evidence contracts/common.md#meaningful-documentation Native prose states when mappers run, the nil meaning and the 7.0 difference.
-// @evidence contracts/portability.md#os-neutral-implementation Mapper processes start through spawnContentMapper's os/exec boundary in each mapper package's directory; the supplied FS owns every file read.
+// @evidence contracts/portability.md#os-neutral-implementation Mapper processes start through spawnContentMapper's os/exec boundary in each mapper package's directory, unless StartMappersWith hands over another connection; the supplied FS owns every file read.
 // @evidenceExclude contracts/performance.md#efficient-algorithms This declaration chooses no algorithm; its fields retain shared mapper state and resolved manifest names.
 // @evidence contracts/performance.md#reuse-equivalent-work Every host built from one ProjectHosts shares one mapper project, so an incremental generation reuses the processes the first generation started.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The mapper project and host, and with them every spawned mapper process, live until Close; Close releases them once.
@@ -69,6 +69,7 @@ type ProjectHosts struct {
   closeOnce sync.Once
   closeErr  error
   manifests []string
+  start     contentMapperStarter
 }
 
 // NewProjectHosts returns the hosts of Programs built from config. It starts
@@ -87,22 +88,22 @@ func NewProjectHosts(config *innertsoptions.ParsedCommandLine) *ProjectHosts {
     return nil
   }
   diagnosticLocale, _ := innerlocale.Parse(config.CompilerOptions().Locale)
-  mappers := contentmapper.NewHost(context.Background(), contentmapper.SpawnerFunc(startContentMapper), diagnosticLocale)
-  manifests := make([]string, 0, len(config.ContentMappers()))
+  hosts := &ProjectHosts{
+    manifests: make([]string, 0, len(config.ContentMappers())),
+    start:     spawnContentMapper,
+  }
   for _, mapper := range config.ContentMappers() {
     if mapper.PackageDirectory != "" {
-      manifests = append(manifests, filepath.Join(string(mapper.PackageDirectory), "package.json"))
+      hosts.manifests = append(hosts.manifests, filepath.Join(string(mapper.PackageDirectory), "package.json"))
     }
   }
-  return &ProjectHosts{
-    manifests: manifests,
-    mappers:   mappers,
-    project: mappers.Project(contentmapper.ProjectSpec{
-      ConfigFileName:  config.ConfigName(),
-      Mappers:         config.ContentMappers(),
-      CompilerOptions: config.CompilerOptions(),
-    }),
-  }
+  hosts.mappers = contentmapper.NewHost(context.Background(), contentmapper.SpawnerFunc(hosts.startMapper), diagnosticLocale)
+  hosts.project = hosts.mappers.Project(contentmapper.ProjectSpec{
+    ConfigFileName:  config.ConfigName(),
+    Mappers:         config.ContentMappers(),
+    CompilerOptions: config.CompilerOptions(),
+  })
+  return hosts
 }
 
 // Dependencies returns mapper manifests and upstream-declared dynamic inputs.
@@ -538,12 +539,38 @@ func SourceFileForResolvedModule(program *innercompiler.Program, resolved *inner
 // compiler's batch-compilation hook only when this variable equals "1".
 const BatchEnv = "TTSC_BATCH"
 
-var (
-  batchMu           sync.Mutex
-  batchStarted      bool
-  batchProgramBound func()
-  batchHook         = beginBatchForProgram
-)
+// batchGate begins a batch policy at most once and keeps its post-bind callback.
+type batchGate struct {
+  mu      sync.Mutex
+  started bool
+  bound   func()
+  hook    func() (programBound func(), end func())
+}
+
+// processBatch is the gate of this process.
+var processBatch = batchGate{hook: beginBatchForProgram}
+
+// forProgram implements BeginBatchOnceForProgram.
+func (gate *batchGate) forProgram() func() {
+  if os.Getenv(BatchEnv) != "1" {
+    return nil
+  }
+  gate.mu.Lock()
+  defer gate.mu.Unlock()
+  if !gate.started {
+    gate.bound, _ = gate.hook()
+    gate.started = true
+  }
+  return gate.bound
+}
+
+// begin implements BeginBatchOnce.
+func (gate *batchGate) begin() func() {
+  if bound := gate.forProgram(); bound != nil {
+    return bound
+  }
+  return noopBatchBound
+}
 
 // BeginBatch starts the compiler source's batch-compilation runtime policy
 // when built with the ttsc_compiler_batch tag, delegating to the compiler
@@ -581,13 +608,10 @@ func BeginBatch() (programBound func(), end func()) {
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state who calls BeginBatchOnce, the pre-create and post-bind/pre-check ordering, why end is not called, the no-op return without the marker and that resident hosts must not call it.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Reads one process environment variable via os.Getenv and invokes in-process Go callbacks with no filesystem, path or subprocess operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms One environment lookup and a mutex-guarded boolean check with constant work.
-// @evidence contracts/performance.md#reuse-equivalent-work Process-wide batchStarted ensures the compiler's batch hook runs at most once across all one-shot hosts in the same process, reusing its programBound callback for subsequent batch loads.
+// @evidence contracts/performance.md#reuse-equivalent-work The process's one batchGate ensures the compiler's batch hook runs at most once across all one-shot hosts in the same process, reusing its programBound callback for subsequent batch loads.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Stores one process-lifetime callback reference when activated; the marker states the process ends with its batch, so end is never invoked and no handle is acquired.
 func BeginBatchOnce() (programBound func()) {
-  if bound := BeginBatchOnceForProgram(); bound != nil {
-    return bound
-  }
-  return noopBatchBound
+  return processBatch.begin()
 }
 
 // BeginBatchOnceForProgram returns a post-bind callback only when a compiler
@@ -603,17 +627,7 @@ func BeginBatchOnce() (programBound func()) {
 // @evidence contracts/performance.md#reuse-equivalent-work The callback returned by the one attempted batch hook is shared by later loads.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources One nullable callback is kept for the life of the one-shot process and no handle is acquired.
 func BeginBatchOnceForProgram() func() {
-  if os.Getenv(BatchEnv) != "1" {
-    return nil
-  }
-  batchMu.Lock()
-  if !batchStarted {
-    batchProgramBound, _ = batchHook()
-    batchStarted = true
-  }
-  bound := batchProgramBound
-  batchMu.Unlock()
-  return bound
+  return processBatch.forProgram()
 }
 
 func noopBatchBound() {}

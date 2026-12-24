@@ -37,9 +37,10 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails the closing count of step 2; a mapped file taken from another Program fails step 3; a projection admitted beside a mapper reads query.sql unmapped and fails step 4.
 // @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
+  runAlone(t)
   root := writeContentMapperProject(t)
-  log := serveContentMapper(t)
-  options := driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{"--runExternalCode"}}
+  log := serveContentMapper()
+  options := driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start}
 
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
   if err != nil {
@@ -132,10 +133,11 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   // mapper that answers with that very text has still answered for one load only.
   writeProjectFile(t, root, "query.sql", contentmapper.Query("name", "string"))
   column := "name"
-  contentmapper.Serve(t, contentmapper.Mapper{Transform: func(string, string) string {
+  changing := contentmapper.Serve(contentmapper.Mapper{Transform: func(string, string) string {
     return contentmapper.Query(column, "string")
   }})
   borrowing := options
+  borrowing.StartContentMapper = changing.Start
   borrowing.ParsedFiles = shimcompiler.NewParsedFileCache()
   for _, next := range []string{"name", "label"} {
     column = next
@@ -150,7 +152,6 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
     borrowing.LendFrom = mapped
   }
   writeProjectFile(t, root, "query.sql", "name\n")
-  serveContentMapper(t)
 
   // A source projection reads through a host of its own, which maps nothing.
   snapshot := filepath.Join(t.TempDir(), "inputs.json")
