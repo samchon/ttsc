@@ -230,7 +230,9 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
 // over program seeded with buildInfoBytes (previously serialized for parsed's
 // TsBuildInfoFile). Corrupt, empty, foreign-version or option-mismatched build
-// info falls back to a complete check and emit cleanly.
+// info falls back to a complete check and emit cleanly. ResidentDiagnostics
+// takes the build info over, so what upstream alone would keep although a change
+// outdated it is found and written again (samchon/ttsc#2913).
 //
 // Reading buildInfoBytes from memory keeps the transient build-info file out of
 // the Program's observed host filesystem. Returns the emit result, sorted
@@ -241,52 +243,32 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // those it is given. The others do not close the noEmitOnError gate and hide no
 // declaration diagnostic. The returned diagnostics may still hold them.
 //
-// @evidence contracts/common.md#principled-implementation Delegates build-info decoding, affected-file calculation, diagnostic collection and incremental emit directly to upstream incremental.ReadBuildInfoProgram and incremental.NewProgram.
-// @evidence contracts/common.md#clear-and-simple-design One entry point coordinates the upstream incremental diagnostic and emit stages for in-process hosts without duplicating affected-file analysis.
+// @evidence contracts/common.md#principled-implementation Upstream decodes the build info and emits; ResidentDiagnostics runs upstream's affected-file walk and withdraws what the build info cannot prove for program.
+// @evidence contracts/common.md#clear-and-simple-design The state every resident host uses reports, and one emit follows, so the rules of reuse have one owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
-// @evidence contracts/common.md#meaningful-documentation Native prose states build-info seeding, observation isolation, fallback behavior and the exact meaning of the returned checked count.
+// @evidence contracts/common.md#meaningful-documentation Native prose states build-info seeding, who decides what is reused, observation isolation, fallback behavior and the exact meaning of the returned checked count.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path resolution and output naming remain owned by parsed options, Program.Host and upstream incremental.Program.
-// @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks/emits only upstream's affected files when buildInfoBytes matches; falls back to linear whole-program work on a miss.
-// @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper and snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
+// @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks and emits only the files a change reaches when buildInfoBytes matches; falls back to linear whole-program work on a miss.
+// @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof and the state's own.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state and its snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
 func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
-  var oldProgram *incremental.Program
+  state := ResidentDiagnostics{Report: report}
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
-    oldProgram = readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes)
+    state.restore(readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes))
+    // Upstream wrote these bytes, which do not say how the names were spelled.
+    state.plain = true
   }
-  inc := incremental.NewProgram(
-    program,
-    oldProgram,
-    incremental.CreateHost(program.Host()),
-    time.Now,
-    false,
-  )
-  completeSerializedDeclarationSignatures(ctx, program, inc)
-  checked := 0
-  diagnostics := GetDiagnosticsOfAnyProgram(ctx, inc, nil, false, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-    if !inc.Options().NoCheck.IsTrue() {
-      WithInternalDeclarations(program, func() { incrementalCollectAllAffectedFiles(ctx, inc) })
-      if ctx.Err() == nil {
-        snapshot := snapshotOf(inc)
-        for _, sf := range program.GetSourceFiles() {
-          if _, stored := snapshot.semanticDiagnostics.Load(sf.PathKey()); !stored {
-            checked++
-          }
-        }
-      }
-    }
-    found := inc.GetSemanticDiagnostics(ctx, file)
-    if report != nil {
-      found = report(found)
-    }
-    return found
-  })
-  emitResult := emitPastWithheld(ctx, inc, options, report)
+  diagnostics := state.Diagnostics(ctx, program)
+  // A syntax error and noCheck end the report before the changes are compared.
+  state.settleChanges(ctx)
+  // The next process has no old text to compute a signature from. A cold start
+  // resets them all, so this waits until the changes are settled.
+  completeSerializedDeclarationSignatures(ctx, program, state.wrapper)
+  emitResult := emitPastWithheld(ctx, state.wrapper, options, report)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)
   }
-  diagnostics = SortAndDeduplicateDiagnostics(diagnostics)
-  return emitResult, diagnostics, checked
+  return emitResult, SortAndDeduplicateDiagnostics(diagnostics), state.Checked()
 }
 
 //go:linkname incrementalGetReferencedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.getReferencedFiles
