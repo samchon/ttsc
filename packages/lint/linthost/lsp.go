@@ -1746,10 +1746,13 @@ func filePathFromURI(raw string) (string, error) {
 // UTF-16 is both the LSP default and the encoding the sidecar protocol fixes:
 // the host settles the session's PositionEncodingKind negotiation on UTF-16 so a
 // sidecar always emits UTF-16 columns and always receives them, which is why no
-// request or response on this wire carries an encoding field. The compiler's own
-// ranges for a line and the ranges emitted here therefore agree. See the LSP
+// request or response on this wire carries an encoding field. See the LSP
 // sidecar verb section of
 // website/src/content/docs/development/concepts/protocol.mdx.
+//
+// A line ends at LF, CRLF or CR, as the LSP defines. U+2028 and U+2029 end a line
+// of ECMAScript and of the compiler's line map, but not one of the editor, where
+// each is one more character of its line (samchon/ttsc#2928).
 func byteOffsetToLSPPosition(text string, offset int) lspPosition {
   if offset < 0 {
     offset = 0
@@ -1775,7 +1778,7 @@ func byteOffsetToLSPPosition(text string, offset int) lspPosition {
         i++
       }
       continue
-    case '\n', '\u2028', '\u2029':
+    case '\n':
       line++
       character = 0
     default:
@@ -1793,6 +1796,10 @@ func byteOffsetToLSPPosition(text string, offset int) lspPosition {
 // sourceFileLSPPosition reuses the compiler's immutable line map across a
 // finding's primary/related ranges and suggestion edits. Nil source identity
 // keeps the existing project-wide zero position.
+//
+// That map also breaks lines at U+2028 and U+2029, so text with one of them before
+// the offset is walked instead. Such text is rare, and looking for it costs less
+// than a walk of every text.
 func sourceFileLSPPosition(file *shimast.SourceFile, offset int) lspPosition {
   if file == nil {
     return lspPosition{}
@@ -1801,6 +1808,9 @@ func sourceFileLSPPosition(file *shimast.SourceFile, offset int) lspPosition {
     offset = 0
   } else if offset > len(file.Text()) {
     offset = len(file.Text())
+  }
+  if before := file.Text()[:offset]; strings.Contains(before, "\u2028") || strings.Contains(before, "\u2029") {
+    return byteOffsetToLSPPosition(file.Text(), offset)
   }
   line, character := shimscanner.GetECMALineAndUTF16CharacterOfPosition(file, offset)
   return lspPosition{Line: line, Character: int(character)}
