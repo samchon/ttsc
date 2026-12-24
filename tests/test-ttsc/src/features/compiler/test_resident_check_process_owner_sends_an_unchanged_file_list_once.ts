@@ -11,8 +11,8 @@ import { AuthoredHostProcess } from "../../internal/AuthoredHostProcess";
  *
  * A plugin brings its own host, which may not know that a client can hold a
  * list. The owner then resolved and copied thousands of paths for every edit of
- * a large project (samchon/ttsc#2903). A list it withheld by mistake would leave
- * the watch with the files of an older Program.
+ * a large project (samchon/ttsc#2903). A list it withheld by mistake would
+ * leave the watch with the files of an older Program.
  *
  * 1. Let a host answer one request after another, for two projects, with the same
  *    list, another one, none, one nobody can use, and after a release.

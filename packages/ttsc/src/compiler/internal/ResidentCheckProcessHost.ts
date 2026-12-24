@@ -37,8 +37,8 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * A plugin's own host can name every Program file for every edit. The owner
  * keeps the last list of each project as the host spelled it, and answers an
  * equal one with `programFilesHeld`, so nothing resolves, copies or compares
- * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows the
- * replies exactly as the client's lists do.
+ * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows
+ * the replies exactly as the client's lists do.
  *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
@@ -53,7 +53,10 @@ export class ResidentCheckProcessHost {
   private readonly child: ChildProcess;
   private readonly pending: (PendingRequest | undefined)[] = [];
   private pendingHead = 0;
-  /** The last file list of each project the client holds, as the host spelled it. */
+  /**
+   * The last file list of each project the client holds, as the host spelled
+   * it.
+   */
   private readonly listed = new Map<string, readonly string[]>();
   private readonly reader: Interface;
   private failure: Error | undefined;

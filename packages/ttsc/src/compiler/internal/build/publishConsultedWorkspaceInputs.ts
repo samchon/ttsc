@@ -11,8 +11,9 @@ import { workspaceInputsChanged } from "./workspaceInputsChanged";
  * check recorded. Paths watched before the check report their own changes.
  *
  * @param watched The sorted paths the watch already observes.
- * @param consulted What each reader of this check's workspace consulted. Readers
- *   that disagree about an added path leave it as moved (`joinWorkspaceInput`).
+ * @param consulted What each reader of this check's workspace consulted.
+ *   Readers that disagree about an added path leave it as moved
+ *   (`joinWorkspaceInput`).
  * @param publish Registers the given sorted paths with the watch.
  * @param onStale Requests another cycle.
  * @returns The sorted paths the watch now observes.

@@ -16,9 +16,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    checking decide alone whether its import or its JSX runtime is named.
  * 2. Write a source again under the same fingerprint, under another one and
  *    without any: only the first keeps what was read.
- * 3. Scan one Program through builds that move nothing, its members and one source:
- *    what each member answers is no longer named, and only other members are
- *    visited as a whole (samchon/ttsc#2903).
+ * 3. Scan one Program through builds that move nothing, its members and one
+ *    source: what each member answers is no longer named, and only other
+ *    members are visited as a whole (samchon/ttsc#2903).
  *
  * @evidence contracts/testing.md#behavioral-verification The real scan reads written sources; its returned text is compared, and the given members count how often they are visited.
  * @evidence contracts/testing.md#independent-expectations Each expected name is the one literal written in the source, or the given JSX runtime.
