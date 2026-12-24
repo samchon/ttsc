@@ -101,10 +101,13 @@ func typeIsLibraryInstance(checker *shimchecker.Checker, t *shimchecker.Type, na
     checker.IsLibSymbolForHoverVerbosity(t.Symbol())
 }
 
-// typesAreSame reports whether a and b are one type. Assignability both ways
-// holds for different types as well: `any` and everything, `{}` and
-// `{ a?: string }`. The printed type tells them apart.
+// typesAreSame reports whether a and b are one type, or two declarations of the
+// same members under one name. Assignability both ways holds for different types
+// as well: `any` and everything, `{}` and `{ a?: string }`. The printed type
+// tells most of them apart. It is cut when it is long, though, and two modules
+// can give one name to different types, so the checker compares what is left.
 func typesAreSame(checker *shimchecker.Checker, a, b *shimchecker.Type) bool {
   return a == b || checker.IsTypeAssignableTo(a, b) && checker.IsTypeAssignableTo(b, a) &&
-    checker.TypeToString(a) == checker.TypeToString(b)
+    checker.TypeToString(a) == checker.TypeToString(b) &&
+    shimchecker.Checker_isTypeIdenticalTo(checker, a, b)
 }

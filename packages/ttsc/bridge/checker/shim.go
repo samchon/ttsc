@@ -1088,6 +1088,27 @@ func Checker_isArrayType(recv *innerchecker.Checker, t *innerchecker.Type) bool 
   return checkerIsArrayType(recv, t)
 }
 
+//go:linkname checkerIsTypeIdenticalTo github.com/microsoft/TypeScript/tsc/internal/checker.(*Checker).isTypeIdenticalTo
+func checkerIsTypeIdenticalTo(recv *innerchecker.Checker, source *innerchecker.Type, target *innerchecker.Type) bool
+
+// Checker_isTypeIdenticalTo reports whether source and target are identical
+// under the checker's identity relation. Two declarations with the same members
+// are identical; two types that are only assignable to each other are not. A
+// fresh literal type counts as its regular one.
+// recv, source and target must be nonnil and belong to the same checker graph.
+//
+// @evidence contracts/common.md#principled-implementation The producing checker's identity relation compares members, signatures and constituents, so mutual assignability and equal printed text never stand for identity.
+// @evidence contracts/common.md#clear-and-simple-design One forwarding predicate leaves the comparison of two types with the compiler.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Identity is not guessed from a type's name, its declaration or its printed form.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what counts as identical, how fresh literals count and the nonnil same-checker inputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Comparison results stay in the producing checker's identity relation for its lifetime; the wrapper stores no result or handle.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The wrapper only forwards. The upstream relation owns the walk over members, whose cost follows the two types.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The upstream identity relation caches each compared pair; the wrapper adds no cache or coordination of its own.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Checker_isTypeIdenticalTo computes from its arguments only; it opens no file, builds no path and calls no platform or process API.
+func Checker_isTypeIdenticalTo(recv *innerchecker.Checker, source *innerchecker.Type, target *innerchecker.Type) bool {
+  return checkerIsTypeIdenticalTo(recv, source, target)
+}
+
 //go:linkname checkerGetBaseTypes github.com/microsoft/TypeScript/tsc/internal/checker.(*Checker).getBaseTypes
 func checkerGetBaseTypes(recv *innerchecker.Checker, t *innerchecker.Type) []*innerchecker.Type
 
