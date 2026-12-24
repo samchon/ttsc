@@ -312,7 +312,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     if output.Len() != 0 {
       t.Errorf("findings computed before the document was deleted were written: %s", output)
     }
-    proxy.rememberPluginDiagnostics(stateDocument, nil, []LSPDiagnostic{{Message: "found"}})
+    proxy.pluginDiagnostics[stateDocument] = cachedDiagnostics{diagnostics: marshalLSPDiagnostics(stateFindings)}
     send(stateClose)
     generation, _ := proxy.nextDiagnosticsGenerations(stateDocument)
     output.Reset()
@@ -322,7 +322,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
 
     // An empty answer that was revoked did not reach the editor, so the next
     // one still has the findings before it to withdraw.
-    proxy.rememberPluginDiagnostics(stateDocument, nil, stateFindings)
+    proxy.pluginDiagnostics[stateDocument] = cachedDiagnostics{diagnostics: marshalLSPDiagnostics(stateFindings)}
     revoked, _ := proxy.nextDiagnosticsGenerations(stateDocument)
     latest, _ := proxy.nextDiagnosticsGenerations(stateDocument)
     for _, answer := range []uint64{revoked, latest} {
@@ -338,10 +338,10 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     send(stateEdit)
     for version, kept := range map[int]bool{1: false, 2: true} {
       body := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":{"uri":%q,"version":%d,"diagnostics":[{"message":"version %d"}]}}`, stateDocument, version, version)
-      if proxy.prepareUpstreamPublishDiagnostics(mustParseEnvelope(t, body)) != nil {
-        t.Errorf("an edited document asked its plugins for the compiler's version %d", version)
+      if ask, err := proxy.passUpstreamDiagnostics(mustParseEnvelope(t, body), []byte(body)); err != nil || ask != nil {
+        t.Errorf("an edited document asked its plugins for the compiler's version %d, %v", version, err)
       }
-      found := slices.ContainsFunc(proxy.cachedUpstreamDiagnostics(stateDocument).diagnostics, func(raw json.RawMessage) bool {
+      found := slices.ContainsFunc(proxy.upstreamDiagnostics[stateDocument].diagnostics, func(raw json.RawMessage) bool {
         return strings.Contains(string(raw), fmt.Sprintf("version %d", version))
       })
       if found != kept {
