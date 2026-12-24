@@ -151,9 +151,19 @@ func (p *configProofs) entriesAreCurrent(about string, dependency configDependen
   return true
 }
 
-// realpath returns the physical path of an input, or nil when it has none.
+// realpath returns the physical path of an input, or nil when it has none. The
+// inputs of a check share most of their directories, so below one that is its own
+// physical path only the last name is asked about.
 func (p *configProofs) realpath(location string) *string {
   physical := p.ask(configRealpathQuestion, location, func(location string) string {
+    if parent := filepath.Dir(location); p != nil && filepath.IsAbs(location) && filepath.Clean(location) == location && parent != location {
+      if above := p.realpath(parent); above != nil && *above == parent && !leadsElsewhere(location) {
+        if _, err := os.Stat(location); err != nil {
+          return ""
+        }
+        return location
+      }
+    }
     if resolved := configDependencyRealpath(location); resolved != nil {
       return *resolved
     }
