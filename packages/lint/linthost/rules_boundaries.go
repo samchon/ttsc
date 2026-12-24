@@ -502,7 +502,8 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
         break
       }
       call := n.AsCallExpression()
-      if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+      // `import(module, { with })` names its attributes behind the module.
+      if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
         break
       }
       argument := call.Arguments.Nodes[0]
@@ -732,16 +733,11 @@ func reportBoundaryDependency(ctx *Context, dep boundaryDependency, message stri
   ctx.ReportRange(0, 1, message)
 }
 
+// matchBoundaryElementLocalPattern reports whether an `entry` or `private`
+// pattern names the file, by its path in the element or in the project. The
+// pattern `index.ts` names the one at the root of the element and no other.
 func matchBoundaryElementLocalPattern(patterns boundaryStringList, file *boundaryFile) bool {
-  if file == nil {
-    return false
-  }
-  for _, pattern := range patterns {
-    if boundaryPatternMatch(pattern, file.LocalPath) || boundaryPatternMatch(pattern, filepath.Base(file.LocalPath)) || boundaryPatternMatch(pattern, file.RelativePath) {
-      return true
-    }
-  }
-  return false
+  return file != nil && matchAnyBoundaryPattern(patterns, file.LocalPath, file.RelativePath)
 }
 
 func matchAnyBoundaryPattern(patterns boundaryStringList, candidates ...string) bool {

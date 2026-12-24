@@ -676,11 +676,12 @@ func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) 
     }
     if symbol != nil {
       for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-        source := sourceFileForBoundaryDeclaration(declaration)
-        if source == nil || source.FileName() == "" {
+        // The symbol of a file that is a module is declared by the file. One of
+        // `declare module "m"` is not, and that text only describes the package.
+        if declaration.Kind != shimast.KindSourceFile || declaration.AsSourceFile().FileName() == "" {
           continue
         }
-        return filepath.Clean(string(source.FileName())), true
+        return filepath.Clean(string(declaration.AsSourceFile().FileName())), true
       }
     }
   }
@@ -688,15 +689,6 @@ func resolveBoundaryDependencyPath(ctx *Context, dependency boundaryDependency) 
     return resolveBoundaryImportCached(ctx, string(ctx.File.FileName()), dependency.specifier)
   }
   return "", false
-}
-
-func sourceFileForBoundaryDeclaration(node *shimast.Node) *shimast.SourceFile {
-  for current := node; current != nil; current = current.Parent {
-    if current.Kind == shimast.KindSourceFile {
-      return current.AsSourceFile()
-    }
-  }
-  return nil
 }
 
 func boundaryDependenciesProjectLocalPath(root, path string) bool {
@@ -804,11 +796,7 @@ func boundaryDependenciesEntityMatches(selector boundaryDependenciesEntitySelect
   ) && (entity.File == "" || !matchAnyBoundaryPattern(selector.Sources, boundaryPathCandidates(entity.File)...)) {
     return false
   }
-  if len(selector.Paths) > 0 && !matchAnyBoundaryPattern(
-    selector.Paths,
-    entity.Path,
-    filepath.Base(entity.Path),
-  ) {
+  if len(selector.Paths) > 0 && !matchAnyBoundaryPattern(selector.Paths, entity.Path) {
     return false
   }
   if selector.Entry != nil && *selector.Entry != entity.Entry {
