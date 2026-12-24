@@ -25,15 +25,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
- * 3. Count what the check reads: the files it is asked about, into one buffer, and
- *    kept only once the process has nothing else to do, or ends
+ * 3. Count what the check reads: the files it is asked about, each with one read
+ *    into one buffer, and kept only once the process has nothing else to do, or ends
  *    (samchon/ttsc#2898). Then the others, then none, then the changed one. Let
  *    two processes read at once: the record holds what both read. Ask while the
  *    files are fresh, without a change time or a cache, below a linked cache
  *    and with a broken record: nothing is kept or trusted, and every answer
  *    holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
- *    can load.
+ *    can load, also behind the first buffer of a long one.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.
  * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and the `require` that a module received tells the copy of the other modules.
@@ -142,6 +142,11 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(place("lib/pack.js", "1"), labels.at(-1), "no separate file");
   fs.rmSync(path.join(extended, "driver"), { recursive: true });
   assert.equal(ask(extended, settled).label(), labels.at(-2));
+  const long = `// ${"x".repeat(100_000)}`;
+  assert.notEqual(
+    place("lib/added.js", `${long}1`),
+    place("lib/added.js", `${long}22`),
+  );
 
   // Without a change time, an edit could restore all that a stamp holds.
   const timeless = path.join(parent, "timeless", "node_modules", "ttsc");
@@ -189,6 +194,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(first.edited("lib/last.js"), false);
   assert.deepEqual(first.read(), ["lib/first.js", "lib/last.js"]);
   assert.equal(first.buffers(), 1);
+  assert.equal(first.reads(), 2, "no read only finds the end of a file");
   assert.equal(fs.existsSync(cache), false);
   first.idle();
   assert.deepEqual(fs.readdirSync(cache).sort(), [
@@ -369,7 +375,7 @@ function author(root: string): string {
 
 /**
  * The check of one new process, with the files it reads, the buffers it reads
- * them into and its stats. `idle` runs what it leaves for the event loop.
+ * them into, its reads and its stats. `idle` runs what it leaves for the event loop.
  * `changed` is the change time that its file system reports for every file.
  */
 function ask(
@@ -381,11 +387,13 @@ function ask(
   buffers(): number;
   idle(): void;
   read(): string[];
+  reads(): number;
   stats(): number;
 } {
   const read = new Set<string>();
   const buffers = new Set<Buffer>();
   const tasks: (() => void)[] = [];
+  let reads = 0;
   let stats = 0;
   const note = (file: string): void => {
     if (file.endsWith(".js"))
@@ -408,6 +416,7 @@ function ask(
       length: number,
       position: null,
     ) => {
+      ++reads;
       buffers.add(buffer);
       return fs.readSync(descriptor, buffer, offset, length, position);
     },
@@ -438,6 +447,7 @@ function ask(
     buffers: () => buffers.size,
     idle: () => tasks.splice(0).forEach((task) => task()),
     read: () => [...read].sort(),
+    reads: () => reads,
     stats: () => stats,
   };
 }

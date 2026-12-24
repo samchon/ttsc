@@ -504,16 +504,22 @@ function contents(native, owner, digests, now, configured, later) {
   };
 
   let buffer;
-  const digestFile = (file) => {
+  /**
+   * Digest of a file that had `size` bytes. No read only finds its end: text
+   * added since then moves the stamp, and the next process reads it.
+   */
+  const digestFile = (file, size) => {
     buffer ??= Buffer.allocUnsafe(64 * 1024);
     const content = hash();
     const opened = fs.openSync(file, "r");
     try {
-      for (;;) {
+      for (let rest = size; rest > 0; ) {
         const count = fs.readSync(opened, buffer, 0, buffer.length, null);
-        if (count === 0) return content.digest("base64");
+        if (count === 0) break;
         content.update(buffer.subarray(0, count));
+        rest -= count;
       }
+      return content.digest("base64");
     } finally {
       fs.closeSync(opened);
     }
@@ -531,7 +537,7 @@ function contents(native, owner, digests, now, configured, later) {
       kept ??= keptFiles();
       if (kept[key]?.[0] === stamp) digest = kept[key][1];
       else {
-        digest = digestFile(file);
+        digest = digestFile(file, stat.size);
         if (stat.ctimeMs > 0 && now() - stat.ctimeMs > 2_000) {
           kept[key] = [stamp, digest];
           unkept = true;
