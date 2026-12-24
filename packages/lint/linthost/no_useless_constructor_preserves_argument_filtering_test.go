@@ -35,7 +35,7 @@ func TestNoUselessConstructorPreservesArgumentFiltering(t *testing.T) {
     {"arguments-named", "class A {} class B extends A { constructor(a: unknown, b: unknown) { super(...arguments); } }", 1},
     {"arguments-default", "class A {} class B extends A { constructor(a = 1) { super(...arguments); } }", 0},
     {"arguments-and-more", "class A {} class B extends A { constructor() { super(...arguments, 1); } }", 0},
-    {"parameter-property","class A { constructor(private value: number) {} }", 0},
+    {"parameter-property", "class A { constructor(private value: number) {} }", 0},
     {"parameter-decorator", "declare const dec: any; class A {} class B extends A { constructor(@dec ...args: unknown[]) { super(...args); } }", 0},
     {"ordinary-work", "class A { value = 0; constructor() { this.value++; } }", 0},
   }

@@ -61,6 +61,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-mixed-enums", "enum A { B = f(), C = 'c', D = g.h, E = B } enum F { G = 1, H = -G, I = G + 1, J = G | 2 }", nil},
     {"typescript/no-mixed-enums", "enum A { B = 1 } enum A { C = 'c', D = 2 } enum A { E = 'e' }", []string{"C = 'c'", "E = 'e'"}},
     {"typescript/no-mixed-enums", "enum A { B = 1 } namespace N { enum A { C = 'c' } } enum D { E = 'e' }", nil},
+    // Each scope merges its own declarations of the name.
+    {"typescript/no-mixed-enums", "enum A { B = 1 } namespace N { enum A { C = 'c' } enum A { D = 1 } } enum A { E = 'e', F = 2 }", []string{"D = 1", "E = 'e'"}},
 
     {"typescript/no-extra-non-null-assertion", "a!!; (a!)!; a!?.b; a!?.[b]; a!?.(); (a!)?.b;", []string{"a!", "a!", "a!", "a!", "a!", "a!"}},
     {"typescript/no-extra-non-null-assertion", "a!; a!.b; a?.b!; b?.[a!]; f?.(a!);", nil},
@@ -76,11 +78,15 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, c) { b = f(b); this.b = b; this.c = c; } } class B { constructor(private b) { this.b = f(); this.b = b; } } class C { constructor(private b) { this.b = this.b; this.b += b; } }", nil},
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c, private d, private e, private f) { this.b ??= b; this.c ||= c; this.d &&= d; if (g) { this.e = e; } try { h(); } catch { switch (g) { case 1: this.f = f; } } } }", []string{"this.b ??= b;", "this.c ||= c;", "this.d &&= d;", "this.e = e;", "this.f = f;"}},
     {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c, private d) { while (g()) { this.b = b; } h(() => { this.c = c; }); if (g) { this.d = 1; } this.d = d; } }", nil},
+    // A write counts for the parameter it writes, not for its name.
+    {"typescript/no-unnecessary-parameter-property-assignment", "class A { constructor(private b, private c) { this.b = b; c = f(); this.c = c; } } class D { constructor(private b, private c) { b = f(); this.b = b; this.c = c; } }", []string{"this.b = b;", "this.c = c;"}},
 
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(a[i]); } for (let i = 0; i < a.length; i += 1) f(a[i].b); for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); } for (let i = 0; i < a.length; ++i) {}", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); }", "for (let i = 0; i < a.length; i += 1) f(a[i].b);", "for (let i = 0; i < a.b.length; i = i + 1) { f(a.b[i]); }", "for (let i = 0; i < a.length; ++i) {}"}},
     {"prefer-for-of", "for (let i = 0; i < a.length; (++(i))) { f(a[i]); } for (let i = 0; i < a.length; i = ((1) + i)) { f(a[i]); }", []string{"for (let i = 0; i < a.length; (++(i))) { f(a[i]); }", "for (let i = 0; i < a.length; i = ((1) + i)) { f(a[i]); }"}},
     {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(i); } for (let i = 0; i < a.length; i++) { a[i] = 1; } for (let i = 0; i < a.length; i++) { f(b[i]); } for (let i = 0; i < a.length; i += 2) { f(a[i]); } for (let i = 1; i < a.length; i++) { f(a[i]); } for (let i = 0; i; i++) { f(a[i]); }", nil},
     {"prefer-for-of", "for (var j = 0; j < a.length; j++) { f(a[j]); } f(j); for (let i = 0; i < a.length; i++) { f(a[i]); i++; }", nil},
+    // Loops with one counter name are judged apart, nested ones too.
+    {"prefer-for-of", "for (let i = 0; i < a.length; i++) { f(a[i]); for (let i = 0; i < b.length; i++) { f(b[i], i); } } let k = 0; for (let i = 0; i < c.length; i++) { i = k; f(c[i]); } for (let i = 0; i < d.length; i++) { k = d[i]; }", []string{"for (let i = 0; i < a.length; i++) { f(a[i]); for (let i = 0; i < b.length; i++) { f(b[i], i); } }", "for (let i = 0; i < d.length; i++) { k = d[i]; }"}},
 
     {"typescript/prefer-function-type", "interface A { (): void } interface B extends Function { (): void }", []string{"interface A { (): void }", "interface B extends Function { (): void }"}},
     {"typescript/prefer-function-type", "interface A { new (): B } type C = { new (): D };", []string{"interface A { new (): B }", "{ new (): D }"}},
@@ -88,6 +94,7 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     // The page of the rule accepts a merged interface against upstream: a type
     // alias cannot merge.
     {"typescript/prefer-function-type", "interface A { (): void; b: 1 } interface B extends C { (): void } interface D { (): void } class D {} interface E { (): void } interface E { f: 1 }", nil},
+    {"typescript/prefer-function-type", "interface A { (): void } namespace N { interface A { new (): 1 } interface B { (): void } class B {} } interface C { (): 1 } interface C { d: 1 }", []string{"interface A { (): void }", "interface A { new (): 1 }"}},
     {"typescript/prefer-function-type", "function a(b: { (): number }) {} type C = { (): void } | 1;", []string{"{ (): number }", "{ (): void }"}},
     {"typescript/prefer-function-type", "type A = { (): void; b: 1 }; type C = { (): void; (d: 1): void }; type E = { f(): void }; type G = {};", nil},
 
@@ -108,6 +115,10 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B { @c() d: A; }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; @b class C { constructor(private d: A) {} }", nil},
     {"typescript/consistent-type-imports", "import { A } from 'a'; class B extends A { c: A; }", nil},
+    // A parameter or a type parameter of the same name is not the import.
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (A: 1) => f(A);", []string{"import { A } from 'a';"}},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; type B<A> = A;", nil},
+    {"typescript/consistent-type-imports", "import { A } from 'a'; let b: A; const c = (d: 1) => f(A);", nil},
     {"typescript/consistent-type-imports", "let a: import('b').C; type D = typeof import('d'); import('e');", []string{"import('b').C", "typeof import('d')"}},
     // A type import may not have attributes, so only a value beside it can keep them.
     {"typescript/consistent-type-imports", "import { A } from 'a' with { type: 'json' }; let b: A;", nil},
@@ -120,6 +131,8 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-empty-object-type", "type A<T> = T & {}; type B = { c: 1 };", nil},
     {"typescript/array-type", "let a: Array<B>; let c: ReadonlyArray<B>;", []string{"Array<B>", "ReadonlyArray<B>"}},
     {"typescript/array-type", "interface Array<T> {} let a: Array<B>; let c: d.ReadonlyArray<B>;", nil},
+    {"typescript/array-type", "let a: Readonly<B[]>; let c: Readonly<(B[])>; let d: Readonly<Array<B>>;", []string{"Readonly<B[]>", "Readonly<(B[])>", "Array<B>"}},
+    {"typescript/array-type", "let a: Readonly<B>; let c: Readonly<[B]>; let d: e.Readonly<B[]>; { type Readonly<T> = T; let f: Readonly<B[]>; }", nil},
     {"typescript/array-type", "interface A extends Array<B> {} class C implements ReadonlyArray<B> {} interface D extends E<Array<B>> {}", []string{"Array<B>"}},
     {"functional/prefer-readonly-type", "interface A extends Array<B> {} class C implements Map<B, B> {} interface D extends E<Set<B>> {}", []string{"Set<B>"}},
     {"functional/readonly-type", "interface A extends ReadonlyArray<B> {} interface D extends E<ReadonlyArray<B>> {}", []string{"ReadonlyArray<B>"}},
@@ -128,6 +141,11 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/consistent-indexed-object-style", "interface A { [b: string]: C } type D = { [e in string]: C };", []string{"interface A { [b: string]: C }", "{ [e in string]: C }"}},
     {"typescript/consistent-indexed-object-style", "interface A { [b: string]: A } interface C extends D { [b: string]: 1 } interface E { [b: string]: 1 } interface E { f: 1 } interface G { [b: string]: 1; h: 1 }", nil},
     {"typescript/consistent-indexed-object-style", "type A = { [b in string]: C<b> }; type D = { [b in string as E<b>]: 1 }; type F<T> = { [b in keyof T]: 1 }; type G = { [b in string]: G };", nil},
+    // Only a type that names the key reads it, and an inner key of the same name
+    // is another one.
+    {"typescript/consistent-indexed-object-style", "type A = { [b in string]: { b: 1 } }; type C = { [b in string]: { [b in D]: b } };", []string{"{ [b in string]: { b: 1 } }", "{ [b in string]: { [b in D]: b } }"}},
+    // An alias may lead back through several others.
+    {"typescript/consistent-indexed-object-style", "type A = { [b: string]: C }; type C = D | 1; type D = { e: A }; type F = { [b: string]: G }; type G = H; type H = 1;", []string{"{ [b: string]: G }"}},
     {"typescript/consistent-type-definitions", "type A = { b: 1 }; type C = ({ d: 1 });", []string{"type A = { b: 1 };", "type C = ({ d: 1 });"}},
     {"typescript/consistent-type-definitions", "type A = { b: 1 } | null; type C = { [d in E]: 1 }; interface F { g: 1 }", nil},
     {"typescript/ban-tslint-comment", "// tslint:disable-next-line\n/* tslint:enable */ a;", []string{"// tslint:disable-next-line", "/* tslint:enable */"}},
@@ -135,6 +153,7 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
 
     {"typescript/adjacent-overload-signatures", "interface A { b(): void; c: 1; 'b'(d: 1): void; (): void; e: 1; (f: 1): void; new (): A; g: 1; new (h: 1): A; }", []string{"'b'(d: 1): void;", "(f: 1): void;", "new (h: 1): A;"}},
     {"typescript/adjacent-overload-signatures", "declare function a(): void; f(); declare function a(b: 1): void;", []string{"declare function a(b: 1): void;"}},
+    {"typescript/adjacent-overload-signatures", "{ function a(): void; f(); function a(b: 1): void; } function c() { function d(): void; function d(e: 1): void; f(); }", []string{"function a(b: 1): void;"}},
     {"typescript/adjacent-overload-signatures", "class A { static b(): void; static b(c?) {} b() {} d: 1; static e() {} f: 1; e() {} } declare function a(): void; declare function a(b: 1): void; f();", nil},
 
     {"typescript/no-extraneous-class", "class A {} class B { static c = 1; static {} ; } class C { constructor() {} } class D { constructor() { e(); } static f = 1; }", []string{"class A {}", "class B { static c = 1; static {} ; }", "class C { constructor() {} }", "class D { constructor() { e(); } static f = 1; }"}},
@@ -145,6 +164,7 @@ func TestTypeSyntaxRulesReportOnlyWhatTheSyntaxDecides(t *testing.T) {
     {"typescript/no-useless-constructor", "class A { constructor() {} } class B { public constructor(_a: string) {} } class C extends A { constructor(...args) { super(...args); } }", []string{"constructor() {}", "public constructor(_a: string) {}", "constructor(...args) { super(...args); }"}},
     {"typescript/no-useless-constructor", "class A { private constructor() {} } class B { protected constructor() {} } class C { constructor(@d() a) {} } class E { constructor(readonly a) {} } class F { constructor() { b(); } }", nil},
     {"typescript/no-useless-constructor", "class A extends B { constructor() {} } class C extends B { public constructor(...args) { super(...args); } } class D extends B { constructor(a) { super(a); } }", nil},
+    {"typescript/no-useless-constructor", "class A extends B { constructor() { super(...arguments); } } class C extends B { constructor(a, b) { super(...arguments); } }", []string{"constructor() { super(...arguments); }", "constructor(a, b) { super(...arguments); }"}},
 
     {"typescript/no-useless-empty-export", "export {}; import a from 'a';", []string{"export {};"}},
     {"typescript/no-useless-empty-export", "export {}; import a = require('a');", []string{"export {};"}},
