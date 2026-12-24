@@ -1,6 +1,9 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
+)
 
 // noVar: ban `var` declarations. ESLint canonical:
 // https://eslint.org/docs/latest/rules/no-var
@@ -617,7 +620,8 @@ func bindingNamesIntroducedBy(node *shimast.Node) []string {
 //   - the `name` of a property access (`o.x`) or qualified name (`A.x`);
 //   - an object-literal property key (`{ x: 1 }`) or shorthand key;
 //   - a statement label (`x:` / `break x`);
-//   - a type reference (`: x`) whose `TypeName` is the identifier.
+//   - a type reference (`: x`) whose `TypeName` is the identifier;
+//   - the tag of an intrinsic JSX element (`<x />`).
 //
 // Classification is by the identifier's parent node kind and slot, never
 // by text. Any unrecognized parent is treated as a value reference
@@ -659,6 +663,9 @@ func isValueReferenceIdentifier(node *shimast.Node) bool {
     // `: x` — a type reference lives in the type namespace.
     ref := parent.AsTypeReferenceNode()
     return ref == nil || ref.TypeName != node
+  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement, shimast.KindJsxClosingElement:
+    // `<div>` names an element of the platform, `<Div>` a component.
+    return parent.TagName() != node || !shimscanner.IsIntrinsicJsxName(identifierText(node))
   }
   return true
 }

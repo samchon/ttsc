@@ -10,7 +10,8 @@
 // source text via `nodeText` (the parser already decodes escapes into the
 // `.Text` value, so a normal accessor would see `©` instead of `\xA9`), and
 // fire when the text carries an active `\xHH` escape. Tagged templates are
-// skipped: their tag observes the raw text, where `\xA9` and `©` differ.
+// skipped: their tag observes the raw text, where `\xA9` and `©` differ. The
+// text of a JSX attribute has no escapes, so its `\xA9` is four characters.
 // See `literal_escape_scan.go` for the parity and digit-width rules the scan
 // enforces.
 //
@@ -34,7 +35,7 @@ func (unicornNoHexEscape) Visits() []shimast.Kind {
   }
 }
 func (unicornNoHexEscape) Check(ctx *Context, node *shimast.Node) {
-  if isTaggedTemplateElement(node) {
+  if isTaggedTemplateElement(node) || node.Parent.Kind == shimast.KindJsxAttribute {
     return
   }
   source := nodeText(ctx.File, node)
