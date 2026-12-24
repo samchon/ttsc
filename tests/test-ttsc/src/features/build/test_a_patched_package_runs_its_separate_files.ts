@@ -24,10 +24,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
- * 3. Count what the check reads: every file once, then none, then the changed one.
- *    Ask while the files are fresh, without a change time or a cache, below a
- *    linked cache and with a broken record: nothing is kept or trusted, and
- *    every answer holds.
+ * 3. Count what the check reads: the files it is asked about, into one buffer, and
+ *    kept only once the process has nothing else to do (samchon/ttsc#2898).
+ *    Then the others, then none, then the changed one. Ask while the files are
+ *    fresh, without a change time or a cache, below a linked cache and with a
+ *    broken record: nothing is kept or trusted, and every answer holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
  *    can load.
  *
@@ -176,16 +177,24 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     assert.equal(fs.existsSync(cache), false);
   }
 
-  // The first question about settled files answers for every later process.
+  // A start reads what it asks about, and writes nothing before it can wait.
   const first = ask(root, settled);
   assert.equal(first.edited("lib/first.js"), false);
-  assert.deepEqual(first.read(), all);
+  assert.equal(first.edited("lib/last.js"), false);
+  assert.deepEqual(first.read(), ["lib/first.js", "lib/last.js"]);
+  assert.equal(first.buffers(), 1);
+  assert.equal(fs.existsSync(cache), false);
+  first.idle();
   assert.deepEqual(fs.readdirSync(cache).sort(), [
     ".workspace-root",
     "identities",
   ]);
   const records = fs.readdirSync(path.join(cache, "identities"));
   assert.deepEqual(records, ["package.ttsc.json"]);
+  // Every settled file that was read answers for the later processes.
+  const others = ask(root, settled);
+  assert.equal(others.label(), undefined);
+  assert.deepEqual(others.read(), ["lib/inner.js", "lib/launcher/entry.js"]);
   const later = ask(root, settled);
   assert.equal(later.label(), undefined);
   assert.equal(later.edited("lib/inner.js"), false);
@@ -206,6 +215,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(patched.edited("lib/last.js"), false);
   // `contents.js` tells that the edit is one of the version that runs.
   assert.deepEqual(patched.read(), ["lib/contents.js", "lib/inner.js"]);
+  patched.idle();
   const label = patched.label();
   // A kept content that differs from the packed one is still an edit.
   const known = ask(root, settled);
@@ -267,7 +277,8 @@ const { contents, pack } = load(
     owner: { filename: string },
     digests: Record<string, string>,
     now: () => number,
-    configured?: string,
+    configured: string | undefined,
+    later: (task: () => void) => void,
   ): IContents;
   pack(
     root: string,
@@ -310,7 +321,8 @@ function author(root: string): string {
 }
 
 /**
- * The check of one new process, with the files it reads and its stats.
+ * The check of one new process, with the files it reads, the buffers it reads
+ * them into and its stats. `idle` runs what it leaves for the event loop.
  * `changed` is the change time that its file system reports for every file.
  */
 function ask(
@@ -318,15 +330,39 @@ function ask(
   now: () => number,
   configured?: string,
   changed?: number,
-): IContents & { read(): string[]; stats(): number } {
+): IContents & {
+  buffers(): number;
+  idle(): void;
+  read(): string[];
+  stats(): number;
+} {
   const read = new Set<string>();
+  const buffers = new Set<Buffer>();
+  const tasks: (() => void)[] = [];
   let stats = 0;
+  const note = (file: string): void => {
+    if (file.endsWith(".js"))
+      read.add(path.relative(root, file).split(path.sep).join("/"));
+  };
   const counted = {
     ...fs,
+    openSync: (file: string, flags: string) => {
+      note(file);
+      return fs.openSync(file, flags);
+    },
     readFileSync: (file: string, ...rest: []) => {
-      if (file.endsWith(".js"))
-        read.add(path.relative(root, file).split(path.sep).join("/"));
+      note(file);
       return fs.readFileSync(file, ...rest);
+    },
+    readSync: (
+      descriptor: number,
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: null,
+    ) => {
+      buffers.add(buffer);
+      return fs.readSync(descriptor, buffer, offset, length, position);
     },
     statSync: (file: string, options: fs.StatSyncOptions) => {
       ++stats;
@@ -348,6 +384,13 @@ function ask(
     digests,
     now,
     configured,
+    (task) => void tasks.push(task),
   );
-  return { ...answers, read: () => [...read].sort(), stats: () => stats };
+  return {
+    ...answers,
+    buffers: () => buffers.size,
+    idle: () => tasks.splice(0).forEach((task) => task()),
+    read: () => [...read].sort(),
+    stats: () => stats,
+  };
 }

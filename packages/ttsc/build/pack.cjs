@@ -119,6 +119,7 @@ function pack(root, entries, companions) {
     JSON.stringify(digests, null, 1),
     "Date.now",
     "process.env.TTSC_CACHE_DIR",
+    "setImmediate",
   );
 }
 
@@ -182,13 +183,13 @@ function strip(file, source) {
  *
  * A thread takes the bytes its creator has: they are shared memory in the
  * environment data, which Node hands to every new thread (samchon/ttsc#2350).
- * Their name holds `digest`, the content this `lib/pack.js` was written with, so
- * a thread that starts after an update reads the file of its own version.
+ * Their name holds `digest`, the content this `lib/pack.js` was written with,
+ * so a thread that starts after an update reads the file of its own version.
  *
  * During an update the file can still be the old one, or not be complete. It
- * therefore ends with the digest of its content, which an installer writes last.
- * Bytes without the expected end stay with the thread that read them. Hashing
- * them instead would cost every start more than one comparison.
+ * therefore ends with the digest of its content, which an installer writes
+ * last. Bytes without the expected end stay with the thread that read them.
+ * Hashing them instead would cost every start more than one comparison.
  *
  * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate
  * file by a patch tool or by hand did nothing. Each module therefore runs from
@@ -320,6 +321,12 @@ function load(native, owner, digest) {
  * or the default cache of the outermost `node_modules` that holds the package.
  * Where nothing can be written, each process reads the files it asks about.
  *
+ * The first start reads the modules it runs and no others, into one buffer, and
+ * keeps their contents once its event loop turns, which is what `later` waits
+ * for. A launcher starts the compiler before that, so reading the rest would
+ * delay the compiler, and a buffer for each file would stay beside its memory
+ * (samchon/ttsc#2898).
+ *
  * Another version installed under a running process changes the separate files
  * too. That is no edit of the code that runs, so the process keeps its packed
  * modules: `edited` answers only while the installed `lib/contents.js` still
@@ -329,7 +336,7 @@ function load(native, owner, digest) {
  * added file runs only when an edited one loads it, so an unedited package
  * never looks for one, and the label of an edited package covers each.
  */
-function contents(native, owner, digests, now, configured) {
+function contents(native, owner, digests, now, configured, later) {
   const fs = native("node:fs");
   const path = native("node:path");
   const root = path.dirname(path.dirname(owner.filename));
@@ -358,6 +365,16 @@ function contents(native, owner, digests, now, configured) {
     }
   };
   let unkept = false;
+  let waiting = false;
+  /** Keep the contents read until then, in one write. */
+  const keepLater = () => {
+    if (!unkept || !keepable || waiting) return;
+    waiting = true;
+    later(() => {
+      waiting = false;
+      keep();
+    });
+  };
   const keep = () => {
     if (!unkept || !keepable) return;
     unkept = false;
@@ -398,6 +415,22 @@ function contents(native, owner, digests, now, configured) {
     }
   };
 
+  let buffer;
+  const digestFile = (file) => {
+    buffer ??= Buffer.allocUnsafe(64 * 1024);
+    const content = hash();
+    const opened = fs.openSync(file, "r");
+    try {
+      for (;;) {
+        const count = fs.readSync(opened, buffer, 0, buffer.length, null);
+        if (count === 0) return content.digest("base64");
+        content.update(buffer.subarray(0, count));
+      }
+    } finally {
+      fs.closeSync(opened);
+    }
+  };
+
   const known = new Map();
   /** Digest of a separate file; undefined for one that is gone. */
   const digestOf = (key) => {
@@ -410,7 +443,7 @@ function contents(native, owner, digests, now, configured) {
       kept ??= keptFiles();
       if (kept[key]?.[0] === stamp) digest = kept[key][1];
       else {
-        digest = hash().update(fs.readFileSync(file)).digest("base64");
+        digest = digestFile(file);
         if (stat.ctimeMs > 0 && now() - stat.ctimeMs > 2_000) {
           kept[key] = [stamp, digest];
           unkept = true;
@@ -457,8 +490,7 @@ function contents(native, owner, digests, now, configured) {
     /** Whether a separate file of this version lost the packed text. */
     edited: (key) => {
       const answer = isEdited(key) && installed();
-      // One write then serves every module of the later starts.
-      if (unkept && keepable) edits();
+      keepLater();
       return answer;
     },
     /** Digest of all edits together; undefined without one. */
