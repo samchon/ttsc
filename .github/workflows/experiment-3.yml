@@ -35,7 +35,11 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - name: Build the lint host
-        run: go build -o "$RUNNER_TEMP/lint-host" ./packages/lint/plugin
+        # The website's module needs installed packages, and the host does not
+        # need that module.
+        run: |
+          go work edit -dropuse=./website/compiler
+          go build -o "$RUNNER_TEMP/lint-host" ./packages/lint/plugin
       - name: Write the probe
         run: |
           cat > "$RUNNER_TEMP/probe.mjs" <<'EOF'
