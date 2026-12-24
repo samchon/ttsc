@@ -447,9 +447,12 @@ type edgeKey struct {
 // nodeID builds the position-invariant identity for a symbol named name,
 // declared as kind in the source file at path. The visible grammar remains
 // path#name:kind, but path and name quote a literal backslash and hash so a
-// consumer never has to guess which hash separates the two components.
+// consumer never has to guess which hash separates the two components. The name
+// also quotes each byte that is no UTF-8 as `\xE9`, which keeps two names apart
+// that JSON would make equal. A path keeps its bytes, because the graph looks
+// files up by it; the wire path is quoted where it is mapped.
 func nodeID(path string, name string, kind NodeKind) string {
-  return escapeNodeIDPart(path) + "#" + escapeNodeIDPart(name) + ":" + string(kind)
+  return escapeNodeIDPart(path) + "#" + rewriteText(name, escapeNodeIDPart, quoteInvalidByte) + ":" + string(kind)
 }
 
 // nodeIDParts are the structured facts carried by a symbol id. File nodes are
@@ -474,8 +477,8 @@ func parseNodeID(id string) (nodeIDParts, bool) {
     return nodeIDParts{}, false
   }
   return nodeIDParts{
-    path: unescapeNodeIDPart(id[:hash]),
-    name: unescapeNodeIDPart(tail[:colon]),
+    path: unescapeNodeIDPart(id[:hash], false),
+    name: unescapeNodeIDPart(tail[:colon], true),
     kind: NodeKind(tail[colon+1:]),
   }, true
 }
@@ -511,13 +514,24 @@ func escapeNodeIDPart(value string) string {
   return strings.ReplaceAll(value, "#", "\\#")
 }
 
-func unescapeNodeIDPart(value string) string {
+// unescapeNodeIDPart undoes escapeNodeIDPart and, in a name, the quoted bytes.
+// A path has none: `\xE9` there is a folder of an older id.
+func unescapeNodeIDPart(value string, isName bool) string {
   var out strings.Builder
   out.Grow(len(value))
   for i := 0; i < len(value); i++ {
     if value[i] == '\\' && i+1 < len(value) {
       next := value[i+1]
-      if next == '#' || (next == '\\' && !legacyUNCStart(value, i)) {
+      if quoted, ok := unquoteInvalidByte(value[i:]); ok && isName {
+        out.WriteByte(quoted)
+        i += 3
+        continue
+      }
+      if next == '\\' && legacyUNCStart(value, i) {
+        // Both are raw, so the second one quotes nothing.
+        out.WriteByte('\\')
+        i++
+      } else if next == '#' || next == '\\' {
         i++
       }
     }

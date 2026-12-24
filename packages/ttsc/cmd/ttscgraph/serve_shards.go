@@ -1,6 +1,7 @@
 package main
 
 import (
+  "bytes"
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
@@ -1085,7 +1086,7 @@ func emptyServeGraphShard(key string, source *graph.SourceDigest) serveGraphShar
 // encodeServeGraphShard normalizes shard and returns its JSON with the digest.
 func encodeServeGraphShard(shard *serveGraphShard) (string, []byte, error) {
   normalizeServeGraphShard(shard)
-  encoded, err := json.Marshal(shard)
+  encoded, err := marshalWireJSON(shard)
   if err != nil {
     return "", nil, fmt.Errorf("ttscgraph: encode shard: %w", err)
   }
@@ -1093,8 +1094,36 @@ func encodeServeGraphShard(shard *serveGraphShard) (string, []byte, error) {
   return hex.EncodeToString(sum[:]), encoded, nil
 }
 
-func digestJSON(value any) (string, error) {
+// marshalWireJSON encodes value as a reader encodes it after parsing it, which
+// is how the client proves a digest. encoding/json writes a byte that is no
+// UTF-8 as the escape `\ufffd`, but U+FFFD itself, which that escape means, as
+// the character (samchon/ttsc#2919).
+func marshalWireJSON(value any) ([]byte, error) {
+  const escape = `\ufffd`
   encoded, err := json.Marshal(value)
+  if err != nil || !bytes.Contains(encoded, []byte(escape)) {
+    return encoded, err
+  }
+  wire := make([]byte, 0, len(encoded))
+  for index := 0; index < len(encoded); {
+    width := 1
+    if encoded[index] == '\\' {
+      if bytes.HasPrefix(encoded[index:], []byte(escape)) {
+        wire = append(wire, "\uFFFD"...)
+        index += len(escape)
+        continue
+      }
+      // The second byte of `\\` starts no escape of its own.
+      width = 2
+    }
+    wire = append(wire, encoded[index:index+width]...)
+    index += width
+  }
+  return wire, nil
+}
+
+func digestJSON(value any) (string, error) {
+  encoded, err := marshalWireJSON(value)
   if err != nil {
     return "", fmt.Errorf("ttscgraph: encode shard digest: %w", err)
   }
