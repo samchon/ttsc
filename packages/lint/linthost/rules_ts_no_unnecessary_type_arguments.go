@@ -11,7 +11,8 @@ import (
 )
 
 // noUnnecessaryTypeArguments compares explicit arguments in type references,
-// heritage, calls and construction against their owning generic's defaults.
+// heritage, calls, tagged templates, JSX elements and construction against
+// their owning generic's defaults.
 // Function and class value instantiations retain their specialization arguments.
 // The checker resolves aliases and selects callable signatures; the AST alone
 // does not identify which declaration owns the argument list.
@@ -36,6 +37,9 @@ func (noUnnecessaryTypeArguments) Visits() []shimast.Kind {
     shimast.KindExpressionWithTypeArguments,
     shimast.KindCallExpression,
     shimast.KindNewExpression,
+    shimast.KindTaggedTemplateExpression,
+    shimast.KindJsxOpeningElement,
+    shimast.KindJsxSelfClosingElement,
   }
 }
 func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
@@ -86,23 +90,29 @@ func noUnnecessaryTypeArgumentsExtract(node *shimast.Node) ([]*shimast.Node, *sh
     if node.Parent.Kind != shimast.KindHeritageClause {
       return nil, nil
     }
+  case shimast.KindTaggedTemplateExpression:
+    return node.TypeArguments(), node.AsTaggedTemplateExpression().Tag
+  case shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
+    return node.TypeArguments(), node.TagName()
   }
   return node.TypeArguments(), node.Expression()
 }
 
 // noUnnecessaryTypeArgumentsResolveParameters uses the selected signature for
-// calls, and the aliased type declaration for references and heritage. New
-// expressions may inherit their generic parameters from the constructed class
-// rather than its constructor declaration. Missing or unresolved declarations
-// leave no default against which the rule can compare.
+// everything that calls, and the aliased type declaration for references and
+// heritage. New expressions may inherit their generic parameters from the
+// constructed class rather than its constructor declaration. Missing or
+// unresolved declarations leave no default against which the rule can compare.
 func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node, nameNode *shimast.Node) []*shimast.Node {
-  if node.Kind == shimast.KindCallExpression || node.Kind == shimast.KindNewExpression {
+  switch node.Kind {
+  case shimast.KindCallExpression, shimast.KindNewExpression, shimast.KindTaggedTemplateExpression,
+    shimast.KindJsxOpeningElement, shimast.KindJsxSelfClosingElement:
     if signature := ctx.Checker.GetResolvedSignature(node); signature != nil {
       if params := noUnnecessaryTypeArgumentsOfSignature(signature.Declaration()); len(params) != 0 {
         return params
       }
     }
-    if node.Kind == shimast.KindCallExpression {
+    if node.Kind != shimast.KindNewExpression {
       return nil
     }
   }

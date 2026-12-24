@@ -6,6 +6,10 @@
 // explicitly (`if (true)`, deleting the dead arm, or widening the type)
 // is the fix. typescript-eslint:
 // https://typescript-eslint.io/rules/no-unnecessary-condition/
+//
+// Without `strictNullChecks` a type leaves out the `null` and `undefined` that a
+// value may be, so it proves no truthiness. The rule then reads no type and
+// reports only an object literal, whose syntax tells it.
 package linthost
 
 import (
@@ -93,6 +97,9 @@ func noUnnecessaryConditionReport(ctx *Context, expr *shimast.Node) {
     }
   case shimast.KindObjectLiteralExpression:
     ctx.Report(expr, "Unnecessary conditional, value is always truthy.")
+    return
+  }
+  if !ctx.compiler.strictNullChecks() {
     return
   }
   switch noUnnecessaryConditionEvaluate(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr)) {

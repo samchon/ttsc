@@ -48,6 +48,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-base-to-string", source: "declare const value: string;\nconst out = String(value);"},
     {rule: "no-base-to-string", source: "declare const o: { id: 1 }; declare class V { valueOf(): number; } declare const v: V; let t = '';\nt += o;\n`${v}`;\nfunction f<T extends { id: 1 }>(a: T) { return `${a}`; }\nglobalThis.String(o);", lines: []int{2, 3, 4, 5}, texts: []string{"o", "v", "a", "o"}},
     {rule: "no-base-to-string", source: "class E extends Error {} interface R extends RegExp {} class P { [Symbol.toPrimitive]() { return ''; } } class V { valueOf() { return 1; } }\ndeclare const e: E, r: R, x: RegExp, p: P, v: V, u: URL; declare function tag(...a: unknown[]): void; declare function nothing(): void;\nfunction f<T, U extends string>(t: T, w: U) { return `${t}${w}`; }\n`${e}${r}${x}${p}`; '' + v; '' + u; tag`${{}}`; String(nothing());\n{ const String = (a: unknown) => a; String({}); }"},
+    // A branded string and a type parameter over strings convert the other operand.
+    {rule: "no-base-to-string", source: "declare const id: string & { brand: 1 }, o: { id: 1 };\nid + o;\no + id;\nfunction f<T extends string>(t: T) { return t + o; }", lines: []int{2, 3, 4}, texts: []string{"o", "o", "o"}},
 
     {rule: "no-deprecated", source: "/** @deprecated Use newFn instead. */\ndeclare function oldFn(): number;\nconst a = oldFn();", lines: []int{3}, texts: []string{"oldFn"}, message: "`oldFn` is deprecated. Use newFn instead."},
     {rule: "no-deprecated", source: "declare function newFn(): number;\nconst a = newFn();"},
@@ -72,6 +74,18 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-deprecated", source: "/** @deprecated See {@link https://a.b/c}. */\nfunction old() {}\nold();", lines: []int{3}, message: "`old` is deprecated. See https://a.b/c."},
     {rule: "no-deprecated", source: "import old, { lib } from './star';\nold();\nlib.newFn();\nlib.oldFn();", lines: []int{2, 4}, texts: []string{"old", "oldFn"}},
     {rule: "no-deprecated", source: "import { ring } from './ring-a';\nring;"},
+    // A private name, a literal key in brackets and `super()` are uses as well.
+    {rule: "no-deprecated", source: "class C {\n  /** @deprecated */\n  #old = 1;\n  #fresh = 1;\n  sum() { return this.#fresh + this.#old; }\n}", lines: []int{5}, texts: []string{"#old"}, message: "`#old` is deprecated."},
+    {rule: "no-deprecated", source: "import { box } from './lib';\ndeclare const maybe: typeof box | undefined, key: 'freshField';\nbox['oldField'] + box['freshField'];\nmaybe?.['oldField'];\nbox[key];", lines: []int{3, 4}, texts: []string{"'oldField'", "'oldField'"}, message: "`oldField` is deprecated."},
+    {rule: "no-deprecated", source: "class A {\n  /** @deprecated Pass a number. */\n  constructor(a: string);\n  constructor(a: number);\n  constructor(a: unknown) {}\n}\nclass B extends A { constructor() { super('a'); } }\nclass C extends A { constructor() { super(1); } }", lines: []int{7}, texts: []string{"super"}, message: "`super` is deprecated. Pass a number."},
+    // The keys of a literal name the properties of the type that takes it, in
+    // any part of that type. Without such a type they declare their own.
+    {rule: "no-deprecated", source: "interface Options {\n  /** @deprecated Use fresh. */\n  old?: number;\n  fresh?: number;\n}\ndeclare function open(options: Options | undefined): void;\nopen({ old: 1, fresh: 2 });\nconst a: Options & { more: 1 } = { 'old': 1, more: 1 };\nconst b = { old: 1 };\nconst old = 1;\nopen({ old });\nopen({ ['old']: 1 });", lines: []int{7, 8, 11, 12}, texts: []string{"old", "'old'", "old", "['old']"}, message: "`old` is deprecated. Use fresh."},
+    {rule: "no-deprecated", source: "declare function Box(p: {\n  /** @deprecated */\n  old?: number;\n  fresh?: number;\n}): null;\nconst x = <Box old={1} fresh={2} />;\nconst y = <Box fresh={2}></Box>;", lines: []int{6}, texts: []string{"old"}, tsx: true},
+    // A name alone picks no overload, so all of them have to be deprecated.
+    {rule: "no-deprecated", source: "declare function f(a: string): void;\n/** @deprecated */\ndeclare function f(a: number): void;\nconst g = f;"},
+    {rule: "no-deprecated", source: "/** @deprecated */\ndeclare function f(a: string): void;\n/** @deprecated */\ndeclare function f(a: number): void;\nconst g = f;", lines: []int{5}, texts: []string{"f"}},
+    {rule: "no-deprecated", source: "declare function Old(p: { a: string }): null;\n/** @deprecated */\ndeclare function Old(p: { a: number }): null;\nconst x = <Old a={1} />;\nconst y = <Old a=\"b\" />;", lines: []int{4}, texts: []string{"Old"}, tsx: true},
 
     {rule: "no-floating-promises", source: promise + "p();", lines: []int{2}},
     {rule: "no-floating-promises", source: promise + "async function main(): Promise<void> { await p(); }\nvoid main;"},
@@ -105,6 +119,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(value: T): T;\nconst out = f<number>(1);"},
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = string>(): T;\nf<any>();"},
     {rule: "no-unnecessary-type-arguments", source: "declare function f<T = {}>(): T;\nf<{ a?: string }>();\nf<{}>();", lines: []int{3}, texts: []string{"{}"}},
+    {rule: "no-unnecessary-type-arguments", source: "declare function t<T = string>(a: TemplateStringsArray): T;\nt<string>`a`;\nt<number>`a`;", lines: []int{2}, texts: []string{"string"}},
+    {rule: "no-unnecessary-type-arguments", source: "declare function Box<T = string>(p: { v?: T }): null;\nconst x = <Box<string> v=\"a\" />;\nconst y = <Box<string>></Box>;\nconst z = <Box<number> v={1} />;", lines: []int{2, 3}, texts: []string{"string", "string"}, tsx: true},
     {rule: "no-unnecessary-type-arguments", source: "type Name = string;\ndeclare function f<T = string>(): T;\nf<Name>();", lines: []int{3}, texts: []string{"Name"}},
 
     {rule: "no-unnecessary-type-assertion", source: "declare const text: string;\nconst value = text as string;", lines: []int{2}},
@@ -125,15 +141,18 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unsafe-unary-minus", source: "declare const value: number;\nconst a = -value;"},
     {rule: "non-nullable-type-assertion-style", source: "declare const maybe: string | undefined;\nconst value = maybe as string;", lines: []int{2}},
     {rule: "non-nullable-type-assertion-style", source: "declare const input: unknown;\nconst value = input as string;"},
+    {rule: "non-nullable-type-assertion-style", source: "declare const maybe: string | undefined, input: unknown;\nconst value = <string>maybe;\nconst other = <string>input;", lines: []int{2}},
     {rule: "only-throw-error", source: "function bad(): never {\n  throw 'boom';\n}", lines: []int{2}},
     {rule: "only-throw-error", source: "function good(): never { throw new Error('boom'); }"},
     // Only a library `Error`, or a type that inherits from it, is one.
     {rule: "only-throw-error", source: "class Plain { message = ''; } { class Error { own = 1; } const f = () => { throw new Error(); }; }\nconst a = () => { throw { code: 1 }; };\nconst b = () => { throw new Plain(); };\nconst c = () => { class Own extends Error {} throw Own; };\nconst d = () => { throw Symbol(); };\nconst e = (x: Error | undefined) => { throw x; };\nconst f = <T extends { code: 1 }>(x: T) => { throw x; };\nconst g = () => { throw {}; };\nconst h = () => { throw [1] as [1]; };", lines: []int{1, 2, 3, 4, 5, 6, 7, 8, 9}},
     {rule: "only-throw-error", source: "class Own extends TypeError {} class Generic<T> extends Own { value?: T; again() { throw this; } }\ndeclare const Mixed: new () => { extra: 1 } & Error; class Mixin extends Mixed {} declare const Any: any; class Unknown extends Any {}\ndeclare const own: Generic<string> | Mixin | RangeError | Unknown, both: Error & { code: 1 }, any: any;\nconst a = () => { throw own; }, b = () => { throw both; }, c = () => { throw any; }, d = () => { throw new Error('') as Error; };\nfunction e<T, U extends Error>(t: T, u: U, x: unknown) { if (t) throw t; if (typeof x === 'object' && x) throw x; if (x) throw x; throw u; }"},
     // A caught value is passed on, a resolved one is thrown anew.
-    {rule: "only-throw-error", source: promise + "try { p(); } catch (e) { if (typeof e === 'string') throw e; }\np().catch((e: string) => { throw e; }); p().then(() => {}, (e: string) => { throw e; });"},
+    {rule: "only-throw-error", source: promise + "try { p(); } catch (e) { if (typeof e === 'string') throw e; }\np().catch((e: string) => { throw e; }); p().then(() => {}, (e: string) => { throw e; });\np().catch(function (this: void, e: string) { throw e; });"},
     {rule: "only-throw-error", source: promise + "p().then((v) => { throw v; });\np().catch((e: string, more: string) => { throw more; });\n[''].map((s) => { throw s; });", lines: []int{2, 3, 4}},
     {rule: "prefer-promise-reject-errors", source: "Promise.reject({ code: 1 });\nnew Promise((_, reject) => { reject(new Date()); });", lines: []int{1, 2}},
+    // Without an argument the reason is `undefined`.
+    {rule: "prefer-promise-reject-errors", source: "Promise.reject();\nnew Promise((_, reject) => { reject(); });", lines: []int{1, 2}, texts: []string{"Promise.reject()", "reject()"}},
     {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.filter((s) => s.length > 0)[0];", lines: []int{2}},
     {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.find((s) => s.length > 0);"},
     {rule: "prefer-includes", source: "declare const arr: string[];\nconst found = arr.indexOf('a') !== -1;", lines: []int{2}},
@@ -152,6 +171,10 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "promise-function-async", source: promise + "async function make(): Promise<number> { return p(); }"},
     {rule: "related-getter-setter-pairs", source: "class Mismatch {\n  private _value = 'abc';\n  get value(): string {\n    return this._value;\n  }\n  set value(next: number) {\n    this._value = String(next);\n  }\n}", lines: []int{3}},
     {rule: "related-getter-setter-pairs", source: "class Match { private _value = 'abc'; get value(): string { return this._value; } set value(next: string) { this._value = next; } }"},
+    // A setter may take more than the getter gives, but not less.
+    {rule: "related-getter-setter-pairs", source: "class C { get at(): Date { return new Date(); } set at(v: Date | string) {} }"},
+    {rule: "related-getter-setter-pairs", source: "class C {\n  get at(): Date | string { return ''; }\n  set at(v: Date) {}\n}", lines: []int{2}},
+    {rule: "related-getter-setter-pairs", source: "interface I {\n  get v(): string;\n  set v(x: number);\n}\ntype T = {\n  get v(): string;\n  set v(x: number);\n};\nclass P {\n  get #v(): string { return ''; }\n  set #v(x: number) {}\n  set v(x: string) {}\n}", lines: []int{2, 6, 10}},
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort();", lines: []int{2}},
     {rule: "require-array-sort-compare", source: "declare const numbers: number[];\nnumbers.sort((a, b) => a - b);"},
     {rule: "require-await", source: "async function pointless(): Promise<number> {\n  return 1;\n}\nconst arrow = async () => 1;", lines: []int{1, 4}, texts: []string{"async", "async"}},
@@ -186,6 +209,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "unbound-method", source: greeter + "const f = g.free; const { free, n } = g; const m = G.make;\nclass H extends G { constructor() { super(); this.greet = super.greet; } }"},
     {rule: "unbound-method", source: greeter + "for (; g.greet;) {} while (g.greet) {} do {} while (g.greet); switch (g.greet) { default: } if (g.n || g.greet) {} if (g.n && g.greet) {}\ng.greet['name']; delete g.greet; g.greet`a`; (g.greet as any)(); (g.greet satisfies unknown)();\ng.greet != null; g.greet !== null; g.greet instanceof Function; 'a' in g.greet; g.greet ?? 1;"},
     {rule: "unbound-method", source: greeter + "const x = g.n && g.greet;\nclass H extends G { other = new G(); constructor() { super(); this.other.greet = super.greet; this.greet = g.greet; } }\nconst { 'greet': h } = g;\nconst y = g.n ?? g.greet;\nconst z = g.greet as unknown;", lines: []int{3, 4, 4, 5, 6, 7}, texts: []string{"g.greet", "super.greet", "g.greet", "'greet'", "g.greet", "g.greet"}},
+    // Brackets with a literal key and an assignment pattern take a method away too.
+    {rule: "unbound-method", source: greeter + "const a = g['greet'], b = g?.['greet'];\nlet greet: unknown;\n({ greet } = g);\n({ greet: greet, n: greet } = g);", lines: []int{3, 3, 5, 6}, texts: []string{"g['greet']", "g?.['greet']", "greet", "greet"}},
+    {rule: "unbound-method", source: greeter + "declare const k: string; g['greet'](); g['free']; g['n']; xs[0]; (g as any)[k];\nclass H extends G { constructor() { super(); this['greet'] = super['greet']; } }"},
 
     // A type parameter is its constraint, and one part of an intersection is enough.
     {rule: "restrict-plus-operands", source: "declare const id: string & { brand: 1 }, n: number & { unit: 1 };\n'#' + id; 1 + n; let s = ''; s += id; let k = 1; k += n; k -= 1;\nfunction f<T extends string, U, V extends bigint>(t: T, u: U, v: V) { t + 'a'; u + 'a'; v + 1n; }\nfunction g<T>(s: string | T, n: T | number, b: T | bigint) { s + 'a'; n + 1; b + 1n; }"},
@@ -213,6 +239,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-find", source: "declare const xs: string[], ys: { filter(f: unknown): string[] };\nxs.filter((x) => x)[0] = 'a'; delete xs.filter((x) => x)[0]; (xs.filter((x) => x)[0]) = 'a'; [xs.filter((x) => x)[0]] = ['a'];\nys.filter(1)[0];"},
     {rule: "prefer-string-starts-ends-with", source: "declare const id: string & { brand: 1 };\nid.indexOf('a') === 0;\n/^a/y.test(id);\n/a$/.test(id);", lines: []int{2, 3, 4}},
     {rule: "prefer-string-starts-ends-with", source: "declare const text: string;\n/a$/y.test(text); /a$/i.test(text);"},
+    // A spread may hold the position to start from.
+    {rule: "prefer-string-starts-ends-with", source: "declare const text: string, parts: [string];\ntext.indexOf(...parts) === 0; /^a/.test(...parts);"},
     {rule: "prefer-reduce-type-parameter", source: "declare const xs: string[] | undefined;\nxs?.reduce((s, x) => s, {} as Record<string, number>);", lines: []int{2}},
     {rule: "prefer-reduce-type-parameter", source: "interface S { a: number }\ndeclare const xs: string[];\nxs.reduce((s, x) => s, {} as S); xs.reduce((s, x) => s, 'a' as const);"},
     {rule: "promise-function-async", source: promise + "function a(x: boolean) {\n  return x ? p() : 1;\n}\nconst b = () => p();", lines: []int{2, 5}},
@@ -257,6 +285,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((err: unknown) => {});"},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [any]) => {});\np().then(() => {}, (...args: any[]) => {});", lines: []int{2, 3}, texts: []string{"[any]", "any[]"}},
     {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch((...args: [unknown]) => {}); p().catch((...args: [reason: unknown]) => {}); p().then(() => {}, (...args: unknown[]) => {});"},
+    // Each function the argument may be is a callback, and `this` takes no reason.
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "declare const on: boolean;\np().catch(on ? (a) => {} : (b: Error) => {});\np().catch((on && ((c: unknown) => {})) || ((d) => {}));\np().catch((0, (e) => {}) as () => void);", lines: []int{3, 3, 4, 5}, texts: []string{"a", "Error", "d", "e"}},
+    {rule: "use-unknown-in-catch-callback-variable", source: promise + "p().catch(function (this: void, e: unknown) {}); p().catch(function (this: void) {}); p().then(...[() => {}], (f) => {});\np().catch(function (this: void, e: any) {});", lines: []int{3}, texts: []string{"any"}},
 
     // The type of a hook tells that it hands a query result on.
     {rule: "tanstack-query/no-rest-destructuring", source: "type UseQueryResult<T> = { data: T; status: string }; declare function useTodos(): UseQueryResult<1>; declare function useOther(): { data: 1; status: string };\nconst { data, ...rest } = useTodos();\nconst all = useTodos();\nconst copy = { ...all };\nconst { data: own, ...others } = useOther();", lines: []int{2, 4}, texts: []string{"{ data, ...rest }", "...all"}},

@@ -1,24 +1,18 @@
-// typescript/related-getter-setter-pairs reports a `get` accessor
-// whose declared return type does not match the parameter type of the
-// companion `set` accessor on the same class. The accessor pair
-// presents a single conceptual field at the call site — `obj.value =
-// X` followed by `Y = obj.value` should round-trip with compatible
-// types — but TypeScript otherwise lets the two accessors carry
-// independent annotations. The rule fires when the writer cannot
-// accept what the reader is about to surface.
+// typescript/related-getter-setter-pairs reports a `get` accessor whose
+// declared return type cannot be assigned to the parameter type of the `set`
+// accessor of the same name in the same class, interface or object type. The
+// pair presents a single field at the call site, so writing back what was read
+// (`obj.value = obj.value`) must hold, but TypeScript lets the two accessors
+// carry independent annotations.
 // https://typescript-eslint.io/rules/related-getter-setter-pairs/
 //
-// Type-aware. The comparison resolves both sides through
-// `GetTypeFromTypeNode` so type aliases, generic parameters, and union
-// constituents collapse to the same set of values before the
-// equality check. Without a Checker the rule short-circuits to a
-// no-op the way the other type-aware rules do.
+// Only this direction counts, as upstream. A setter that takes more than its
+// getter returns, such as `get at(): Date` with `set at(value: Date | string)`,
+// is what independent annotations are for.
 //
-// The rule visits each `KindGetAccessor`. For every getter that
-// carries a return-type annotation and lives inside a class
-// declaration / expression, it locates the matching `set` accessor by its
-// key and compares the annotated types bidirectionally — both sides must
-// describe the same set of values for the accessor pair to round-trip safely.
+// Type-aware. Both annotations are resolved through `GetTypeFromTypeNode`, so
+// aliases, type parameters and union constituents count as what they mean. A
+// pair without one of the annotations passes.
 package linthost
 
 import (
@@ -35,56 +29,41 @@ func (relatedGetterSetterPairs) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindGetAccessor}
 }
 func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
-  parent := node.Parent
-  if parent == nil ||
-    (parent.Kind != shimast.KindClassDeclaration && parent.Kind != shimast.KindClassExpression) {
-    return
-  }
-  getReturnType := node.Type()
-  if getReturnType == nil {
+  returned := node.Type()
+  if returned == nil {
     // No annotated return type — nothing to compare against.
+    return
+  }
+  setter := findSetterOf(node)
+  if setter == nil {
+    return
+  }
+  accepted := setterParameterType(setter)
+  if accepted == nil || ctx.Checker.IsTypeAssignableTo(
+    ctx.Checker.GetTypeFromTypeNode(returned), ctx.Checker.GetTypeFromTypeNode(accepted)) {
     return
   }
   name, known := staticPropertyName(node.Name())
   if !known {
-    return
-  }
-  setter := findClassSetterFor(parent, name, hasModifier(node, shimast.KindStaticKeyword))
-  if setter == nil {
-    return
-  }
-  setParamType := setterParameterType(setter)
-  if setParamType == nil {
-    return
-  }
-  getType := ctx.Checker.GetTypeFromTypeNode(getReturnType)
-  setType := ctx.Checker.GetTypeFromTypeNode(setParamType)
-  if getType == nil || setType == nil {
-    return
-  }
-  // Bidirectional assignability stands in for type identity — the
-  // same shape `no-unnecessary-type-assertion` uses. The accessor
-  // pair is safe only when reading and writing describe the same
-  // set of values.
-  if ctx.Checker.IsTypeAssignableTo(getType, setType) &&
-    ctx.Checker.IsTypeAssignableTo(setType, getType) {
-    return
+    name = shimast.NodeText(node.Name())
   }
   ctx.Report(node, "Getter return type does not match the corresponding setter parameter type on `"+name+"`.")
 }
 
-// findClassSetterFor returns the `set` accessor declared on `class`
-// whose name matches `name`, or nil when no such setter exists. A static
-// accessor and one of the instances are two fields.
-func findClassSetterFor(class *shimast.Node, name string, static bool) *shimast.Node {
-  for _, member := range classMembers(class) {
-    if member == nil || member.Kind != shimast.KindSetAccessor {
+// findSetterOf returns the `set` accessor beside a `get` accessor that writes
+// the field it reads, or nil. A static accessor and one of the instances are two
+// fields, and so are `#value` and `value`. The accessors of an object literal
+// pass, as upstream.
+func findSetterOf(getter *shimast.Node) *shimast.Node {
+  name, static := getter.Name(), hasModifier(getter, shimast.KindStaticKeyword)
+  key, known := staticPropertyName(name)
+  for _, member := range containerMembers(getter.Parent) {
+    if member.Kind != shimast.KindSetAccessor || hasModifier(member, shimast.KindStaticKeyword) != static {
       continue
     }
-    if namesKey(member.Name(), name) && hasModifier(member, shimast.KindStaticKeyword) == static {
+    if other := member.Name(); known && namesKey(other, key) ||
+      name.Kind == shimast.KindPrivateIdentifier && other.Kind == shimast.KindPrivateIdentifier &&
+        shimast.NodeText(name) == shimast.NodeText(other) {
       return member
     }
   }
@@ -100,11 +79,7 @@ func setterParameterType(setter *shimast.Node) *shimast.Node {
   if len(params) == 0 {
     return nil
   }
-  decl := params[0].AsParameterDeclaration()
-  if decl == nil {
-    return nil
-  }
-  return decl.Type
+  return params[0].Type()
 }
 
 func init() {

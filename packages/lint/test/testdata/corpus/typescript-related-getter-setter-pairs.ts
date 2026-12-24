@@ -1,10 +1,10 @@
 // Type-aware fixture for typescript/related-getter-setter-pairs.
 //
 // When a class declares both a `get` and a `set` accessor for the
-// same member, the reader (`get`) should observe the same type the
-// writer (`set`) accepts. The rule fires when those types diverge —
-// callers would otherwise see a value type the setter cannot round-
-// trip.
+// same member, the writer (`set`) should accept whatever the reader
+// (`get`) returns. The rule fires when it does not — callers would
+// otherwise see a value type the setter cannot round-trip. A setter
+// that accepts more is fine.
 
 // Positive: getter returns `string`, setter accepts `number`. Reading
 // `value` yields a `string` but assigning `string` to `value` is a
@@ -32,6 +32,18 @@ class Matched {
   }
 }
 
+// Negative: the setter accepts more than the getter returns, so what was
+// read can be written back.
+class Wider {
+  private _at = 0;
+  get at(): number {
+    return this._at;
+  }
+  set at(next: number | string) {
+    this._at = Number(next);
+  }
+}
+
 // Negative: only a getter — there is no setter to compare against, so
 // the rule has nothing to report.
 class GetterOnly {
@@ -40,4 +52,4 @@ class GetterOnly {
   }
 }
 
-JSON.stringify({ Mismatch, Matched, GetterOnly });
+JSON.stringify({ Mismatch, Matched, Wider, GetterOnly });

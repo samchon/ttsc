@@ -1,4 +1,4 @@
-// typescript/non-nullable-type-assertion-style: when `x as T` strips
+// typescript/non-nullable-type-assertion-style: when `x as T` or `<T>x` strips
 // exactly the `null`/`undefined` constituents from the static type of
 // `x`, the assertion is equivalent to the non-null assertion `x!`. The
 // `!` form is shorter and communicates "I am asserting non-null"
@@ -12,7 +12,7 @@ import (
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
-// nonNullableTypeAssertionStyle reports `expr as T` where `T` equals the
+// nonNullableTypeAssertionStyle reports an assertion to `T` where `T` equals the
 // non-nullable version of `expr`'s static type. Implementation notes:
 //
 //   - Type-aware: requires the Checker to compute the non-nullable form
@@ -34,17 +34,13 @@ func (nonNullableTypeAssertionStyle) NeedsTypeChecker() bool {
   return true
 }
 func (nonNullableTypeAssertionStyle) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindAsExpression}
+  return []shimast.Kind{shimast.KindAsExpression, shimast.KindTypeAssertionExpression}
 }
 func (nonNullableTypeAssertionStyle) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
     return
   }
-  as := node.AsAsExpression()
-  if as == nil || as.Expression == nil || as.Type == nil {
-    return
-  }
-  sourceType := ctx.Checker.GetTypeAtLocation(as.Expression)
+  sourceType := ctx.Checker.GetTypeAtLocation(node.Expression())
   if sourceType == nil {
     return
   }
@@ -57,7 +53,7 @@ func (nonNullableTypeAssertionStyle) Check(ctx *Context, node *shimast.Node) {
   if nonNullable == nil {
     return
   }
-  assertedType := ctx.Checker.GetTypeFromTypeNode(as.Type)
+  assertedType := ctx.Checker.GetTypeFromTypeNode(node.Type())
   if assertedType == nil {
     return
   }

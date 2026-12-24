@@ -48,7 +48,8 @@ export interface ITtscLintTypeScriptRules {
    * Enforce one consistent spelling of array types.
    *
    * By default the rule prefers `T[]` / `readonly T[]` over `Array<T>` /
-   * `ReadonlyArray<T>`, matching `@typescript-eslint`'s `array-type` default.
+   * `ReadonlyArray<T>` and `Readonly<T[]>`, matching `@typescript-eslint`'s
+   * `array-type` default.
    *
    * @reference https://typescript-eslint.io/rules/array-type
    */
@@ -300,10 +301,15 @@ export interface ITtscLintTypeScriptRules {
    * Reject references to declarations marked `@deprecated` in their JSDoc.
    *
    * Type-aware via the Checker. The rule resolves the symbol at each
-   * identifier, property access, call, `new`, JSX tag, or destructured name,
-   * follows its imports, and reports the reference with the reason the tag
-   * gives. A call is judged by the overload it resolves to. The names of import
-   * and export specifiers and the declaration itself are skipped.
+   * identifier, property access, call, `new`, `super()`, JSX tag, or
+   * destructured name, follows its imports, and reports the reference with the
+   * reason the tag gives. A key of an object literal or a JSX attribute names a
+   * property of the type that takes it, and a key in brackets is read when it is
+   * a literal.
+   *
+   * A call is judged by the overload it resolves to, and a function that is only
+   * named by all of its overloads. The names of import and export specifiers and
+   * the declaration itself are skipped.
    *
    * @reference https://typescript-eslint.io/rules/no-deprecated
    */
@@ -592,7 +598,8 @@ export interface ITtscLintTypeScriptRules {
    *
    * Type-aware via the Checker. Skipped when the value side carries `null` /
    * `undefined` — the literal compare is also stripping nullability there, and
-   * the rewrite would lose information.
+   * the rewrite would lose information. Without `strictNullChecks` no type tells
+   * that, so the rule reports nothing.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-boolean-literal-compare
    */
@@ -611,7 +618,8 @@ export interface ITtscLintTypeScriptRules {
    * statically decidable — only the provably always-truthy / always-falsy
    * positions are flagged. An entry read through an array index or an index
    * signature may be absent, so it is never called always truthy. The literals
-   * `true` and `false` are accepted.
+   * `true` and `false` are accepted. Without `strictNullChecks` any value may be
+   * `null`, so only an object literal is reported.
    *
    * @reference https://typescript-eslint.io/rules/no-unnecessary-condition
    */
@@ -662,7 +670,8 @@ export interface ITtscLintTypeScriptRules {
    * same as the parameter's default — the argument adds nothing.
    *
    * Type-aware via the Checker. Walks the resolved type parameters of the
-   * call's signature and compares each explicit argument against the
+   * signature that a call, a tagged template or a JSX element selects, or of the
+   * type that a reference names, and compares each explicit argument against the
    * parameter's declared default. Only the contiguous trailing run of
    * default-equal arguments is reported — TypeScript can only omit a suffix of
    * the type-argument list.
@@ -857,8 +866,9 @@ export interface ITtscLintTypeScriptRules {
   "typescript/no-wrapper-object-types"?: TtscLintRuleSetting;
 
   /**
-   * Reject `x as Foo` assertions whose target type is the non-nullable version
-   * of `x`'s static type — replace with the shorter `x!` non-null assertion.
+   * Reject `x as Foo` and `<Foo>x` assertions whose target type is the
+   * non-nullable version of `x`'s static type — replace with the shorter `x!`
+   * non-null assertion.
    *
    * Type-aware via the Checker. Fires when the source expression's static type
    * is `Foo | null`, `Foo | undefined`, or `Foo | null | undefined`, and the
@@ -1015,7 +1025,8 @@ export interface ITtscLintTypeScriptRules {
    * `.catch(...)` / `try { await … } catch (err)` handlers. Covers
    * `Promise.reject(arg)`, `<promise>.reject(arg)` on a Promise-typed receiver,
    * and `reject(arg)` calls bound to the second parameter of a `new Promise((_,
-   * reject) => …)` executor. `any` and `unknown` pass through, matching
+   * reject) => …)` executor. Without an argument the reason is `undefined`,
+   * which is reported too. `any` and `unknown` pass through, matching
    * upstream's `allowThrowingAny` / `allowThrowingUnknown` defaults.
    *
    * @reference https://typescript-eslint.io/rules/prefer-promise-reject-errors
@@ -1130,15 +1141,15 @@ export interface ITtscLintTypeScriptRules {
   "typescript/promise-function-async"?: TtscLintRuleSetting;
 
   /**
-   * Reject a `get` accessor whose declared return type does not match the
-   * parameter type of its companion `set` accessor on the same class. The
-   * accessor pair presents a single conceptual field to callers — `obj.x = v`
-   * followed by `w = obj.x` should round-trip with compatible types — but
-   * TypeScript otherwise lets the two accessors carry independent annotations.
+   * Reject a `get` accessor whose declared return type cannot be assigned to the
+   * parameter type of its companion `set` accessor in the same class, interface
+   * or object type. The accessor pair presents a single conceptual field to
+   * callers, so `obj.x = obj.x` should hold, but TypeScript lets the two
+   * accessors carry independent annotations.
    *
-   * Type-aware. The comparison resolves both sides through the Checker so type
-   * aliases, generic parameters, and unions participate in bidirectional
-   * assignability. This is the native compatibility gate, not type identity.
+   * Type-aware. A setter that accepts more than the getter returns passes. The
+   * Checker decides assignability, so type aliases, generic parameters, and
+   * unions count as what they mean.
    *
    * @reference https://typescript-eslint.io/rules/related-getter-setter-pairs
    */
@@ -1290,10 +1301,11 @@ export interface ITtscLintTypeScriptRules {
    * Type-aware via the Checker. JavaScript methods are not bound to their
    * receiver — once extracted, `this` resolves to whatever the caller supplies
    * (usually `undefined` in strict mode or the host object the value lands on).
-   * Destructuring (`const { method } = obj`) is reported as well. A call, an
-   * assignment target, the object of another access (`obj.method.bind(obj)`), a
-   * test, and a comparison pass. Methods that declare `this: void` are exempt,
-   * and so are static ones, whose constructor is stably bound.
+   * Destructuring (`const { method } = obj` or `({ method } = obj)`) and a
+   * literal key (`obj["method"]`) are reported as well. A call, an assignment
+   * target, the object of another access (`obj.method.bind(obj)`), a test, and
+   * a comparison pass. Methods that declare `this: void` are exempt, and so are
+   * static ones, whose constructor is stably bound.
    *
    * @reference https://typescript-eslint.io/rules/unbound-method
    */
@@ -1302,7 +1314,8 @@ export interface ITtscLintTypeScriptRules {
   /**
    * Require the callback parameter of `.catch(...)` and the second argument of
    * `.then(...)` to be typed `unknown`. A rest parameter may write it as
-   * `[unknown]` or `unknown[]`.
+   * `[unknown]` or `unknown[]`. Where the argument chooses between functions,
+   * as in `on ? (e) => {} : (e) => {}`, each one is a callback.
    *
    * Mirrors TypeScript 4.4+ `useUnknownInCatchVariables`, which made `catch
    * (e)` default to `unknown` — the same discipline applied to promise
