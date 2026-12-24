@@ -20,7 +20,9 @@ import (
 //     barrel: the reports follow, as in a build that finds no build information.
 //  2. Change an internal member while another file is broken: its user is checked
 //     after the repair.
-//  3. Edit a file that reports a missing global type: the emit records that report,
+//  3. Delete an internal export, in a watch and before a new process. Its user is
+//     checked, while an edit of a body beside it checks that file alone.
+//  4. Edit a file that reports a missing global type: the emit records that report,
 //     and nothing is written again, also after a rest.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual ResidentCompilation answers after each edit; its reports, status and writes are observed.
@@ -69,6 +71,40 @@ func TestResidentCompilationReportsFollowAnEditElsewhere(t *testing.T) {
     project.compile("broken elsewhere", ResidentChange{Complete: true, Paths: []string{write("string"), project.edit("src/value.ts", 3)}})
     if repaired := project.compile("repaired", ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 0)}}); repaired.Status == 0 {
       t.Error("the user of the internal member kept its result")
+    }
+  })
+  t.Run("deleted internal export", func(t *testing.T) {
+    secret, shown := "/** @internal */\nexport const secret = 1;\n", "export function shown(): number {\n  return 1;\n}\n"
+    for _, option := range []string{"incremental", "strict"} {
+      for _, restarted := range []bool{false, true} {
+        project := openResidentProject(t, nil, `"`+option+`":true,"stripInternal":true`)
+        source := "/project/src/source.ts"
+        project.disk.write(source, secret+shown)
+        project.disk.write("/project/src/user.ts", "import { secret } from \"./source\";\nexport const use: number = secret;\n")
+        project.compile("first", ResidentChange{})
+        change := ResidentChange{Complete: true, Paths: []string{source}}
+        if restarted {
+          // Only what the first compile wrote stays of it.
+          project.host, change = NewResidentCompilation(project.options), ResidentChange{}
+        }
+        // The first emit wrote this very declaration.
+        project.disk.write(source, shown)
+        if deleted := project.compile("deleted", change); !strings.Contains(deleted.Output, "has no exported member 'secret'") {
+          t.Errorf("%s, restarted=%v: the user of the internal export kept its result: %q", option, restarted, deleted.Output)
+        }
+      }
+    }
+    // A body is no declaration, however often an emit recorded the stripped one.
+    project := openResidentProject(t, nil, `"strict":true,"stripInternal":true`)
+    source := "/project/src/source.ts"
+    project.disk.write(source, secret+shown)
+    project.disk.write("/project/src/user.ts", "import { secret } from \"./source\";\nexport const use: number = secret;\n")
+    project.compile("first", ResidentChange{})
+    for _, body := range []string{"2", "3"} {
+      project.disk.write(source, secret+strings.Replace(shown, "return 1", "return "+body, 1))
+      if result := project.compile("body "+body, ResidentChange{Complete: true, Paths: []string{source}}); result.Checked != 1 {
+        t.Errorf("a body edit beside an internal export checked %d files, want 1", result.Checked)
+      }
     }
   })
   t.Run("global report", func(t *testing.T) {

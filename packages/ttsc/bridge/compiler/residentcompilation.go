@@ -198,7 +198,9 @@ type ResidentCompilationResult struct {
 //   - A file can lack the declaration signature tsc records. The state withdraws
 //     every signature after a change of options or of the global scope, and
 //     computes one only for a comparison. Writing the declaration records it
-//     again, so only a file that writes none stays without. The next build then
+//     again, so only a file that writes none stays without. Under stripInternal
+//     that signature leaves out what importers see, so a file with an internal
+//     member stays without as well once it is not written. The next build then
 //     compares more, never less.
 //   - In a project that writes no declarations, tsc can list more files for a
 //     check while another file has a syntax error. It has no declaration to
@@ -207,9 +209,9 @@ type ResidentCompilationResult struct {
 //     the declaration marks the importers in both.
 //   - tsc can repeat a diagnostic from build information that the edit outdated,
 //     in its report too. It compares declarations as text, so it keeps the
-//     results of the importers of a barrel whose target was deleted, and a place
-//     in the old text of another file. The answer here is that of a build that
-//     finds no build information.
+//     results of the importers of a barrel whose target was deleted, or of an
+//     internal member that was, and a place in the old text of another file. The
+//     answer here is that of a build that finds no build information.
 //   - While noEmit or noEmitOnError holds the outputs back, a file can wait for
 //     its JavaScript that tsc lists for its declaration alone, or not at all.
 //
@@ -300,7 +302,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 
   started = process.Now()
-  if recorded := c.buildInfo(); recorded != c.recorded {
+  restored := c.buildInfo() != c.recorded
+  if restored {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   }
@@ -308,6 +311,9 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.program = program
   started = process.Now()
   c.state.begin(ctx, program)
+  if restored {
+    c.state.forgetStrippedSignatures()
+  }
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
   }
@@ -665,7 +671,11 @@ func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOp
   if len(p.state.reached) != 0 {
     options.WriteFile = p.writeMoved(options.WriteFile)
   }
+  signatures := p.state.internalSignatures()
   result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
+  for info, signature := range signatures {
+    *snapshotOf(p.incrementalProgram).signature(info) = signature
+  }
   return result
 }
 

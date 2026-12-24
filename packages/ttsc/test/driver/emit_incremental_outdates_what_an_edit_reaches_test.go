@@ -18,22 +18,25 @@ import (
 // outdated, as a build without that information does (samchon/ttsc#2913).
 //
 // Upstream compares declarations as text and stores no resolution, so its own
-// engine keeps a report or an output whose cause lies behind a re-export or in
-// a package that appeared.
+// engine keeps a report or an output whose cause lies behind a re-export, in an
+// export that stripInternal hides or in a package that appeared.
 //
 //  1. Build a project and keep its outputs and build information.
 //  2. Change a constant behind a re-export, replace the target of a re-export by
-//     another file, or add a package that was missing, with JavaScript alone.
+//     another file, delete an internal export, or add a package that was missing,
+//     with JavaScript alone.
 //  3. Build again from the build information. Require the authored reports, and
 //     that the kept outputs under the new ones equal those of a build from nothing.
 //
 // @evidence contracts/testing.md#behavioral-verification Runs driver.LoadProgram and Program.EmitIncremental over a real temporary project and observes the reports and every output.
 // @evidence contracts/testing.md#independent-expectations The authored sources determine each report, and a build that is given no build information determines the outputs.
-// @evidence contracts/testing.md#distinguishing-cases A moved value, a moved file and a changed failure each pass a comparison of declarations and references that upstream alone makes.
+// @evidence contracts/testing.md#distinguishing-cases A moved value, a moved file, a deleted internal export and a changed failure each pass a comparison of declarations and references that upstream alone makes.
 // @evidence contracts/testing.md#execution-ownership Owns its temporary project directories and closes each loaded Program in process.
 func TestEmitIncrementalOutdatesWhatAnEditReaches(t *testing.T) {
   for _, c := range []struct {
     name string
+    // options are further compiler options.
+    options string
     // files are the project, and edits what each file holds afterwards. An empty
     // text removes it.
     files, edits  map[string]string
@@ -60,6 +63,16 @@ func TestEmitIncrementalOutdatesWhatAnEditReaches(t *testing.T) {
         "src/level/index.ts": "export const level = 'a';\n",
       },
       after: []int32{2322},
+    },
+    {
+      name:    "internal export that no declaration shows",
+      options: `,"declaration":true,"stripInternal":true`,
+      files: map[string]string{
+        "src/source.ts": "/** @internal */\nexport const secret = 1;\nexport const shown = 1;\n",
+        "src/user.ts":   "import { secret } from './source';\nexport const use: number = secret;\n",
+      },
+      edits: map[string]string{"src/source.ts": "export const shown = 1;\n"},
+      after: []int32{2305},
     },
     {
       name:  "package without declarations",
@@ -107,7 +120,7 @@ func TestEmitIncrementalOutdatesWhatAnEditReaches(t *testing.T) {
       return outputs, next, codes
     }
 
-    writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]},"include":["src"]}`)
+    writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]`+c.options+`},"include":["src"]}`)
     for name, text := range c.files {
       writeProjectFile(t, root, name, text)
     }

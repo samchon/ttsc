@@ -16,6 +16,7 @@ import (
   "maps"
   "reflect"
   "slices"
+  "strings"
   "sync"
   "sync/atomic"
   "time"
@@ -41,7 +42,7 @@ import (
 //
 // Upstream decides which files an edit affects, from file versions, references
 // and declaration signatures, and it alone finds diagnostics and computes
-// signatures. In eleven cases that is not enough for the answer of a cold load.
+// signatures. In twelve cases that is not enough for the answer of a cold load.
 // The state then withdraws something upstream stored, or asks upstream's own
 // function for it earlier. It never supplies a result of its own:
 //
@@ -81,6 +82,10 @@ import (
 //     for a value. Upstream marks it for the file's direct imports, and none
 //     under isolatedModules. Every file that reaches a declaration that moved is
 //     marked (samchon/ttsc#2912).
+//   - An emit under stripInternal records the signature of the declaration it
+//     wrote, which leaves out the internal members that files of the Program see.
+//     The signature that counts them is put back, and an edited file of build
+//     information that such an emit wrote has none.
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must use a zero value for
@@ -89,7 +94,7 @@ import (
 // @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles, marks the JavaScript that follows a moved declaration and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the eleven cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the twelve cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
@@ -634,6 +639,10 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   var prior *Program
   if fromBuildInfo {
     s.restart = s.restart || !s.plain && !s.spellings.spell(program, old)
+    // WriteBuildInfo records signatures that count internal members.
+    if s.plain && previous.Options().StripInternal.IsTrue() {
+      next.withdrawStrippedSignatures(program, old)
+    }
     s.spellings, s.plain = nil, false
     next.dropUnprovenResults(ctx, program, old)
   } else {
@@ -843,6 +852,67 @@ func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incre
     *s.signature(info) = ""
     s.changedFiles.Add(path)
   }
+}
+
+// withdrawStrippedSignatures clears the signature of every file edited since old,
+// the build information of an emit under stripInternal. That signature leaves out
+// the internal members of a text that is gone. An edit that deletes one would
+// compare as equal, and its importers would keep their results.
+func (s incrementalSnapshot) withdrawStrippedSignatures(program *Program, old incrementalSnapshot) {
+  for _, file := range program.GetSourceFiles() {
+    before, existed := old.fileInfos.Load(file.PathKey())
+    info, ok := s.fileInfos.Load(file.PathKey())
+    if existed && ok && !file.IsDeclarationFile && before.Version() != info.Version() {
+      *s.signature(info) = ""
+    }
+  }
+}
+
+// internalSignatures returns the signature of each file that the next emit
+// writes and that can hold an internal member. The emit records that of the
+// declaration it writes, so the caller puts these back. It returns nil where
+// that declaration has every member. A file without the mark has the same
+// declaration either way.
+func (s *ResidentDiagnostics) internalSignatures() map[*incremental.FileInfo]string {
+  if !s.wrapper.Options().StripInternal.IsTrue() {
+    return nil
+  }
+  program, snapshot := s.wrapper.GetProgram(), snapshotOf(s.wrapper)
+  signatures := make(map[*incremental.FileInfo]string)
+  snapshot.pendingEmit.Range(func(path tspath.PathKey, _ incremental.FileEmitKind) bool {
+    if file := program.GetSourceFileByPath(path); file != nil && marksInternal(file) {
+      if info, ok := snapshot.fileInfos.Load(path); ok {
+        signatures[info] = info.Signature()
+      }
+    }
+    return true
+  })
+  return signatures
+}
+
+// forgetStrippedSignatures has the text hash stand for the signature of each file
+// that can hold an internal member, as in a loaded Program. A host calls it after
+// it took build information over from an emit, which recorded none that counts
+// such a member. The first edit of the file then computes one from the old text.
+func (s *ResidentDiagnostics) forgetStrippedSignatures() {
+  if !s.wrapper.Options().StripInternal.IsTrue() {
+    return
+  }
+  snapshot := snapshotOf(s.wrapper)
+  for _, file := range s.wrapper.GetProgram().GetSourceFiles() {
+    if file.IsDeclarationFile || !marksInternal(file) {
+      continue
+    }
+    if info, ok := snapshot.fileInfos.Load(file.PathKey()); ok && info.Signature() != "" {
+      *snapshot.signature(info) = info.Version()
+    }
+  }
+}
+
+// marksInternal reports whether file's text has the mark that stripInternal
+// looks for in the comments of a declaration.
+func marksInternal(file *innerast.SourceFile) bool {
+  return strings.Contains(file.Text(), "@internal")
 }
 
 // compare settles the wrapper's pending changes and records the files the query
