@@ -565,22 +565,16 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidSave:
     if env.IsNotification() {
-      saved, ok := p.decodeDocumentNotification(env)
-      if ok {
-        p.rememberSave(saved.TextDocument.URI)
-        p.invalidateResidentPluginsForURIs(saved.TextDocument.URI)
+      if saved, ok := p.decodeDocumentNotification(env); ok {
+        p.followFileOfDocument(saved)
       } else {
         // A save that names no document may be any document.
         p.invalidateResidentPluginsForURIs()
-      }
-      p.movePluginState()
-      p.refreshPluginCompletionHints()
-      if ok {
-        p.publishPluginDiagnosticsForSavedDocument(saved)
-      } else {
+        p.movePluginState()
+        p.refreshPluginCompletionHints()
         p.followOpenDocuments()
+        p.resumePendingProjectDiagnosticRefresh()
       }
-      p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeConfiguration:
     if env.IsNotification() && !startConfiguration {
@@ -593,12 +587,12 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidChange:
     if env.IsNotification() {
-      // No resident invalidation on didChange: the buffer is dirty but disk is
-      // unchanged, so the warm Program (built from disk) stays valid, and plugin
-      // diagnostics and code actions are suppressed while dirty anyway. didSave
-      // updates the Program incrementally once the edit reaches disk. No corpus
-      // refresh either, for the same reason plus a sharper one: a refresh spawns
-      // a sidecar per plugin, and completion is on the live-buffer hot path.
+      // No resident invalidation for an unsaved text: disk is unchanged, so the
+      // warm Program (built from disk) stays valid, and plugin diagnostics and
+      // code actions are suppressed while dirty anyway. didSave updates the
+      // Program incrementally once the edit reaches disk. No corpus refresh
+      // either, for the same reason plus a sharper one: a refresh spawns a
+      // sidecar per plugin, and completion is on the live-buffer hot path.
       changed, ok := p.decodeDocumentNotification(env)
       if uri := changed.TextDocument.URI; uri != "" {
         if ok {
@@ -607,8 +601,14 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
           // The edit is lost, so the cached text is no longer the buffer.
           p.evictDocumentText(uri)
         }
+        // The findings on the screen belong to the text before the edit.
         if err := p.markDocumentDirty(uri, changed.TextDocument.Version); err != nil {
           return false, err
+        }
+        // An editor that reloads a changed file, or undoes every edit, sends an
+        // edit and no save.
+        if ok && p.documentHasTextOfFile(uri) {
+          p.followFileOfDocument(changed)
         }
       }
     }

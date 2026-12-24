@@ -16,13 +16,16 @@ type documentLines struct {
   // empty when the text ends with a line ending.
   lines []string
 
+  // size counts the bytes of the whole document.
+  size int
+
   // text is the whole document while whole is set. An edit clears both.
   text  string
   whole bool
 }
 
 func newDocumentLines(text string) *documentLines {
-  return &documentLines{lines: splitDocumentLines(text), text: text, whole: true}
+  return &documentLines{lines: splitDocumentLines(text), size: len(text), text: text, whole: true}
 }
 
 // splitDocumentLines cuts text after every "\n", "\r\n" and lone "\r", the line
@@ -98,6 +101,10 @@ func (d *documentLines) replace(target lspRangeWire, text string) bool {
   if first > 0 && strings.HasPrefix(edited, "\n") && strings.HasSuffix(d.lines[first-1], "\r") {
     first--
     edited = d.lines[first] + edited
+  }
+  d.size += len(edited)
+  for _, line := range d.lines[first : last+1] {
+    d.size -= len(line)
   }
   lines := splitDocumentLines(edited)
   if last+1 < len(d.lines) {

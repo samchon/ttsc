@@ -61,7 +61,7 @@ func TestLSPEditBuildsOnlyItsLines(t *testing.T) {
           }
           ok := lines.replace(lspRangeWire{Start: start, End: end}, insert)
           cut := append([]string(nil), lines.lines...)
-          if ok != wantOK || lines.String() != want || !reflect.DeepEqual(cut, newDocumentLines(want).lines) || !reflect.DeepEqual(lines.lines, cut) {
+          if ok != wantOK || lines.size != len(want) || lines.String() != want || !reflect.DeepEqual(cut, newDocumentLines(want).lines) || !reflect.DeepEqual(lines.lines, cut) {
             t.Fatalf("%q in %+v..%+v of %q gave %q (%v), want %q (%v)", insert, start, end, text, cut, ok, want, wantOK)
           }
         }
