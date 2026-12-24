@@ -243,6 +243,19 @@ type Proxy struct {
   // other per-uri document state.
   documentText map[string]*documentLines
 
+  // openDocuments holds the documents the editor has open, and openedDocuments
+  // counts how many it opened. pluginState counts the changes that can move the
+  // findings of every document, following is the request that brings one of them
+  // up to date, and savesInProgress counts the saved documents still waiting
+  // for their own answer. See followOpenDocuments.
+  openDocuments   map[string]*openDocument
+  openedDocuments uint64
+  pluginState     uint64
+  following       followingAnswer
+  savesInProgress int
+
+  openDocumentsRefresh coalescingRefresh
+
   // decodeParams reads the params of a document notification; nil is
   // json.Unmarshal.
   decodeParams func([]byte, any) error
@@ -412,6 +425,7 @@ func (p *Proxy) Run(ctx context.Context) error {
   defer stopSourceCancellation()
   defer p.stopProjectDiagnosticRefresh()
   defer p.shutdownResidentPlugins()
+  defer p.openDocumentsRefresh.close()
   editorDone := make(chan error, 1)
   upstreamDone := make(chan error, 1)
   go func() { editorDone <- p.pumpEditorToUpstream(ctx) }()
@@ -543,6 +557,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     if env.IsNotification() {
       if opened, ok := p.decodeDocumentNotification(env); ok {
         p.cacheDidOpenText(opened)
+        p.rememberOpenDocument(opened.TextDocument.URI)
         if err := p.publishPluginDiagnosticsForDidOpen(opened); err != nil {
           return false, err
         }
@@ -558,9 +573,12 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
         // A save that names no document may be any document.
         p.invalidateResidentPluginsForURIs()
       }
+      p.movePluginState()
       p.refreshPluginCompletionHints()
       if ok {
         p.publishPluginDiagnosticsForSavedDocument(saved)
+      } else {
+        p.followOpenDocuments()
       }
       p.resumePendingProjectDiagnosticRefresh()
     }
@@ -597,9 +615,16 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
   case methodDidClose:
     if env.IsNotification() {
       if closed, ok := p.decodeDocumentNotification(env); ok {
+        unsaved := p.isDocumentDirty(closed.TextDocument.URI)
         p.evictDocumentText(closed.TextDocument.URI)
         delete(p.savedDocuments, closed.TextDocument.URI)
         p.clearDocumentDiagnostics(closed.TextDocument.URI)
+        if unsaved {
+          // Plugins answered about the other documents from the text that the
+          // editor just gave up.
+          p.movePluginState()
+          p.followOpenDocuments()
+        }
       }
       p.resumePendingProjectDiagnosticRefresh()
     }
@@ -1509,7 +1534,16 @@ func (p *Proxy) prepareUpstreamPublishDiagnostics(env Envelope) func() {
 func (p *Proxy) publishPluginDiagnosticsForSavedDocument(params documentNotification) {
   p.markDocumentClean(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
-  go p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
+  p.diagnosticsMu.Lock()
+  p.savesInProgress++
+  p.diagnosticsMu.Unlock()
+  go func() {
+    p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
+    p.diagnosticsMu.Lock()
+    p.savesInProgress--
+    p.diagnosticsMu.Unlock()
+    p.followOpenDocuments()
+  }()
 }
 
 func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) error {
@@ -1538,18 +1572,16 @@ func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) 
 }
 
 func (p *Proxy) publishMergedPluginDiagnostics(uri string, version *int, adoptCachedVersion bool, generation uint64, projectGeneration uint64) {
-  if !p.isLatestPluginDiagnosticsGeneration(uri, generation) || p.isDocumentDirty(uri) {
+  if !p.startDiagnosticsRequest(uri, generation) {
     return
   }
   diagnostics := p.source.Diagnostics(LSPDocumentVersion{
     URI:     uri,
     Version: version,
   })
-  version, merged, ok := p.prepareMergedPluginDiagnostics(uri, version, adoptCachedVersion, generation, diagnostics.Document)
-  if ok {
-    p.reportAsyncError(p.writePublishDiagnosticsIfCurrent(uri, version, merged, generation))
-  }
-  if diagnostics.Project != nil && !p.hasDirtyDocuments() {
+  p.reportAsyncError(p.writePluginDiagnosticsIfCurrent(uri, version, adoptCachedVersion, generation, diagnostics.Document))
+  if diagnostics.Project != nil && !p.hasDirtyDocuments() &&
+    !p.followingAnswerTellsNoProjectNews(uri, generation, diagnostics.Project) {
     writeResult, err := p.writeProjectDiagnosticsIfCurrent(
       diagnostics.Project,
       projectGeneration,
@@ -1570,17 +1602,49 @@ func (p *Proxy) writePublishDiagnostics(uri string, version *int, diagnostics []
   return p.writeEditorFrame(p.publishDiagnosticsBody(uri, version, diagnostics))
 }
 
-func (p *Proxy) writePublishDiagnosticsIfCurrent(uri string, version *int, diagnostics []json.RawMessage, generation uint64) error {
-  body := p.publishDiagnosticsBody(uri, version, diagnostics)
+// writePluginDiagnosticsIfCurrent keeps the findings of plugins for one document
+// and publishes them with what else the editor shows there, unless a newer
+// request or an unsaved text revoked them. Findings that were empty and stay so
+// need no frame.
+//
+// The findings are kept only together with their frame. Kept without it, they
+// would pass for shown, and an empty answer after them would leave older
+// findings on the screen.
+func (p *Proxy) writePluginDiagnosticsIfCurrent(
+  uri string,
+  version *int,
+  adoptCachedVersion bool,
+  generation uint64,
+  diagnostics []LSPDiagnostic,
+) error {
+  if uri == "" {
+    return nil
+  }
+  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
+  cached := p.upstreamDiagnostics[uri]
   _, dirty := p.dirtyDocuments[uri]
-  current := p.diagnosticGeneration[uri] == generation && !dirty
-  p.diagnosticsMu.Unlock()
-  if !current {
+  if dirty || p.diagnosticGeneration[uri] != generation ||
+    version != nil && cached.version != nil && *version != *cached.version {
+    p.diagnosticsMu.Unlock()
     return nil
   }
+  hadDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
+  p.pluginDiagnostics[uri] = cachedDiagnostics{
+    version:     copyIntPtr(version),
+    diagnostics: rawDiagnostics,
+  }
+  if len(rawDiagnostics) == 0 && !hadDiagnostics {
+    p.diagnosticsMu.Unlock()
+    return nil
+  }
+  if adoptCachedVersion && cached.version != nil {
+    version = cached.version
+  }
+  body := p.publishDiagnosticsBody(uri, version, p.mergedDiagnosticsLocked(uri))
+  p.diagnosticsMu.Unlock()
   return WriteFrame(p.editorOut, body)
 }
 
@@ -1592,11 +1656,7 @@ func (p *Proxy) writeProjectDiagnosticsIfCurrent(
   if publication == nil || publication.URI == "" {
     return projectDiagnosticsWriteResult{}, nil
   }
-  diagnostics := append([]LSPDiagnostic(nil), publication.Diagnostics...)
-  for index := range diagnostics {
-    diagnostics[index].Range = LSPRange{}
-  }
-  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
+  rawDiagnostics := marshalProjectDiagnostics(publication)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
@@ -1641,6 +1701,16 @@ func (p *Proxy) writeProjectDiagnosticsIfCurrent(
 type projectDiagnosticsWriteResult struct {
   accepted     bool
   frameWritten bool
+}
+
+// marshalProjectDiagnostics drops the ranges, because a finding of the whole
+// project has no place in the text of its configuration.
+func marshalProjectDiagnostics(publication *LSPProjectDiagnostics) []json.RawMessage {
+  diagnostics := append([]LSPDiagnostic(nil), publication.Diagnostics...)
+  for index := range diagnostics {
+    diagnostics[index].Range = LSPRange{}
+  }
+  return marshalLSPDiagnostics(diagnostics)
 }
 
 func marshalLSPDiagnostics(diagnostics []LSPDiagnostic) []json.RawMessage {
@@ -1718,6 +1788,7 @@ func (p *Proxy) clearDocumentDiagnostics(uri string) {
   delete(p.pluginDiagnostics, uri)
   delete(p.dirtyDocuments, uri)
   delete(p.dirtyVersions, uri)
+  delete(p.openDocuments, uri)
   p.diagnosticGeneration[uri]++
   p.documentGeneration[uri]++
 }
@@ -2005,12 +2076,6 @@ func (p *Proxy) nextDiagnosticsGenerations(uri string) (uint64, uint64) {
   return next, p.projectDiagnosticGeneration
 }
 
-func (p *Proxy) isLatestPluginDiagnosticsGeneration(uri string, generation uint64) bool {
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  return p.diagnosticGeneration[uri] == generation
-}
-
 func (p *Proxy) cachedUpstreamDiagnostics(uri string) cachedDiagnostics {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
@@ -2023,48 +2088,6 @@ func (p *Proxy) cachedUpstreamDiagnostics(uri string) cachedDiagnostics {
     version = &copied
   }
   return cachedDiagnostics{version: version, diagnostics: diagnostics}
-}
-
-func (p *Proxy) prepareMergedPluginDiagnostics(
-  uri string,
-  version *int,
-  adoptCachedVersion bool,
-  generation uint64,
-  diagnostics []LSPDiagnostic,
-) (*int, []json.RawMessage, bool) {
-  if uri == "" {
-    return nil, nil, false
-  }
-  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
-  inputVersion := copyIntPtr(version)
-
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  if p.diagnosticGeneration[uri] != generation {
-    return nil, nil, false
-  }
-  if _, dirty := p.dirtyDocuments[uri]; dirty {
-    return nil, nil, false
-  }
-  cached := p.upstreamDiagnostics[uri]
-  if inputVersion != nil && cached.version != nil && *inputVersion != *cached.version {
-    return nil, nil, false
-  }
-  previousPluginDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
-  p.pluginDiagnostics[uri] = cachedDiagnostics{
-    version:     copyIntPtr(inputVersion),
-    diagnostics: copyRawDiagnostics(rawDiagnostics),
-  }
-  if adoptCachedVersion && cached.version != nil {
-    version = cached.version
-  } else {
-    version = inputVersion
-  }
-  if len(rawDiagnostics) == 0 && !previousPluginDiagnostics {
-    return nil, nil, false
-  }
-  merged := p.mergedDiagnosticsLocked(uri)
-  return copyIntPtr(version), merged, true
 }
 
 func (p *Proxy) rememberPluginDiagnostics(uri string, version *int, diagnostics []LSPDiagnostic) bool {
@@ -2516,7 +2539,9 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   }
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil {
     p.invalidateResidentPluginsForURIs()
+    p.movePluginState()
     p.refreshPluginCompletionHints()
+    p.followOpenDocuments()
     return nil
   }
   if len(params.Changes) == 0 {
@@ -2588,12 +2613,16 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     )
   }
   // A completion corpus projects the whole Program, so it cannot be invalidated
-  // per URI the way the resident daemon's is: any reported change can change it.
-  // The refresh of a save already read what the watcher tells of that save.
+  // per URI the way the resident daemon's is: any reported change can change it,
+  // and the findings of every open document. The refresh and the requests of a
+  // save already read what the watcher tells of that save.
+  moved := false
   for index, change := range params.Changes {
     _, external := externalSet[change.URI]
     if (external || watchedChangesMayAffectProgram(params.Changes[index:index+1])) &&
       !p.watcherRepeatsSave(change.URI, change.Type) {
+      moved = true
+      p.movePluginState()
       p.refreshPluginCompletionHints()
       break
     }
@@ -2609,6 +2638,9 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     if err := p.withdrawPluginDiagnosticsForDeletedDocument(uri); err != nil {
       return err
     }
+  }
+  if moved {
+    p.followOpenDocuments()
   }
   return nil
 }

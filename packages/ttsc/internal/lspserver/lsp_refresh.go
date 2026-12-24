@@ -74,6 +74,14 @@ func (r *coalescingRefresh) run(generation uint64) {
   }
 }
 
+// ended reports whether the owner closed the refresher. A run made of several
+// steps asks it between them.
+func (r *coalescingRefresh) ended() bool {
+  r.mu.Lock()
+  defer r.mu.Unlock()
+  return r.closed
+}
+
 // close prevents new runs and drops queued work. The owner must separately
 // cancel any computation already in flight before releasing its resources.
 func (r *coalescingRefresh) close() {

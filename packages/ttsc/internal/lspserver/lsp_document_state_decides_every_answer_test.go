@@ -167,7 +167,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
       }
 
       output.Reset()
-      if err := proxy.writePublishDiagnosticsIfCurrent(stateDocument, nil, nil, document); err != nil {
+      if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, document, stateFindings); err != nil {
         t.Fatal(err)
       }
       if written := output.Len() != 0; written != row.current {
@@ -191,7 +191,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     newer, _ := proxy.nextDiagnosticsGenerations(stateDocument)
     for _, generation := range []uint64{older, newer} {
       output.Reset()
-      if err := proxy.writePublishDiagnosticsIfCurrent(stateDocument, nil, nil, generation); err != nil {
+      if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, generation, stateFindings); err != nil {
         t.Fatal(err)
       }
       if written := output.Len() != 0; written != (generation == newer) {
@@ -202,7 +202,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     send(stateEdit)
     output.Reset()
     document, project := proxy.nextDiagnosticsGenerations(stateDocument)
-    if err := proxy.writePublishDiagnosticsIfCurrent(stateDocument, nil, nil, document); err != nil {
+    if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, document, stateFindings); err != nil {
       t.Fatal(err)
     }
     if result, err := proxy.writeProjectDiagnosticsIfCurrent(&LSPProjectDiagnostics{URI: stateConfig}, project, true); err != nil || result.accepted {
@@ -240,7 +240,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
       open("export const second = 2;\n")
 
       output.Reset()
-      if err := proxy.writePublishDiagnosticsIfCurrent(uri, nil, nil, document); err != nil {
+      if err := proxy.writePluginDiagnosticsIfCurrent(uri, nil, false, document, stateFindings); err != nil {
         t.Fatal(err)
       }
       if result, err := proxy.writeProjectDiagnosticsIfCurrent(&LSPProjectDiagnostics{URI: stateConfig}, project, true); err != nil || result.accepted {
@@ -306,7 +306,7 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     if output.Len() != 0 {
       t.Errorf("a deleted document without findings was published: %s", output)
     }
-    if err := proxy.writePublishDiagnosticsIfCurrent(stateDocument, nil, nil, computing); err != nil {
+    if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, computing, stateFindings); err != nil {
       t.Fatal(err)
     }
     if output.Len() != 0 {
@@ -315,8 +315,24 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
     proxy.rememberPluginDiagnostics(stateDocument, nil, []LSPDiagnostic{{Message: "found"}})
     send(stateClose)
     generation, _ := proxy.nextDiagnosticsGenerations(stateDocument)
-    if _, _, ok := proxy.prepareMergedPluginDiagnostics(stateDocument, nil, false, generation, nil); ok {
-      t.Error("a closed document kept findings to withdraw when it opened again")
+    output.Reset()
+    if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, generation, nil); err != nil || output.Len() != 0 {
+      t.Errorf("a closed document kept findings to withdraw when it opened again: %s, %v", output, err)
+    }
+
+    // An empty answer that was revoked did not reach the editor, so the next
+    // one still has the findings before it to withdraw.
+    proxy.rememberPluginDiagnostics(stateDocument, nil, stateFindings)
+    revoked, _ := proxy.nextDiagnosticsGenerations(stateDocument)
+    latest, _ := proxy.nextDiagnosticsGenerations(stateDocument)
+    for _, answer := range []uint64{revoked, latest} {
+      output.Reset()
+      if err := proxy.writePluginDiagnosticsIfCurrent(stateDocument, nil, false, answer, nil); err != nil {
+        t.Fatal(err)
+      }
+      if written := output.Len() != 0; written != (answer == latest) {
+        t.Errorf("the empty answer of generation %d of %d was written: %t", answer, latest, written)
+      }
     }
 
     send(stateEdit)
@@ -373,6 +389,8 @@ func TestLSPDocumentStateDecidesEveryAnswer(t *testing.T) {
 }
 
 const stateFormatting = `{"jsonrpc":"2.0","id":7,"method":"textDocument/formatting","params":{"textDocument":{"uri":"` + stateDocument + `"}}}`
+
+var stateFindings = []LSPDiagnostic{{Message: "found"}}
 
 // stateSource records what the proxy asks of it. It declares every file below
 // /inputs/ as an input of one rule.
