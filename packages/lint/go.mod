@@ -2,15 +2,9 @@ module github.com/samchon/ttsc/packages/lint
 
 go 1.26
 
-// The plugin's TypeScript integration depends only on the
-// `microsoft/typescript-go/shim/*` modules so that `go mod tidy` works against
-// the public proxy. The bootstrap glue (Program creation, diagnostic
-// rendering, emit) is
-// inlined under ./plugin/host.go to avoid a transitive dependency on the
-// in-tree `github.com/samchon/ttsc/packages/ttsc` module — that module
-// has no public version tag and would only resolve through ttsc's
-// scratch-dir go.work overlay, which conflicts with go.mod-level
-// replace directives.
+// The host also imports packages of `github.com/samchon/ttsc/packages/ttsc`.
+// That module has no public version tag to require: the go.work file of this
+// repository, or the one ttsc writes when it builds the plugin, names it.
 
 require (
 	github.com/microsoft/typescript-go/shim/ast v0.0.0

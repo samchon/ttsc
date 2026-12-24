@@ -1,12 +1,10 @@
 // Bootstrap glue for the @ttsc/lint native binary.
 //
-// We don't import `github.com/samchon/ttsc/packages/ttsc/driver` from a
-// source plugin because that would force every consumer of @ttsc/lint to
-// have the in-tree samchon/ttsc/packages/ttsc module on their go.work — a
-// dependency the public proxy cannot satisfy and that conflicts with
-// ttsc's runtime-generated go.work overlay. Instead, this file inlines a
-// minimal Program/Checker bootstrap (the same pattern documented in
-// website/src/content/docs/development/concepts/tsgo.mdx).
+// The lint host loads its Program itself instead of through driver.LoadProgram,
+// because it observes every file the compiler reads and creates its rule checker
+// only when a rule needs one. The pattern is the one of
+// website/src/content/docs/development/concepts/tsgo.mdx. What both hosts do in
+// the same way is imported from `packages/ttsc/driver` and its packages.
 package linthost
 
 import (
@@ -31,15 +29,15 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
 )
 
 var programLifecycleSequence atomic.Uint64
 
-// semanticConfigPathEnv mirrors `driver.SemanticConfigPathEnv`: the internal
-// channel that identifies the user-authored config behind a generated wrapper.
-// This module cannot import the ttsc driver; see the package boundary above.
-const semanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
+// semanticConfigPathEnv is the internal channel that identifies the
+// user-authored config behind a generated wrapper.
+const semanticConfigPathEnv = driver.SemanticConfigPathEnv
 
 // program bundles the tsgo Program with the parsed config and an optional
 // standalone checker for project rules and contributor file rules.
@@ -432,7 +430,7 @@ func normalizeProjectIdentity(
     identity.PhysicalProjectRoot = realProjectPath(cwd)
   }
   if identity.PluginConfigOrigin == "" {
-    if origin := os.Getenv("TTSC_PLUGIN_CONFIG_DIR"); origin != "" {
+    if origin := os.Getenv(pluginConfigDirEnv); origin != "" {
       identity.PluginConfigOrigin = absoluteProjectPath(identity.InvocationCwd, origin)
     }
   }
