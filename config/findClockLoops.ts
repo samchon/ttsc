@@ -22,10 +22,15 @@ export function findClockLoops(file: string, text: string): string[] {
   const reads = (node: ts.Node): boolean =>
     readsClock(node, clocks) || some(node, reads);
 
-  visit(source, (node) => {
-    const name = nameOfFunction(node);
-    if (name !== undefined && returns(node, reads)) clocks.add(name);
-  });
+  // A function can return what one declared below it said, so look again until
+  // a pass learns no new name.
+  for (let known = -1; known < clocks.size; ) {
+    known = clocks.size;
+    visit(source, (node) => {
+      const name = nameOfFunction(node);
+      if (name !== undefined && returns(node, reads)) clocks.add(name);
+    });
+  }
   const found: string[] = [];
   visit(source, (node) => {
     if (!ts.isIterationStatement(node, false) || !some(node, reads)) return;

@@ -31,7 +31,7 @@ import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped guard wraps the functions the case supplies, and the case reads what Node would have been asked. The fifth part uses the installed guard, and the sixth the search that `config/test-units.mjs` runs.
  * @evidence contracts/testing.md#independent-expectations One millisecond, 50 ms and half a minute are the documented bounds, and every order is set up by hand. Each loop is judged by hand from whether the clock can end it.
- * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ. A clock in the head, the body or a named function differs from one read once, a fixed date and a loop over a collection that nothing leaves, or that something leaves whatever the clock says.
+ * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ. A clock in the head, the body, a named function or one behind functions declared later differs from one read once, a fixed date and a loop over a collection that nothing leaves, or that something leaves whatever the clock says.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Its timers are records, and the real ones are ended by the case.
  */
 export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
@@ -224,6 +224,10 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
     ["const late = () => Date.now() > end;\nwhile (!late()) step();", true],
     [
       "function late() { return Date.now() > end; }\ndo step(); while (!late());",
+      true,
+    ],
+    [
+      "const late = () => now() > end;\nconst now = () => tick();\nconst tick = () => Date.now();\nwhile (!late()) step();",
       true,
     ],
     ["for (const x of xs) { if (Date.now() > end) break; }", true],
