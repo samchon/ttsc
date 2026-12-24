@@ -210,8 +210,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   /**
-   * Returns the program that writes the tables of macOS. The first call compiles
-   * it into a temporary directory, which goes when this process ends.
+   * Returns the program that writes the tables of macOS. The first call
+   * compiles it into a temporary directory, which goes when this process ends.
    */
   private static macos(): string {
     if (this.program === undefined) {
@@ -279,16 +279,14 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   /**
    * Returns a function that takes the output of such a program piece by piece.
    *
-   * A line has the identifier, the identifier of the parent, the memory in bytes
-   * and the start, which Windows leaves out for its idle process. A dot ends a
-   * table.
+   * A line has the identifier, the identifier of the parent, the memory in
+   * bytes and the start, which Windows leaves out for its idle process. A dot
+   * ends a table.
    *
    * @param receive Takes each table when its end was read.
    */
   public static tables(
-    receive: (
-      table: TtscBenchmarkPerformanceReleaseMemory.IProcess[],
-    ) => void,
+    receive: (table: TtscBenchmarkPerformanceReleaseMemory.IProcess[]) => void,
   ): (chunk: string) => void {
     let table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
     let rest: string = "";
