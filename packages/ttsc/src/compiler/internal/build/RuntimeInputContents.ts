@@ -113,7 +113,10 @@ export namespace RuntimeInputContents {
      *   times and leaves the parent alone. That is accepted, since a program
      *   may write files beside its sources. A folder is refused when its change
      *   time moved alone, or when its parent's entries moved as well. The
-     *   second also refuses a folder and a parent that each gained an entry.
+     *   second also refuses a folder and a parent that each gained an entry from
+     *   another process during the compile, since the times cannot tell the two
+     *   apart. A build in doubt is not recorded, and the next launch compiles
+     *   once more.
      * - A folder of the session's `inPlace` stood there when the compile ended.
      *   The program writes after that, so what moved since says nothing about
      *   the compile (samchon/ttsc#2897). It may have been away for a read of
