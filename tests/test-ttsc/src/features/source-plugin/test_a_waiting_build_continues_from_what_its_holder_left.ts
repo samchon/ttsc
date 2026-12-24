@@ -24,9 +24,9 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * reclaims and reports only a holder that ended.
  *
  * A binary handed out without a reader's record may be deleted while it runs,
- * and a long build without signs of life loses its lock to another container.
- * A failed `ttsx` kills its prebuild workers. One killed while it registered as
- * a reader of a published binary kept the next `ttsx` waiting for ten minutes.
+ * and a long build without signs of life loses its lock to another container. A
+ * failed `ttsx` kills its prebuild workers. One killed while it registered as a
+ * reader of a published binary kept the next `ttsx` waiting for ten minutes.
  *
  * 1. Lock the key, start a second build, and let the holder act while that build
  *    waits, before or after the wait reads the lock. Require the number of

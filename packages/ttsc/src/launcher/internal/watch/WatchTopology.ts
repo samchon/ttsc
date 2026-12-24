@@ -3589,6 +3589,7 @@ export class WatchTopology {
     if (this.callbacks.onMembershipCandidates === undefined) {
       this.beginLexicalTransaction();
       this.refreshFromDirectories(refreshes);
+      this.settleArrivedPlaces();
       return;
     }
     const at = Date.now();
@@ -3655,11 +3656,15 @@ export class WatchTopology {
       this.beginLexicalTransaction();
       this.watchArrivals(question.arrivals);
       await this.listInBackground(batch);
+      this.settleArrivedPlaces();
       return;
     }
     this.beginLexicalTransaction();
     this.observeArrivals(question.arrivals);
-    if (answer === "same") return;
+    if (answer === "same") {
+      this.settleArrivedPlaces();
+      return;
+    }
     this.markReferencedListingsStale();
     for (const [key, { state }] of question.candidates)
       this.announcedCandidates.set(key, state);
@@ -3672,6 +3677,25 @@ export class WatchTopology {
           kind: "compiler",
           path: file,
         });
+  }
+
+  /**
+   * Let a directory an unresolved import waits for start the build itself,
+   * where the question about the members started none (samchon/ttsc#2906). A
+   * member below it, or one announced and not reported yet, told of its arrival
+   * already. A package link names its members by where it leads.
+   */
+  private settleArrivedPlaces(): void {
+    if (this.closed) return;
+    this.unresolvedImports.settleArrivals(
+      (directory) =>
+        [directory, watcherRegistrationPath(directory)].some(
+          (spelling) => this.membersWithin(spelling).length !== 0,
+        ) ||
+        [...this.announcedCandidates.keys()].some((key) =>
+          WatchPaths.isPathWithin(directory, key, this.lexicalIdentities),
+        ),
+    );
   }
 
   /** What a batch of directory events asks about Program membership. */

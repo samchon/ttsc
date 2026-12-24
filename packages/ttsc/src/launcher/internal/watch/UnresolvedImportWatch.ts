@@ -27,7 +27,8 @@ import type { watchDirectory } from "./watchDirectory";
  * The topology hands over what it hears itself (`hear`). A place can move
  * without the membership the topology asks about, as when a JavaScript file
  * without declarations appears or goes. A directory that appears is left to the
- * topology, which looks at what it holds.
+ * topology, which looks at what it holds. When that moves no member, the
+ * directory decides after all (`settleArrivals`).
  *
  * @evidence contracts/common.md#principled-implementation Places come from the compiler's own resolution, their state from the filesystem, and the interval between a build and its answer is compared instead of assumed quiet.
  * @evidence contracts/common.md#clear-and-simple-design This owner holds the unresolved imports and the question to the compiler; `PlaceWatch` hears their places, and the topology only reports builds.
@@ -137,6 +138,34 @@ export class UnresolvedImportWatch {
     }
     if (asked) this.places.hear(location);
     return named;
+  }
+
+  /**
+   * Take what the topology's question about the members left open: a directory
+   * waited for that arrived with something the compiler reads, but with no
+   * member. A package without declarations is one (samchon/ttsc#2906).
+   *
+   * @param covered Whether the members, or a movement of them announced
+   *   already, tell of what a directory holds.
+   * @evidence contracts/common.md#principled-implementation The compiler looked for the directory, so its arrival can resolve the import whether or not a member comes with it.
+   * @evidence contracts/common.md#clear-and-simple-design The topology asks about the members first; what they do not tell is decided here, as for every other place.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An arrival the members told of is not announced a second time.
+   * @evidence contracts/common.md#meaningful-documentation The prose states which directory is meant and gives the case.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller compares the paths.
+   * @evidence contracts/performance.md#efficient-algorithms One stat per directory waited for, and none while no import is unresolved.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public settleArrivals(covered: (directory: string) => boolean): void {
+    if (
+      this.places.places.some(
+        (place) =>
+          place.kind === "directory" &&
+          UnresolvedImportPlace.moved(place) &&
+          !covered(place.path),
+      )
+    )
+      this.places.hear();
   }
 
   /** The question or decision still in progress, if any. */

@@ -157,9 +157,9 @@ export namespace ProcessTree {
    * without waiting for close. Used by synchronous exit handlers such as
    * `ttsc/register` where awaiting close is impossible.
    *
-   * It kills rather than asks. A worker runs the preloads of the program, and one
-   * that handles `SIGTERM` gets no turn while the worker builds. The run would
-   * then end only once the worker had built everything it was given.
+   * It kills rather than asks. A worker runs the preloads of the program, and
+   * one that handles `SIGTERM` gets no turn while the worker builds. The run
+   * would then end only once the worker had built everything it was given.
    *
    * @param child The child.
    * @param system The operating system to ask.
@@ -193,9 +193,9 @@ export namespace ProcessTree {
    * by the kernel, so a parent id other than `owner` means the owner is gone,
    * and the watcher kills the group this child leads, its compilers included.
    * It kills rather than asks, as {@link killSync} does; the next run sweeps
-   * what the child leaves. Windows needs no
-   * watcher: the owner's job object ends the child when the owner ends, and the
-   * child's own job ends its descendants.
+   * what the child leaves. Windows needs no watcher: the owner's job object
+   * ends the child when the owner ends, and the child's own job ends its
+   * descendants.
    *
    * @param owner The process id of the owner that spawned this child.
    * @param platform The platform this child runs on.

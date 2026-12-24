@@ -65,5 +65,9 @@ export function test_plugincontentidentities_orders_the_folders_it_creates_befor
   );
 
   open();
-  assert.equal(waits.length, 1, "a store that finds its folders waits for none");
+  assert.equal(
+    waits.length,
+    1,
+    "a store that finds its folders waits for none",
+  );
 }

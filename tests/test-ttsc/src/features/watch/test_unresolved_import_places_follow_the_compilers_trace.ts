@@ -22,8 +22,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    project's tree.
  * 2. Read an unresolved type reference directive beside a directory of its name:
  *    the directory counts only when it came after the run began, and never when
- *    the trace looked in it. A manifest changed 60 ms before the run was read as
- *    it is, and one changed during it was not. Read a missing extended config.
+ *    the trace looked in it. A manifest changed 60 ms before the run was read
+ *    as it is, and one changed during it was not. Read a missing extended
+ *    config.
  * 3. Require the declarations a JavaScript package lacks, unless its script is a
  *    member of the Program.
  * 4. Read the recorded errors of missing references, printed from the project's

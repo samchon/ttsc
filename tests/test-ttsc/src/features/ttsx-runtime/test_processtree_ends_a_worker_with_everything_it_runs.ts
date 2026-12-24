@@ -16,8 +16,8 @@ import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/
  *
  * 1. Start a worker on each platform and read the exact request.
  * 2. Stop running, ended and unstarted workers, with a group that accepts and one
- *    that refuses the signal, and settle only when the worker closed. The signal
- *    is the one that no preload of the program can handle.
+ *    that refuses the signal, and settle only when the worker closed. The
+ *    signal is the one that no preload of the program can handle.
  * 3. Follow an owner on each platform, with a thread that starts, fails and cannot
  *    start, and run the watcher's own script against an owner that stays, one
  *    that is gone and one that goes later.
