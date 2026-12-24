@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -28,6 +29,18 @@ type testBlockOf func(ctx *Context, call *shimast.Node) testBlock
 func isCalleeOfCall(node *shimast.Node) bool {
   child, parent := outsideWrappers(node)
   return parent != nil && parent.Kind == shimast.KindCallExpression && parent.AsCallExpression().Expression == child
+}
+
+// testFunctionMakers are the members of a test or suite function that take a
+// table or a condition and return the function to call with the title.
+var testFunctionMakers = []string{"each", "for", "if", "runIf", "skipIf", "todoIf"}
+
+// makesTestFunction reports whether a call that starts at a test or suite
+// function declares nothing yet, as `test.each(table)`. What it returns may be
+// called at once, kept in a variable or asked for another member.
+func makesTestFunction(call *shimast.Node) bool {
+  _, name, member := callChainStep(unwrapReferenceExpression(call.Expression()))
+  return member && slices.Contains(testFunctionMakers, name) || isCalleeOfCall(call)
 }
 
 // outsideWrappers climbs the parentheses and type assertions around node. It

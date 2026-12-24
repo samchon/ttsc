@@ -271,10 +271,11 @@ func (n *testNames) pathOfResult(ctx *Context, node *shimast.Node, name string) 
     return chain
   }
   if chain != nil {
-    switch last := len(chain) - 1; chain[last] {
-    case "extend", "configure":
+    last := len(chain) - 1
+    switch {
+    case chain[last] == "extend" || chain[last] == "configure":
       return chain[:last:last]
-    case "each", "for", "skipIf", "runIf":
+    case slices.Contains(testFunctionMakers, chain[last]):
       return chain
     }
     return nil

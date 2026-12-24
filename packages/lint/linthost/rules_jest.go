@@ -125,16 +125,12 @@ func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
   walk(root)
 }
 
-// forEachJestCall visits the calls whose chain matches. `test.each(table)` only
-// makes the function that declares the tests, so it counts for nothing until
-// that function is called.
+// forEachJestCall visits the calls whose chain matches. A call that only makes
+// the function that declares the tests counts for nothing until that function is
+// called.
 func forEachJestCall(ctx *Context, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
   forEachTestCall(ctx, unitTestTool, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    if !match(chain) {
-      return
-    }
-    _, name, member := callChainStep(unwrapReferenceExpression(call.Expression))
-    if takesTable := member && name == "each"; !takesTable {
+    if match(chain) && !makesTestFunction(node) {
       visit(node, call, chain)
     }
   })

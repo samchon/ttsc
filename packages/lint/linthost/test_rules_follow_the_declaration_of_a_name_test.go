@@ -42,6 +42,12 @@ func TestTestRulesFollowTheDeclarationOfAName(t *testing.T) {
     {"vitest/no-focused-tests", "async function g() { const { test } = await import('vitest'); test.only('a', f); }", []string{"test.only('a', f)"}},
     {"vitest/no-focused-tests", "const run = slow ? test : test.skip; run.only('a', f); const mixed = slow ? test : other; mixed.only('b', f);", []string{"run.only('a', f)"}},
     {"vitest/no-focused-tests", "const { it } = globalThis; it.only('a', f); const { test } = state; test.only('b', f);", []string{"it.only('a', f)"}},
+    // A condition or a table gives a function, which may wait in a variable. Only
+    // the call of that function has a title and a callback.
+    {"vitest/valid-title", "const run = test.skipIf(ci); run('', f); const cases = test.each(rows); cases('', f); describe.runIf(ci).each(rows)('', f);", []string{"run('', f)", "cases('', f)", "describe.runIf(ci).each(rows)('', f)"}},
+    {"vitest/valid-describe-callback", "const run = describe.skipIf(ci); run('a', () => {}); run('b'); describe.skipIf(ci).each(rows)('c', (row) => {});", []string{"run('b')"}},
+    {"jest/valid-title", "import { test } from 'bun:test'; test.skipIf(ci)('', f); test.if(ci)('', f); const cases = test.each; cases(rows)('', f);", []string{"test.skipIf(ci)('', f)", "test.if(ci)('', f)", "cases(rows)('', f)"}},
+    {"jest/valid-describe-callback", "const run = describe.skipIf(ci); run('a', () => {}); run('b');", []string{"run('b')"}},
     // The runner hands its own `expect` to the callback.
     {"vitest/valid-expect", "test('a', ({ expect }) => { expect(b); }); test('c', ({ check: expect }) => { expect(d); });", []string{"expect(b)"}},
 

@@ -21,7 +21,7 @@ func (vitestExpectExpect) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (vitestExpectExpect) Check(ctx *Context, node *shimast.Node) {
-  if isCalleeOfCall(node) || !vitestCallInfoOf(ctx, node).isTest() {
+  if !vitestCallInfoOf(ctx, node).isTest() {
     return
   }
   body := vitestCallbackBody(node.AsCallExpression())
@@ -49,7 +49,7 @@ func (vitestNoConditionalTests) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (vitestNoConditionalTests) Check(ctx *Context, node *shimast.Node) {
-  if isCalleeOfCall(node) || !vitestCallInfoOf(ctx, node).testLike {
+  if !vitestCallInfoOf(ctx, node).testLike {
     return
   }
   if vitestHasConditionalAncestorBeforeFunction(node) {
@@ -63,7 +63,7 @@ func (vitestNoDisabledTests) Visits() []shimast.Kind {
 }
 func (vitestNoDisabledTests) Check(ctx *Context, node *shimast.Node) {
   info := vitestCallInfoOf(ctx, node)
-  if !info.testLike || isCalleeOfCall(node) {
+  if !info.testLike {
     return
   }
   if info.has("skip") || info.has("todo") || info.root == "xit" || info.root == "xtest" || info.root == "xdescribe" {
@@ -77,7 +77,7 @@ func (vitestNoDoneCallback) Visits() []shimast.Kind {
 }
 func (vitestNoDoneCallback) Check(ctx *Context, node *shimast.Node) {
   info := vitestCallInfoOf(ctx, node)
-  if !info.isTest() && !info.isHook() || info.takesRow() || isCalleeOfCall(node) {
+  if !info.isTest() && !info.isHook() || info.takesRow() {
     return
   }
   fn := vitestCallbackFunction(node.AsCallExpression())
@@ -100,7 +100,7 @@ func (vitestNoFocusedTests) Visits() []shimast.Kind {
 }
 func (vitestNoFocusedTests) Check(ctx *Context, node *shimast.Node) {
   info := vitestCallInfoOf(ctx, node)
-  if !info.testLike || isCalleeOfCall(node) {
+  if !info.testLike {
     return
   }
   if info.has("only") || info.root == "fit" || info.root == "fdescribe" {
@@ -124,7 +124,7 @@ func (vitestNoIdenticalTitle) Check(ctx *Context, _ *shimast.Node) {
     title := vitestTitleArg(call)
     text := stringLiteralText(stripParens(title))
     // The row of a table completes the title.
-    if !info.testLike || text == "" || info.takesRow() || isCalleeOfCall(node) {
+    if !info.testLike || text == "" || info.takesRow() {
       return
     }
     suite := vitestEnclosingDeclaration(ctx, node)
@@ -185,7 +185,7 @@ func (vitestValidDescribeCallback) Visits() []shimast.Kind {
 }
 func (vitestValidDescribeCallback) Check(ctx *Context, node *shimast.Node) {
   info := vitestCallInfoOf(ctx, node)
-  if !info.isDescribe() || info.has("todo") || isCalleeOfCall(node) {
+  if !info.isDescribe() || info.has("todo") {
     return
   }
   fn := vitestCallbackFunction(node.AsCallExpression())
@@ -229,7 +229,7 @@ func (vitestValidTitle) Visits() []shimast.Kind {
 }
 func (vitestValidTitle) Check(ctx *Context, node *shimast.Node) {
   info := vitestCallInfoOf(ctx, node)
-  if !info.testLike || isCalleeOfCall(node) {
+  if !info.testLike {
     return
   }
   if title := vitestTitleArg(node.AsCallExpression()); title != nil {
@@ -282,7 +282,8 @@ func (i vitestCallInfo) isHook() bool {
 }
 
 // vitestCallInfoOf returns what a call of Vitest is for. It is empty for every
-// other call, and for one with a member whose name the source does not tell.
+// other call, for one with a member whose name the source does not tell, and for
+// one that only makes or changes a test function.
 func vitestCallInfoOf(ctx *Context, call *shimast.Node) vitestCallInfo {
   chain := testChainOf(ctx, unitTestTool, call)
   if len(chain) == 0 || callChainHasUnknown(chain) {
@@ -301,6 +302,9 @@ func vitestCallInfoOf(ctx *Context, call *shimast.Node) vitestCallInfo {
   }
   info := vitestCallInfo{root: root, mods: mods}
   info.testLike = info.isTest() || info.isDescribe()
+  if info.testLike && makesTestFunction(call) {
+    return vitestCallInfo{}
+  }
   return info
 }
 
