@@ -253,6 +253,9 @@ type Context struct {
   astCache       *fileASTCache
   external       *externalReads
   patterns       *userPatternCache
+  // compiler answers for the options Checker works with, and is empty where
+  // Checker is nil.
+  compiler ruleCompilerOptions
   // decodedOptions keeps the decoded Options. See ruleOptionsCache.getForContext.
   decodedOptions any
 }

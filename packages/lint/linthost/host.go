@@ -803,6 +803,10 @@ func (p *program) packageLint(
   if cycle == nil {
     cycle = &cycleMemo{targets: p.importTargets}
   }
+  var compiler ruleCompilerOptions
+  if p.tsProgram != nil {
+    compiler.options = p.tsProgram.Options()
+  }
   return &packageLint{
     engine:           engine,
     files:            files,
@@ -812,6 +816,7 @@ func (p *program) packageLint(
     cache:            fileCache,
     affected:         affected,
     cycle:            cycle,
+    compiler:         compiler,
   }
 }
 

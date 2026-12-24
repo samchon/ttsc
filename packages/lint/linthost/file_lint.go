@@ -41,6 +41,8 @@ type packageLint struct {
   only     ruleScopes
   affected affectedFileSet
   cycle    *cycleMemo
+  // compiler describes the Program of files. It is empty without one.
+  compiler ruleCompilerOptions
   // unwatched reports a file whose rules read state nothing confirms between
   // cycles, so the package's result cannot stand as a whole.
   unwatched atomic.Bool

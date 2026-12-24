@@ -198,7 +198,7 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     patterns:         lint.engine.patterns,
   }
   if er.needsChecker {
-    ctx.Checker = b.checker
+    ctx.Checker, ctx.compiler = b.checker, lint.compiler
   }
   b.contexts[bound.slot] = ctx
   return ctx
