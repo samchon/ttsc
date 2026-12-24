@@ -350,7 +350,9 @@ func (p *physicalPaths) ready() bool {
   return p.prepared && p.preparedGeneration == p.generation
 }
 
-// confirm makes the answer of each directory one of this generation.
+// confirm makes the answer of each directory one of this generation. The
+// snapshot names no directory that is its own physical path, so it stands while
+// only such ones join. The siblings of a first check add theirs one by one.
 func (p *physicalPaths) confirm(parents []string, workers int) {
   var components, unresolved []string
   var retained []*physicalDirectory
@@ -377,7 +379,6 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   if len(retained)+len(unresolved) == 0 {
     return
   }
-  p.settled = false
   links := make([]bool, len(components))
   runWorkers(workers, len(components), func(i int) {
     links[i] = leadsElsewhere(components[i])
@@ -416,6 +417,9 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   for i, parent := range unresolved {
     resolved[i].generation = p.generation
     p.directories[parent] = resolved[i]
+    if resolved[i].linked {
+      p.settled = false
+    }
   }
 }
 
