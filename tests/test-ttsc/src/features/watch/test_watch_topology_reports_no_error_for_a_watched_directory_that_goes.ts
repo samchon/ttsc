@@ -13,24 +13,27 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  * Verifies the removal or replacement of a watched directory is told as a
  * change and not as a failed watch.
  *
- * Windows ends the watch of a removed directory with an error. The topology
- * found what had changed, and reported the error too. The watch loop takes an
- * error for lost events, so every later edit loaded the whole Program until the
- * session ended (samchon/ttsc#2996).
+ * On Windows the watch of a removed directory ends. The topology found what had
+ * changed, and reported the end as an error too. The watch loop takes an error
+ * for lost events, so every later edit would load the whole Program until the
+ * session ends (samchon/ttsc#2996).
  *
  * 1. Watch a project with a member in a sibling package, under the rules of
  *    Windows. Remove the member's directory and end its watch: the member is
- *    told and no error is.
+ *    told and no error is. Report a build that read the member before: still no
+ *    error.
  * 2. Bring it back, move a directory with other bytes into its place and end the
  *    watch: the member is told, no error is, and the place is watched again.
  * 3. Remove a directory of a plugin's source, then the directory that holds the
  *    whole plugin, which ends several watches: the plugin is told each time and
  *    no error is.
- * 4. End the watch of a directory that stands: the error is told.
+ * 4. Replace the directory of a declared project input, and then remove it: the
+ *    input is told each time, no error is, and the replacement is watched.
+ * 5. End the watch of a directory that stands: the error is told.
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology plans its watches over real directories that are really removed and moved; only the end of a watch, the members and the host's answer are authored.
  * @evidence contracts/testing.md#independent-expectations A removed or replaced file is a change whoever tells it, and an error of a directory that still stands is the only failure in the layout.
- * @evidence contracts/testing.md#distinguishing-cases A removed directory, a replaced one, several watches of one plugin that end together, and the control of a directory that stands. The unrepaired code reports an error in the first three.
+ * @evidence contracts/testing.md#distinguishing-cases A removed directory, also while a build reports what it held, a replaced one, several watches of one plugin that end together, a project input, and the control of a directory that stands. The unrepaired code reports an error in all but the last.
  * @evidence contracts/testing.md#execution-ownership One in-process topology over a test-owned tree with authored watches; no compiler or native watcher starts.
  */
 export async function test_watch_topology_reports_no_error_for_a_watched_directory_that_goes(): Promise<void> {
@@ -116,6 +119,8 @@ export async function test_watch_topology_reports_no_error_for_a_watched_directo
     // 1.
     fs.rmSync(library, { recursive: true });
     tells(await end(library), "the removed member");
+    await report([main, member]);
+    assert.deepEqual(errors, [], "a build that read it before");
 
     // 2.
     await report([main]);
@@ -146,6 +151,25 @@ export async function test_watch_topology_reports_no_error_for_a_watched_directo
     }
 
     // 4.
+    const inputs = path.join(base, "inputs");
+    const schema = write(path.join(inputs, "schema.txt"), "one\n");
+    topology.setProjectInputs({ files: [schema], globs: [], root });
+    await topology.whenIdle();
+    changes.length = 0;
+    const other = path.join(base, "other-inputs");
+    write(path.join(other, "schema.txt"), "two\n");
+    fs.renameSync(inputs, path.join(base, "former-inputs"));
+    fs.renameSync(other, inputs);
+    for (const state of ["replaced", "removed"]) {
+      if (state === "removed") fs.rmSync(inputs, { recursive: true });
+      const told = await end(inputs);
+      assert.notEqual(told.length, 0, `the ${state} input is told`);
+      assert.ok(told.every(({ kind }) => kind === "project"));
+      assert.deepEqual(errors, [], `the ${state} input is no error`);
+      assert.equal(watching(inputs).length, state === "replaced" ? 1 : 0);
+    }
+
+    // 5.
     await end(library);
     assert.deepEqual(errors, ["EPERM"], "a directory that stands");
   } finally {

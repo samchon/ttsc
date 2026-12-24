@@ -1635,8 +1635,12 @@ export class WatchTopology {
             projectInputProgramOverlap,
           );
     // Only a build ends the wait of a watch that keeps ending. A listing can
-    // follow from its end, and would open it again without a pause.
-    if (built) this.endedWatches.clear();
+    // follow from its end, and would open it again without a pause. A place that
+    // is gone was told already, though this build may have read it before.
+    if (built)
+      for (const key of this.endedWatches)
+        if (fs.existsSync(key.slice(key.indexOf("\0") + 1)))
+          this.endedWatches.delete(key);
     const watchedBefore = new Map(this.directoryWatchers);
     const registeredFiles = this.syncFileWatchers();
     // A report of the same Program finds every watch as the last sync left it
@@ -2959,11 +2963,11 @@ export class WatchTopology {
   /**
    * Whether a watch ended because its directory was removed or replaced.
    *
-   * Windows ends the watch of a removed directory with an error, where the other
-   * systems name the directory. That is news about the directory and no failed
-   * watch: what it held is compared as after lost names, and nothing is missed.
-   * Told as an error, it made every later edit load the whole Program
-   * (samchon/ttsc#2996).
+   * On Windows the watch of a removed directory ends (`endWatchWithDirectory`),
+   * where the other systems name the directory. That is news about the
+   * directory and no failed watch: what it held is compared as after lost names,
+   * and nothing is missed. Told as an error, it would make every later edit load
+   * the whole Program (samchon/ttsc#2996).
    *
    * @param opened The directory each watch was opened on, by location.
    */
@@ -2980,7 +2984,8 @@ export class WatchTopology {
    *
    * @param reopen Opens a watch again that the system ended after it was open;
    *   without it, `onError` does. It also reconciles what a compiler directory
-   *   held that was removed or replaced, which is then no error.
+   *   held that was removed or replaced, which is then no error. Project inputs
+   *   have a reconciliation of their own for that.
    */
   private syncInputDirectories(
     watchers: Map<string, DirectoryWatcher>,
@@ -2999,8 +3004,7 @@ export class WatchTopology {
       (location, key) => {
         // Read before the watch opens: a directory replaced in between then
         // differs from the recorded one, and its watcher is renewed.
-        const identity =
-          lane === "compiler" ? directoryIdentity(location) : undefined;
+        const identity = directoryIdentity(location);
         opened.set(location, identity);
         const registration = watcherRegistrationPath(location);
         const watcher = this.openDirectoryWatch(
@@ -3043,6 +3047,14 @@ export class WatchTopology {
             !WatchPaths.isDirectory(location)
           )
             return;
+        } else if (
+          lane === "project-input" &&
+          this.endedWithDirectory(location, opened)
+        ) {
+          // The declarations are watched where they stand now, then compared.
+          this.scheduleProjectInputWatcherRecovery();
+          this.scheduleProjectInputPostRegistrationReconciliation();
+          return;
         } else if (reopen !== undefined && this.reopensEnded(lane, location)) {
           reopen(location);
           if (this.endedWithDirectory(location, opened)) return;

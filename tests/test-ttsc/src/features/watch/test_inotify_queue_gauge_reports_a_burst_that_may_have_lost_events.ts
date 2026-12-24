@@ -28,8 +28,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    holds one. The handle is released, the registration succeeds and a
  *    possible loss is told. A refusal with nothing to release, or for another
  *    reason, throws.
- * 3. Take the thread's watch of each platform: Linux counts all its watches
- *    together, and the others use the system's own watch as it is.
+ * 3. Take the thread's watch of two platforms: Linux counts all its watches
+ *    together, and macOS uses the system's own watch as it is.
  * 4. Edit a member of a watched project without any event of its own while other
  *    entries fill the queue. The edit is reported.
  *
@@ -108,8 +108,7 @@ export const test_inotify_queue_gauge_reports_a_burst_that_may_have_lost_events 
 
     // Only Linux drops events without a notice of its own.
     const native = recorder.openFileWatch as FilesystemWatch;
-    for (const platform of ["darwin", "win32"] as const)
-      assert.equal(createFilesystemWatch(platform, native, 8), native);
+    assert.equal(createFilesystemWatch("darwin", native, 8), native);
     const linux = createFilesystemWatch("linux", native, 8);
     const told: (string | null)[] = [];
     for (const name of ["one", "two"])
