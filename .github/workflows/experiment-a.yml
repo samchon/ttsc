@@ -15,8 +15,8 @@ defaults:
   run:
     shell: pwsh
 env:
-  # The commit before the launcher handled an unchanged Program without copies.
-  FORMER: 2d6f8393e
+  # The commit before a watch left plain sources and normal paths as they are.
+  FORMER: 1dc7bbf25
   # Loaded before every thread of a launcher, until the first build is reported.
   # A_MODE=timeline writes what each thread holds every 20 ms, and
   # A_MODE=profile what each thread allocated, by function.
@@ -206,7 +206,7 @@ jobs:
         shell: bash
         env:
           CGO_ENABLED: "0"
-          UNITS: owner_sends_an_unchanged_file_list_once silent_import_scan_names_only names_read_from_a_text_do_not_keep consulted_workspace_inputs_publish_before resident_worker_keeps_little_room
+          UNITS: names_read_from_a_text_do_not_keep filesystem_path_in_its_normal_form
         run: |
           pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
           pnpm --filter ttsc exec node build/pack.cjs
@@ -214,9 +214,7 @@ jobs:
           echo "=== REPAIRED"
           pnpm run test:units --include=${UNITS// /,} || failed=1
 
-          compiler=packages/ttsc/src/compiler/internal
-          git checkout $FORMER -- $compiler/ResidentCheckProcess.ts $compiler/ResidentCheckProcessHost.ts $compiler/ResidentCheckProcessProtocol.ts $compiler/build/ResidentCheckWatchSession.ts $compiler/build/publishConsultedWorkspaceInputs.ts $compiler/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/SilentImportScan.ts
-          sed -i '/resourceLimits: {/d' packages/ttsc/src/internal/startResidentWorker.ts
+          git checkout $FORMER -- packages/ttsc/src/internal/pathIdentity/resolveFilesystemPath.ts packages/ttsc/src/launcher/internal/watch/SilentImportScan.ts
           git --no-pager diff --stat HEAD
           pnpm --filter ttsc exec tsc --noCheck
           for unit in $UNITS; do
