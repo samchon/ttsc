@@ -90,9 +90,10 @@ export namespace ITtscBenchmarkPerformanceRelease {
     wall: number;
 
     /**
-     * Largest resident memory of the process and its descendants, in MiB. It is
-     * undefined for a command that ran without observation, or that ended
-     * before its memory was read. It ends when the command says it is idle.
+     * Largest resident memory of the process and its descendants, in MiB, or on
+     * macOS their physical footprint. It is undefined for a command that ran
+     * without observation, or that ended before its memory was read. It ends
+     * when the command says it is idle.
      */
     peak: number | undefined;
 
