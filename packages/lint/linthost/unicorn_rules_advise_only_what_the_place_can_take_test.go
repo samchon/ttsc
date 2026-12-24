@@ -21,7 +21,7 @@ func TestUnicornRulesAdviseOnlyWhatThePlaceCanTake(t *testing.T) {
     {"unicorn/consistent-empty-array-spread", "[1, ...(a ? [b] : 2)]; [...(a ? '' : [b])]; [...(a ? [b] : undefined)]; [...((a ? [b] : {}) as c)];", []string{"...(a ? [b] : 2)", "...(a ? '' : [b])", "...(a ? [b] : undefined)", "...((a ? [b] : {}) as c)"}},
     {"unicorn/consistent-empty-array-spread", "[1, ...(a ? [b] : c)]; [...(a ? c() : [b])]; [...(a ? [b] : [])]; [...(a ? 'b' : '')]; [...a]; f(...(a ? [b] : 2));", nil},
     {"unicorn/consistent-date-clone", "new Date(a.getTime()); new Date((b.getTime)()); new Date(c?.d.getTime());", []string{"new Date(a.getTime())", "new Date((b.getTime)())", "new Date(c?.d.getTime())"}},
-    {"unicorn/consistent-date-clone", "new Date(a?.getTime()); new Date(a.getTime?.()); new Date(a.getTime(1)); new Date(a.getTime(), 1);", nil},
+    {"unicorn/consistent-date-clone", "new Date(a?.getTime()); new Date(a.getTime?.()); new Date(a.getTime(1)); new Date(a.getTime(), 1); class A extends Date { b() { new Date(super.getTime()); } }", nil},
     {"unicorn/prefer-at", "a[a.length - 1]; f(b.rows[b.rows.length - 2]); c[c.length - 1].d = 1;", []string{"a[a.length - 1]", "b.rows[b.rows.length - 2]", "c[c.length - 1]"}},
     {"unicorn/prefer-at", "a[a.length - 1] = 1; a[a.length - 1]++; delete a[a.length - 1]; [a[a.length - 1]] = b; (a[a.length - 1] as c) = 1; function f() { return arguments[arguments.length - 1]; } a.children[a.children.length - 1]; a.childNodes[a.childNodes.length - 1];", nil},
     {"unicorn/prefer-classlist-toggle", "if (a) { b.classList.add(c); } else { b.classList.remove(c); }", []string{"if (a) { b.classList.add(c); } else { b.classList.remove(c); }"}},

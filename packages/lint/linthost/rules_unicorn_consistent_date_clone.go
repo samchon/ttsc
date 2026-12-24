@@ -41,6 +41,9 @@ func (unicornConsistentDateClone) Check(ctx *Context, node *shimast.Node) {
     hasQuestionDot(callee) || hasQuestionDot(arg) || len(arg.Arguments()) != 0 {
     return
   }
+  if callee.Expression().Kind == shimast.KindSuperKeyword {
+    return // `super` is no value that a call can take.
+  }
   ctx.Report(node, "Pass the `Date` directly to `new Date(...)` — `getTime()` is redundant.")
 }
 
