@@ -1,5 +1,6 @@
 # Temporary, for one round of worker A. Not for merging. It holds only what the
-# checks of the pull request do not answer.
+# checks of the pull request do not answer: the benchmark of the pull request
+# compares the memory itself with 0.41.2.
 name: experiment-a
 on:
   push:
@@ -14,118 +15,111 @@ defaults:
   run:
     shell: pwsh
 env:
-  TTSC_BENCH_RELEASE: 0.41.2
-  # Loaded before every thread of a launcher. It writes each large collection
-  # and the heap of each second. With COLLECT it also collects in every thread
-  # once no build came for 1.5 seconds.
-  AT_REST: |
+  # The commit before the launcher handled an unchanged Program without copies.
+  FORMER: 2d6f8393e
+  # Loaded before every thread of a launcher, until the first build is reported.
+  # A_MODE=timeline writes what each thread holds every 20 ms, and
+  # A_MODE=profile what each thread allocated, by function.
+  PROBE: |
     const fs = require("node:fs");
-    const path = require("node:path");
     const threads = require("node:worker_threads");
-    const { PerformanceObserver } = require("node:perf_hooks");
+    const v8 = require("node:v8");
     if (threads.isMainThread && /launcher[\\/]ttsc\.js$/.test(process.argv[1] ?? ""))
-      process.env.AT_REST_PID = String(process.pid);
-    if (process.env.AT_REST_LOG && process.env.AT_REST_PID === String(process.pid)) {
-      const name = threads.isMainThread ? "main" : Object.keys(threads.workerData ?? {}).join("+") || "other";
+      process.env.A_PID = String(process.pid);
+    if (process.env.A_LOG && process.env.A_PID === String(process.pid)) {
+      const name = threads.isMainThread ? "main" : Object.keys(threads.workerData ?? {}).includes("options") || Object.keys(threads.workerData ?? {}).includes("projectRoot") ? "topology" : Object.keys(threads.workerData ?? {}).join("+") || "other";
       const now = () => performance.timeOrigin + performance.now();
       const say = (record) =>
-        fs.appendFileSync(
-          process.env.AT_REST_LOG,
-          JSON.stringify({ at: now(), pid: process.pid, thread: `${threads.threadId} ${name}`, ...record }) + "\n",
-        );
-      const heap = () => {
-        const { heapTotal, heapUsed, rss } = process.memoryUsage();
-        return { heapTotal, heapUsed, rss };
+        fs.appendFileSync(process.env.A_LOG, JSON.stringify({ at: now(), pid: process.pid, thread: `${threads.threadId} ${name}`, ...record }) + "\n");
+      const sample = () => {
+        const { heapTotal, heapUsed, external, rss } = process.memoryUsage();
+        const { malloced_memory, peak_malloced_memory } = v8.getHeapStatistics();
+        const young = v8.getHeapSpaceStatistics().find(({ space_name }) => space_name === "new_space").space_size;
+        say({ event: "sample", heapTotal, heapUsed, external, rss, malloced_memory, peak_malloced_memory, young });
       };
-      new PerformanceObserver((list) => {
-        for (const { detail, duration, startTime } of list.getEntries())
-          if (detail.kind !== 1)
-            say({ event: "collection", began: performance.timeOrigin + startTime, duration, ...detail, ...heap() });
-      }).observe({ entryTypes: ["gc"] });
-      setInterval(() => say({ event: "sample", ...heap() }), 1000).unref();
-      let collect = () => {};
-      if (process.env.COLLECT === "1") {
-        require("node:v8").setFlagsFromString("--expose-gc");
-        const gc = require("node:vm").runInNewContext("gc");
-        collect = () => {
-          const from = heap();
-          const began = performance.now();
-          gc();
-          say({ event: "collected", duration: performance.now() - began, from, ...heap() });
-        };
+      let finish = () => {};
+      if (process.env.A_MODE === "profile") {
+        const { Session } = require("node:inspector");
+        const session = new Session();
+        session.connect();
+        session.post("HeapProfiler.startSampling", {
+          samplingInterval: 8192,
+          includeObjectsCollectedByMajorGC: true,
+          includeObjectsCollectedByMinorGC: true,
+        });
+        finish = () =>
+          session.post("HeapProfiler.stopSampling", (error, result) => {
+            if (error) return say({ event: "error", error: String(error.message ?? error) });
+            // The function that allocated, and the nearest one of the package above it.
+            const totals = new Map();
+            let all = 0;
+            const place = ({ functionName, lineNumber, url }) => `${functionName || "(anonymous)"} ${url.replace(/^.*?(?=node_modules|node:|lib\/)/, "").replace(/^.*node_modules\//, "")}:${lineNumber + 1}`;
+            const visit = ({ callFrame, children, selfSize }, owner) => {
+              const own = /ttsc[\\/]lib[\\/]/.test(callFrame.url) ? place(callFrame) : owner;
+              if (selfSize > 0) {
+                const key = `${place(callFrame)}  <  ${own}`;
+                totals.set(key, (totals.get(key) ?? 0) + selfSize);
+                all += selfSize;
+              }
+              for (const child of children) visit(child, own);
+            };
+            visit(result.profile.head, "nothing of ttsc");
+            say({ event: "profile", all, top: [...totals].sort((a, b) => b[1] - a[1]).slice(0, 30) });
+          });
       }
-      const channel = new threads.BroadcastChannel("at-rest");
+      const timer = process.env.A_MODE === "timeline" ? setInterval(sample, 20) : setInterval(() => {}, 1000);
+      timer.unref();
+      const channel = new threads.BroadcastChannel("experiment-a");
       channel.unref();
+      const stop = () => {
+        clearInterval(timer);
+        if (process.env.A_MODE === "timeline") sample();
+        finish();
+        finish = () => {};
+        channel.close();
+      };
       if (threads.isMainThread) {
         say({ event: "process", program: process.argv[1] });
         const write = process.stdout.write;
-        let timer;
+        let reported = false;
         process.stdout.write = function (text, ...rest) {
-          if (/watch build/.test(String(text))) {
-            say({ event: "build" });
-            clearTimeout(timer);
-            timer = setTimeout(() => {
-              channel.postMessage(0);
-              collect();
-            }, 1500).unref();
+          if (!reported && /watch build (?:complete|failed)/.test(String(text))) {
+            reported = true;
+            say({ event: "report" });
+            channel.postMessage(0);
+            stop();
           }
           return write.call(this, text, ...rest);
         };
-      } else {
-        channel.onmessage = () => collect();
-        // What one visit of the members costs, and what it cost with a split of
-        // each installed path.
-        const Module = require("node:module");
-        const load = Module._load;
-        let wrapped = false;
-        Module._load = function (request, ...rest) {
-          const loaded = load.call(this, request, ...rest);
-          if (!wrapped && /[\\/]SilentImportScan$/.test(request)) {
-            wrapped = true;
-            const { prototype } = loaded.SilentImportScan;
-            const { read } = prototype;
-            prototype.read = function (files, ...others) {
-              const began = performance.now();
-              const found = read.call(this, files, ...others);
-              const visited = performance.now();
-              let installed = 0;
-              for (const file of files.values())
-                if (/\.[cm]?[jt]sx?$/i.test(file) && file.split(path.sep).includes("node_modules")) ++installed;
-              say({ event: "scan", took: visited - began, splitting: performance.now() - visited, files: files.size, installed });
-              return found;
-            };
-          }
-          return loaded;
-        };
-      }
+      } else channel.onmessage = stop;
     }
-  AT_REST_REPORT: |
+  REPORT: |
     import fs from "node:fs";
     const records = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map((line) => JSON.parse(line));
     const mib = (bytes) => (bytes / 2 ** 20).toFixed(1);
-    const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? NaN;
     for (const { pid, at: began, program } of records.filter(({ event }) => event === "process")) {
       const next = records.find((record) => record.event === "process" && record.pid === pid && record.at > began)?.at ?? Infinity;
-      const own = records.filter((record) => record.pid === pid && record.at >= began && record.at < next).sort((a, b) => a.at - b.at);
-      const builds = own.filter(({ event }) => event === "build").map(({ at }) => at);
-      const last = builds.at(-1) ?? Infinity;
-      const rested = own.at(-1).at - last;
-      const variant = /[\\/]release[\\/]/.test(program) ? "release" : "candidate";
-      const scans = own.filter(({ event }) => event === "scan").slice(1);
-      if (scans.length > 0)
-        console.log(`SCAN ${variant} ${pid}: ${scans.at(-1).files} members, ${scans.at(-1).installed} installed: the whole scan ${median(scans.map(({ took }) => took)).toFixed(2)} ms, the former splitting alone ${median(scans.map(({ splitting }) => splitting)).toFixed(2)} ms, ${scans.length} scans`);
-      if (!(rested > 30_000)) continue;
-      console.log(`REST ${variant} ${pid}: ${builds.length} builds in ${((last - builds[0]) / 1000).toFixed(0)} s, then ${(rested / 1000).toFixed(0)} s of rest`);
-      for (const thread of new Set(own.map((record) => record.thread))) {
-        const mine = own.filter((record) => record.thread === thread);
-        const samples = mine.filter(({ event }) => event === "sample");
-        if (samples.length === 0) continue;
-        const show = (sample) => (sample === undefined ? "?" : `${mib(sample.heapUsed)} of ${mib(sample.heapTotal)}`);
-        console.log(`  ${thread}: heap at the last marker ${show(samples.findLast(({ at }) => at <= last))}, at the end ${show(samples.at(-1))} MiB${thread.endsWith("main") ? `, resident ${mib(samples.at(-1).rss)}` : ""}`);
-        for (const { at, duration, event, flags, from, kind, ...after } of mine.filter(({ event }) => event === "collection" || event === "collected"))
-          if (event === "collection" ? kind === 4 || at > last : at > last)
-            console.log(`    ${event} ${((at - last) / 1000).toFixed(1)} s from the last marker: ${duration.toFixed(1)} ms${kind === undefined ? "" : `, kind ${kind}, flags ${flags}`}, heap ${from ? `${show(from)} -> ` : ""}${show(after)} MiB`);
+      const own = records.filter((record) => record.pid === pid && record.at >= began && record.at < next);
+      const reported = own.find(({ event }) => event === "report")?.at ?? Infinity;
+      console.log(`FIRST ${/[\\/]release[\\/]/.test(program) ? "release" : "candidate"} ${pid}: reported after ${(reported - began).toFixed(0)} ms`);
+      const names = [...new Set(own.map(({ thread }) => thread))];
+      const samples = own.filter(({ event }) => event === "sample");
+      for (let step = 50; samples.length > 0 && step <= reported - began + 100; step += 50) {
+        const last = (thread) => samples.findLast((record) => (thread === undefined || record.thread === thread) && record.at <= began + step);
+        const whole = last();
+        if (whole === undefined) continue;
+        const cells = names.flatMap((thread) => {
+          const sample = last(thread);
+          return sample === undefined ? [] : [`${thread} ${mib(sample.heapUsed)} of ${mib(sample.heapTotal)}, new ${mib(sample.young)}, external ${mib(sample.external)}, malloced ${mib(sample.malloced_memory)}`];
+        });
+        console.log(`  ${String(step).padStart(5)} ms: resident ${mib(whole.rss)} | ${cells.join(" | ")}`);
       }
+      for (const { all, error, event, thread, top } of own)
+        if (event === "error") console.log(`  ${thread}: ${error}`);
+        else if (event === "profile") {
+          console.log(`  ${thread}: ${mib(all)} MiB allocated until the first report`);
+          for (const [key, size] of top) console.log(`    ${mib(size).padStart(6)}  ${key}`);
+        }
     }
   # Replaces one text of one file, or fails when the file has no such text.
   PLANT: |
@@ -135,27 +129,16 @@ env:
       [IO.File]::WriteAllText((Resolve-Path $File), $text.Replace($Old, $New))
     }
 jobs:
-  # What the processes and threads of a watch hold (#2895, #2903), for each
-  # variant beside 0.41.2.
-  #
-  # - small: a small young generation in the two threads of a watch.
-  # - collect: a collection in every thread once the watch rests.
-  # - main: the main loop owns the compiler host. It gives up the shutdown beside
-  #   a blocked launcher (#1758), so it is a lower bound and not a repair.
-  # - head: nothing, to see which process holds the memory, and in `automovie`
-  #   when each version collects.
-  threads:
-    name: threads, ${{ matrix.lane }} (${{ matrix.runner }})
+  # What each thread of a plain watch holds and allocates while the first build
+  # runs, beside 0.41.2 (#2895).
+  first:
+    name: first build (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 180
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { runner: ubuntu-latest, lane: automovie, variants: head small collect, runs: "2" }
-          - { runner: ubuntu-latest, lane: watch, variants: head small collect main, runs: "3" }
-          - { runner: macos-15, lane: watch, variants: head small collect, runs: "3" }
-          - { runner: windows-2025, lane: watch, variants: head small collect, runs: "3" }
+        runner: [ubuntu-latest, windows-2025]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -169,84 +152,75 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
-      - name: Plant the variants
+      - name: Leave only the first builds of the plain watch
         run: |
           Invoke-Expression $env:PLANT
-          $owner = 'packages/ttsc/src/compiler/internal/ResidentCheckProcess.ts'
-          $topology = 'packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology.ts'
-          $limits = '...(process.env.A_VARIANT === "small" ? { resourceLimits: { maxYoungGenerationSizeMb: 3 } } : {}),'
-          Set-Planted $owner '{ workerData: HostProcessStart.handOn({}) },' "{ workerData: HostProcessStart.handOn({}), $limits },"
-          $data = 'workerData: HostProcessStart.handOn({ options: selected }),'
-          Set-Planted $topology $data "$data $limits"
-          Set-Planted $owner '    return new Worker(' @'
-              if (process.env.A_VARIANT === "main") {
-                const { MessageChannel } =
-                  require("node:worker_threads") as typeof import("node:worker_threads");
-                const { ResidentCheckProcessHost } =
-                  require("./ResidentCheckProcessHost") as typeof import("./ResidentCheckProcessHost");
-                const { port1, port2 } = new MessageChannel();
-                ResidentCheckProcessHost.serve(
-                  port2,
-                  HostProcessStart.alone(HostProcessStart.lock),
-                );
-                const hear =
-                  (method: "on" | "once") =>
-                  (event: string, listener: (value: unknown) => void) =>
-                    event === "exit"
-                      ? port1[method]("close", () => listener(0))
-                      : port1[method](event as "message", listener);
-                return {
-                  on: hear("on"),
-                  once: hear("once"),
-                  postMessage: (value: unknown) => port1.postMessage(value),
-                  unref: () => port1.unref(),
-                } as never;
-              }
-              return new Worker(
-          '@
-          # Which processes hold the memory of each peak and each rest: the
-          # launcher first.
-          $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
-          Set-Planted $memory '  private largest: number = 0;' @'
-            private largest: number = 0;
-            private top: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
-            private tell(name: string, table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[]): void {
-              const own = table.filter((entry) => entry.pid === this.root);
-              const others = table.filter((entry) => entry.pid !== this.root);
-              console.log(
-                `${name} ${TtscBenchmarkPerformanceReleaseMemory.sum(table).toFixed(1)}: launcher ${own.map((entry) => entry.resident.toFixed(1))}, others ${others.map((entry) => entry.resident.toFixed(1))}`,
-              );
-            }
-          '@
-          Set-Planted $memory '    return TtscBenchmarkPerformanceReleaseMemory.sum(' "    this.tell(`"REST`", this.current);`n    return TtscBenchmarkPerformanceReleaseMemory.sum("
-          Set-Planted $memory '      ++this.taken;' @'
-                if (TtscBenchmarkPerformanceReleaseMemory.sum(this.current) === this.largest)
-                  this.top = this.current;
-                ++this.taken;
-          '@
-          Set-Planted $memory '    this.largest = 0;' "    this.tell(`"PEAK`", this.top);`n    this.largest = 0;"
-          Set-Planted $memory '    this.source.close();' "    this.source.close();`n    this.tell(`"PEAK`", this.top);"
+          $bench = 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts'
+          Set-Planted $bench 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = 0'
+          Set-Planted $bench 'await this.watch("plain");' 'return this.watch("plain");'
+          Set-Planted $bench 'index < 6; ++index' 'index < 1; ++index'
+          Set-Planted $bench 'await sleep(55_000);' ''
           git --no-pager diff
       - run: pnpm run build --host
       - run: |
           $work = $env:RUNNER_TEMP.Replace('\', '/')
-          $env:AT_REST | Set-Content "$work/at-rest.cjs"
-          $env:AT_REST_REPORT | Set-Content "$work/report.mjs"
+          $env:PROBE | Set-Content "$work/probe.cjs"
+          $env:REPORT | Set-Content "$work/report.mjs"
           $failed = 0
-          foreach ($variant in '${{ matrix.variants }}'.Split(' ')) {
-            "=== VARIANT $variant"
-            $env:A_VARIANT = $variant
-            $env:COLLECT = if ($variant -eq 'collect') { '1' } else { '0' }
-            $env:AT_REST_LOG = "$work/$variant.log"
-            # The probe costs memory itself, so only what needs it has it.
-            $probed = '${{ matrix.lane }}' -eq 'automovie' -or $variant -eq 'collect'
-            $env:NODE_OPTIONS = if ($probed) { "--require=$work/at-rest.cjs" } else { '' }
-            pnpm --dir benchmarks/performance run release ${{ matrix.lane }}
+          foreach ($mode in 'timeline', 'profile') {
+            "=== MODE $mode"
+            $env:A_MODE = $mode
+            $env:A_LOG = "$work/$mode.log"
+            $env:NODE_OPTIONS = "--require=$work/probe.cjs"
+            pnpm --dir benchmarks/performance run release watch
             if ($LASTEXITCODE -ne 0) { $failed = 1 }
             $env:NODE_OPTIONS = ''
-            if ($probed) { node "$work/report.mjs" $env:AT_REST_LOG }
+            node "$work/report.mjs" $env:A_LOG
             if ($LASTEXITCODE -ne 0) { $failed = 1 }
           }
           exit $failed
         env:
-          TTSC_BENCH_RUNS: ${{ matrix.runs }}
+          TTSC_BENCH_RELEASE: 0.41.2
+          TTSC_BENCH_RUNS: "3"
+
+  # Each new or changed case has to fail where its repair is missing.
+  former:
+    name: cases over the former code
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - name: The cases over the repaired and the former code
+        shell: bash
+        env:
+          CGO_ENABLED: "0"
+          UNITS: owner_sends_an_unchanged_file_list_once silent_import_scan_names_only names_read_from_a_text_do_not_keep consulted_workspace_inputs_publish_before resident_worker_keeps_little_room
+        run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+          failed=0
+          echo "=== REPAIRED"
+          pnpm run test:units --include=${UNITS// /,} || failed=1
+
+          compiler=packages/ttsc/src/compiler/internal
+          git checkout $FORMER -- $compiler/ResidentCheckProcess.ts $compiler/ResidentCheckProcessHost.ts $compiler/ResidentCheckProcessProtocol.ts $compiler/build/ResidentCheckWatchSession.ts $compiler/build/publishConsultedWorkspaceInputs.ts $compiler/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/SilentImportScan.ts
+          sed -i '/resourceLimits: {/d' packages/ttsc/src/internal/startResidentWorker.ts
+          git --no-pager diff --stat HEAD
+          pnpm --filter ttsc exec tsc --noCheck
+          for unit in $UNITS; do
+            echo "=== FORMER $unit"
+            pnpm run test:units --include=$unit && { echo "=== PASSES WITHOUT ITS REPAIR: $unit"; failed=1; }
+          done
+          exit $failed
