@@ -433,9 +433,11 @@ type siDecl struct {
   defaultName string
   named       []siSpec
   namespace   bool
-  // hasComment marks comment bytes the merge rebuilder cannot reconstruct.
-  // Import attributes also require verbatim output.
-  hasComment bool
+  // verbatim marks a declaration that no other may join: one with comments or
+  // attributes, which the merge rebuilder cannot reconstruct, and `import "m"`.
+  // The compiler always emits that one, while a clause is dropped when nothing
+  // reads its names as values, so a joined clause could stop the module running.
+  verbatim bool
   // spanText is the declaration's statementSpan text, its original text plus
   // attached comments. Unmerged entries re-emit it so comments move with
   // their declaration.
@@ -463,7 +465,7 @@ func buildSortedImportBlock(file *shimast.SourceFile, imports []*shimast.Node, s
     d := parseImportDecl(src, decl)
     d.spanText = src[spans[i].start:spans[i].end]
     if spans[i].start != spans[i].tokenStart || spans[i].end != decl.End() || spans[i].headerComment {
-      d.hasComment = true
+      d.verbatim = true
     }
     decls = append(decls, d)
   }
@@ -537,7 +539,7 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     pEnd := shimscanner.SkipTrivia(src, imp.ModuleSpecifier.Pos())
     if pStart >= 0 && pEnd <= len(src) && pStart < pEnd {
       if span := src[pStart:pEnd]; strings.Contains(span, "//") || strings.Contains(span, "/*") {
-        out.hasComment = true
+        out.verbatim = true
       }
     }
     // Also the module-specifier -> `;` tail (`from "m" /* keep */;`): a block
@@ -546,7 +548,7 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
     // after the module string, so a `//` in the path is not a comment.
     if tStart, tEnd := imp.ModuleSpecifier.End(), decl.End(); tStart >= 0 && tEnd <= len(src) && tStart < tEnd {
       if span := src[tStart:tEnd]; strings.Contains(span, "//") || strings.Contains(span, "/*") {
-        out.hasComment = true
+        out.verbatim = true
       }
     }
   }
@@ -556,9 +558,10 @@ func parseImportDecl(src string, decl *shimast.Node) siDecl {
   // verbatim), mirroring the print-width import printer, which bails to verbatim
   // on `imp.Attributes != nil` for the same reason.
   if imp.Attributes != nil {
-    out.hasComment = true
+    out.verbatim = true
   }
   if imp.ImportClause == nil {
+    out.verbatim = true
     return out
   }
   clause := imp.ImportClause.AsImportClause()
@@ -625,15 +628,13 @@ func mergeImportDecls(decls []siDecl, opts resolvedSortImportsOptions) []siEntry
 }
 
 // mergeKey groups eligible declarations by module. Namespace imports and
-// comment-bearing declarations are isolated by their source text.
+// verbatim declarations are isolated by their source text.
 func mergeKey(d siDecl, combine bool) string {
   if d.namespace {
     return "\x00ns\x00" + d.spanText
   }
-  // A comment-bearing declaration is unmergeable so the comment survives in
-  // the declaration's span text (a per-declaration key).
-  if d.hasComment {
-    return "\x00cmt\x00" + d.spanText
+  if d.verbatim {
+    return "\x00own\x00" + d.spanText
   }
   if combine || !d.typeOnly {
     return "v\x00" + d.specifier
@@ -670,19 +671,19 @@ func originalEntry(d siDecl) siEntry {
 // and an `ok` flag that is false when the declarations cannot be merged
 // (conflicting default names, one local name for two imported names, a type-only
 // default that cannot survive in a mixed value import, a type-only default
-// alongside named bindings, or a bucket containing a namespace or
-// comment-bearing declaration).
+// alongside named bindings, or a bucket containing a namespace or verbatim
+// declaration).
 func renderMergedDecl(group []siDecl, opts resolvedSortImportsOptions) (string, bool, bool) {
   mergedTypeOnly := true
   for _, d := range group {
     if !d.typeOnly {
       mergedTypeOnly = false
     }
-    // Namespace bindings and comment-bearing declarations are never mergeable:
-    // the rebuilt statement carries no `* as ns` slot and would drop comment
-    // bytes. Byte-identical declarations can still share the same key, so
-    // reject those buckets here to preserve their original declarations.
-    if d.namespace || d.hasComment {
+    // Namespace bindings and verbatim declarations are never mergeable: the
+    // rebuilt statement carries no `* as ns` slot and would drop comment bytes.
+    // Byte-identical declarations can still share the same key, so reject those
+    // buckets here to preserve their original declarations.
+    if d.namespace || d.verbatim {
       return "", false, false
     }
   }
