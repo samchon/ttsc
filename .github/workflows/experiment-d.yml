@@ -13,7 +13,8 @@ jobs:
   # Which span memory the typia host holds beside its live heap, when the first
   # build leaves it and beside whose objects (#2903). The second mode runs the
   # released rules on the candidate's compiler driver, which says whose change
-  # leaves it. Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired
+  # leaves it. The third says what each thread of the launcher allocates and
+  # keeps, and who holds the text that it keeps. Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired
   # state), 51554414463 (the repaired reader) and 51570861457 (the edits, the
   # threads of the launcher and the lock renewal of #2896).
   automovie:
@@ -26,6 +27,7 @@ jobs:
         include:
           - { mode: spread 4, runner: ubuntu-latest }
           - { mode: released-rules 4, runner: ubuntu-latest }
+          - { mode: rest 3, runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6

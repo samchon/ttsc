@@ -370,6 +370,33 @@ function resident(pid: number): string {
   return `${value("Rss")} MiB, anonymous ${value("Anonymous")}`;
 }
 
+/**
+ * Anonymous memory of a process by the kind of its mapping. An arena of the C
+ * library starts at a multiple of 64 MiB, a chunk of V8 at one of 256 KiB.
+ */
+function mapped(pid: number): string {
+  const sizes = new Map<string, number>();
+  let place = "";
+  for (const line of fs.readFileSync(`/proc/${pid}/smaps`, "utf8").split("\n")) {
+    const range = /^([0-9a-f]+)-[0-9a-f]+ \S+ \S+ \S+ \S+\s*(.*)$/.exec(line);
+    if (range !== null) {
+      const start = parseInt(range[1]!, 16);
+      if (range[2] === "[heap]") place = "main arena";
+      else if (range[2] !== "") place = "files and named";
+      else if (start % 0x4000000 === 0) place = "thread arenas";
+      else if (start % 0x40000 === 0) place = "aligned as V8 chunks";
+      else place = "other";
+      continue;
+    }
+    const size = /^Anonymous:\s+(\d+) kB/.exec(line)?.[1];
+    if (size !== undefined)
+      sizes.set(place, (sizes.get(place) ?? 0) + Number(size) / 1024);
+  }
+  return [...sizes]
+    .map(([name, size]) => `${name} ${size.toFixed(1)}`)
+    .join(", ");
+}
+
 function tree(root: number): number[] {
   const parents = new Map<number, number>();
   for (const name of fs.readdirSync("/proc")) {
@@ -737,17 +764,102 @@ function showAllocated(title: string, file: string, edits: number): void {
   say(largest(whole, 60));
 }
 
+interface ISnapshot {
+  edges: number[];
+  nodes: number[];
+  snapshot: {
+    meta: {
+      edge_fields: string[];
+      edge_types: [string[], ...unknown[]];
+      node_fields: string[];
+      node_types: [string[], ...unknown[]];
+    };
+  };
+  strings: string[];
+}
+
+/**
+ * The text a thread keeps, by who holds it: the nearest object above it that is
+ * no plain container, and the first names from there down. A text belongs to the
+ * way by which a breadth-first walk from the roots reaches it first.
+ */
+function showHolders(title: string, kept: ISnapshot): void {
+  const { edges, nodes, snapshot, strings } = kept;
+  const { meta } = snapshot;
+  const [type, name, size, count] = [
+    "type",
+    "name",
+    "self_size",
+    "edge_count",
+  ].map((field) => meta.node_fields.indexOf(field)) as [
+    number,
+    number,
+    number,
+    number,
+  ];
+  const [edgeType, edgeName, edgeTo] = ["type", "name_or_index", "to_node"].map(
+    (field) => meta.edge_fields.indexOf(field),
+  ) as [number, number, number];
+  const width = meta.node_fields.length;
+  const step = meta.edge_fields.length;
+  const total = nodes.length / width;
+  const first = new Uint32Array(total + 1);
+  for (let node = 0; node < total; ++node)
+    first[node + 1] = first[node]! + nodes[node * width + count]! * step;
+  // The edge each node was reached by, and the node it starts from.
+  const by = new Int32Array(total).fill(-1);
+  const from = new Int32Array(total).fill(-1);
+  const queue = new Uint32Array(total);
+  let filled = 1;
+  from[0] = 0;
+  for (let at = 0; at < filled; ++at) {
+    const node = queue[at]!;
+    for (let edge = first[node]!; edge < first[node + 1]!; edge += step) {
+      if (meta.edge_types[0][edges[edge + edgeType]!] === "weak") continue;
+      const target = edges[edge + edgeTo]! / width;
+      if (from[target] !== -1) continue;
+      from[target] = node;
+      by[target] = edge;
+      queue[filled++] = target;
+    }
+  }
+  const kind = (node: number): string =>
+    meta.node_types[0][nodes[node * width + type]!]!;
+  const label = (node: number): string =>
+    strings[nodes[node * width + name]!]!.slice(0, 60);
+  const text = (node: number): boolean => /string$/.test(kind(node));
+  const plain = /^(Array|Object|Map|Set|system\b.*|\(.*\)|)$/;
+  const sizes = new Map<string, number>();
+  for (let node = 1; node < total; ++node) {
+    if (!text(node)) continue;
+    const names: string[] = [];
+    let above = node;
+    while (above !== 0 && from[above] !== -1) {
+      if (kind(above) === "object" && !plain.test(label(above))) break;
+      const parent = from[above]!;
+      const edge = by[above]!;
+      const way = meta.edge_types[0][edges[edge + edgeType]!]!;
+      const named = edges[edge + edgeName]!;
+      const called =
+        way === "element" || way === "hidden" ? "[]" : strings[named]!;
+      // Neither the parts of a text nor the stores of a container say anything.
+      if (!text(parent) && !/^(elements|table|\d+)$/.test(called))
+        names.unshift(called.slice(0, 50));
+      above = parent;
+    }
+    const holder =
+      above === 0 ? "(roots)" : from[above] === -1 ? "(weak)" : label(above);
+    const key = [holder, ...names.slice(0, 3)].join(".");
+    sizes.set(key, (sizes.get(key) ?? 0) + nodes[node * width + size]!);
+  }
+  say(`=== holders of the text kept by ${title}`);
+  say(largest(sizes, 30));
+}
+
 /** What a thread keeps, by kind and constructor. */
 function showKept(title: string, file: string): void {
-  const { nodes, snapshot, strings } = JSON.parse(
-    fs.readFileSync(file, "utf8"),
-  ) as {
-    nodes: number[];
-    snapshot: {
-      meta: { node_fields: string[]; node_types: [string[], ...unknown[]] };
-    };
-    strings: string[];
-  };
+  const kept = JSON.parse(fs.readFileSync(file, "utf8")) as ISnapshot;
+  const { nodes, snapshot, strings } = kept;
   const { node_fields: fields, node_types: types } = snapshot.meta;
   const [type, name, size] = ["type", "name", "self_size"].map((field) =>
     fields.indexOf(field),
@@ -762,6 +874,7 @@ function showKept(title: string, file: string): void {
   }
   say(`=== kept by ${title}`);
   say(largest(sizes, 30));
+  showHolders(title, kept);
 }
 
 /** Threads of a Node process that said they are there, by what they run. */
@@ -841,6 +954,7 @@ async function rest(turns: number): Promise<void> {
           say(
             `${turn} ${variant}, ${when}: ${names().get(pid) ?? "other"} ${resident(pid)}`,
           );
+        say(`${turn} ${variant}, ${when}: launcher maps ${mapped(launcher)}`);
       };
       const every = async (when: string, question: string): Promise<void> => {
         for (const [thread, runs] of threads(launcher)) {
@@ -889,7 +1003,11 @@ async function rest(turns: number): Promise<void> {
           for (const [thread, runs] of threads(launcher)) {
             const allocated = path.join(probes, `${thread}.allocated`);
             if ((await askThread(thread, "stop")) !== undefined)
-              showAllocated(`${variant}, ${runs}`, allocated, 40);
+              showAllocated(
+                `${variant}, thread ${thread.split("-")[1]} ${runs}`,
+                allocated,
+                40,
+              );
           }
         say(
           `${turn} ${variant}, one of 40 edits: ${words(
@@ -949,7 +1067,10 @@ async function rest(turns: number): Promise<void> {
         for (const [thread, runs] of threads(launcher)) {
           const kept = path.join(probes, `${thread}.heapsnapshot`);
           if ((await askThread(thread, "snapshot")) !== undefined)
-            showKept(`${variant}, ${runs}`, kept);
+            showKept(
+              `${variant}, thread ${thread.split("-")[1]} ${runs}`,
+              kept,
+            );
         }
       } finally {
         await session.close();
