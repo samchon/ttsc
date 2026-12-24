@@ -7,8 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  # A group of its own, so that the round of the measures runs on.
-  group: ${{ github.workflow }}-hang-${{ github.ref }}
+  # A group of its own, so that the round of the hanging launch runs on.
+  group: ${{ github.workflow }}-measure-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -21,6 +21,7 @@ jobs:
   # here, and a launch that is still there after a minute is looked into.
   hang:
     name: hang (${{ matrix.name }})
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -181,7 +182,6 @@ jobs:
           test ! -e "$RUNNER_TEMP/hung"
   # Every new case has to fail where its repair is missing.
   unrepaired:
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -203,7 +203,9 @@ jobs:
           failed=0
           expect_failure() {
             echo "=== UNREPAIRED $1"
-            if pnpm run test:units --include="$1"; then echo "=== PASSES WITHOUT ITS REPAIR: $1"; failed=1; fi
+            # Only the case itself counts, not a rule about other cases.
+            pnpm run test:units --include="$1" 2>&1 | tee "$RUNNER_TEMP/units.log" || true
+            if ! grep -q "$1.*: FAILED" "$RUNNER_TEMP/units.log"; then echo "=== PASSES WITHOUT ITS REPAIR: $1"; failed=1; fi
             git checkout --quiet HEAD -- packages
           }
           build=packages/ttsc/src/compiler/internal/build
@@ -275,14 +277,12 @@ jobs:
           git checkout -- .
   measure:
     name: measure (${{ matrix.runner }}, ${{ matrix.part }})
-    if: false
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { runner: windows-2025, part: 1 }
-          - { runner: windows-2025, part: 2 }
           - { runner: macos-15, part: 1 }
           - { runner: macos-15, part: 2 }
           - { runner: ubuntu-latest, part: 1 }
@@ -316,8 +316,12 @@ jobs:
           if [ "$RUNNER_OS" = macOS ]; then dependencies="$dependencies fsevents@2.3.3"; fi
           mkdir -p "$RUNNER_TEMP/project"
           git archive "$BASE" packages/ttsc/src | (cd "$RUNNER_TEMP/project" && tar -x --strip-components=2)
+          # fsevents ships its binary, and npm would build it from sources it lacks.
+          export npm_config_ignore_scripts=true
           (cd "$RUNNER_TEMP/project" && npm init -y > /dev/null && npm install --no-audit --no-fund "@types/node@$types" $dependencies)
           (cd packages/ttsc && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/ttsc-now$exe" ./cmd/platform)
+          # A watch looks for the resident compiler beside the helper.
+          (cd packages/ttsc && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/ttsc-compile$exe" ./cmd/ttsc-compile)
           head=$(git rev-parse HEAD)
           for name in ${NAMES//,/ }; do
             mkdir -p "$RUNNER_TEMP/$name"
@@ -325,7 +329,9 @@ jobs:
               (cd "$RUNNER_TEMP/$name" && npm init -y > /dev/null && npm install --no-audit --no-fund ttsc@0.41.2 $dependencies)
               continue
             fi
-            if [ "$name" = base ]; then git checkout --quiet "$BASE" -- packages/ttsc; else git checkout --quiet "$head" -- packages/ttsc; fi
+            # Files that only one of the two versions has must not stay.
+            if [ "$name" = base ]; then from=$BASE; else from=$head; fi
+            git restore --quiet --source "$from" --staged --worktree --no-overlay -- packages/ttsc
             pnpm --filter ttsc run build
             (cd "$RUNNER_TEMP/$name" && npm init -y > /dev/null && npm install --no-audit --no-fund $dependencies)
             mkdir -p "$RUNNER_TEMP/pack-$name" "$RUNNER_TEMP/$name/node_modules/ttsc"
@@ -445,12 +451,20 @@ jobs:
               },
             };
           }
+          // Gives a project the compiler that the large one has.
+          function install(project) {
+            const target = path.join(project, "node_modules", "typescript");
+            require("node:fs").mkdirSync(path.dirname(target), { recursive: true });
+            require("node:fs").symlinkSync(path.join(temp, "project", "node_modules", "typescript"), target, "junction");
+          }
           let finished = false;
-          process.on("exit", () => { if (!finished) { console.error("the script did not finish"); process.exitCode = 1; } });
+          process.on("exit",() => { if (!finished) { console.error("the script did not finish"); process.exitCode = 1; } });
           const run = (main) => main().then(() => { finished = true; }, (error) => { console.error(error); process.exitCode = 1; });
-          module.exports = { environment, round, at, spread, sleep, temp, watch, run, windows };
+          module.exports = { environment, install, round, at, spread, sleep, temp, watch, run, windows };
           SCRIPT
+      # Windows and Linux are answered by run 51542611489.
       - name: The first report
+        if: ${{ runner.os == 'macOS' }}
         run: |
           cat > "$RUNNER_TEMP/first.cjs" <<\SCRIPT
           const fs = require("node:fs");
@@ -551,7 +565,7 @@ jobs:
           cat > "$RUNNER_TEMP/untyped.cjs" <<\SCRIPT
           const fs = require("node:fs");
           const path = require("node:path");
-          const { run, sleep, temp, watch } = require("./watch.cjs");
+          const { install, run, sleep, temp, watch } = require("./watch.cjs");
           run(async () => {
             let wrong = 0;
             for (const name of ["before", "now"])
@@ -560,6 +574,7 @@ jobs:
                 const file = path.join(project, "node_modules", "untyped", "index.js");
                 fs.mkdirSync(path.dirname(file), { recursive: true });
                 fs.mkdirSync(path.join(project, "src"));
+                install(project);
                 fs.writeFileSync(path.join(project, "package.json"), '{"private":true}');
                 fs.writeFileSync(path.join(path.dirname(file), "package.json"), '{"name":"untyped","version":"1.0.0","main":"./index.js"}');
                 fs.writeFileSync(file, "exports.one = 1;\n");
@@ -603,13 +618,14 @@ jobs:
           const cp = require("node:child_process");
           const fs = require("node:fs");
           const path = require("node:path");
-          const { environment, round, run, sleep, temp } = require("./watch.cjs");
+          const { environment, install, round, run, sleep, temp } = require("./watch.cjs");
           run(async () => {
             for (const name of ["before", "base", "now"])
               for (const writes of [false, true]) {
                 const holder = path.join(temp, `reuse-${name}-${writes}`);
                 const project = path.join(holder, "app");
                 fs.mkdirSync(project, { recursive: true });
+                install(project);
                 fs.writeFileSync(path.join(project, "package.json"), '{"private":true,"type":"commonjs"}');
                 fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict: true }, include: ["*.ts"] }));
                 fs.writeFileSync(path.join(project, "main.ts"), [
