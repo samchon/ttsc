@@ -96,7 +96,6 @@ func (p *physicalPaths) forget(absolute string) {
   if named == nil {
     return
   }
-  p.open[absolute] = struct{}{}
   name := filepath.Base(absolute)
   for path, directory := range p.directories {
     if directory.physical != named.physical {
