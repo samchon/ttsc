@@ -19,6 +19,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Scan one Program through builds that move nothing, its members and one
  *    source: what each member answers is no longer named, and only other
  *    members are visited as a whole (samchon/ttsc#2903).
+ * 4. Scan sources that never move while their checking and the JSX runtime
+ *    change: the answer kept from the build before does not outlive either.
  *
  * @evidence contracts/testing.md#behavioral-verification The real scan reads written sources; its returned text is compared, and the given members count how often they are visited.
  * @evidence contracts/testing.md#independent-expectations Each expected name is the one literal written in the source, or the given JSX runtime.
@@ -141,6 +143,34 @@ export function test_silent_import_scan_names_only_what_no_report_does(): void {
           .join("\n"),
       );
       assert.equal(members.visits, visits, "visits of all members");
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    }
+
+  // 4.
+  const resting = new SilentImportScan();
+  const unmoved = membership(
+    member("rest/bound.ts", binding, "1"),
+    member("rest/view.tsx", effect.replace("library", "style"), "1"),
+  );
+  for (const [name, checked, jsx, expected] of [
+    ["both checked", true, runtime, "style"],
+    ["again", true, runtime, "style"],
+    ["neither checked", false, runtime, `library\n${runtime}\nstyle`],
+    ["another runtime", false, "other/jsx", "library\nother/jsx\nstyle"],
+    ["no runtime", false, undefined, "library\nstyle"],
+    ["checked once more", true, undefined, "style"],
+  ] as const)
+    try {
+      assert.equal(
+        resting.read(
+          unmoved,
+          () => "1",
+          () => !checked,
+          jsx,
+        ),
+        expected,
+      );
     } catch (cause) {
       failures.push(new Error(name, { cause }));
     }

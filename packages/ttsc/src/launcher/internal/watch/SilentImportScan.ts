@@ -17,8 +17,9 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * resolution then tells which of them is untyped or missing.
  *
  * It runs after every build, and an edit moves one source of thousands. So the
- * members are visited only when they moved, and each source keeps which of its
- * imports no member answers (samchon/ttsc#2903).
+ * members are visited only when they moved, each source keeps which of its
+ * imports no member answers, and the text stands until a source names others
+ * (samchon/ttsc#2903).
  *
  * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
@@ -32,7 +33,10 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
 export class SilentImportScan {
   private files: ReadonlyMap<string, string> | undefined;
   private index: ReturnType<typeof SourceImports.index> | undefined;
+  private jsx: string | undefined;
   private sources = new Map<string, Source>();
+  /** The last answer, while no source stands for other imports. */
+  private text: string | undefined;
 
   /**
    * The unanswered silent imports of the Program.
@@ -49,7 +53,7 @@ export class SilentImportScan {
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
    * @evidence contracts/performance.md#efficient-algorithms One visit per source, which reads and answers nothing for an unmoved one.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged fingerprints keep their specifiers and the answers to them.
+   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged fingerprints keep their specifiers and the answers to them, and equal answers keep the text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
   public read(
@@ -59,31 +63,56 @@ export class SilentImportScan {
     jsx?: string,
   ): string {
     if (this.files !== files) this.admit(files);
-    const silent = new Set<string>();
+    if (this.jsx !== jsx) this.text = undefined;
+    this.jsx = jsx;
+    // Every source is visited for every edit, so a visit creates no object.
+    this.sources.forEach((source) => {
+      if (this.renamed(source, fingerprintOf(source.key), unchecked))
+        this.text = undefined;
+    });
+    return (this.text ??= this.compose());
+  }
+
+  /** Whether a source now stands for other silent imports than before. */
+  private renamed(
+    source: Source,
+    fingerprint: string | undefined,
+    unchecked: (file: string) => boolean,
+  ): boolean {
+    const { file, names, silent } = source;
+    const moved =
+      source.imports === undefined ||
+      fingerprint === undefined ||
+      source.fingerprint !== fingerprint;
+    if (moved) {
+      source.fingerprint = fingerprint;
+      source.imports = SourceImports.read(file);
+      source.names = undefined;
+    }
+    const { bindings, effects, suppressed } = source.imports!;
+    source.silent = suppressed || unchecked(file);
+    if (!moved && names !== undefined && silent === source.silent) return false;
+    source.names = this.unanswered(
+      source.silent ? [...effects, ...bindings] : effects,
+    );
+    return (
+      silent !== source.silent ||
+      names?.length !== source.names.length ||
+      names.some((name, index) => name !== source.names![index])
+    );
+  }
+
+  /** What all sources leave unanswered, as one text. */
+  private compose(): string {
+    const names = new Set<string>();
     let markup = false;
     for (const source of this.sources.values()) {
-      const { file, key } = source;
-      const fingerprint = fingerprintOf(key);
-      if (
-        source.imports === undefined ||
-        fingerprint === undefined ||
-        source.fingerprint !== fingerprint
-      ) {
-        source.fingerprint = fingerprint;
-        source.imports = SourceImports.read(file);
-        source.bindings = undefined;
-        source.effects = undefined;
-      }
-      source.effects ??= this.unanswered(source.imports.effects);
-      for (const specifier of source.effects) silent.add(specifier);
-      if (!source.imports.suppressed && !unchecked(file)) continue;
-      source.bindings ??= this.unanswered(source.imports.bindings);
-      for (const specifier of source.bindings) silent.add(specifier);
-      markup ||= /x$/i.test(file);
+      for (const name of source.names!) names.add(name);
+      markup ||= source.silent! && MARKUP.test(source.file);
     }
-    if (markup && jsx !== undefined)
-      for (const specifier of this.unanswered([jsx])) silent.add(specifier);
-    return [...silent].sort().join("\n");
+    if (markup && this.jsx !== undefined)
+      for (const name of this.unanswered([this.jsx])) names.add(name);
+    return [...names].sort().join("\n");
   }
 
   /** Take other members, whose sources keep what was read of them. */
@@ -107,6 +136,7 @@ export class SilentImportScan {
     this.files = files;
     this.index = undefined;
     this.sources = sources;
+    this.text = undefined;
   }
 
   /** Those no member answers. */
@@ -121,10 +151,6 @@ export class SilentImportScan {
 
 /** One source outside `node_modules`. */
 type Source = {
-  /** Its bindings no member answers, once a build asked for them. */
-  bindings?: readonly string[];
-  /** Its imports for effects no member answers. */
-  effects?: readonly string[];
   file: string;
   /** What stood for its bytes when it was read. */
   fingerprint?: string;
@@ -132,7 +158,13 @@ type Source = {
   imports?: ReturnType<typeof SourceImports.read>;
   /** Its member's key. */
   key: string;
+  /** Its silent imports no member answers, once they were asked for. */
+  names?: readonly string[];
+  /** Whether its bindings are silent as well as its imports for effects. */
+  silent?: boolean;
 };
+
+const MARKUP = /x$/i;
 
 const SOURCE = /\.[cm]?[jt]sx?$/i;
 
