@@ -68,11 +68,12 @@ const edges = (implementations: number): ITtscGraphDump.IEdge[] => [
  * One fewer implementation is followed, and the same request returns the path.
  *
  * 1. Request open walks of eleven and twelve implementations and count hops.
- * 2. Request a path across each hub and check the withheld continuation.
- * 3. Assert `details` for the hub, at its largest dependency limit, lists
- *    implementations the source declares. The limit is smaller than the fanout,
- *    so the continuation can name only some of the twelve; the scenario records
- *    that and does not claim the list is complete.
+ * 2. Request a path to one implementation across each hub. Compare every node of
+ *    the followed path, and check the withheld continuation.
+ * 3. Assert `details` for the hub, at its largest dependency limit, lists four
+ *    different implementations the source declares. The limit is smaller than
+ *    the fanout, so the continuation can name only some of the twelve; the
+ *    scenario records that and does not claim the list is complete.
  *
  * @evidence contracts/testing.md#behavioral-verification TtscGraphApplication.inspect_typescript_graph runs the real open and path walks. Both observe eleven admitted and twelve withheld relationships. Details lists bounded declared implementations.
  * @evidence contracts/testing.md#independent-expectations The authored populations eleven and twelve bracket the documented hub cut, and the expected action, request and implementation names follow from the authored edges and the withheld-walk contract, not from the returned selection.
@@ -125,7 +126,10 @@ export async function test_ttscgraph_path_reports_a_hub_withheld_walk_instead_of
   assert.equal(followed.next?.action, "answer", JSON.stringify(followed.next));
   assert.equal(followed.result.type, "trace");
   if (followed.result.type !== "trace") assert.fail("trace result required");
-  assert.ok(followed.result.hops.some((hop) => hop.kind === "dispatches"));
+  assert.deepEqual(
+    followed.result.path?.map(({ name }) => name),
+    ["Runner.run", "Hub.execute", "Impl3.execute"],
+  );
 
   const withheld = await twelve(route);
   assert.equal(withheld.result.type, "trace");
@@ -157,8 +161,9 @@ export async function test_ttscgraph_path_reports_a_hub_withheld_walk_instead_of
   const listed = (details.result.nodes[0]?.implementedBy ?? []).map(
     (reference) => reference.name,
   );
-  assert.ok(
-    listed.length >= 2,
+  assert.deepEqual(
+    [listed.length, new Set(listed).size],
+    [4, 4],
     `the continuation lists implementations: ${JSON.stringify(listed)}`,
   );
   for (const name of listed)

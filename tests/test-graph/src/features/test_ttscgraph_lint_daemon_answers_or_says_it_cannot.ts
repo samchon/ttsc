@@ -56,7 +56,7 @@ const admitted = async (
  * caller must wait until the first reply has been consumed.
  *
  * 1. Ask two supported verbs and check each reply's content, the invalidate flag
- *    written for each, and the lint argv builder's flags.
+ *    written for each, and the whole lint argv with and without a context.
  * 2. Decline a verb, or end or fail the transport without a reply; require pending
  *    and later asks to wait for its end, joined or refused, then return null
  *    with no new port. Ask two verbs at once and require the second request
@@ -69,7 +69,7 @@ const admitted = async (
  *    question starts another once it is gone, until one ends without an answer
  *    (samchon/ttsc#2605).
  *
- * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. Native lint arguments retain lsp-serve and the four target/config/plugin/context flags.
+ * @evidence contracts/testing.md#behavioral-verification TtscLintDaemonState.ask returns parsed supported code-0 replies and literal invalidate flags, while a code-1 reply retires once and yields null. An unsupported-sidecar exit(2, null) keeps pending and queued fallback asks unsettled until release settles either way, then yields null without another port. Concurrent supported asks write one at a time. The lint argv is lsp-serve with the given directory, config, plugins and, when there is one, context.
  * @evidence contracts/testing.md#independent-expectations Verbs, servedBy marker, flags, reply/exit codes, null results, opener/close count one and unchanged write count one are authored literals. Deferred release and its refusal are declared transport inputs; replies are authored JSON lines, not daemon output. Null is the owning fallback signal, not proof of actual direct-command execution.
  * @evidence contracts/testing.md#distinguishing-cases Served, declined, malformed, no-numeric-code and concurrent replies remain covered. Exit without a reply contrasts a delayed joined release with a refused one; neither publishes fallback nor writes a queued ask before it settles. A separate retirement decision case qualifies zero/nonzero, signal, forced, unknown and transport-error coordinates. A failed start, a failed write, a JSON null and a line no request waits for are rows of their own.
  * @evidence contracts/testing.md#execution-ownership Runs TtscLintDaemonState and TtscGraphNativeArguments.lint in the test process against recorded line ports that the test feeds JSON lines and exit events through the declared events; no lint sidecar process, direct-command fallback or real transport is involved.
@@ -120,22 +120,25 @@ async function verifyServes(): Promise<void> {
     );
     assert.equal(JSON.parse((await second)!.result).verb, "graph-nodes");
     assert.equal(ports.length, 1);
-    const args = TtscGraphNativeArguments.lint(
-      "/fixture",
-      "tsconfig.json",
-      "[]",
-      '{"physicalProjectRoot":"/fixture"}',
-    );
-    assert.equal(args[0], "lsp-serve");
-    for (const flag of [
-      "--cwd=",
-      "--tsconfig=",
-      "--plugins-json=",
-      "--project-context-json=",
-    ])
-      assert.equal(
-        args.some((arg) => arg.startsWith(flag)),
-        true,
+    const context = '{"physicalProjectRoot":"/fixture"}';
+    const target = [
+      "lsp-serve",
+      "--cwd=/fixture",
+      "--tsconfig=tsconfig.json",
+      "--plugins-json=[]",
+    ];
+    for (const [supplied, expected] of [
+      [undefined, target],
+      [context, [...target, `--project-context-json=${context}`]],
+    ] as const)
+      assert.deepEqual(
+        TtscGraphNativeArguments.lint(
+          "/fixture",
+          "tsconfig.json",
+          "[]",
+          supplied,
+        ),
+        expected,
       );
     assert.deepEqual(
       port.writes.map((request) => [request.verb, request.invalidate]),

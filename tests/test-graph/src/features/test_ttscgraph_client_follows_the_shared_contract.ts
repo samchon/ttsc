@@ -112,16 +112,13 @@ export async function test_ttscgraph_client_follows_the_shared_contract(): Promi
     for (; index < steps.length; index++) {
       const step = steps[index]!;
       const answer = session.graph();
-      if (step.response.error !== undefined) {
-        await assert.rejects(answer, {
-          message: `@ttsc/graph: ${step.response.error}`,
-        });
-        continue;
-      }
+      const { error } = step.response;
+      if (error !== undefined)
+        await assert.rejects(answer, { message: `@ttsc/graph: ${error}` });
+      else await answer;
+      assert.deepEqual(asked.map(recorded).slice(index), [`${step.request}\n`]);
+      if (error !== undefined) continue;
       const graph = await answer;
-      assert.deepEqual(asked.map(recorded).splice(index), [
-        `${step.request}\n`,
-      ]);
       if (!step.response.changed)
         assert.equal(graph, previous, `${step.name} rebuilt the graph`);
       previous = graph;
