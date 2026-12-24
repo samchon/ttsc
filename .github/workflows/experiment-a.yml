@@ -102,6 +102,71 @@ env:
         if (turn === 0) console.log(`EXIT ${key}: ${ended.status} ${ended.stderr.slice(0, 200)}`);
       }
     for (const [key, values] of Object.entries(times)) console.log(`START ${key} ms: ${show(values)}`);
+  # Loaded before every Node process and thread: when each thread of a launcher
+  # lives and what its heap holds.
+  INSIDE: |
+    const fs = require("node:fs");
+    const threads = require("node:worker_threads");
+    const say = (record) =>
+      fs.appendFileSync(
+        process.env.INSIDE_LOG,
+        JSON.stringify({ at: performance.timeOrigin + performance.now(), pid: process.pid, thread: threads.threadId, ...record }) + "\n",
+      );
+    const launcher = /launcher[\\/]ttsc\.js$/.test(process.argv[1] ?? "");
+    if (process.env.INSIDE_LOG && (launcher || !threads.isMainThread)) {
+      if (threads.isMainThread) {
+        say({ event: "process", program: process.argv[1], cwd: process.cwd() });
+        const write = process.stdout.write;
+        process.stdout.write = function (text, ...rest) {
+          if (/watch build/.test(String(text))) say({ event: "build" });
+          return write.call(this, text, ...rest);
+        };
+      }
+      const Worker = threads.Worker;
+      threads.Worker = class extends Worker {
+        constructor(file, options) {
+          super(file, options);
+          const id = this.threadId;
+          const source = String(file);
+          let given = "";
+          try { given = JSON.stringify(options?.workerData ?? options?.name ?? "").slice(0, 90); } catch {}
+          say({ event: "start", id, name: `${source.length > 200 ? "(text)" : source.split(/[\\/]/).at(-1)} ${given}` });
+          this.once("exit", () => say({ event: "exit", id }));
+        }
+      };
+      require("node:module").syncBuiltinESMExports();
+      const sample = () => {
+        const { arrayBuffers, external, heapTotal, rss } = process.memoryUsage();
+        say({ event: "sample", rss, heap: heapTotal, external, arrayBuffers });
+      };
+      sample();
+      setInterval(sample, 5).unref();
+    }
+  INSIDE_REPORT: |
+    import fs from "node:fs";
+    const records = fs.readFileSync(process.argv[2], "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const mib = (bytes) => (bytes / 2 ** 20).toFixed(1);
+    for (const { pid, at: began, program, cwd } of records.filter(({ event }) => event === "process")) {
+      const own = records.filter((record) => record.pid === pid && record.at >= began).sort((a, b) => a.at - b.at);
+      const ended = own.find(({ event }) => event === "build")?.at ?? Infinity;
+      const names = new Map([[0, "main"]]);
+      const live = new Map();
+      let peak;
+      for (const record of own) {
+        if (record.at > ended) break;
+        if (record.event === "start") names.set(record.id, record.name);
+        if (record.event === "start") live.set(record.id, undefined);
+        if (record.event === "exit") live.delete(record.id);
+        if (record.event !== "sample") continue;
+        live.set(record.thread, record);
+        if (peak === undefined || record.rss > peak.rss) peak = { rss: record.rss, at: record.at, live: new Map(live) };
+      }
+      console.log(`INSIDE ${program} in ${cwd}: first build ${(ended - began).toFixed(0)} ms, peak ${mib(peak.rss)} MiB at ${(peak.at - began).toFixed(0)} ms`);
+      for (const [id, sample] of peak.live)
+        console.log(`  at peak: ${names.get(id)}: heap ${sample ? mib(sample.heap) : "?"}, external ${sample ? mib(sample.external) : "?"}`);
+      for (const { at, event, id } of own.filter((record) => record.event === "start" || record.event === "exit").filter((record) => record.at < ended + 500))
+        console.log(`  ${event} at ${(at - began).toFixed(0)} ms: ${names.get(id)}`);
+    }
   # Replaces one text of one file, or fails when the file has no such text.
   PLANT: |
     function Set-Planted([string] $File, [string] $Old, [string] $New) {
@@ -280,6 +345,48 @@ jobs:
         env:
           TTSC_BENCH_RELEASE: 0.41.2
           TTSC_BENCH_RUNS: "2"
+
+  # The Node process of a watch holds about 43 MiB more at the peak of its first
+  # build than that of 0.41.2 (#2895): in which threads.
+  inside:
+    name: inside the launcher (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          Invoke-Expression $env:PLANT
+          Set-Planted 'benchmarks/performance/src/TtscBenchmarkPerformanceRelease.ts' 'MEMORY_TURNS: number = 3' 'MEMORY_TURNS: number = 0'
+      - run: pnpm run build --host
+      - run: |
+          $work = $env:RUNNER_TEMP.Replace('\', '/')
+          $env:INSIDE | Set-Content "$work/inside.cjs"
+          $env:INSIDE_REPORT | Set-Content "$work/report.mjs"
+          $env:INSIDE_LOG = "$work/inside.log"
+          $env:NODE_OPTIONS = "--require=$work/inside.cjs"
+          pnpm --dir benchmarks/performance run release watch
+          $failed = $LASTEXITCODE
+          $env:NODE_OPTIONS = ''
+          node "$work/report.mjs" $env:INSIDE_LOG
+          exit $failed
+        env:
+          TTSC_BENCH_RELEASE: 0.41.2
+          TTSC_BENCH_RUNS: "4"
 
   # An idle watch whose compiler host stays (#2893). Run 51522198108 has the
   # figures of the host that ends. Windows trims the working set of an idle
