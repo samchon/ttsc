@@ -82,9 +82,10 @@ type program struct {
   // selection cannot change while one program is loaded — a config edit or a
   // new or removed file forces a full reload upstream rather than an
   // applyChange — while every read and every write consults the set at least
-  // once per cycle, and a fix or format cascade repeats that per pass. Filled
-  // lazily under the same single-threaded assumption projectCycle already
-  // makes, and read-only to its callers.
+  // once per cycle, and a fix or format cascade repeats that per pass. A report
+  // that can move a physical path drops it. Filled lazily under the same
+  // single-threaded assumption projectCycle already makes, and read-only to its
+  // callers.
   projectRoots map[string]struct{}
   // physicalPaths resolves the Program's files across resident cycles while
   // the Program stays alive; cleared on close.
@@ -1014,6 +1015,15 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
+  named := make([]string, len(paths))
+  for i, path := range paths {
+    named[i] = path
+    // The path index knows a source under the Program's own spelling.
+    if file := p.sourceFileByPath(path); file != nil {
+      named[i] = string(file.FileName())
+    }
+  }
+  p.followPhysicalPaths(true, named)
   missed := p.misses(changed...)
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
@@ -1028,6 +1038,15 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     }
   }
   return updates, loads, true
+}
+
+// followPhysicalPaths applies a report of changes to the physical paths the
+// Program keeps. A moved link names no source, and a source can become a link to
+// equal text, so neither waits for an update of the Program.
+func (p *program) followPhysicalPaths(complete bool, changed []string) {
+  if p.physicalPaths != nil && p.physicalPaths.follow(complete, changed) {
+    p.projectRoots = nil
+  }
 }
 
 // misses reports whether a lookup of the resident Program that did not find one
@@ -1118,11 +1137,21 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // imports were resolved, and is back, gets a new Program whatever its text is,
 // since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
-  return p != nil && p.applySource(absPath, p.misses(absPath))
+  if p == nil {
+    return false
+  }
+  if p.physicalPaths != nil {
+    p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
+    if file := p.findSourceFile(absPath); file != nil {
+      p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(file.FileName())))
+    }
+  }
+  return p.applySource(absPath, p.misses(absPath))
 }
 
-// applySource is applyChange for a caller that asked misses already, for this
-// change or for all it applies. With missed, the Program is built again.
+// applySource is applyChange for a caller that asked misses and told the path
+// index already, for this change or for all it applies. With missed, the Program
+// is built again.
 func (p *program) applySource(absPath string, missed bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
@@ -1181,12 +1210,8 @@ func (p *program) applySource(absPath string, missed bool) bool {
     }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
-    if p.physicalPaths != nil {
-      if !reused {
-        p.physicalPaths.advance()
-      }
-      p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
-      p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(name)))
+    if p.physicalPaths != nil && !reused {
+      p.physicalPaths.advance()
     }
     p.checker = nil
   }

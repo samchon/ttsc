@@ -96,14 +96,25 @@ func (p *physicalPaths) forget(absolute string) {
 // directories again and lists those the name covers. An incomplete report can
 // hide a known file that became a link. So can a source of an unknown directory,
 // which may be another path of a known one. The next use then lists them all.
-func (p *physicalPaths) follow(complete bool, changed []string) {
+//
+// It reports whether an answer can have moved. Where only the named files can
+// have, it resolves them again to tell.
+func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
   confirm, list := false, !complete
+  // Any of the answers that forget drops can move with a named file.
+  moved = len(p.files) != 0
+  var files, before []string
   covered := make(map[string]bool, len(changed))
   for _, location := range changed {
     path, ok := residentCheckPath(location)
     if !ok {
       list = true
       continue
+    }
+    if answer, ok := p.known(path); ok {
+      files, before = append(files, path), append(before, answer)
+    } else {
+      moved = true
     }
     covered[path] = true
     p.forget(path)
@@ -115,9 +126,22 @@ func (p *physicalPaths) follow(complete bool, changed []string) {
   }
   if list {
     p.advanceUnlisted()
-  } else if p.unlist(covered) || confirm {
-    p.advance()
+    return true
   }
+  if p.unlist(covered) || confirm {
+    p.advance()
+    return true
+  }
+  if moved {
+    return len(changed) != 0
+  }
+  p.answer(files, physicalPathWorkers())
+  for i, file := range files {
+    if now, _ := p.known(file); now != before[i] {
+      return true
+    }
+  }
+  return false
 }
 
 // unlist drops the listing of each directory that a path of covered is or holds,

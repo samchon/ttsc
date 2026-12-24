@@ -209,6 +209,9 @@ func (s *residentCheckState) apply(req serveCheckRequest) bool {
   if s.program == nil {
     return false
   }
+  if !req.Complete {
+    s.program.followPhysicalPaths(false, nil)
+  }
   if len(req.Changed) == 0 {
     return true
   }
