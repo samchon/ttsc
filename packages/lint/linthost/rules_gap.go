@@ -346,8 +346,14 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
 // It classifies syntax, not the referenced type's resolved symbol, and runs
 // only for a reference that spells one of the few global names.
 func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
+  return typeBoundWithin(node, nil, name)
+}
+
+// typeBoundWithin is scopeShadowsGlobalType for the scopes inside outer alone.
+// Without an outer node the climb ends with the file.
+func typeBoundWithin(node, outer *shimast.Node, name string) bool {
   child := node
-  for scope := node.Parent; scope != nil; child, scope = scope, scope.Parent {
+  for scope := node.Parent; scope != nil && scope != outer; child, scope = scope, scope.Parent {
     var parameters *shimast.NodeList
     switch scope.Kind {
     case shimast.KindConditionalType:
