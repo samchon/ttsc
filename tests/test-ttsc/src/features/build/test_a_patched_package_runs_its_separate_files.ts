@@ -168,8 +168,11 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     "lib/launcher/entry.js",
   ];
 
-  // A file that changed just now could change again without moving its time.
-  const { ctimeMs: written } = fs.statSync(path.join(root, "lib", "first.js"));
+  // A file that changed just now could change again without moving its time. The
+  // packer writes one file after the other, so the oldest one settles first.
+  const written = Math.min(
+    ...all.map((file) => fs.statSync(path.join(root, file)).ctimeMs),
+  );
   for (const now of [() => written + 2_000, () => written - 60_000]) {
     const fresh = ask(root, now);
     assert.equal(fresh.edited("lib/first.js"), false);
