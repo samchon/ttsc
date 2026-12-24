@@ -117,7 +117,7 @@ function closeReceipt(
  * function does not install, warm or reclaim that shared input population.
  *
  * @evidence contracts/testing.md#behavioral-verification The built MCP actor handles tools/list during an independently observed cold source build, then EOF joins its actual producer before its inputs retire.
- * @evidence contracts/testing.md#independent-expectations A fresh process-query nonce, exact source invocation establish admission; original successful actor close and absence/resource checks establish retirement, never a fabricated empty graph.
+ * @evidence contracts/testing.md#independent-expectations A fresh process-query nonce and the exact source invocation establish admission; original successful actor close and absence/resource checks establish retirement, never a fabricated empty graph.
  * @evidence contracts/testing.md#distinguishing-cases The request must remain pending before EOF and fail after EOF without late graph admission, artifact publication or post-close Go work; incomplete observation retains inputs.
  * @evidence contracts/testing.md#execution-ownership The graph batch and explicit prepared-input experiment call the same MCP/OS actors and assertion body with one selected graphRoot.
  * @evidence contracts/e2e.md#necessary-boundary Actual event-loop responsiveness, stdin EOF, native preparation and input leases cross SDK worker/native boundaries that portable units cannot certify.
