@@ -383,7 +383,7 @@ jobs:
           }
           watch=packages/ttsc/src/launcher/internal/watch
           echo "=== REPAIRED"
-          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,missing_package_arrives,inspectpluginbuildlock,build_locks_deny,waitforpluginbinary,a_waiting_build,sourcenativeretirement || failed=1
+          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,missing_package_arrives,inspectpluginbuildlock,build_locks_deny,waitforpluginbinary,a_waiting_build,sourcenativeretirement,plugincontentidentities,runtimebuildinputs || failed=1
 
           git checkout 4957ffb8a -- $watch/UnresolvedImportWatch.ts $watch/WatchTopology.ts
           expect_failure watch_topology_builds_once_when_a_missing_package_arrives
@@ -392,6 +392,10 @@ jobs:
           # it, which the former file did not let a test see.
           node -e 'const fs = require("node:fs"); const file = "packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock.ts"; const text = fs.readFileSync(file, "utf8"); const parts = text.split(/if \(look\(generationDir\) !== generation\) return [^;]*;/); if (parts.length !== 2) throw new Error("not found once"); fs.writeFileSync(file, parts.join(""));'
           expect_failure inspectpluginbuildlock_ties_every_fact_to_its_generation
+
+          # The wait of the former code, in every store that creates folders.
+          node -e 'const fs = require("node:fs"); const file = "packages/ttsc/src/plugin/internal/source/PluginContentIdentities.ts"; const text = fs.readFileSync(file, "utf8"); const parts = text.split("props.ordered === true &&"); if (parts.length !== 2) throw new Error("not found once"); fs.writeFileSync(file, parts.join(""));'
+          expect_failure plugincontentidentities_orders_the_folders_it_creates_before_its_reference
           exit $failed
       # The collector closes the file of its own lock before it moves an unused
       # coordination root aside, and its generation still stands then. A build
@@ -973,6 +977,165 @@ jobs:
           });
           SCRIPT
           node "$RUNNER_TEMP/stop.cjs"
+      # The first store of a cache waited one clock tick in every launch. It now
+      # waits only where a build orders its folders. `with` has the former wait.
+      - name: The wait of the first store
+        if: ${{ !cancelled() && matrix.part == 0 && steps.prepare.outcome == 'success' }}
+        run: |
+          pnpm --filter @ttsc/strip exec tsc --noCheck
+          (cd packages/strip && pnpm pack --out "$RUNNER_TEMP/strip.tgz" > /dev/null)
+          for state in without with; do
+            mkdir -p "$RUNNER_TEMP/launch-$state/app"
+            cp -R "$RUNNER_TEMP/now/." "$RUNNER_TEMP/launch-$state"
+            cp -R "$RUNNER_TEMP/project/node_modules/@types" "$RUNNER_TEMP/project/node_modules/undici-types" "$RUNNER_TEMP/launch-$state/node_modules"
+            cp -R "$RUNNER_TEMP/project/src" "$RUNNER_TEMP/launch-$state/app"
+            mkdir -p "$RUNNER_TEMP/launch-$state/node_modules/@ttsc/strip"
+            (cd "$RUNNER_TEMP/launch-$state/node_modules/@ttsc/strip" && tar -xzf ../../../../strip.tgz --strip-components=1)
+          done
+          cat > "$RUNNER_TEMP/wait.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { environment, run, spread, temp, windows } = require("./watch.cjs");
+          const kept = new Set([".workspace-root", "go-build", "package-artifacts", "plugins"]);
+          const clear = (directory, keep) => { if (fs.existsSync(directory)) for (const name of fs.readdirSync(directory)) if (!keep?.has(name)) fs.rmSync(path.join(directory, name), { force: true, maxRetries: 10, recursive: true }); };
+          const goroot = cp.execFileSync("go", ["env", "GOROOT"], { encoding: "utf8" }).trim();
+          const states = Object.fromEntries(["without", "with"].map((name) => {
+            const root = path.join(temp, `launch-${name}`), app = path.join(root, "app"), lib = path.join(root, "node_modules/ttsc/lib");
+            const file = path.join(lib, "plugin/internal/source/PluginContentIdentities.js");
+            let text = fs.readFileSync(file, "utf8");
+            const replace = (from, to) => { if (text.split(from).length !== 2) throw new Error(`not found once: ${from}`); text = text.replace(from, () => to); };
+            if (name === "with") replace("props.ordered === true &&", "");
+            replace("settled(root, identities, 50);", "{ const from = performance.now(); settled(root, identities, 50); require('node:fs').appendFileSync(process.env.WAITED, `${performance.now() - from}\\n`); }");
+            fs.writeFileSync(file, text);
+            const project = JSON.parse(fs.readFileSync(path.join(temp, "project/tsconfig.json"), "utf8"));
+            project.compilerOptions.plugins = [{ transform: "@ttsc/strip", configFile: "strip.config.json" }];
+            fs.writeFileSync(path.join(app, "tsconfig.json"), JSON.stringify(project));
+            fs.writeFileSync(path.join(app, "package.json"), '{"name":"app","private":true,"version":"0.0.0"}');
+            fs.writeFileSync(path.join(app, "strip.config.json"), '{"calls":["console.log"]}');
+            fs.writeFileSync(path.join(app, "src/entry.ts"), 'process.stdout.write("RESULT\\n");\n');
+            const tmp = path.join(temp, `launch-tmp-${name}`), waited = path.join(temp, `waited-${name}.txt`);
+            fs.mkdirSync(tmp);
+            const env = environment("now", { TEMP: tmp, TMP: tmp, TMPDIR: tmp, WAITED: waited, TTSC_GO_BINARY: path.join(goroot, "bin", windows ? "go.exe" : "go"), TTSC_GO_CACHE_DIR: path.join(temp, "launch-go") });
+            const launch = (launcher, ...args) => {
+              fs.writeFileSync(waited, "");
+              const from = performance.now();
+              const ended = cp.spawnSync(process.execPath, [path.join(lib, "launcher", launcher), ...args], { cwd: app, encoding: "utf8", env, maxBuffer: 1 << 28 });
+              const ms = performance.now() - from;
+              if (ended.status !== 0) throw new Error(`${name} ${launcher} ${args}: ${ended.status} ${ended.signal}\n${ended.stdout.slice(-2000)}\n${ended.stderr.slice(-4000)}`);
+              return { ms, out: ended.stdout, waits: fs.readFileSync(waited, "utf8").split("\n").filter(Boolean).map(Number) };
+            };
+            return [name, { app, launch, tmp }];
+          }));
+          run(async () => {
+            for (const state of Object.values(states)) {
+              state.launch("ttsc.js", "prepare", "-p", "tsconfig.json");
+              state.cache = JSON.parse(state.launch("ttsc.js", "cache", "paths", "--json").out).cacheRoot;
+            }
+            const commands = { "ttsc --noEmit": ["ttsc.js", "--noEmit", "-p", "tsconfig.json"], ttsc: ["ttsc.js", "-p", "tsconfig.json"], ttsx: ["ttsx.js", "src/entry.ts"] };
+            for (const [title, command] of Object.entries(commands)) {
+              const rows = { without: [], with: [] };
+              for (let turn = -1; turn < 15; ++turn)
+                for (const name of turn % 2 === 0 ? ["without", "with"] : ["with", "without"]) {
+                  const { app, cache, launch, tmp } = states[name];
+                  clear(cache, kept); clear(tmp); clear(path.join(app, "lib"));
+                  const row = launch(...command);
+                  if (turn >= 0) rows[name].push(row);
+                }
+              for (const [name, list] of Object.entries(rows)) {
+                const waits = list.flatMap((row) => row.waits);
+                console.log(`FIRST STORE ${process.platform} ${title}, ${name} the former wait: ${spread(list.map((row) => row.ms))} ms of ${list.length}; ${waits.length} waits${waits.length === 0 ? "" : ` of ${spread(waits)} ms`}`);
+              }
+              console.log(`FIRST STORE ${process.platform} ${title}, with minus without in turns: ${spread(rows.with.map((row, turn) => row.ms - rows.without[turn].ms))} ms`);
+              if (command[0] === "ttsc.js" && rows.without.some((row) => row.waits.length !== 0)) throw new Error(`${title} still waits`);
+              if (command[0] === "ttsx.js" && rows.without.some((row) => row.waits.length !== 1)) throw new Error("a recorded build does not wait once");
+            }
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/wait.cjs"
+      # The launch lane of 51554416711 called two rows of a project without any
+      # plugin worse with an empty cache. Such a project opens no store, so this
+      # writes down what its first launch does and the next one does not.
+      - name: The first launch of a project without plugins
+        if: ${{ !cancelled() && runner.os == 'Linux' && matrix.part == 0 && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/calls.cjs" <<\SCRIPT
+          // Writes down the changes of a launch, its processes and its slow calls.
+          const fs = require("node:fs");
+          const cp = require("node:child_process");
+          const { isMainThread } = require("node:worker_threads");
+          const { closeSync, openSync, writeSync } = fs;
+          const lines = [], totals = new Map();
+          let depth = 0;
+          const wrap = (owner, name, always) => {
+            const call = owner[name];
+            owner[name] = Object.assign(function (...args) {
+              if (depth !== 0) return call.apply(this, args);
+              ++depth;
+              const from = performance.now();
+              try { return call.apply(this, args); } finally {
+                --depth;
+                const took = performance.now() - from, total = totals.get(name) ?? [0, 0];
+                totals.set(name, [total[0] + 1, total[1] + took]);
+                if (always || took >= 1) lines.push(`  at ${from.toFixed(1)}, ${took.toFixed(1)} ms: ${name} ${args.slice(0, 2).map((arg) => (Array.isArray(arg) ? arg.join(" ") : String(arg))).join(" ").replaceAll("\n", " ").slice(0, 260)}`);
+              }
+            }, call);
+          };
+          for (const name of Object.keys(fs)) if (/Sync$/.test(name)) wrap(fs, name, /^(mkdir|mkdtemp|write|append|rename|rm|unlink|symlink|copy|cp|utimes)/.test(name));
+          for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "fork"]) wrap(cp, name, true);
+          process.on("exit", () => {
+            lines.push(`  ends at ${performance.now().toFixed(1)}, main ${isMainThread}`);
+            lines.push(`  totals ${[...totals].sort((a, b) => b[1][1] - a[1][1]).slice(0, 8).map(([name, [count, ms]]) => `${name} ${count} in ${ms.toFixed(1)} ms`).join(", ")}`);
+            const fd = openSync(process.env.CALLS, "a");
+            writeSync(fd, `${lines.join("\n")}\n`);
+            closeSync(fd);
+          });
+          SCRIPT
+          cat > "$RUNNER_TEMP/plain.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { environment, run, sleep, spread, temp } = require("./watch.cjs");
+          const project = path.join(temp, "project"), tmp = path.join(temp, "plain-tmp"), calls = path.join(temp, "calls.txt");
+          const empty = () => { for (const location of [path.join(project, "node_modules/.cache"), path.join(project, "lib"), tmp]) fs.rmSync(location, { force: true, recursive: true }); fs.mkdirSync(tmp); };
+          const launch = (name, args, traced) => {
+            const from = performance.now();
+            const ended = cp.spawnSync(process.execPath, [...(traced ? ["--require", path.join(temp, "calls.cjs")] : []), path.join(temp, name, "node_modules/ttsc/lib/launcher/ttsc.js"), ...args], { cwd: project, encoding: "utf8", env: environment(name, { CALLS: calls, TMPDIR: tmp }) });
+            if (ended.error !== undefined || ended.signal !== null) throw new Error(`${name}: ${ended.error} ${ended.signal}`);
+            return { ms: performance.now() - from, status: ended.status, text: ended.stdout + ended.stderr };
+          };
+          const names = process.env.NAMES.split(",");
+          run(async () => {
+            const commands = { "ttsc --noEmit": ["--noEmit", "-p", "tsconfig.json"], ttsc: ["-p", "tsconfig.json"] };
+            for (const [title, args] of Object.entries(commands)) {
+              const rows = Object.fromEntries(names.map((name) => [name, { empty: [], same: [], rested: [] }]));
+              for (let turn = -1; turn < 12; ++turn)
+                for (let n = 0; n < names.length; ++n) {
+                  const name = names[(turn + n + names.length) % names.length];
+                  const take = (state) => { const row = launch(name, args, false); if (turn === -1 && state === "empty") console.log(`PLAIN ${name} ${title} exit ${row.status} ${row.text.slice(0, 300)}`); if (turn >= 0) rows[name][state].push(row.ms); };
+                  empty();
+                  take("empty");
+                  take("same");
+                  // Whether only the removal right before the launch slows it.
+                  empty();
+                  await sleep(1000);
+                  take("rested");
+                }
+              for (const name of names) console.log(`PLAIN ${title} ${name}: ${Object.entries(rows[name]).map(([state, list]) => `${state} ${spread(list)}`).join(", ")} ms`);
+            }
+            for (const name of names) {
+              empty();
+              for (const state of ["empty", "same"]) {
+                fs.writeFileSync(calls, "");
+                launch(name, commands["ttsc --noEmit"], true);
+                console.log(`CALLS ${name}, ${state}\n${fs.readFileSync(calls, "utf8")}`);
+              }
+              console.log(`LEFT ${name}\n${cp.execFileSync("find", [tmp, ...(fs.existsSync(path.join(project, "node_modules/.cache")) ? [path.join(project, "node_modules/.cache")] : []), "-maxdepth", "5"], { encoding: "utf8" }).slice(0, 4000)}`);
+            }
+            empty();
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/plain.cjs"
       # The program writes beside its project, as an editor or a build does.
       - name: An unchanged ttsx beside another writer
         if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
