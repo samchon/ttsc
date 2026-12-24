@@ -55,6 +55,7 @@ export async function test_shared_compile_store_shares_results_by_content(): Pro
       adopt: true,
       environment: {},
       limits,
+      pause: () => new Promise((resolve) => setImmediate(resolve)),
     });
     assert.ok(claim);
     if (claim.kind === "adopt") {

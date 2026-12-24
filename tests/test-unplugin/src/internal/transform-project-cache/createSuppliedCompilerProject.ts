@@ -85,6 +85,8 @@ export function createSuppliedCompilerProject() {
       });
       return project.answer();
     },
+    // A worker that waits for another one looks again after a turn.
+    pause: () => new Promise((resolve) => setImmediate(resolve)),
     watch: () => {
       throw new Error("no notifications");
     },

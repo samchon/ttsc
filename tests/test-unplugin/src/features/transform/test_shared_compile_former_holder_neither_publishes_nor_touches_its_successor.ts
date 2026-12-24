@@ -75,7 +75,7 @@ export async function test_shared_compile_former_holder_neither_publishes_nor_to
   let closing = false;
   const acquire = (
     adopt = false,
-    clock: Partial<ReturnType<typeof watching>> = {},
+    clock = watching(() => 0),
   ): Promise<Claim> => {
     const promise = claimSharedCompile(
       store,

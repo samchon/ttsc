@@ -66,6 +66,8 @@ export async function test_a_waiting_build_continues_from_what_its_holder_left()
     await waitFor(() => fs.statSync(signs).mtimeMs > 1_000, "a renewal");
     const thread = threads.at(-1)!;
     const exited = new Promise((resolve) => thread.once("exit", resolve));
+    // The thread of a lock keeps no process alive, and the case waits for it.
+    thread.ref();
     assert.equal(releaseDependencyBuildLock(lock, lease), true);
     // Nothing but the release wakes the thread, so the case hangs without it.
     await exited;

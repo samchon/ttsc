@@ -231,6 +231,24 @@ export interface TtscTransformFilesystemOperations {
   ) => Promise<ITtscCompilerTransformation>;
 
   /**
+   * Wait between two looks at a compile that another worker holds. Omitted, a
+   * timer of the host does.
+   *
+   * A pause only spaces the looks. What each look finds in the shared store
+   * decides, so its length changes no answer.
+   *
+   * @evidence contracts/common.md#principled-implementation The store alone ends a wait, so a supplied pause cannot make a worker adopt or compile anything else.
+   * @evidence contracts/common.md#clear-and-simple-design One period and one promise, passed on to the claim that waits.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Whoever supplies a pause passes it explicitly instead of replacing a global timer.
+   * @evidence contracts/common.md#meaningful-documentation The paragraphs state the default and why a pause decides nothing.
+   * @evidence contracts/portability.md#os-neutral-implementation A period in milliseconds means the same on every system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Only the signature is declared here; the claim chooses each period.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Only the signature is declared here; each wait is its own.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
+   */
+  pause?: (milliseconds: number) => Promise<unknown>;
+
+  /**
    * Open one directory's change notification, or throw when the observed
    * filesystem cannot provide one.
    *
