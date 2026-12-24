@@ -299,7 +299,7 @@ export namespace RuntimeInputContents {
             `No clock reference for the device of ${file}`,
             true,
           );
-        if (!PluginContentIdentities.separable(references, before.stats, true))
+        if (!PluginContentIdentities.separable(references, before.stats))
           throw new UnsettledInput(
             `Input moved after the reference: ${file}`,
             false,
@@ -356,7 +356,7 @@ export namespace RuntimeInputContents {
             `No clock reference for the device of ${location}`,
             true,
           );
-        if (!PluginContentIdentities.separable(references, stats, true))
+        if (!PluginContentIdentities.separable(references, stats))
           throw new UnsettledInput(
             `Directory moved after the reference: ${location}`,
             false,

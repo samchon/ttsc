@@ -12,6 +12,7 @@ import { pluginSourceFilesSignature } from "../../../../../packages/ttsc/src/plu
 import { pluginSourceState } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceState";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a recorded capability answer is believed only while everything it
@@ -331,6 +332,7 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     const past = new Date(Date.now() - 3_600_000);
     for (const name of ["go.mod", "main.go"])
       fs.utimesSync(path.join(module, name), past, past);
+    nextFilesystemTick();
   };
   const wrong = "0".repeat(64);
   /** Record the module as it is now and require the stored metadata lane. */

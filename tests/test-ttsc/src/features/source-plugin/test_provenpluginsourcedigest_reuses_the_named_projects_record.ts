@@ -5,6 +5,7 @@ import path from "node:path";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { provenPluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/provenPluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies the `ttsc/plugin-source` entry proves a plugin source from the
@@ -54,6 +55,7 @@ export function test_provenpluginsourcedigest_reuses_the_named_projects_record()
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(module)) fs.utimesSync(file, past, past);
+    nextFilesystemTick();
   };
   const record = (): string => {
     const directory = path.join(cache, "identities");

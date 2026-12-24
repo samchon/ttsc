@@ -75,7 +75,6 @@ export function test_plugincontentidentities_orders_the_folders_it_creates_befor
     PluginContentIdentities.separable(
       store.references,
       fs.statSync(projectRoot, { bigint: true }),
-      true,
     );
 
   const plain = create();
