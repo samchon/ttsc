@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    an expired prepared lease with a real admitted and closed lease.
  * 2. Refuse one removal, and require the recent cohort kept and an earlier next
  *    pass; stay between target and limit, and require nothing removed. Prune
- *    without a heartbeat and beside a native owner, and require nothing
- *    removed; then require the oldest object alone removed.
+ *    without a heartbeat and beside a build that began meanwhile, and require
+ *    nothing removed; then require the oldest object alone removed.
  * 3. Add objects within a day of a pass: only the changed buckets are read, again
  *    while another build may write there, in the seconds after a change, and
  *    when the record is damaged or older than the last pass. A pass starts once
@@ -220,28 +220,40 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
     `${now}\n`,
   );
 
-  // A pass without a heartbeat, or beside a native owner, removes nothing. The
-  // owner may come once the pass began; one that was there costs no record.
-  const guard = path.join(calmCache, ".ttsc-native-retirements");
-  const claim = (location: string = guard): void => {
-    fs.mkdirSync(location);
-    fs.writeFileSync(path.join(location, "guard.json"), "{}");
+  // A pass without a heartbeat, or beside a build, removes nothing. The build
+  // may come once the pass began.
+  const claim = (cache: string): string => {
+    const lease = path.join(cache, ".ttsc-build-leases", "writer.json");
+    fs.mkdirSync(path.dirname(lease), { recursive: true });
+    fs.writeFileSync(
+      lease,
+      JSON.stringify({
+        directoryName: ".ttsc-build-leases",
+        hostname: "localhost",
+        pid: 2_147_483_647,
+        startedAt: now,
+        status: "active",
+        version: 1,
+      }),
+    );
+    setTimes(lease, now);
+    return lease;
   };
-  const maintenance = path.join(calmCache, ".ttsc-maintenance");
   pruneCalm(0, 0, { startHeartbeat: () => undefined });
   assert.deepEqual(calm.map(fs.existsSync), [true, true]);
   pruneCalm(0, 0, {
     startHeartbeat: () => {
-      claim();
+      claim(calmCache);
       return { stop: () => undefined };
     },
   });
   assert.deepEqual(calm.map(fs.existsSync), [true, true]);
-  fs.rmdirSync(maintenance);
-  pruneCalm(0, 0);
-  assert.deepEqual(calm.map(fs.existsSync), [true, true]);
-  assert.equal(fs.existsSync(maintenance), false);
-  fs.rmSync(guard, { recursive: true });
+  assert.deepEqual(
+    fs.readdirSync(path.join(calmCache, ".ttsc-maintenance")),
+    [],
+    "a record would block Go",
+  );
+  fs.rmSync(path.join(calmCache, ".ttsc-build-leases"), { recursive: true });
 
   // The oldest object goes first, and nothing more once the target is reached.
   pruneCalm(9, 6);
@@ -292,43 +304,25 @@ export async function test_go_cache_pruning_respects_object_budgets_and_ownershi
   assert.deepEqual([grow(), grow()], [one, none]);
 
   // What another build may still be writing is measured again.
-  const writer = path.join(grownCache, ".ttsc-build-leases", "writer.json");
-  fs.mkdirSync(path.dirname(writer));
-  const write = (): void => {
-    fs.writeFileSync(
-      writer,
-      JSON.stringify({
-        directoryName: ".ttsc-build-leases",
-        hostname: "localhost",
-        pid: 2_147_483_647,
-        startedAt: now,
-        status: "active",
-        version: 1,
-      }),
-    );
-    setTimes(writer, now);
-  };
-  write();
+  const writer = claim(grownCache);
   redate("50", 200 * minute);
   assert.deepEqual([grow(), grow()], [one, one]);
   fs.rmSync(writer);
   assert.deepEqual([grow(), grow()], [one, none]);
-  // It may end or begin while the buckets are read. One that uses this cache as
-  // its own leaves a guard and no lease.
-  write();
+  // It may end or begin while the buckets are read.
+  claim(grownCache);
   redate("50", 210 * minute);
   assert.deepEqual(
     grow(now, () => fs.rmSync(writer)),
     one,
   );
   assert.deepEqual([grow(), grow()], [one, none]);
-  const owner = path.join(grownCache, ".ttsc-native-retirements");
   redate("50", 220 * minute);
   assert.deepEqual(
-    grow(now, () => claim(owner)),
+    grow(now, () => void claim(grownCache)),
     one,
   );
-  fs.rmSync(owner, { recursive: true });
+  fs.rmSync(writer);
   assert.deepEqual([grow(), grow()], [one, none]);
 
   // A record that cannot be true is not used, nor one from before another pass.

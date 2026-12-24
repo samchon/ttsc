@@ -16,10 +16,10 @@ import { assert, fs, path } from "../../internal/script-unit";
  * 1. Allocate directories and read this process's id from their names.
  * 2. Rename the owner to a pid no process has, beside a live owner, one the system
  *    does not answer for, one whose pid a later process has, one of another
- *    process table, a recent one, one a native build protects, one without an
- *    owner, one with a foreign prefix and a link, all old but one. Date two of
- *    another process table 29 and 31 days back, and the live one 31. A first
- *    pass keeps the older one, and three days pass for it.
+ *    process table, a recent one, one without an owner, one with a foreign
+ *    prefix and a link, all old but one. Date two of another process table 29
+ *    and 31 days back, and the live one 31. A first pass keeps the older one,
+ *    and three days pass for it.
  * 3. Collect as another account: nothing goes. Collect with a limit of one, then
  *    without: one abandoned directory goes at a time, and only the abandoned
  *    ones and the older one of the other table go. Renew the own directories:
@@ -29,7 +29,7 @@ import { assert, fs, path } from "../../internal/script-unit";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production allocator and collector on real directories and compares the listing that remains.
  * @evidence contracts/testing.md#independent-expectations The abandoned names are derived from an allocated one by replacing its pid with one above every system's limit; the expected listing is written out.
- * @evidence contracts/testing.md#distinguishing-cases A dead, live, remote, recent, protected, unnamed, foreign and linked entry differ in one fact each, and the limit, the repeated allocation and a second parent have their own steps.
+ * @evidence contracts/testing.md#distinguishing-cases A dead, live, remote, recent, unnamed, foreign and linked entry differ in one fact each, and the limit, the repeated allocation and a second parent have their own steps.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this export; every directory lies in its own fixture root and the case starts no process.
  */
 export function test_ownedtempdirectory_collects_only_what_an_ended_process_left(): void {
@@ -61,7 +61,6 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
       digit === "0" ? "1" : "0",
     ),
     recent: dead.replace("ttsc-spawn-", "ttsc-recent-"),
-    protected: dead.replace("ttsc-spawn-", "ttsc-plugin-0a1b-"),
     unnamed: "ttsc-spawn-AbCdEf",
     foreign: dead.replace("ttsc-spawn-", "other-"),
     link: dead.replace("ttsc-spawn-", "ttsc-link-"),
@@ -85,19 +84,13 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
   ])
     place(name);
   fs.utimesSync(place(kept.recent), new Date(), new Date());
-  const guarded = place(kept.protected);
-  fs.mkdirSync(path.join(guarded, ".ttsc-native-retirements"));
-  fs.writeFileSync(
-    path.join(guarded, ".ttsc-native-retirements", "guard.json"),
-    "{}",
-  );
-  fs.utimesSync(guarded, old, old);
   const link = path.join(parent, kept.link);
   fs.symlinkSync(target, link, "junction");
   fs.lutimesSync(link, old, old);
   const abandoned = [
     dead,
     dead.replace("ttsc-spawn-", ".ttsx-config-"),
+    dead.replace("ttsc-spawn-", "ttsc-plugin-0a1b-"),
     dead.replace("ttsc-spawn-", "ttsx-orphan-"),
     // A Go host ends the name with a number of one to ten digits.
     dead.replace(/[^-]+$/, "4294967295"),
@@ -105,6 +98,15 @@ export function test_ownedtempdirectory_collects_only_what_an_ended_process_left
     ...(process.platform === "linux" ? [reused] : []),
   ];
   for (const name of abandoned) place(name);
+  // An earlier version left this in the scratch of a killed build, and kept
+  // every such scratch for good (samchon/ttsc#2915).
+  const scratch = path.join(parent, abandoned[2]!);
+  fs.mkdirSync(path.join(scratch, ".ttsc-native-retirements"));
+  fs.writeFileSync(
+    path.join(scratch, ".ttsc-native-retirements", "guard.json"),
+    "{}",
+  );
+  fs.utimesSync(scratch, old, old);
   // Nobody can ask an owner of another process table, which renews its
   // directory once a day. An owner of this table lives however old it looks.
   const month = 30 * 24 * 60 * 60 * 1000;

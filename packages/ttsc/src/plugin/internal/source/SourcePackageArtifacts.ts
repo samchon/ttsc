@@ -9,7 +9,6 @@ import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { goCommandFailure } from "./goCommandFailure";
@@ -32,7 +31,7 @@ import { spawnGoTool } from "./spawnGoTool";
  * @evidence contracts/portability.md#os-neutral-implementation Native path and platform package resolution choose the host helper; Go's quoted argument grammar is applied without shell expansion on Windows or POSIX.
  * @evidence contracts/performance.md#efficient-algorithms Only cold builds read at most 16 MiB of manifest bytes, hash the bounded value, probe the Go tool once, and request at most eight bounded packs; exact executable hits never call this selector.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shared local pack admission is performed by the helper; this selector retains no memo that could outlive a changed effective environment.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess and guards its artifact root; the helper owns downloaded staging, while this call reads each command's output once from files that its capture owner removes.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess, and the lease of the Go cache keeps its artifact root from collection; the helper owns downloaded staging, while this call reads each command's output once from files that its capture owner removes.
  */
 export namespace SourcePackageArtifacts {
   /**
@@ -47,7 +46,7 @@ export namespace SourcePackageArtifacts {
    * @evidence contracts/portability.md#os-neutral-implementation Native path construction and the shared Go command owner handle host quoting, working directories and native process completion.
    * @evidence contracts/performance.md#efficient-algorithms Only explicit publisher builds collect at most 256 MiB of Go package receipts before the actual build; ordinary and exact-executable paths do not run this mode.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Publisher output is exclusive for one cold attempt and cannot be reused as evidence for a different materialized workspace.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The native scope guards the record directory, a byte cap bounds the saved Go output, and the operator owns its eventual deletion after sealing.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A byte cap bounds the saved Go output, and the operator owns the record directory and its eventual deletion after sealing.
    */
   export function record(opts: {
     cwd: string;
@@ -113,7 +112,6 @@ export namespace SourcePackageArtifacts {
     fs.mkdirSync(root, { recursive: true });
     const directory = path.join(root, identity);
     fs.mkdirSync(directory);
-    SourceNativeRetirement.registerSharedRoot(directory);
     const packages = path.join(directory, "packages.json");
     const actionGraph = path.join(directory, "actiongraph.json");
     // The listing describes the build that follows, so it takes the same
@@ -188,7 +186,7 @@ export namespace SourcePackageArtifacts {
    * @evidence contracts/portability.md#os-neutral-implementation The prebuilt native helper receives separate arguments through the owned synchronous process seam.
    * @evidence contracts/performance.md#efficient-algorithms Sealing runs only after an explicitly recorded cold build and streams package bodies through the native helper.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work One successful build supplies one source/action population; its release receipt is not reused for another build.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The native task keeps source and record roots guarded until the helper exits; output retention transfers to the explicit publisher directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The calling build keeps the source workspace until the helper exits; output retention transfers to the explicit publisher directory.
    */
   export function seal(recording: {
     helper: string;
@@ -278,7 +276,7 @@ export namespace SourcePackageArtifacts {
    * @evidence contracts/portability.md#os-neutral-implementation Node path resolution and environment-name identity work across platforms; Go's own quoted command arguments carry spaces without a shell.
    * @evidence contracts/performance.md#efficient-algorithms Only an opted-in cold build reads bounded manifest bytes and runs one tuple plus one preparation process; Go performs any later per-action lookup locally.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No positive tuple or preparation result is memoized across source-build invocations.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The task's native retirement guard covers the shared artifact root before the helper runs; the child owner settles each synchronous process and the Go helper owns its staging cleanup.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The build's Go cache lease keeps the shared artifact root from collection while the helper runs; the child owner settles each synchronous process and the Go helper owns its staging cleanup.
    */
   export function prepare(opts: {
     artifactRoot: string;
@@ -452,7 +450,6 @@ export namespace SourcePackageArtifacts {
     );
     if (matching.length === 0) return ordinary("no-matching-packs");
     if (matching.length > 8) return ordinary("pack-selection-unsupported");
-    SourceNativeRetirement.registerSharedRoot(opts.artifactRoot);
     OwnedSynchronousProcess.checkpoint();
     const result = runHelper(
       helper,

@@ -5,7 +5,6 @@ import path from "node:path";
 import type { Worker } from "node:worker_threads";
 
 import { LockHolder } from "../../../../../packages/ttsc/src/internal/LockHolder";
-import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import type { PluginBuildLockLease } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockLease";
@@ -31,15 +30,15 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  * 1. Lock the key, start a second build, and let the holder act while that build
  *    waits, before or after the wait reads the lock. Require the number of
  *    builds, the binary, its one reader, the reports and a free key.
- * 2. Take the binary again as a registered reader: beside a holder, refused, and
- *    while a command still guards the key.
+ * 2. Take the binary again as a registered reader: alone, beside a holder, and
+ *    refused.
  * 3. Fail a build and require its own error, also when the release fails too.
  * 4. Count the threads that renew a lock: one for each build. Release a lock whose
  *    signs are renewed: its thread ends at once.
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
- * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader beside a holder against one beside a guard; a failed build with and without a failed release.
+ * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader alone against one beside a holder; a failed build with and without a failed release.
  * @evidence contracts/testing.md#execution-ownership One thread plays both builds, so every order is fixed; no process starts and each holder is released by its row.
  */
 export async function test_a_waiting_build_continues_from_what_its_holder_left(): Promise<void> {
@@ -277,29 +276,12 @@ function playBuilds(): number {
       }),
     (error) => error === refusal,
   );
-  // A command of the previous holder may still read what lies beside it.
-  SourceNativeRetirement.run(SourceNativeRetirement.createScope("unit"), () => {
-    SourceNativeRetirement.register({
-      fenceRoot: `${lockDir}.v3`,
-      retainedPaths: [cacheDir],
-    });
-    SourceNativeRetirement.begin("compile");
-    let waits = 0;
-    const events = adopt({
-      wait: () => {
-        assert.equal(++waits, 1);
-        SourceNativeRetirement.settle("compile", "joined");
-        return { outcome: "released" };
-      },
-    });
-    assert.deepEqual([waits, ...events], [1, "validate", "touch"]);
-  });
 
-  // 3. A failed build, and one whose lock cannot be released after it.
+  // 3. A failed build, and one whose release fails after it: a directory stands
+  // where the end of the build is recorded.
   for (const stuck of [false, true]) {
     const cacheDir = path.join(root, stuck ? "stuck" : "failing");
-    const protocolDir = `${cacheDir}.lock.v3`;
-    const guards = path.join(protocolDir, ".ttsc-native-retirements");
+    const obstacle = path.join(`${cacheDir}.lock.v3`, "current/task-complete");
     fs.mkdirSync(cacheDir);
     const failure = new Error("authored build failure");
     const unreleased: unknown[] = [];
@@ -315,7 +297,7 @@ function playBuilds(): number {
           onReleaseFailure: (error) => unreleased.push(error),
           build: () => {
             ++started;
-            if (stuck) TestProject.writeFiles(guards, { "unknown.json": "{}" });
+            if (stuck) TestProject.writeFiles(obstacle, { file: "" });
             throw failure;
           },
           wait: () => assert.fail("nobody holds the key"),
@@ -323,11 +305,11 @@ function playBuilds(): number {
         }),
       (error) => error === failure,
     );
+    assert.deepEqual(inspectPluginBuildLock(`${cacheDir}.lock`), {
+      state: "released",
+    });
     if (!stuck) {
       assert.deepEqual([unreleased, reports], [[], []]);
-      assert.deepEqual(inspectPluginBuildLock(`${cacheDir}.lock`), {
-        state: "released",
-      });
       continue;
     }
     assert.equal(unreleased.length, 1);
@@ -335,12 +317,8 @@ function playBuilds(): number {
     assert.equal(reports.length, 1);
     assert.match(
       reports[0]!,
-      /^ttsc: could not finish cleanup for the plugin "unit" cache lock at .*unknown\.json/,
+      /^ttsc: could not finish cleanup for the plugin "unit" cache lock at .*task-complete/,
     );
-    const holder = fs
-      .readdirSync(protocolDir)
-      .find((name) => name.startsWith("holder-"))!;
-    LockHolder.drop(protocolDir, holder.slice("holder-".length));
   }
   return started;
 }

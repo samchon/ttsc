@@ -38,7 +38,7 @@ import { spawnGoTool } from "./spawnGoTool";
  * @evidence contracts/portability.md#os-neutral-implementation Native path/fs operations and the shared Go tool selector preserve environment-name and path identity without blanket case folding; Go itself applies target platform and cgo selection.
  * @evidence contracts/performance.md#efficient-algorithms One list command observes all distinct package entries in each prepared context. Context materialization traverses and copies admitted host/contributor files; workspace setup delegates manifest commands and list skips dependency loading. Framing and JSON parsing process complete output bytes, and retained results scale with selected packages/files.
  * @evidence contracts/performance.md#reuse-equivalent-work Entries are deduplicated within a contextual observation; callers group equivalent module contexts for one load. With a record store, a successful selection is answered across loads and processes under an identity built from the content of everything Go reads, so any source, overlay, contributor, manifest, Go variable or toolchain change observes Go again (#1721); erroneous selections are never recorded. Within a load a build takes the proven selection of equal content (#2779).
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each metadata scratch has finally-based retirement-aware cleanup, and capture resources belong to spawnGoTool. Unknown native retirement retains scratch under the existing scope; results and complete output remain caller-owned with no independent byte ceiling.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each metadata scratch has finally-based cleanup, and capture resources belong to spawnGoTool. After a lost command the scratch stays until this process ends (SourceNativeRetirement); results and complete output remain caller-owned with no independent byte ceiling.
  */
 export namespace NativeSourcePackages {
   /**
@@ -190,7 +190,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/portability.md#os-neutral-implementation Native copy/path and selected tool/environment owners preserve platform identity; contribution target containment is checked.
    * @evidence contracts/performance.md#efficient-algorithms Copies admitted host/contributor bytes and enumerates entries; workspace setup reads manifests and one list command skips dependencies.
    * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays and proposal manifests still held their digests after Go ran.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases owned scratch through retirement authority; unknown native closure defers removal and capture cleanup remains delegated.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases the owned scratch, unless a command was lost; capture cleanup remains delegated.
    */
   export function inspect(opts: {
     source: string;
@@ -335,10 +335,6 @@ export namespace NativeSourcePackages {
     );
     let taskFailure: { error: unknown } | undefined;
     try {
-      SourceNativeRetirement.register({
-        fenceRoot: scratch,
-        retainedPaths: [scratch],
-      });
       const copied = SourcePluginWorkspace.materialize(moduleRoot, scratch);
       // An answer is recorded only for the copy its identity describes: a
       // module edited between the identity reading and the copy observed
@@ -463,11 +459,8 @@ export namespace NativeSourcePackages {
       taskFailure = { error };
       throw error;
     } finally {
-      SourceNativeRetirement.releaseResource(
-        scratch,
-        () => {
-          fs.rmSync(scratch, { recursive: true, force: true });
-        },
+      SourceNativeRetirement.release(
+        () => fs.rmSync(scratch, { recursive: true, force: true }),
         taskFailure,
       );
     }

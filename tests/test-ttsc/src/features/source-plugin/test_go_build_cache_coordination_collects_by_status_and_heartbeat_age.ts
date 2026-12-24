@@ -23,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    leave a file outside the cache that shares its inode as it is. Refuse a
  *    linked cache and a linked coordination directory. Finish a record whose
  *    removal is refused: it starts no refresher and is collected at once.
- *    Finish records beside another task's native guard: they go as usual. Keep
- *    a record whose age cannot be read.
+ *    Finish an ordinary record of either kind: it goes at once. Keep a record
+ *    whose age cannot be read.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual collector over ordinary owned directories and asserts returned paths, exact retained bytes and deletion of expired or completed records. It never infers object pruning or callback execution from record collection.
  * @evidence contracts/testing.md#independent-expectations Literal one-hour and one-minute coordination policy boundaries define retention, complete status overrides freshness, and PID/hostname are not liveness authority. The supplied clock is the independently observed native mtime plus an authored age, avoiding filesystem timestamp precision assumptions; no product result generates an expectation.
@@ -187,11 +187,8 @@ export function test_go_build_cache_coordination_collects_by_status_and_heartbea
       assert.equal(fs.existsSync(record.file), false);
     });
     for (const [kind, directoryName] of directories)
-      check(`${kind}/finished beside a guard of another task`, () => {
-        const cache = path.join(root, `guarded-${kind}`);
-        const guards = path.join(cache, ".ttsc-native-retirements");
-        fs.mkdirSync(guards, { recursive: true });
-        fs.writeFileSync(path.join(guards, "guard.json"), "{}");
+      check(`${kind}/finished`, () => {
+        const cache = path.join(root, `finished-${kind}`);
         const record =
           GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
             cache,

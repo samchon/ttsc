@@ -22,20 +22,6 @@ interface BuildAdmission {
   owner: ProcessReading;
   scratch: string;
   entry: string;
-  guards: ObservedGuard[];
-}
-
-interface ObservedGuard {
-  file: string;
-  record: {
-    taskToken: string;
-    boundaryToken: string;
-    state: string;
-    retainedPaths: string[];
-    generation?: string;
-    completionNonce?: string;
-  };
-  identity: { dev: number; ino: number; birthtimeMs: number };
 }
 
 /**
@@ -169,8 +155,7 @@ export class ColdArtifactObservation {
             for (const input of scan.inputs.filter(
               (input) =>
                 input.path === admission.scratch ||
-                input.path === admission.entry ||
-                admission.guards.some((guard) => guard.file === input.path),
+                input.path === admission.entry,
             ))
               assert.equal(
                 input.exists,
@@ -307,24 +292,9 @@ export class ColdArtifactObservation {
               )
             : targetOwner;
         if (!owner) continue;
-        // Malformed or unknown guards cannot turn an observed native reader
-        // into permission to reclaim its source/cache inputs.
+        // From here a native reader is known: a failure before its inputs are
+        // observed with it gives no permission to reclaim them.
         this.incompleteAdmission = true;
-        const scratchGuards = guardRecords(scratch.cwd!);
-        const entryGuards = guardRecords(entry);
-        const guards = scratchGuards.flatMap((first) => {
-          const matched = entryGuards.filter(
-            (next) =>
-              next.record.taskToken === first.record.taskToken &&
-              next.record.boundaryToken === first.record.boundaryToken,
-          );
-          return matched.length ? [first, ...matched] : [];
-        });
-        assert.ok(
-          guards.length >= 2,
-          "Actual admitted source/cache guards missing",
-        );
-        for (const guard of guards) assert.equal(guard.record.state, "pending");
         admitted = {
           invocation: scratch.invocation!,
           instance: scratch.instance!,
@@ -334,19 +304,11 @@ export class ColdArtifactObservation {
           owner,
           scratch: scratch.cwd!,
           entry,
-          guards,
         };
         this.admissions.push(admitted);
         const inputFile = path.join(this.directory, "observer-inputs.json");
         const temporary = `${inputFile}.tmp`;
-        fs.writeFileSync(
-          temporary,
-          JSON.stringify([
-            scratch.cwd!,
-            entry,
-            ...guards.map((guard) => guard.file),
-          ]),
-        );
+        fs.writeFileSync(temporary, JSON.stringify([scratch.cwd!, entry]));
         fs.renameSync(temporary, inputFile);
         fs.appendFileSync(
           path.join(this.directory, "actual-build-admissions.jsonl"),
@@ -362,7 +324,6 @@ export class ColdArtifactObservation {
             cwd: scratch.cwd,
             work,
             entry,
-            guards,
           }) + "\n",
         );
         return true;
@@ -376,11 +337,6 @@ export class ColdArtifactObservation {
         ) &&
         this.inputs.some(
           (input) => input.path === admitted!.entry && input.exists,
-        ) &&
-        admitted!.guards.every((guard) =>
-          this.inputs.some(
-            (input) => input.path === guard.file && input.exists,
-          ),
         ) &&
         this.latest.some(
           (row) =>
@@ -457,17 +413,15 @@ export class ColdArtifactObservation {
   /**
    * Verify release after actual product close or serial recovery admission.
    *
-   * Both fences follow the original task's cleanup. A remaining scratch or
-   * guard is a release failure at that fence, rather than pending timed
-   * progress.
+   * Both fences follow the original task's cleanup. A remaining scratch is a
+   * release failure at that fence, rather than pending timed progress.
    */
   public async retired(admission: BuildAdmission): Promise<void> {
     const failures: unknown[] = [];
     try {
       assert.ok(
-        !fs.existsSync(admission.scratch) &&
-          admission.guards.every((guard) => !fs.existsSync(guard.file)),
-        "Original task scratch or admitted native guards were not released",
+        !fs.existsSync(admission.scratch),
+        "Original task scratch was not released",
       );
       this.unpublished(admission);
     } catch (error) {
@@ -483,13 +437,6 @@ export class ColdArtifactObservation {
             path: admission.scratch,
             exists: fs.existsSync(admission.scratch),
           },
-          guards: admission.guards.map((guard) => ({
-            ...guard,
-            exists: fs.existsSync(guard.file),
-            current: fs.existsSync(guard.file)
-              ? fs.readFileSync(guard.file, "utf8")
-              : null,
-          })),
         }) + "\n",
       );
     } catch (error) {
@@ -576,25 +523,6 @@ function traceEvents(root: string): TraceEvent[] {
       result.push(JSON.parse(line));
   }
   return result;
-}
-
-function guardRecords(root: string): ObservedGuard[] {
-  const directory = path.join(root, ".ttsc-native-retirements");
-  if (!fs.existsSync(directory)) return [];
-  return fs
-    .readdirSync(directory)
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => {
-      const file = path.join(directory, name);
-      const record = JSON.parse(
-        fs.readFileSync(file, "utf8"),
-      ) as ObservedGuard["record"];
-      assert.equal(typeof record.taskToken, "string");
-      assert.equal(typeof record.boundaryToken, "string");
-      assert.ok(record.retainedPaths.includes(root));
-      const { dev, ino, birthtimeMs } = fs.statSync(file);
-      return { file, record, identity: { dev, ino, birthtimeMs } };
-    });
 }
 
 function compilerWork(root: string): string | undefined {

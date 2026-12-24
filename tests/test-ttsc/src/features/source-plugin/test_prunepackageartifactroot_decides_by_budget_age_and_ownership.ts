@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { prunePackageArtifactRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/prunePackageArtifactRoot";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -16,9 +15,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    name, one beside another cache and one that is a link: all stay. A root
  *    counted within a day is not counted again unless a build may have added to
  *    it.
- * 4. Prune an expired root under a pending, then an unknown native owner, and
- *    after a joined one. Prune one without a heartbeat, and one whose native
- *    owner appears once the pass began: both stay. No pass leaves a record.
+ * 4. Prune an expired root without a heartbeat, and one whose Go cache a build
+ *    leased before the pass or once it began: they stay until the lease ends.
+ *    No pass leaves a record.
  *
  * @evidence contracts/testing.md#behavioral-verification Each row calls the shipped collector on real directories and checks whether the root and what a link leads to exist afterwards.
  * @evidence contracts/testing.md#independent-expectations Thirty days, sixteen GiB, 100000 entries by a smaller stand-in and six levels are written out as literals.
@@ -59,13 +58,11 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
       ...options,
     });
     assert.equal(running, 0, "the pass left its heartbeat running");
-    const records = maintenance(entry);
+    const records = path.join(entry.cache, ".ttsc-maintenance");
     if (fs.existsSync(records))
       assert.deepEqual(fs.readdirSync(records), [], "a record would block Go");
     return fs.existsSync(entry.artifacts);
   };
-  const maintenance = (entry: { cache: string }): string =>
-    path.join(entry.cache, ".ttsc-maintenance");
 
   assert.equal(survives(seed(month)), true, "idle for exactly the limit");
   assert.equal(survives(seed(month + 1)), false, "idle past the limit");
@@ -173,25 +170,6 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
     "foreign",
   );
 
-  for (const outcome of ["unknown", "joined"] as const) {
-    const owned = seed(month + 1);
-    SourceNativeRetirement.run(
-      SourceNativeRetirement.createScope(`artifact-${outcome}`),
-      () => {
-        SourceNativeRetirement.registerSharedRoot(owned.artifacts);
-        SourceNativeRetirement.begin("build");
-        assert.equal(survives(owned), true, "a pending native owner");
-        assert.equal(
-          fs.existsSync(maintenance(owned)),
-          false,
-          "a pass that cannot remove anything holds no build up",
-        );
-        SourceNativeRetirement.settle("build", outcome);
-        assert.equal(survives(owned), outcome === "unknown", outcome);
-      },
-    );
-  }
-
   const unfresh = seed(month + 1);
   assert.equal(
     survives(unfresh, { startHeartbeat: () => undefined }),
@@ -199,19 +177,26 @@ export function test_prunepackageartifactroot_decides_by_budget_age_and_ownershi
     "no heartbeat can start",
   );
   assert.equal(survives(unfresh), false, "the same root with a heartbeat");
-  const late = seed(month + 1);
+  const leased = seed(month + 1);
+  const lease = path.join(leased.cache, ".ttsc-build-leases", "build.json");
+  const claim = (): void => {
+    fs.mkdirSync(path.dirname(lease), { recursive: true });
+    fs.writeFileSync(lease, JSON.stringify({ status: "active" }));
+    fs.utimesSync(lease, now / 1_000, now / 1_000);
+  };
   assert.equal(
-    survives(late, {
+    survives(leased, {
       startHeartbeat: () => {
-        const guards = path.join(late.artifacts, ".ttsc-native-retirements");
-        fs.mkdirSync(guards);
-        fs.writeFileSync(path.join(guards, "guard.json"), "{}");
+        claim();
         return { stop: () => undefined };
       },
     }),
     true,
-    "a native owner that came while the pass began",
+    "a build that came while the pass began",
   );
+  assert.equal(survives(leased), true, "a build that was there before");
+  fs.rmSync(lease);
+  assert.equal(survives(leased), false, "the same root after the build");
 }
 
 /** Metadata of an entry this system may not be able to create. */

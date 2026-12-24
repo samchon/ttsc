@@ -6,7 +6,6 @@ import { isMainThread } from "node:worker_threads";
 
 import { ProcessIdentity } from "./ProcessIdentity";
 import { RenewedClaim } from "./RenewedClaim";
-import { SourceNativeRetirement } from "./SourceNativeRetirement";
 import { createCanonicalTempDirectory } from "./createCanonicalTempDirectory";
 
 /**
@@ -77,16 +76,15 @@ export namespace OwnedTempDirectory {
    * two days after an earlier pass found that out ({@link RenewedClaim}).
    *
    * One that is younger than ten minutes stays, because a child of the killed
-   * process may still finish its work there. So does one that a native build
-   * still protects (`SourceNativeRetirement`): only the end of that build
-   * releases it. Whatever cannot be removed is left to a later process.
+   * process may still finish its work there. Whatever cannot be removed is left
+   * to a later process.
    *
    * @param parent A physical directory.
    * @param limit The most directories one call removes.
    * @param account The account whose directories may go, `undefined` where
    *   accounts have no ids.
    * @evidence contracts/common.md#principled-implementation Within this process table only the certain absence of the owner selects a directory. For another table the unanswered suspicion of a silent owner does (`RenewedClaim.abandoned`).
-   * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner, the directory and its protection, cheapest first.
+   * @evidence contracts/common.md#clear-and-simple-design One pass checks the name, the owner and the directory, cheapest first.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts For an owner that can be asked, age only delays a removal and never decides one.
    * @evidence contracts/common.md#meaningful-documentation The prose states what stays and why.
    * @evidence contracts/portability.md#os-neutral-implementation A link, a junction and, where accounts have ids, a directory of another account are never entered.
@@ -131,7 +129,6 @@ export namespace OwnedTempDirectory {
           !stats.isDirectory() ||
           Date.now() - stats.mtimeMs < SETTLED_AGE_MS ||
           (account !== undefined && stats.uid !== account) ||
-          SourceNativeRetirement.isProtected(directory) ||
           // Last, because its first answer marks the directory.
           (remote && !RenewedClaim.abandoned(directory))
         )

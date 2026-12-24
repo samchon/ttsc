@@ -47,10 +47,6 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * lease and preserves live or unknown consumers, including after a producer has
  * completed and released its build lease.
  *
- * Pending, unknown or malformed native guards protect both payload and lock
- * history independently of owner PID or age. Older compiler versions do not
- * implement this protection and cannot safely share quarantined roots.
- *
  * Binary eviction preserves coordination roots. A v3 retired generation is
  * reclaimed only after its holder and every registered observer ended; their
  * tokens may otherwise still act on that generation. A later pass removes the
@@ -407,7 +403,6 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
   const lockDir = `${entry.dir}.lock`;
   let lease: PluginBuildLockLease | null = null;
   try {
-    // A key with a native guard is not acquired, and only its holder adds one.
     lease = acquireForRemoval(lockDir);
     if (
       lease === null ||
@@ -513,7 +508,6 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
       allObserversGone = (error as NodeJS.ErrnoException).code === "ENOENT";
     }
     if (!allObserversGone) continue;
-    if (SourceNativeRetirement.isProtected(protocolRoot)) continue;
     try {
       fs.rmSync(location, { recursive: true, force: true });
       LockHolder.drop(protocolRoot, tombstone);
@@ -563,8 +557,7 @@ function removeUnusedLockRoot(
         PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
       ),
     ).length === 0 &&
-    SourceNativeRetirement.canRelease() &&
-    !SourceNativeRetirement.isProtected(protocolRoot);
+    SourceNativeRetirement.canRelease();
   let lease: PluginBuildLockLease | null = null;
   try {
     if (!unused()) return;
@@ -586,8 +579,6 @@ function removeUnusedLockRoot(
     // Windows moves no directory with an open file in it. There the open file
     // of a build that took the key over refuses the rename.
     if (process.platform === "win32") LockHolder.drop(protocolRoot, generation);
-    // A scoped task cannot forget a root that is gone.
-    SourceNativeRetirement.forget(protocolRoot, generation);
     fs.renameSync(protocolRoot, aside);
     lease = null;
     LockHolder.drop(aside, generation);

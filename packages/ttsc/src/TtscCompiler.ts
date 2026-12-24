@@ -163,8 +163,9 @@ export class TtscCompiler {
    * instance's `cacheDir` and environment (`TTSC_CACHE_DIR` /
    * `TTSC_GO_CACHE_DIR`), defaulting to
    * `<workspaceRoot>/node_modules/.cache/ttsc`. Any resolved cache target that
-   * equals or contains the project, or names a filesystem root, is rejected
-   * before any directory is removed.
+   * equals or contains the project, names a filesystem root, or in which a
+   * process of this machine is building a plugin, is rejected before any
+   * directory is removed.
    *
    * Default runtime selection uses the runtime-root lock and conservative owner
    * records. An explicit whole-cache selector is not filtered by runtime owner

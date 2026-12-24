@@ -5,7 +5,6 @@ import path from "node:path";
 import { LockHolder } from "../../../internal/LockHolder";
 import { LockRecord } from "../../../internal/LockRecord";
 import { ProcessIdentity } from "../../../internal/ProcessIdentity";
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 import type { PluginBuildLockObservation } from "./PluginBuildLockObservation";
@@ -35,9 +34,9 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * v3 publication includes the complete owner record; old legacy builders could
  * continue after best-effort owner publication failed.
  *
- * Unknown or malformed native guards refuse same-key observations. Pending
- * guards preserve active ownership even when the Node holder is absent, so
- * bounded wait cannot turn PID or age into native reclamation authority.
+ * A Go build may outlive its holder. Besides Go's own cache, which any number
+ * of builds share, it writes only into its own temporary folder and the output
+ * files it was started with, so it cannot touch what a successor builds.
  *
  * @param lockDir The legacy path of the lock.
  * @param observeOutput Whether to report the size of the build's diagnostics.
@@ -50,7 +49,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe observer registration, token retention, both abandonment proofs and inconclusive owner metadata before the tags; private comments explain generation races and legacy record compatibility.
  * @evidence contracts/portability.md#os-neutral-implementation Node filesystem and path APIs carry native access, while the shared process identity distinguishes absent processes from permission failure or another process table.
- * @evidence contracts/performance.md#efficient-algorithms Each observation scans native guards before direct generation paths; it does not scan generation directories; costs include native path resolution and protocol/generation/owner/fence JSON bytes, hostname checks and optional liveness probes. Publication adds candidate writes/rename/recursive cleanup. Failed v3 registration or changing legacy capture can re-enter the synchronous loop, which has no attempt or elapsed-time bound here.
+ * @evidence contracts/performance.md#efficient-algorithms Each observation reads direct generation paths and does not scan generation directories; costs include native path resolution and protocol/generation/owner/fence JSON bytes, hostname checks and optional liveness probes. Publication adds candidate writes/rename/recursive cleanup. Failed v3 registration or changing legacy capture can re-enter the synchronous loop, which has no attempt or elapsed-time bound here.
  * @evidence contracts/performance.md#reuse-equivalent-work A module's nonce shares one observer registration across polls of the same generation; liveness and current identity remain freshly observed because they can change between requests.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Candidate records have finally cleanup that can fail, including after publication. Published records remain under the cooperating collector policy until observer absence is proven; distinct generations observed by live/unknown processes have no count or age bound here. Continued pathname churn may retain this synchronous observation without a deadline; it starts no asynchronous task.
  */
@@ -63,7 +62,6 @@ export function inspectPluginBuildLock(
 ): PluginBuildLockObservation {
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
-  SourceNativeRetirement.assertAvailable(protocolDir);
   for (;;) {
     if (PluginBuildLockProtocol.isPluginBuildLockProtocolV3(protocolDir)) {
       const current = inspectV3PluginBuildLock(
@@ -144,23 +142,12 @@ function inspectV3PluginBuildLock(
   if (look(generationDir) !== generation) {
     return { state: "released" };
   }
-  /** Hand out the fence unless a native guard still protects the key. */
-  const abandon = (
-    label: string,
-    reason: string,
-  ): PluginBuildLockObservation =>
-    SourceNativeRetirement.isProtected(lockDir)
-      ? {
-          state: "active",
-          owner: `${label} with native retirement pending`,
-          fence,
-        }
-      : { state: "abandoned", reason, fence };
   if (lost)
-    return abandon(
-      "a crashed machine's process",
-      "a machine crash emptied its record",
-    );
+    return {
+      state: "abandoned",
+      reason: "a machine crash emptied its record",
+      fence,
+    };
   if (owner !== null) {
     const label = PluginBuildLockOwner.describe(owner);
     if (owner.generation !== generation) {
@@ -187,7 +174,7 @@ function inspectV3PluginBuildLock(
       // The holder may have released since the look above. Its generation leaves
       // before its file is closed (`LockHolder.drop`), so this look decides.
       if (look(generationDir) !== generation) return { state: "released" };
-      return abandon(label, `${label} ${ended}`);
+      return { state: "abandoned", reason: `${label} ${ended}`, fence };
     }
     return {
       state: "active",

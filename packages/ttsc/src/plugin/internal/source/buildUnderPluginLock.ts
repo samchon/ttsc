@@ -3,7 +3,6 @@ import path from "node:path";
 
 import { LockHolder } from "../../../internal/LockHolder";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { PluginBinaryUse } from "./PluginBinaryUse";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
@@ -91,17 +90,12 @@ export function buildUnderPluginLock(props: {
   const wait = props.wait ?? waitForPluginBinary;
   const write = props.write ?? ((text) => void process.stderr.write(text));
   const lockDir = `${cacheDir}.lock`;
-  const retirementRoot =
+  const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   const idle = { lastProgressAt: performance.now() };
   for (;;) {
     OwnedSynchronousProcess.checkpoint();
-    SourceNativeRetirement.assertAvailable(retirementRoot);
-    if (
-      !SourceNativeRetirement.isProtected(retirementRoot) &&
-      fs.existsSync(binaryPath) &&
-      PluginBinaryUse.holds(cacheDir)
-    ) {
+    if (fs.existsSync(binaryPath) && PluginBinaryUse.holds(cacheDir)) {
       props.validateAdoption();
       OwnedSynchronousProcess.checkpoint();
       props.touch();
@@ -113,8 +107,7 @@ export function buildUnderPluginLock(props: {
     if (remaining <= 0) {
       throw new Error(
         `ttsc: timed out waiting for ${lockInfo.label} "${lockInfo.pluginName}" ` +
-          `at ${lockDir}; no active generation was retired` +
-          (SourceNativeRetirement.describeProtection(retirementRoot) ?? ""),
+          `at ${lockDir}; no active generation was retired`,
       );
     }
     // Registration must serialize with the public collector even when its
@@ -168,10 +161,10 @@ export function buildUnderPluginLock(props: {
             return binaryPath;
           }
           // A build blocks this thread for minutes.
-          LockHolder.sustain(retirementRoot, held.generation);
+          LockHolder.sustain(protocolDir, held.generation);
           const binary = props.build(
             path.join(
-              retirementRoot,
+              protocolDir,
               PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CURRENT_DIR,
               PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_CAPTURE_DIR,
             ),

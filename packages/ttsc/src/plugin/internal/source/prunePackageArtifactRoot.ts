@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { CachePrunePolicy } from "./CachePrunePolicy";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -11,10 +10,9 @@ import { isCacheCollectionDue } from "./isCacheCollectionDue";
  * Reclaim a default-owned package artifact population after size or idle age.
  *
  * The entire base and overlay share an eviction generation. A Go-cache
- * maintenance intent excludes cooperating builders while the native guard
- * reader retains unknown process-tree outcomes. Explicit cache roots are never
- * passed here. Metadata accounting is bounded and cannot establish a hard disk
- * ceiling while another process writes or a protected generation remains.
+ * maintenance intent excludes cooperating builders. Explicit cache roots are
+ * never passed here. Metadata accounting is bounded and cannot establish a hard
+ * disk ceiling while another process writes.
  *
  * Counting stops at the entry limit, and a population that large is reclaimed
  * like one over the size limit; refusing it would exempt the largest roots from
@@ -28,9 +26,9 @@ import { isCacheCollectionDue } from "./isCacheCollectionDue";
  * @param options.maxEntries Entries a kept population may have.
  * @param options.startHeartbeat Starts what keeps the maintenance record fresh,
  *   or returns `undefined` where nothing can.
- * @evidence contracts/common.md#principled-implementation The same maintenance and native-guard gates used by the owning Go cache precede deletion of the sibling artifact population.
+ * @evidence contracts/common.md#principled-implementation The maintenance gate of the owning Go cache precedes deletion of the sibling artifact population.
  * @evidence contracts/common.md#clear-and-simple-design One idle/size decision reclaims a complete base-and-overlay generation, leaving future builds to prepare a fresh root.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and unresolved native owners refuse reclamation rather than being silently ignored.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown files, aliases and live leases refuse reclamation rather than being silently ignored.
  * @evidence contracts/common.md#meaningful-documentation The comment states whole-generation eviction and its concurrency and accounting limits.
  * @evidence contracts/portability.md#os-neutral-implementation Native path, directory and metadata APIs inspect ordinary entries on Windows and POSIX.
  * @evidence contracts/performance.md#efficient-algorithms A root counted within a day costs one marker read unless a build added to it. Otherwise a bounded metadata walk visits at most 100000 entries and six directory levels; it reads no body bytes.
@@ -74,7 +72,6 @@ export function prunePackageArtifactRoot(
     // A link is no directory here, whatever it points at.
     if (!fs.lstatSync(artifactRoot).isDirectory()) return;
     const physical = fs.realpathSync.native(artifactRoot);
-    if (SourceNativeRetirement.isProtected(physical)) return;
 
     intent = GoBuildCacheCoordination.createGoBuildCacheCoordinationRecord(
       cacheRoot,
@@ -88,8 +85,7 @@ export function prunePackageArtifactRoot(
         cacheRoot,
         GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,
         now,
-      ).length !== 0 ||
-      SourceNativeRetirement.isProtected(physical)
+      ).length !== 0
     )
       return;
 
