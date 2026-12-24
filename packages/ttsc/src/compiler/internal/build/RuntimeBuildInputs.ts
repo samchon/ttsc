@@ -481,6 +481,9 @@ export namespace RuntimeBuildInputs {
         // temporary-volume reference now, before the compile runs, so parked
         // and post-compile proofs compare against pre-compile stamps.
         PluginContentIdentities.ensureTemporaryReference(identities);
+        const absent = CompilerTraceObservations.absentManifests(
+          execution.project.configPaths,
+        );
         return (output, status) => {
           if (status !== 0) return;
           tracedOutput = output;
@@ -489,6 +492,7 @@ export namespace RuntimeBuildInputs {
             output,
             execution.project.configPaths,
             identities.references,
+            absent,
           );
         };
       }

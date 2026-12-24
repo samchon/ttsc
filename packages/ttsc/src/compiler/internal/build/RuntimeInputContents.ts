@@ -185,7 +185,8 @@ export namespace RuntimeInputContents {
    *   per store under the same proof rules, so the next project reads none of
    *   them again (samchon/ttsc#2205).
    * @param inPlace What {@link foldersInPlace} answered when the compile ended,
-   *   for {@link Session.settlePaths}.
+   *   for {@link Session.settlePaths}. An absent input it names is refused with
+   *   {@link UnsettledInput}, since the compile may have read it.
    * @evidence contracts/common.md#principled-implementation A non-link entry's physical path is its directory's physical path plus its own name, so one resolution per directory states what a resolution per file stated; link entries keep their own resolution. A read is bracketed by equal metadata and physical observations, and a row is recorded only when both were separable.
    * @evidence contracts/common.md#clear-and-simple-design Record reading, per-path witnessing and publication are the session's three steps; the identity store keeps location, version and collection.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
@@ -276,6 +277,12 @@ export namespace RuntimeInputContents {
     const witness = (file: string): Row => {
       const before = stat(file);
       if (before === null) {
+        // The compile may have read what left since.
+        if (stamped !== false && inPlace?.has(file) === true)
+          throw new UnsettledInput(
+            `Input left after the reference: ${file}`,
+            false,
+          );
         signatures.set(file, null);
         return [file, null, null];
       }
@@ -425,20 +432,28 @@ export namespace RuntimeInputContents {
    * A file that is gone, or a folder on the way that cannot be read, is left
    * out.
    *
+   * The answer also names each unreported file the compile may have read. That
+   * is one standing there, or one absent from a folder whose entries moved
+   * since the references. The program may delete it before the hashing, which
+   * would then record that the compile found nothing.
+   *
    * @param files Absolute paths of files the compile read.
    * @param references The clock references minted before the compile.
+   * @param unreported Files the compile reads without saying so, and which of
+   *   them were absent before it.
    * @evidence contracts/common.md#principled-implementation The same order rule judges each folder at the one instant that separates the compile from the program; device and inode name the folder afterwards.
    * @evidence contracts/common.md#clear-and-simple-design It walks and judges with the steps settlePaths uses, and returns a plain map.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A link is never listed, because pointing it elsewhere after the compile makes the later reads read other files. A folder that moved during the compile is not listed either.
    * @evidence contracts/common.md#meaningful-documentation The prose states when to ask, why, and what is left out.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat and bigint identities; stamps are compared per device.
-   * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct folder above the files.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct folder above the files, one per unreported file, and one more for the folder of an absent one.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each compile ends at its own instant.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map, one short row per folder, until the build is recorded.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map, one short row per folder and file, until the build is recorded.
    */
   export function foldersInPlace(
     files: Iterable<string>,
     references: ReadonlyMap<bigint, bigint>,
+    unreported?: { files: Iterable<string>; absent: ReadonlySet<string> },
   ): Map<string, string> {
     const folders = new Map<string, string>();
     const walked = new Set<string>();
@@ -452,7 +467,42 @@ export namespace RuntimeInputContents {
       } catch {
         // The later reading refuses what it cannot reach.
       }
+    for (const file of unreported?.files ?? [])
+      if (!isAbsent(file)) folders.set(file, UNREPORTED);
+      else if (!unreported!.absent.has(file)) {
+        const folder = path.dirname(file);
+        try {
+          const { dev, mtimeNs } = fs.statSync(folder, { bigint: true });
+          if (mtimeNs >= mintedFor(references, dev))
+            folders.set(file, UNREPORTED);
+        } catch {
+          folders.set(file, UNREPORTED);
+        }
+      }
     return folders;
+  }
+
+  /**
+   * Whether nothing stands at `file`. A path that cannot be asked about is not
+   * known to be absent.
+   *
+   * @param file Absolute path.
+   * @evidence contracts/common.md#principled-implementation It is the absence rule a session's own witness follows.
+   * @evidence contracts/common.md#clear-and-simple-design One request and one error test.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only native missing-path errors mean absence; existsSync would hide every other failure as one.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the answer for a failed request.
+   * @evidence contracts/portability.md#os-neutral-implementation Native stat follows a link, so one that leads nowhere is absent, as it is to the compiler.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata request.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is that of its instant.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function isAbsent(file: string): boolean {
+    try {
+      fs.statSync(file);
+      return false;
+    } catch (error) {
+      return missing(error);
+    }
   }
 
   /**
@@ -572,9 +622,7 @@ export namespace RuntimeInputContents {
     location: string,
     entry: fs.BigIntStats,
   ): boolean {
-    const minted =
-      references.get(entry.dev) ??
-      [...references.values()].reduce((a, b) => (a < b ? a : b));
+    const minted = mintedFor(references, entry.dev);
     if (entry.isSymbolicLink())
       return entry.mtimeNs >= minted || entry.ctimeNs >= minted;
     return (
@@ -583,6 +631,20 @@ export namespace RuntimeInputContents {
         fs.statSync(path.dirname(location), { bigint: true }).mtimeNs >= minted)
     );
   }
+
+  /** The device's clock reference, or the earliest one where it has none. */
+  function mintedFor(
+    references: ReadonlyMap<bigint, bigint>,
+    device: bigint,
+  ): bigint {
+    return (
+      references.get(device) ??
+      [...references.values()].reduce((a, b) => (a < b ? a : b))
+    );
+  }
+
+  /** Marks a file the compile may have read; no folder's identity equals it. */
+  const UNREPORTED = "unreported";
 
   /** The folder itself, wherever it lies; a link has none that counts. */
   function identity(entry: fs.BigIntStats): string | null {

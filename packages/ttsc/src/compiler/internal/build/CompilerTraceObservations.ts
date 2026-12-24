@@ -47,7 +47,9 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   reads are hashed (`packageManifestProjection`), so an edit to any other
  *   member, such as `scripts`, is not a changed answer. A `package.json` the
  *   Program itself lists, imported as a JSON module, is checked and emitted
- *   whole, so it gets no projection and any edit to it is a changed answer.
+ *   whole, so it gets no projection and any edit to it is a changed answer. No
+ *   trace line tells that a manifest was read, so one that may have left since
+ *   the compile began leaves nothing recorded ({@link absentManifests}).
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
@@ -248,22 +250,16 @@ export namespace CompilerTraceObservations {
       ),
     ]);
     // Module format comes from the nearest package.json of each file.
-    const scopes = new Set<string>();
-    for (const file of listed)
-      for (let directory = path.dirname(file); !scopes.has(directory); ) {
-        scopes.add(directory);
-        read.add(path.join(directory, "package.json"));
-        const parent = path.dirname(directory);
-        if (parent === directory) break;
-        directory = parent;
-      }
+    for (const manifest of scopeManifests(listed)) read.add(manifest);
     // Automatic type inclusion lists each type root and reads the manifest of
     // every package there, which can withdraw it.
+    const typed = new Set<string>();
     for (const root of project.typeRoots) {
       list(root, undefined, at, props.contents, undefined);
       for (const name of at(root).accessibleEntries?.directories ?? [])
-        read.add(path.join(root, name, "package.json"));
+        typed.add(path.join(root, name, "package.json"));
     }
+    for (const manifest of typed) read.add(manifest);
     const members = new Set(listed);
     const population = [...read];
     for (let start = 0; start < population.length; start += 256) {
@@ -272,8 +268,14 @@ export namespace CompilerTraceObservations {
         population.slice(start, start + 256),
       )) {
         if (hash === null) {
-          // Only a listed file must exist; a scope candidate may be absent.
-          if (members.has(file)) return undefined;
+          // What the compiler listed or found was there when it read it. Only
+          // a candidate it never named may have been absent all along.
+          if (members.has(file) || observations[file]?.fileExists === true)
+            return undefined;
+          // The manifest of a type package is read without a word, so its
+          // folder must show that it did not leave since.
+          if (typed.has(file))
+            props.contents.settleDirectory(path.dirname(file));
           at(file).fileExists = false;
           continue;
         }
@@ -349,19 +351,47 @@ export namespace CompilerTraceObservations {
   }
 
   /**
+   * The manifests above the project's configs that are absent now. Ask before
+   * the compile, for {@link foldersInPlace}: another process that adds an entry
+   * beside or above the project then hides no manifest.
+   *
+   * @param configPaths The project's config chain.
+   * @evidence contracts/common.md#principled-implementation Absence seen before the compile is the only answer that a later entry in the same folder cannot blur.
+   * @evidence contracts/common.md#clear-and-simple-design It returns the paths, and foldersInPlace alone judges them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A manifest that cannot be asked about counts as unknown, which only costs reuse.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to ask and for whom.
+   * @evidence contracts/portability.md#os-neutral-implementation Paths are resolved and climbed with node:path, and only the native missing-path errors mean absence.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata request per folder above the configs, a handful in a project.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each compile begins at its own instant.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller holds the short set until its compile ends.
+   */
+  export function absentManifests(
+    configPaths: readonly string[],
+  ): ReadonlySet<string> {
+    return new Set(
+      [...scopeManifests(configPaths)].filter((manifest) =>
+        RuntimeInputContents.isAbsent(manifest),
+      ),
+    );
+  }
+
+  /**
    * The folders above everything `output` says the compile read that were in
-   * their place when it ended (`RuntimeInputContents.foldersInPlace`).
+   * their place when it ended (`RuntimeInputContents.foldersInPlace`). The
+   * manifests that decide a module format stand beside them, because the
+   * compiler reads those without a trace line.
    *
    * @param output Standard output of a run that listed its files and traced its
    *   resolution.
    * @param configPaths The project's config chain.
    * @param references The clock references minted before that run.
+   * @param absent What {@link absentManifests} answered before that run.
    * @evidence contracts/common.md#principled-implementation The files come from the lines {@link observe} takes its population from, so the folders are those the later reading walks.
    * @evidence contracts/common.md#clear-and-simple-design The owner of the trace's grammar names the files; the content session judges their folders.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A folder missing here is judged by the clock alone, which only costs reuse.
    * @evidence contracts/common.md#meaningful-documentation The prose names the question's owner and each parameter's origin.
    * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve.
-   * @evidence contracts/performance.md#efficient-algorithms One pattern pass over the output and one metadata request per distinct folder.
+   * @evidence contracts/performance.md#efficient-algorithms One pattern pass over the output and two metadata requests per distinct folder, for itself and its manifest.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each compile ends at its own instant.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The map transfers to the caller; one path per folder is kept while it is made.
    */
@@ -369,6 +399,7 @@ export namespace CompilerTraceObservations {
     output: string,
     configPaths: readonly string[],
     references: ReadonlyMap<bigint, bigint>,
+    absent: ReadonlySet<string>,
   ): Map<string, string> {
     // One file stands for its folder.
     const files = new Map<string, string>();
@@ -381,7 +412,24 @@ export namespace CompilerTraceObservations {
       /^[^\S\n]*(?:Found 'package\.json' at '(.+)'\.|((?:[a-z]:)?[\\/].*\.(?:[cm]?[jt]sx?|json)))[^\S\n]*$/gim,
     ))
       add((manifest ?? listed)!);
-    return RuntimeInputContents.foldersInPlace(files.values(), references);
+    return RuntimeInputContents.foldersInPlace(files.values(), references, {
+      files: scopeManifests(files.values()),
+      absent,
+    });
+  }
+
+  /** The `package.json` of every folder on the way to `files`, there or not. */
+  function* scopeManifests(files: Iterable<string>): Generator<string> {
+    const scopes = new Set<string>();
+    for (const file of files)
+      for (
+        let directory = path.dirname(path.resolve(file));
+        !scopes.has(directory);
+        directory = path.dirname(directory)
+      ) {
+        scopes.add(directory);
+        yield path.join(directory, "package.json");
+      }
   }
 
   /**
