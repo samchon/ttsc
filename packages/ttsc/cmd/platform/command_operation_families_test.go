@@ -45,9 +45,6 @@ func TestPlatformCommandOperationFamilies(t *testing.T) {
 // Testing: distinguishing-cases An argument list that still names the command fails with status two, as the missing arguments do.
 // Testing: Execution ownership: The aggregate registers this case and calls actual private run. No request arrives, so nothing is compiled and no process starts.
 func scenarioTestCommandForwardsCompileServe(t *testing.T) {
-  previous := stdin
-  defer func() { stdin = previous }()
-  stdin = strings.NewReader("")
   executable := filepath.Join(t.TempDir(), "tsc")
   code, stdout, stderr := capturePlatformCommand(t, "__compile-serve", executable, "7.1.2", "commit", "-p")
   if code != 0 || stdout != "" || stderr != "" {
@@ -73,9 +70,6 @@ func scenarioTestCommandForwardsCompileServe(t *testing.T) {
 // Testing: distinguishing-cases An argument list that still names the command is refused with status two and leaves no record.
 // Testing: Execution ownership: The aggregate registers this case and calls actual private run. No command arrives, so no process starts.
 func scenarioTestCommandForwardsSourceProcess(t *testing.T) {
-  previous := stdin
-  defer func() { stdin = previous }()
-  stdin = strings.NewReader("")
   file := filepath.Join(t.TempDir(), "result.json")
   code, stdout, stderr := capturePlatformCommand(t, "__source-process", "--result", file)
   if code != 0 || stdout != "" || stderr != "" {
@@ -232,20 +226,16 @@ func scenarioTestCommandRejectsUnknown(t *testing.T) {
 
 // capturePlatformCommand observes actual dispatch with invocation-local stream buffers.
 //
-// Package writer seams are restored by defer on ordinary return and testing
-// failure. All scenarios are sequential; no case uses t.Parallel. Buffers retain
-// full bytes and do not substitute empty stderr for successful status.
+// The input of the command has ended. Buffers retain full bytes and do not
+// substitute empty stderr for successful status.
 //
 // Common: Principled implementation: The actual run dispatcher writes into separate byte buffers; its returned status is preserved unchanged.
-// Common: Clear and simple design: This helper owns only stream capture and seam restoration, leaving argv and all dispatch decisions with run.
-// Common: Prohibited implementation shortcuts: Existing package-owned writer seams are used without foreign mutation, production test branches, cached outcomes or retries.
-// Common: Meaningful documentation: Native paragraphs state full-byte capture, deferred restoration and the sequential execution requirement.
+// Common: Clear and simple design: This helper owns only stream capture, leaving argv and all dispatch decisions with run.
+// Common: Prohibited implementation shortcuts: The command receives its streams as main passes them, without shared state, production test branches, cached outcomes or retries.
+// Common: Meaningful documentation: Native paragraphs state the ended input and full-byte capture.
 func capturePlatformCommand(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
-  previousOut, previousErr := stdout, stderr
-  defer func() { stdout, stderr = previousOut, previousErr }()
   var output, errors bytes.Buffer
-  stdout, stderr = &output, &errors
-  code := run(args)
+  code := command{stdin: strings.NewReader(""), stdout: &output, stderr: &errors}.run(args)
   return code, output.String(), errors.String()
 }
