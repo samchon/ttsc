@@ -34,7 +34,6 @@ const targets = [
   path.join(ttscRoot, "utility/flags_gen.go"),
   path.join(repoRoot, "packages/lint/linthost/flags_gen.go"),
   path.join(repoRoot, "website/src/content/docs/ttsc/flags.mdx"),
-  path.join(ttscRoot, "src/flags/COMPILER_OPTION_KINDS.ts"),
   path.join(ttscRoot, "src/flags/COMPILER_OPTIONS.ts"),
   path.join(ttscRoot, "src/flags/COMPILER_ENUM_WHITESPACE.ts"),
   path.join(ttscRoot, "src/flags/COMPILER_OPTION_ASCII_FOLDS.ts"),
