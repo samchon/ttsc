@@ -139,11 +139,10 @@ export class TtscBenchmarkPerformanceRelease {
       record: TtscBenchmarkPerformanceRelease.Recorder,
       observed: boolean,
     ) => Promise<void>,
+    memoryTurns: number = this.lane === "launch" || this.lane === "lint"
+      ? this.turns
+      : TtscBenchmarkPerformanceRelease.MEMORY_TURNS,
   ): Promise<void> {
-    const memoryTurns: number =
-      this.lane === "launch" || this.lane === "lint"
-        ? this.turns
-        : TtscBenchmarkPerformanceRelease.MEMORY_TURNS;
     for (const observed of [false, true]) {
       const first: number = observed ? 0 : -1;
       const count: number = observed ? memoryTurns : this.turns;
