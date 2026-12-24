@@ -491,6 +491,9 @@ export class WatchTopology {
   /** What the last build reported, for the question to the compiler. */
   private unresolvedReport = "";
 
+  /** When the build that reported the members last began. */
+  private reportStartedAt: number | undefined;
+
   /** The packages the installed members can look for. */
   private readonly installedNames = new InstalledNames();
 
@@ -635,6 +638,7 @@ export class WatchTopology {
         // A host that holds the Program knows it without a second compiler
         // beside it (samchon/ttsc#2895).
         const report = this.unresolvedReport;
+        const startedAt = this.reportStartedAt;
         const held = await this.callbacks.onUnresolvedLookups?.();
         if (held !== undefined)
           return {
@@ -643,7 +647,11 @@ export class WatchTopology {
           };
         // Read before the listing runs, as near to the build as it can be.
         const reported = reportedLookups(report);
-        const listed = await locateUnresolvedImports(project, selected.options);
+        const listed = await locateUnresolvedImports(
+          project,
+          selected.options,
+          startedAt === undefined ? undefined : { report, startedAt },
+        );
         return {
           files: [
             ...listed.files,
@@ -1475,6 +1483,7 @@ export class WatchTopology {
     // Acknowledging it would overwrite edits still queued on their watcher.
     // Classify only the members edited during the read below (#2118).
     const reportSince = listings.values().next().value?.since;
+    if (built) this.reportStartedAt = report.startedAt ?? reportSince;
     const initialMembership =
       !referencedMoved &&
       !selectionChanged &&
