@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { readProjectConfig } from "../../../../../packages/ttsc/src/compiler/internal/project/readProjectConfig";
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
+import { DirectoryReadings } from "../../../../../packages/ttsc/src/launcher/internal/watch/DirectoryReadings";
 import { IncludedDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/IncludedDirectories";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
@@ -15,8 +16,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * Verifies the first report of a project looks at each source directory once,
  * and that a look before the walk of the `include` patterns hides nothing.
  *
- * The links of the members, the walk of the patterns and the wait for their
- * bases each asked for the same directories again.
+ * The case probe, the links of the members, the walk of the patterns and the
+ * watch for nearer packages each asked for the same directories again.
  *
  * 1. Report the members of a project with nested, linked and empty directories:
  *    each directory is listed once, and the whole refresh keeps the
@@ -24,7 +25,7 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  * 2. Walk the patterns over a listing that is older than a directory in it: the
  *    next question finds that directory.
  *
- * @evidence contracts/testing.md#behavioral-verification The production topology and walk read a real project; the listings are counted at the topology's own reader, and its observations where it begins them.
+ * @evidence contracts/testing.md#behavioral-verification The production topology and walk read a real project; the topology's reader, its case probe's reader and its observations are counted where it takes them.
  * @evidence contracts/testing.md#independent-expectations The authored tree fixes the directories, and one look at each is the requirement.
  * @evidence contracts/testing.md#distinguishing-cases Directories with members, one without and one behind a link; a directory created after the listing against those in it.
  * @evidence contracts/testing.md#execution-ownership In-process owners over a test-owned folder with recorded subscriptions; no compiler or native watcher starts.
@@ -57,7 +58,10 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
   await waitPastFileTimeSlack(root);
 
   // 1.
-  const listed: string[] = [];
+  const asked = new Map<string, number>();
+  const count = (location: string): void => {
+    asked.set(name(location), (asked.get(name(location)) ?? 0) + 1);
+  };
   let observations = 0;
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -73,13 +77,20 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
     recorder.openDirectoryWatch,
     recorder.openFileWatch,
     ((location: string, options: { withFileTypes: true }) => {
-      listed.push(name(location));
+      count(location);
       return fs.readdirSync(location, options);
     }) as typeof fs.readdirSync,
     () => assert.fail("the build's report names the members"),
-    () => {
+    (options) => {
       ++observations;
-      return createCaseSensitivityObservations();
+      return createCaseSensitivityObservations({
+        // A probe with a reader of its own looks beside the topology's.
+        readdir: (location) => {
+          count(location);
+          return fs.readdirSync(location);
+        },
+        ...options,
+      });
     },
     undefined,
     async () => assert.fail("nothing lists the compiler's inputs"),
@@ -89,17 +100,23 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
   try {
     topology.refresh(false, undefined, "reportFollows");
     await topology.whenIdle();
-    listed.length = 0;
     observations = 0;
+    asked.clear();
     const startedAt = Date.now();
     topology.refresh(true, members, undefined, startedAt, startedAt);
-    assert.deepEqual(listed.sort(), [
+    assert.deepEqual(
+      [...asked].filter(([, count]) => count !== 1),
+      [],
+      "no directory is listed again",
+    );
+    for (const directory of [
       "app/src",
       "app/src/a",
       "app/src/a/b",
       "app/src/empty",
       "app/src/linked",
-    ]);
+    ])
+      assert.ok(asked.has(directory), directory);
     assert.equal(observations, 1, "the refresh begins one set");
     await topology.whenIdle();
   } finally {
@@ -107,27 +124,25 @@ export async function test_watch_topology_looks_at_a_reported_directory_once(): 
   }
 
   // 2.
-  const since = Date.now();
-  const late = at("app", "src", "late");
-  fs.mkdirSync(late);
-  await waitPastFileTimeSlack(root);
+  const readings = new DirectoryReadings();
   const roots = new IncludedDirectories(
     [readProjectConfig({ cwd: at("app"), tsconfig })],
     () => false,
-    {
-      readdir: (directory) =>
-        fs
-          .readdirSync(directory, { withFileTypes: true })
-          .filter((entry) => entry.name !== "late"),
-      since,
-    },
+    readings,
   );
-  const answers = [roots.next(), roots.next(), roots.next()].map((found) =>
-    found.map(({ directory }) => name(directory)).sort(),
-  );
-  assert.deepEqual(answers, [
-    ["app/src", "app/src/a", "app/src/a/b", "app/src/empty", "app/src/linked"],
-    ["app/src/late"],
-    [],
+  const next = (): string[] =>
+    roots
+      .next(readings)
+      .map(({ directory }) => name(directory))
+      .sort();
+  assert.deepEqual(next(), [
+    "app/src",
+    "app/src/a",
+    "app/src/a/b",
+    "app/src/empty",
+    "app/src/linked",
   ]);
+  fs.mkdirSync(at("app", "src", "late"));
+  assert.deepEqual(next(), ["app/src/late"]);
+  assert.deepEqual(next(), []);
 }

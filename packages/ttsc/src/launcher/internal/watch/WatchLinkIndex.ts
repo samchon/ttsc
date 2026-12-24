@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { UNSETTLED_NAME } from "./DirectoryReadings";
+
 /**
  * Which entries of the watched directories are links.
  *
@@ -66,10 +68,10 @@ export class WatchLinkIndex {
    * @evidence contracts/performance.md#reuse-equivalent-work Each parent is listed once and each marked entry confirmed once.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retention belongs to `retain`.
    */
-  public has(location: string): boolean {
+  public has(location: string, key: string = this.keyOf(location)): boolean {
     const parent = path.dirname(location);
     if (parent === location) return false;
-    const parentKey = this.keyOf(parent);
+    const parentKey = path.dirname(key);
     let entries = this.parents.get(parentKey);
     if (entries === undefined) {
       entries = new Map();
@@ -84,7 +86,6 @@ export class WatchLinkIndex {
     }
     const settled = !UNSETTLED_NAME.test(path.basename(location));
     if (settled && entries.size === 0) return false;
-    const key = this.keyOf(location);
     if (settled && !entries.has(key)) return false;
     let link = entries.get(key);
     if (link === undefined) entries.set(key, (link = this.isLink(location)));
@@ -118,6 +119,22 @@ export class WatchLinkIndex {
     if (!this.named.has(location))
       this.named.set(location, entries.has(key) ? entries.get(key) : false);
     entries.set(key, undefined);
+  }
+
+  /**
+   * Forget the entries of one directory, which hold others now.
+   *
+   * @evidence contracts/common.md#principled-implementation The next question lists the directory again, and `settle` tells that any answer may have moved.
+   * @evidence contracts/common.md#clear-and-simple-design One deletion.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer of the former listing survives.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when the caller asks for it.
+   * @evidence contracts/portability.md#os-neutral-implementation The caller's key names the directory.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every other listing stays.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The former listing is released.
+   */
+  public relist(directory: string): void {
+    if (this.parents.delete(this.keyOf(directory))) this.forgotten = true;
   }
 
   /**
@@ -187,12 +204,6 @@ export class WatchLinkIndex {
       if (!wanted.has(parent)) this.parents.delete(parent);
   }
 }
-
-/**
- * A name a listing can spell differently: one with a character past `}`, which
- * covers every non-ASCII letter and the tilde of a Windows short name.
- */
-const UNSETTLED_NAME = /[^ -}]/;
 
 function isSymbolicLink(location: string): boolean {
   try {

@@ -252,7 +252,12 @@ export class PlaceWatch<
       for (;;) {
         let present = exists.get(directory);
         if (present === undefined)
-          exists.set(directory, (present = WatchPaths.isDirectory(directory)));
+          exists.set(
+            directory,
+            (present =
+              this.owner.stands?.(directory) === true ||
+              WatchPaths.isDirectory(directory)),
+          );
         if (present || path.dirname(directory) === directory) break;
         step = directory;
         directory = path.dirname(directory);
@@ -316,6 +321,8 @@ type Owner<Place> = {
   /** Places moved; those returned are waited at further. */
   onMoved: (places: readonly Place[]) => readonly Place[];
   openDirectoryWatch: typeof watchDirectory;
+  /** Whether a directory is known to stand, without asking the filesystem. */
+  stands?: (directory: string) => boolean;
 };
 
 /** Fold a name as the loosest filesystem does. */

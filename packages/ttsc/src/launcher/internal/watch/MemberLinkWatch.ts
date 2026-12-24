@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import type { DirectoryReadings } from "./DirectoryReadings";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { directoryIdentity } from "./directoryIdentity";
@@ -72,6 +73,8 @@ export class MemberLinkWatch {
   /** The names of the packages the members belong to. */
   private names: ReadonlySet<string> = new Set();
   private readonly places: PlaceWatch<Link>;
+  /** What the topology's registration read, while `follow` runs. */
+  private readings: DirectoryReadings | undefined;
   /** Whether a link moved since the members were handed over. */
   private stale = false;
 
@@ -92,6 +95,8 @@ export class MemberLinkWatch {
       hears: topology.hears,
       moved: (place) => {
         if (place.entries === true) return this.gains(place.path);
+        if (place.target === "" && this.entryAt(place.path) === null)
+          return false;
         // Nearly every directory of sources has a place where nothing stands.
         // Resolving one fails, which costs far more than its missing metadata.
         if (
@@ -146,6 +151,7 @@ export class MemberLinkWatch {
         return next;
       },
       openDirectoryWatch: topology.openDirectoryWatch,
+      stands: (directory) => this.readings?.stands(directory) === true,
     });
   }
 
@@ -160,6 +166,8 @@ export class MemberLinkWatch {
    * @param files The members' paths. The same map stands for the same members.
    * @param since When the build that reported them began. A link nothing heard
    *   that changed after it may have led that build elsewhere.
+   * @param readings What the topology read of the directories it hears. One it
+   *   settled answers without another look.
    * @evidence contracts/common.md#principled-implementation The links are found from the members' own directories, and every one is compared again once its watch is open.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the directories yields the places; `PlaceWatch` does the rest.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A link newer than the build is reported instead of being taken for the one it read.
@@ -169,7 +177,23 @@ export class MemberLinkWatch {
    * @evidence contracts/performance.md#reuse-equivalent-work Equal directories return at once unless a link moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only the holders visited now are kept.
    */
-  public follow(files: ReadonlyMap<string, string>, since?: number): void {
+  public follow(
+    files: ReadonlyMap<string, string>,
+    since?: number,
+    readings?: DirectoryReadings,
+  ): void {
+    this.readings = readings;
+    try {
+      this.followMembers(files, since);
+    } finally {
+      this.readings = undefined;
+    }
+  }
+
+  private followMembers(
+    files: ReadonlyMap<string, string>,
+    since: number | undefined,
+  ): void {
     const members =
       files === this.files
         ? this.members
@@ -215,10 +239,11 @@ export class MemberLinkWatch {
     const passed = new Map<string, string>();
     const walked = new Set<string>();
     for (const directory of directories) {
-      addLinks(directory, links, visited);
+      this.addLinks(directory, links, visited);
       if (path.basename(directory) === "node_modules") continue;
       const holders = [path.join(directory, "node_modules")];
       for (const location of holders) {
+        if (this.entryAt(location) === null) continue;
         const holder = readHolder(
           location,
           last.get(location),
@@ -227,17 +252,17 @@ export class MemberLinkWatch {
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         holders.push(...holder.scopes);
-        if (isLink(location) && directories.has(targetOf(location)))
-          addLinks(location, links, visited);
+        if (this.isLink(location) && directories.has(targetOf(location)))
+          this.addLinks(location, links, visited);
         for (const [link, target] of holder.links)
-          if (directories.has(target)) addLinks(link, links, visited);
+          if (directories.has(target)) this.addLinks(link, links, visited);
         if (since === undefined || holder === previous.get(location)) continue;
         if (!changedBeforeRead(holder.changedAt, since)) fresh.push(holder);
         // One a source reaches first may have led to a member through others
         // when the build read it.
         if (receivesPackages(directory))
           for (const link of [location, ...holder.links.keys()])
-            addLinks(link, passed, walked);
+            this.addLinks(link, passed, walked);
       }
     }
     this.names = new Set(
@@ -558,6 +583,56 @@ export class MemberLinkWatch {
     return [...places.values()];
   }
 
+  /**
+   * What the topology's settled reading holds at a location: null for nothing,
+   * undefined where only the filesystem can tell.
+   */
+  private entryAt(location: string): fs.Dirent | null | undefined {
+    return this.readings?.entry(location);
+  }
+
+  /**
+   * Whether a location is a link. A Windows listing marks every reparse point
+   * as one, so a marked entry is confirmed by its own metadata.
+   */
+  private isLink(location: string): boolean {
+    const entry = this.entryAt(location);
+    if (entry !== undefined && entry?.isSymbolicLink() !== true) return false;
+    try {
+      return fs.lstatSync(location).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Add every link passed on the way to a location, each with the physical path
+   * it leads to: those above it, itself, and those its own target passes.
+   */
+  private addLinks(
+    location: string,
+    links: Map<string, string>,
+    visited: Set<string>,
+  ): void {
+    if (visited.has(location)) return;
+    visited.add(location);
+    const parent = path.dirname(location);
+    if (parent === location) return;
+    this.addLinks(parent, links, visited);
+    if (!this.isLink(location)) return;
+    links.set(location, targetOf(location));
+    try {
+      // A relative target starts at the directory that physically holds the link.
+      const target = path.resolve(
+        fs.realpathSync.native(parent),
+        fs.readlinkSync(location),
+      );
+      this.addLinks(target, links, visited);
+    } catch {
+      // It vanished; its own place tells.
+    }
+  }
+
   /** Where resolution finds a package's directory from another one. */
   private standingAt(directory: string, name: string): string | undefined {
     for (let above = directory; ; ) {
@@ -723,34 +798,6 @@ function packageNameOf(location: string): string | undefined {
 }
 
 /**
- * Add every link passed on the way to a location, each with the physical path
- * it leads to: those above it, itself, and those its own target passes.
- */
-function addLinks(
-  location: string,
-  links: Map<string, string>,
-  visited: Set<string>,
-): void {
-  if (visited.has(location)) return;
-  visited.add(location);
-  const parent = path.dirname(location);
-  if (parent === location) return;
-  addLinks(parent, links, visited);
-  if (!isLink(location)) return;
-  links.set(location, targetOf(location));
-  try {
-    // A relative target starts at the directory that physically holds the link.
-    const target = path.resolve(
-      fs.realpathSync.native(parent),
-      fs.readlinkSync(location),
-    );
-    addLinks(target, links, visited);
-  } catch {
-    // It vanished; its own place tells.
-  }
-}
-
-/**
  * Whether an install puts a `node_modules` into a directory: into any outside
  * the installed packages, and into a package's own folder.
  */
@@ -759,14 +806,6 @@ function receivesPackages(directory: string): boolean {
     packageNameOf(directory) !== undefined ||
     !directory.split(path.sep).includes("node_modules")
   );
-}
-
-function isLink(location: string): boolean {
-  try {
-    return fs.lstatSync(location).isSymbolicLink();
-  } catch {
-    return false;
-  }
 }
 
 function linkChangedAt(link: string): number | undefined {
