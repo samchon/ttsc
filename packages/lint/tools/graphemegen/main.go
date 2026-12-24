@@ -289,7 +289,8 @@ type unicodeRange struct {
   if err != nil {
     panic(fmt.Sprintf("format generated tables: %v\n%s", err, out.String()))
   }
-  return formatted
+  // This repository indents Go by two spaces. Nothing else in the tables is a tab.
+  return bytes.ReplaceAll(formatted, []byte("\t"), []byte("  "))
 }
 
 func renderPropertyRanges(out *bytes.Buffer, name, rangeType string, ranges []propertyRange, includeClass bool) {
