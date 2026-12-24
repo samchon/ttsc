@@ -34,24 +34,41 @@ func (unicornPreferSetHas) Check(ctx *Context, node *shimast.Node) {
   if binding == nil || binding.name != name {
     return
   }
-  lookups, repeated, only := 0, false, true
-  forEachFileNode(ctx, shimast.KindIdentifier, func(reference *shimast.Node) {
-    if !only || reference == name || identifierText(reference) != identifierText(name) {
+  lookups, repeated := 0, false
+  for _, reference := range unicornUsesByName(ctx)[identifierText(name)] {
+    if scopes.bindingOf(reference) != binding {
+      continue
+    }
+    if !unicornIsLookup(reference) {
       return
     }
-    // An export specifier and `typeof items` are uses, though no value is read.
-    parent := reference.Parent.Kind
-    if !isValueReference(reference) && parent != shimast.KindExportSpecifier && parent != shimast.KindTypeQuery ||
-      scopes.bindingOf(reference) != binding {
-      return
-    }
-    only = unicornIsLookup(reference)
     lookups++
     repeated = repeated || unicornRunsRepeatedly(reference, node)
-  })
-  if only && (lookups > 1 || repeated) {
+  }
+  if lookups > 1 || repeated {
     ctx.Report(name, "`"+identifierText(name)+"` is only searched, so it should be a `Set` that is asked with `has()`.")
   }
+}
+
+type unicornUsesByNameKey struct{}
+
+// unicornUsesByName returns the identifiers of the file that use a binding, by
+// name. The identifiers were once searched for each array of the file (#2940).
+func unicornUsesByName(ctx *Context) map[string][]*shimast.Node {
+  if cached, ok := ctx.fileValue(unicornUsesByNameKey{}); ok {
+    return cached.(map[string][]*shimast.Node)
+  }
+  uses := map[string][]*shimast.Node{}
+  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
+    // An export specifier and `typeof items` are uses, though no value is read.
+    parent := node.Parent.Kind
+    if isValueReference(node) || parent == shimast.KindExportSpecifier || parent == shimast.KindTypeQuery {
+      name := identifierText(node)
+      uses[name] = append(uses[name], node)
+    }
+  })
+  ctx.setFileValue(unicornUsesByNameKey{}, uses)
+  return uses
 }
 
 // unicornStartsAsArray reports whether the expression makes an array, by a form

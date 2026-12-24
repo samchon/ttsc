@@ -90,9 +90,69 @@ type unicornPreventAbbreviationsBinding struct {
   seen        map[*shimast.Node]struct{}
 }
 
+// unicornPreventAbbreviationsOccupiedName tells where the file uses a name. A
+// scope nobody knows is nil in the sets. Each question looks up the scopes of
+// one binding, however often the file uses the name (#2940).
 type unicornPreventAbbreviationsOccupiedName struct {
-  scope     *shimast.Node
-  reference bool
+  // declared holds the scopes that declare the name.
+  declared map[*shimast.Node]struct{}
+  // read holds the scopes with a read that resolves to nothing, and every node
+  // around them.
+  read map[*shimast.Node]struct{}
+}
+
+type unicornPreventAbbreviationsOccupiedNames map[string]*unicornPreventAbbreviationsOccupiedName
+
+func (names unicornPreventAbbreviationsOccupiedNames) of(name string) *unicornPreventAbbreviationsOccupiedName {
+  occupied := names[name]
+  if occupied == nil {
+    occupied = &unicornPreventAbbreviationsOccupiedName{
+      declared: map[*shimast.Node]struct{}{},
+      read:     map[*shimast.Node]struct{}{},
+    }
+    names[name] = occupied
+  }
+  return occupied
+}
+
+func (names unicornPreventAbbreviationsOccupiedNames) declare(name string, scope *shimast.Node) {
+  names.of(name).declared[scope] = struct{}{}
+}
+
+func (names unicornPreventAbbreviationsOccupiedNames) addRead(name string, scope *shimast.Node) {
+  read := names.of(name).read
+  if scope == nil {
+    read[nil] = struct{}{}
+    return
+  }
+  for ; scope != nil; scope = scope.Parent {
+    if _, known := read[scope]; known {
+      return
+    }
+    read[scope] = struct{}{}
+  }
+}
+
+// unicornPreventAbbreviationsRenames tells where the renames proposed so far
+// put one name, in sets for the same reason.
+type unicornPreventAbbreviationsRenames struct {
+  // used holds the scopes that declare or read a renamed binding.
+  used map[*shimast.Node]struct{}
+  // declared holds the scopes of the renamed bindings.
+  declared map[*shimast.Node]struct{}
+  // below holds the nodes that unicornPreventAbbreviationsBindingUses.below
+  // has for the renamed bindings.
+  below map[*shimast.Node]struct{}
+}
+
+// unicornPreventAbbreviationsBindingUses tells where one binding is used.
+type unicornPreventAbbreviationsBindingUses struct {
+  // scopes holds the scopes that declare or read the binding.
+  scopes []*shimast.Node
+  // below holds each scope with a read and every node around it, up to the scope
+  // of the binding, which is left out. A declaration in one of them would
+  // capture the read.
+  below []*shimast.Node
 }
 
 // This is the complete canonical table, not a project-specific subset.
@@ -246,7 +306,7 @@ func (unicornPreventAbbreviations) Check(ctx *Context, node *shimast.Node) {
   bindings, bySymbol, byDeclaration, occupied := collectUnicornPreventAbbreviationsBindings(ctx, identifiers)
   collectUnicornPreventAbbreviationsReferences(ctx, identifiers, bySymbol, byDeclaration)
 
-  generated := make(map[string][]*unicornPreventAbbreviationsBinding)
+  generated := make(map[string]*unicornPreventAbbreviationsRenames)
   if options.checkVariables {
     comments := collectUnicornPreventAbbreviationsComments(ctx)
     for _, binding := range bindings {
@@ -540,12 +600,12 @@ func collectUnicornPreventAbbreviationsBindings(
   []*unicornPreventAbbreviationsBinding,
   map[*shimast.Symbol]*unicornPreventAbbreviationsBinding,
   map[*shimast.Node]*unicornPreventAbbreviationsBinding,
-  map[string][]unicornPreventAbbreviationsOccupiedName,
+  unicornPreventAbbreviationsOccupiedNames,
 ) {
   bindings := make([]*unicornPreventAbbreviationsBinding, 0)
   bySymbol := make(map[*shimast.Symbol]*unicornPreventAbbreviationsBinding)
   byDeclaration := make(map[*shimast.Node]*unicornPreventAbbreviationsBinding)
-  occupied := make(map[string][]unicornPreventAbbreviationsOccupiedName)
+  occupied := make(unicornPreventAbbreviationsOccupiedNames)
   seenNames := make(map[*shimast.Node]struct{})
 
   forEachFileNodeOf(ctx, unicornPreventAbbreviationsBindingKinds, func(node *shimast.Node) {
@@ -562,7 +622,7 @@ func collectUnicornPreventAbbreviationsBindings(
       return
     }
     scope := unicornPreventAbbreviationsBindingScope(node)
-    occupied[name] = append(occupied[name], unicornPreventAbbreviationsOccupiedName{scope: scope})
+    occupied.declare(name, scope)
 
     symbol := unicornPreventAbbreviationsCanonicalSymbol(ctx, nameNode)
     if symbol == nil {
@@ -602,7 +662,7 @@ func collectUnicornPreventAbbreviationsBindings(
 func collectUnicornPreventAbbreviationsOccupiedReferences(
   ctx *Context,
   identifiers []*shimast.Node,
-  occupied map[string][]unicornPreventAbbreviationsOccupiedName,
+  occupied unicornPreventAbbreviationsOccupiedNames,
 ) {
   for _, node := range identifiers {
     if !unicornPreventAbbreviationsIsNameReference(node) {
@@ -614,10 +674,7 @@ func collectUnicornPreventAbbreviationsOccupiedReferences(
     }
     name := identifierText(node)
     if name != "" {
-      occupied[name] = append(occupied[name], unicornPreventAbbreviationsOccupiedName{
-        scope:     unicornPreventAbbreviationsReferenceScope(node),
-        reference: true,
-      })
+      occupied.addRead(name, unicornPreventAbbreviationsReferenceScope(node))
     }
   }
 }
@@ -989,8 +1046,8 @@ func reportUnicornPreventAbbreviationsBinding(
   ctx *Context,
   binding *unicornPreventAbbreviationsBinding,
   options unicornPreventAbbreviationsOptions,
-  occupied map[string][]unicornPreventAbbreviationsOccupiedName,
-  generated map[string][]*unicornPreventAbbreviationsBinding,
+  occupied unicornPreventAbbreviationsOccupiedNames,
+  generated map[string]*unicornPreventAbbreviationsRenames,
   comments map[int]commentToken,
 ) {
   if binding == nil || !unicornPreventAbbreviationsShouldCheckBinding(binding, options) {
@@ -1002,14 +1059,14 @@ func reportUnicornPreventAbbreviationsBinding(
   }
 
   safeToRename := unicornPreventAbbreviationsCanRenameBinding(ctx, binding, comments)
-  scopes := unicornPreventAbbreviationsBindingReferenceScopes(binding)
+  uses := unicornPreventAbbreviationsUsesOf(binding)
   available := make([]string, 0, len(replacements.samples))
   for _, replacement := range replacements.samples {
     name := unicornPreventAbbreviationsAvailableName(
       ctx,
       binding,
       replacement,
-      scopes,
+      uses,
       occupied,
       generated,
     )
@@ -1024,7 +1081,7 @@ func reportUnicornPreventAbbreviationsBinding(
     replacement := replacements.samples[0]
     edits := unicornPreventAbbreviationsRenameEdits(ctx, binding, replacement)
     if len(edits) > 0 {
-      generated[replacement] = append(generated[replacement], binding)
+      unicornPreventAbbreviationsAddRename(generated, replacement, binding, uses)
       ctx.ReportFix(binding.nameNode, message, edits...)
       return
     }
@@ -1459,9 +1516,9 @@ func unicornPreventAbbreviationsAvailableName(
   ctx *Context,
   binding *unicornPreventAbbreviationsBinding,
   desired string,
-  scopes []*shimast.Node,
-  occupied map[string][]unicornPreventAbbreviationsOccupiedName,
-  generated map[string][]*unicornPreventAbbreviationsBinding,
+  uses unicornPreventAbbreviationsBindingUses,
+  occupied unicornPreventAbbreviationsOccupiedNames,
+  generated map[string]*unicornPreventAbbreviationsRenames,
 ) string {
   candidate := desired
   if !unicornPreventAbbreviationsValidIdentifier(candidate) {
@@ -1471,8 +1528,8 @@ func unicornPreventAbbreviationsAvailableName(
     }
   }
   for unicornPreventAbbreviationsCheckerNameCollides(ctx, candidate, binding) ||
-    unicornPreventAbbreviationsOccupiedNameCollides(candidate, binding.scope, occupied) ||
-    unicornPreventAbbreviationsGeneratedNameCollides(candidate, binding, scopes, generated) {
+    unicornPreventAbbreviationsOccupiedNameCollides(occupied[candidate], binding.scope) ||
+    unicornPreventAbbreviationsGeneratedNameCollides(generated[candidate], binding.scope, uses) {
     candidate += "_"
   }
   return candidate
@@ -1511,33 +1568,48 @@ func unicornPreventAbbreviationsCheckerNameCollides(
   return false
 }
 
-// Each generated name retains its binding plus the precise scopes where it is
-// declared or referenced. This allows legal shadowing while still detecting
-// a newly renamed inner declaration that would capture an outer binding's read
-// in a deeper descendant scope.
-func unicornPreventAbbreviationsBindingReferenceScopes(
+// The precise scopes where a binding is declared or referenced allow legal
+// shadowing while still detecting a newly renamed inner declaration that would
+// capture an outer binding's read in a deeper descendant scope.
+func unicornPreventAbbreviationsUsesOf(
   binding *unicornPreventAbbreviationsBinding,
-) []*shimast.Node {
-  if binding == nil {
-    return nil
+) unicornPreventAbbreviationsBindingUses {
+  uses := unicornPreventAbbreviationsBindingUses{
+    scopes: make([]*shimast.Node, 0, len(binding.references)+1),
   }
-  scopes := make([]*shimast.Node, 0, len(binding.references)+1)
   seen := make(map[*shimast.Node]struct{}, len(binding.references)+1)
   add := func(scope *shimast.Node) {
     if _, duplicate := seen[scope]; duplicate {
       return
     }
     seen[scope] = struct{}{}
-    scopes = append(scopes, scope)
+    uses.scopes = append(uses.scopes, scope)
   }
   add(binding.scope)
   for _, scope := range unicornPreventAbbreviationsVarRestrictedScopes(binding.declaration, binding.scope) {
     add(scope)
   }
+  below := map[*shimast.Node]struct{}{}
   for _, reference := range binding.references {
-    add(unicornPreventAbbreviationsReferenceScope(reference))
+    scope := unicornPreventAbbreviationsReferenceScope(reference)
+    add(scope)
+    start := len(uses.below)
+    for scope != nil && scope != binding.scope {
+      if _, known := below[scope]; known {
+        break
+      }
+      uses.below = append(uses.below, scope)
+      scope = scope.Parent
+    }
+    if scope == nil {
+      // The read lies outside of the scope, so nothing in the scope captures it.
+      uses.below = uses.below[:start]
+    }
+    for _, node := range uses.below[start:] {
+      below[node] = struct{}{}
+    }
   }
-  return scopes
+  return uses
 }
 
 // A var declaration is function-scoped, but ECMAScript early errors also
@@ -1571,78 +1643,73 @@ func unicornPreventAbbreviationsVarRestrictedScopes(
   return scopes
 }
 
+// unicornPreventAbbreviationsOccupiedNameCollides reports whether a declaration
+// in scope would take a read of the name, which occupied describes, or take the
+// place of a declaration that its own reads may see.
 func unicornPreventAbbreviationsOccupiedNameCollides(
-  name string,
-  scope *shimast.Node,
-  names map[string][]unicornPreventAbbreviationsOccupiedName,
-) bool {
-  for _, occupied := range names[name] {
-    if occupied.reference {
-      if scope == nil || occupied.scope == nil || scope == occupied.scope ||
-        unicornPreventAbbreviationsIsAncestor(scope, occupied.scope) {
-        return true
-      }
-      continue
-    }
-    if scope == nil || occupied.scope == nil || scope == occupied.scope ||
-      unicornPreventAbbreviationsIsAncestor(occupied.scope, scope) {
-      return true
-    }
-  }
-  return false
-}
-
-func unicornPreventAbbreviationsGeneratedNameCollides(
-  name string,
-  binding *unicornPreventAbbreviationsBinding,
-  scopes []*shimast.Node,
-  names map[string][]*unicornPreventAbbreviationsBinding,
-) bool {
-  for _, existing := range names[name] {
-    existingScopes := unicornPreventAbbreviationsBindingReferenceScopes(existing)
-    for _, scope := range scopes {
-      for _, existingScope := range existingScopes {
-        if scope == existingScope {
-          return true
-        }
-      }
-    }
-    if binding == nil || existing == nil || binding.scope == nil || existing.scope == nil {
-      return true
-    }
-    if unicornPreventAbbreviationsIsAncestor(binding.scope, existing.scope) {
-      if unicornPreventAbbreviationsBindingHasReferenceInScope(binding, existing.scope) {
-        return true
-      }
-    } else if unicornPreventAbbreviationsIsAncestor(existing.scope, binding.scope) {
-      if unicornPreventAbbreviationsBindingHasReferenceInScope(existing, binding.scope) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func unicornPreventAbbreviationsBindingHasReferenceInScope(
-  binding *unicornPreventAbbreviationsBinding,
+  occupied *unicornPreventAbbreviationsOccupiedName,
   scope *shimast.Node,
 ) bool {
-  if binding == nil || scope == nil {
+  if occupied == nil {
+    return false
+  }
+  if scope == nil || unicornPreventAbbreviationsHolds(occupied.read, scope, nil) {
     return true
   }
-  for _, reference := range binding.references {
-    referenceScope := unicornPreventAbbreviationsReferenceScope(reference)
-    if referenceScope == nil || referenceScope == scope ||
-      unicornPreventAbbreviationsIsAncestor(scope, referenceScope) {
+  // The walk ends at nil, which stands for a scope nobody knows.
+  for ; ; scope = scope.Parent {
+    if unicornPreventAbbreviationsHolds(occupied.declared, scope) {
       return true
     }
+    if scope == nil {
+      return false
+    }
   }
-  return false
 }
 
-func unicornPreventAbbreviationsIsAncestor(ancestor, node *shimast.Node) bool {
-  for current := node.Parent; current != nil; current = current.Parent {
-    if current == ancestor {
+// unicornPreventAbbreviationsGeneratedNameCollides reports whether one more
+// binding under the name of renames would share a scope with one of them,
+// capture its read, or lose its own read to it.
+func unicornPreventAbbreviationsGeneratedNameCollides(
+  renames *unicornPreventAbbreviationsRenames,
+  scope *shimast.Node,
+  uses unicornPreventAbbreviationsBindingUses,
+) bool {
+  return renames != nil && (scope == nil ||
+    unicornPreventAbbreviationsHolds(renames.declared, nil) ||
+    unicornPreventAbbreviationsHolds(renames.used, uses.scopes...) ||
+    unicornPreventAbbreviationsHolds(renames.declared, uses.below...) ||
+    unicornPreventAbbreviationsHolds(renames.below, scope))
+}
+
+func unicornPreventAbbreviationsAddRename(
+  generated map[string]*unicornPreventAbbreviationsRenames,
+  name string,
+  binding *unicornPreventAbbreviationsBinding,
+  uses unicornPreventAbbreviationsBindingUses,
+) {
+  renames := generated[name]
+  if renames == nil {
+    renames = &unicornPreventAbbreviationsRenames{
+      used:     map[*shimast.Node]struct{}{},
+      declared: map[*shimast.Node]struct{}{},
+      below:    map[*shimast.Node]struct{}{},
+    }
+    generated[name] = renames
+  }
+  renames.declared[binding.scope] = struct{}{}
+  for _, scope := range uses.scopes {
+    renames.used[scope] = struct{}{}
+  }
+  for _, node := range uses.below {
+    renames.below[node] = struct{}{}
+  }
+}
+
+// unicornPreventAbbreviationsHolds reports whether the set holds one of nodes.
+func unicornPreventAbbreviationsHolds(set map[*shimast.Node]struct{}, nodes ...*shimast.Node) bool {
+  for _, node := range nodes {
+    if _, held := set[node]; held {
       return true
     }
   }

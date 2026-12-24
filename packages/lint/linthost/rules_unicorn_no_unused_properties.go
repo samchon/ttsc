@@ -21,6 +21,7 @@ package linthost
 
 import (
   "math/big"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -81,7 +82,9 @@ func (unicornNoUnusedProperties) Check(ctx *Context, node *shimast.Node) {
     if !unusedPropertiesHasReadReference(candidate, pureWrites) {
       continue
     }
-    unusedPropertiesReportContainer(ctx, candidate.container, candidate.references)
+    unusedPropertiesReportContainer(ctx, candidate.container, []*unusedPropertiesUses{
+      unusedPropertiesUsesOf(candidate.references),
+    })
   }
 }
 
@@ -367,14 +370,21 @@ func unusedPropertiesHasReadReference(
 }
 
 // unusedPropertiesReportContainer checks every named property of an object or
-// type literal against the reference list, reporting the ones nothing can
-// read and recursing into nested containers with the references that reached
-// their property.
+// type literal against the uses of its value, reporting the ones nothing can
+// read and recursing into nested containers with the uses that reached their
+// property.
+//
+// A use that no key limits reaches every nested container, so it is sorted once
+// for all of them. A container thus gets one entry more than the one around it,
+// and a property asks as many entries as it lies deep.
 func unusedPropertiesReportContainer(
   ctx *Context,
   container *shimast.Node,
-  references []unusedPropertiesReference,
+  uses []*unusedPropertiesUses,
 ) {
+  if slices.ContainsFunc(uses, func(use *unusedPropertiesUses) bool { return use.escapes }) {
+    return
+  }
   for _, property := range unusedPropertiesContainerProperties(container) {
     keyNode := property.Name()
     if keyNode == nil {
@@ -384,8 +394,13 @@ func unusedPropertiesReportContainer(
     if key.ok && key.class == "string" && key.text == "__proto__" {
       continue
     }
-    next := unusedPropertiesFilterReferences(references, key)
-    if len(next) == 0 {
+    var named []unusedPropertiesReference
+    everywhere := false
+    for _, use := range uses {
+      named = append(named, use.byKey[key]...)
+      everywhere = everywhere || len(use.every) != 0
+    }
+    if len(named) == 0 && !everywhere {
       ctx.Report(
         property,
         "Property `"+unusedPropertiesDisplayName(ctx.File, keyNode, key)+"` is defined but never used.",
@@ -393,6 +408,10 @@ func unusedPropertiesReportContainer(
       continue
     }
     if nested := unusedPropertiesPropertyContainer(property); nested != nil {
+      next := []*unusedPropertiesUses{unusedPropertiesUsesOf(named)}
+      for _, use := range uses {
+        next = append(next, use.inside())
+      }
       unusedPropertiesReportContainer(ctx, nested, next)
     }
   }
@@ -459,49 +478,78 @@ func unusedPropertiesPropertyContainer(property *shimast.Node) *shimast.Node {
   return nil
 }
 
-// unusedPropertiesFilterReferences maps the reference list for one property
-// key, mirroring upstream's per-key reference walk:
+// unusedPropertiesUses holds the uses of one value, sorted by the property each
+// can reach. The uses were once compared with every property (#2940).
+type unusedPropertiesUses struct {
+  // escapes tells that a use hands the whole value on, so everything in it, at
+  // any depth, may be read.
+  escapes bool
+  // every holds the uses that can reach any property.
+  every []unusedPropertiesReference
+  // byKey holds the uses that name the property they reach.
+  byKey map[unusedPropertiesKey][]unusedPropertiesReference
+  // within is every, sorted by the properties of the value it reaches.
+  within *unusedPropertiesUses
+}
+
+// inside returns the uses that a value inside of any property gets from every.
+func (uses *unusedPropertiesUses) inside() *unusedPropertiesUses {
+  if uses.within == nil {
+    uses.within = unusedPropertiesUsesOf(uses.every)
+  }
+  return uses.within
+}
+
+func (uses *unusedPropertiesUses) add(node *shimast.Node, keys []unusedPropertiesKey, every bool) {
+  reference := unusedPropertiesReference{node: node}
+  if every {
+    uses.every = append(uses.every, reference)
+    return
+  }
+  for _, key := range keys {
+    if key.ok {
+      uses.byKey[key] = append(uses.byKey[key], reference)
+    }
+  }
+}
+
+// unusedPropertiesUsesOf sorts references, mirroring upstream's per-key
+// reference walk:
 //
-//   - the declarator's own init write only survives for `export const`,
-//     where it stands in for the unseen importers;
-//   - a member access survives when it is assigned, called, dynamically
-//     computed, or names this key — and is dropped when it names a
-//     different known key;
-//   - destructuring (declaration or assignment form) survives when the
-//     pattern names this key or uses a rest element;
+//   - the declarator's own init write only counts for `export const`, where it
+//     stands in for the unseen importers;
+//   - a member access reaches every property when it is assigned, called or
+//     dynamically computed, and else the one it names;
+//   - destructuring (declaration or assignment form) reaches the properties the
+//     pattern names, and every one with a rest element;
 //   - anything else — call argument, return, alias, spread, export — is an
-//     escape and survives untouched.
-func unusedPropertiesFilterReferences(
-  references []unusedPropertiesReference,
-  key unusedPropertiesKey,
-) []unusedPropertiesReference {
-  var next []unusedPropertiesReference
+//     escape.
+func unusedPropertiesUsesOf(references []unusedPropertiesReference) *unusedPropertiesUses {
+  uses := &unusedPropertiesUses{byKey: map[unusedPropertiesKey][]unusedPropertiesReference{}}
   for _, reference := range references {
     parent := unusedPropertiesReferenceParent(reference.node)
     if parent == nil {
-      next = append(next, reference)
+      uses.escapes = true
       continue
     }
     if reference.init {
       if parent.Kind == shimast.KindVariableDeclaration &&
         unusedPropertiesDeclarationIsExported(parent) {
-        next = append(next, unusedPropertiesReference{node: parent})
+        uses.escapes = true
       }
       continue
     }
     switch parent.Kind {
     case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
-      if unusedPropertiesMemberAccessKeeps(parent, key) {
-        next = append(next, unusedPropertiesReference{node: parent})
-      }
+      key, every := unusedPropertiesMemberKey(parent)
+      uses.add(parent, []unusedPropertiesKey{key}, every)
       continue
     case shimast.KindVariableDeclaration:
       declaration := parent.AsVariableDeclaration()
       if declaration != nil && declaration.Name() != nil &&
         declaration.Name().Kind == shimast.KindObjectBindingPattern {
-        if unusedPropertiesBindingPatternMatches(declaration.Name(), key) {
-          next = append(next, unusedPropertiesReference{node: parent})
-        }
+        keys, every := unusedPropertiesBindingPatternKeys(declaration.Name())
+        uses.add(parent, keys, every)
         continue
       }
     case shimast.KindBinaryExpression:
@@ -511,15 +559,14 @@ func unusedPropertiesFilterReferences(
         expression.Left != nil &&
         expression.Left.Kind == shimast.KindObjectLiteralExpression &&
         !isDestructuringDefaultAssignment(parent) {
-        if unusedPropertiesAssignmentPatternMatches(expression.Left, key) {
-          next = append(next, unusedPropertiesReference{node: parent})
-        }
+        keys, every := unusedPropertiesAssignmentPatternKeys(expression.Left)
+        uses.add(parent, keys, every)
         continue
       }
     }
-    next = append(next, reference)
+    uses.escapes = true
   }
-  return next
+  return uses
 }
 
 // unusedPropertiesReferenceParent returns the node that consumes a reference,
@@ -556,16 +603,16 @@ func unusedPropertiesDeclarationIsExported(declaration *shimast.Node) bool {
   return hasModifier(list.Parent, shimast.KindExportKeyword)
 }
 
-// unusedPropertiesMemberAccessKeeps decides whether a member access on the
-// analyzed value can reach the property key. Assignments (either side, like
-// upstream), calls through the member, and dynamic indexes are conservative
-// keeps; a static access survives only when its key equals the property's.
+// unusedPropertiesMemberKey returns the property that a member access on the
+// analyzed value reaches, or that it can reach every one. Assignments (either
+// side, like upstream), calls through the member, and dynamic indexes
+// conservatively reach every property; a static access only the one it names.
 //
 // The consumer of the member is found through parentheses only — `(foo.a)()`
 // is a member call, exactly as in upstream's paren-free ESTree — while
 // TypeScript wrappers stay opaque: upstream inspects the member's direct
 // parent, so `(foo.a as any)()` is not treated as a call.
-func unusedPropertiesMemberAccessKeeps(member *shimast.Node, key unusedPropertiesKey) bool {
+func unusedPropertiesMemberKey(member *shimast.Node) (key unusedPropertiesKey, every bool) {
   wrapped := member
   for wrapped.Parent != nil && wrapped.Parent.Kind == shimast.KindParenthesizedExpression &&
     wrapped.Parent.Expression() == wrapped {
@@ -577,32 +624,21 @@ func unusedPropertiesMemberAccessKeeps(member *shimast.Node, key unusedPropertie
       if expression != nil && expression.OperatorToken != nil &&
         isAssignmentOperator(expression.OperatorToken.Kind) &&
         !isDestructuringDefaultAssignment(grand) {
-        return true
+        return key, true
       }
     }
     if grand.Kind == shimast.KindCallExpression {
       call := grand.AsCallExpression()
       if call != nil && call.Expression == wrapped {
-        return true
+        return key, true
       }
     }
   }
   if member.Kind == shimast.KindElementAccessExpression {
-    access := member.AsElementAccessExpression()
-    if access == nil {
-      return false
-    }
-    index := stripParens(access.ArgumentExpression)
-    if !unusedPropertiesPredictableIndex(index) {
-      return true
-    }
-    return unusedPropertiesKeysEqual(unusedPropertiesKeyOf(index), key)
+    index := stripParens(member.AsElementAccessExpression().ArgumentExpression)
+    return unusedPropertiesKeyOf(index), !unusedPropertiesPredictableIndex(index)
   }
-  access := member.AsPropertyAccessExpression()
-  if access == nil {
-    return false
-  }
-  return unusedPropertiesKeysEqual(unusedPropertiesKeyOf(access.Name()), key)
+  return unusedPropertiesKeyOf(member.Name()), false
 }
 
 // unusedPropertiesPredictableIndex reports whether an element-access index is
@@ -626,12 +662,12 @@ func unusedPropertiesPredictableIndex(index *shimast.Node) bool {
   return false
 }
 
-// unusedPropertiesBindingPatternMatches reports whether an object binding
-// pattern (`const {a, ...rest} = value`) can extract the property key.
-func unusedPropertiesBindingPatternMatches(pattern *shimast.Node, key unusedPropertiesKey) bool {
+// unusedPropertiesBindingPatternKeys returns the keys an object binding pattern
+// (`const {a, ...rest} = value`) extracts, or that a rest element takes all.
+func unusedPropertiesBindingPatternKeys(pattern *shimast.Node) (keys []unusedPropertiesKey, every bool) {
   binding := pattern.AsBindingPattern()
   if binding == nil || binding.Elements == nil {
-    return false
+    return nil, false
   }
   for _, elementNode := range binding.Elements.Nodes {
     element := elementNode.AsBindingElement()
@@ -639,42 +675,37 @@ func unusedPropertiesBindingPatternMatches(pattern *shimast.Node, key unusedProp
       continue
     }
     if element.DotDotDotToken != nil {
-      return true
+      return nil, true
     }
     keyNode := element.PropertyName
     if keyNode == nil {
       keyNode = element.Name()
     }
-    if unusedPropertiesKeysEqual(unusedPropertiesKeyOf(keyNode), key) {
-      return true
-    }
+    keys = append(keys, unusedPropertiesKeyOf(keyNode))
   }
-  return false
+  return keys, false
 }
 
-// unusedPropertiesAssignmentPatternMatches reports whether the object pattern
-// of a destructuring assignment (`({a, ...rest} = value)`) can extract the
-// property key. The pattern parses as an object literal in TS-go's AST.
-func unusedPropertiesAssignmentPatternMatches(pattern *shimast.Node, key unusedPropertiesKey) bool {
+// unusedPropertiesAssignmentPatternKeys is unusedPropertiesBindingPatternKeys
+// for a destructuring assignment (`({a, ...rest} = value)`), whose pattern
+// parses as an object literal in TS-go's AST.
+func unusedPropertiesAssignmentPatternKeys(pattern *shimast.Node) (keys []unusedPropertiesKey, every bool) {
   literal := pattern.AsObjectLiteralExpression()
   if literal == nil || literal.Properties == nil {
-    return false
+    return nil, false
   }
   for _, property := range literal.Properties.Nodes {
     if property == nil {
       continue
     }
-    if property.Kind == shimast.KindSpreadAssignment {
-      return true
-    }
     switch property.Kind {
+    case shimast.KindSpreadAssignment:
+      return nil, true
     case shimast.KindPropertyAssignment, shimast.KindShorthandPropertyAssignment:
-      if unusedPropertiesKeysEqual(unusedPropertiesKeyOf(property.Name()), key) {
-        return true
-      }
+      keys = append(keys, unusedPropertiesKeyOf(property.Name()))
     }
   }
-  return false
+  return keys, false
 }
 
 // unusedPropertiesKeyOf normalizes a property name or index expression to a
@@ -735,10 +766,6 @@ func unusedPropertiesBigIntText(text string) string {
     return digits
   }
   return value.String()
-}
-
-func unusedPropertiesKeysEqual(a, b unusedPropertiesKey) bool {
-  return a.ok && b.ok && a.class == b.class && a.text == b.text
 }
 
 // unusedPropertiesDisplayName renders the property key for the diagnostic
