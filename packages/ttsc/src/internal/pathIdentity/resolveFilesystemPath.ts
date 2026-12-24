@@ -18,7 +18,7 @@ import path from "node:path";
  * @evidence contracts/common.md#meaningful-documentation Native prose explains lexical scope, supported extended prefixes and the platform argument, separately from the acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Explicit win32 or posix path semantics handle native separators and Windows extended drive/UNC representations without assuming casing establishes physical identity.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Local and returned strings scale with supplied and resolved path text, but this lexical operation owns no independent historical population, handle or running task.
- * @evidence contracts/performance.md#efficient-algorithms Windows separator replacement and lowercase-prefix inspection traverse path text and allocate local strings; selected path.resolve performs lexical segment/current-directory resolution. A fixed expression count is not constant work, and no native filesystem identity query or directory enumeration occurs here.
+ * @evidence contracts/performance.md#efficient-algorithms Windows separator replacement traverses path text, and only a path with an extended prefix is inspected further; selected path.resolve performs lexical segment/current-directory resolution. A fixed expression count is not constant work, and no native filesystem identity query or directory enumeration occurs here.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This lexical normalizer coordinates no work across requests and retains no cache; relative results depend on current-directory resolution as well as the explicit arguments.
  */
 export function resolveFilesystemPath(
@@ -30,14 +30,10 @@ export function resolveFilesystemPath(
     return pathApi.resolve(location);
   }
   const normalized = location.replaceAll("/", "\\");
-  if (normalized.toLowerCase().startsWith("\\\\?\\unc\\")) {
-    return pathApi.resolve(`\\\\${normalized.slice(8)}`);
-  }
-  if (
-    normalized.startsWith("\\\\?\\") &&
-    /^[A-Za-z]:\\/.test(normalized.slice(4))
-  ) {
-    return pathApi.resolve(normalized.slice(4));
+  if (normalized.startsWith("\\\\?\\")) {
+    const rest = normalized.slice(4);
+    if (/^unc\\/i.test(rest)) return pathApi.resolve(`\\\\${rest.slice(4)}`);
+    if (/^[A-Za-z]:\\/.test(rest)) return pathApi.resolve(rest);
   }
   return pathApi.resolve(normalized);
 }

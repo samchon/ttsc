@@ -71,7 +71,11 @@ export class WatchLinkIndex {
   public has(location: string, key: string = this.keyOf(location)): boolean {
     const parent = path.dirname(location);
     if (parent === location) return false;
-    const parentKey = path.dirname(key);
+    // Folding case keeps the separators where they are.
+    const parentKey =
+      key.length === location.length
+        ? key.slice(0, parent.length)
+        : path.dirname(key);
     let entries = this.parents.get(parentKey);
     if (entries === undefined) {
       entries = new Map();
@@ -84,7 +88,8 @@ export class WatchLinkIndex {
       }
       this.parents.set(parentKey, entries);
     }
-    const settled = !UNSETTLED_NAME.test(path.basename(location));
+    // What follows the parent is the name, with or without its separator.
+    const settled = !UNSETTLED_NAME.test(location.slice(parent.length));
     if (settled && entries.size === 0) return false;
     if (settled && !entries.has(key)) return false;
     let link = entries.get(key);

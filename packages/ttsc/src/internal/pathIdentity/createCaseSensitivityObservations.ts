@@ -35,12 +35,12 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  *
  * @param operations Replaceable filesystem primitives; omitted members use the
  *   host's own.
- * @evidence contracts/common.md#principled-implementation Alternate-name observations decide first; a rejected alternate is conclusive only while its original exists. Darwin walks same-device names for its volume-wide policy and Windows asks fsutil's read-only per-directory flag. Failed observation stays unknown.
+ * @evidence contracts/common.md#principled-implementation Alternate-name observations decide first; a rejected alternate is conclusive only while its original exists, and an accepted one when both names are one entry. Darwin walks same-device names for its volume-wide policy and Windows asks fsutil's read-only per-directory flag. Failed observation stays unknown.
  * @evidence contracts/common.md#clear-and-simple-design One returned function owns the probe and its per-unit memo; identity resolution stays with the contexts that call it.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is inferred from the OS name, and no answer is carried beyond the unit that observed it.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain sharing, lifetime, the empty-directory hazard and unknown evidence, with tags separated.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, lstat and readdir observe alternate names; darwin and win32 select their read-only volume or directory probes, and the platform's path dialect keys the memo.
- * @evidence contracts/performance.md#efficient-algorithms A miss enumerates the directory's immediate entries and stops at the first conclusive alternate; darwin can walk same-device ancestors and Windows can launch directory and volume fsutil queries. A hit is one map lookup.
+ * @evidence contracts/performance.md#efficient-algorithms A miss enumerates the directory's immediate entries and stops at the first conclusive alternate, which costs two metadata reads where the filesystem numbers its entries; darwin can walk same-device ancestors and Windows can launch directory and volume fsutil queries. A hit is one map lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Every context of one unit shares each directory's answer, so a unit asks the filesystem once per directory instead of once per context.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and spawnSyncPiped bounds the time of a Windows query.
  */
@@ -57,7 +57,9 @@ export function createCaseSensitivityObservations(
 ): (directory: string) => boolean | undefined {
   const platform = operations.platform ?? process.platform;
   const probes = {
-    lstat: operations.lstat ?? fs.lstatSync,
+    lstat:
+      operations.lstat ??
+      ((location: string) => fs.lstatSync(location, { bigint: true })),
     readdir: operations.readdir ?? fs.readdirSync,
     realpath: operations.realpath ?? fs.realpathSync.native,
     run: operations.run ?? runWindowsCommand,
@@ -109,8 +111,9 @@ function filesystemDirectoryIsCaseSensitive(
   for (const name of entries) {
     const alternate = alternateCase(name);
     if (alternate === name) continue;
+    let found: fs.Stats | fs.BigIntStats;
     try {
-      operations.lstat(pathApi.join(directory, alternate));
+      found = operations.lstat(pathApi.join(directory, alternate));
     } catch (error) {
       if (isMissingFilesystemEntry(error)) {
         // Enumeration is not an atomic snapshot. An absent alternate proves
@@ -127,6 +130,13 @@ function filesystemDirectoryIsCaseSensitive(
       throw error;
     }
     try {
+      // Both names leading to one entry that has no second name prove that
+      // case is not told apart. Anything else is decided by where they lead.
+      if (
+        isNumbered(found) &&
+        isSameEntry(found, operations.lstat(pathApi.join(directory, name)))
+      )
+        return false;
       const actual = resolveFilesystemPath(
         operations.realpath(pathApi.join(directory, name)),
         platform,
@@ -229,6 +239,28 @@ function runWindowsCommand(
   return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
     spawnSyncPiped(command, args, { windowsHide: true }),
   );
+}
+
+/**
+ * Whether the numbers of an entry name it and nothing else. Only bigint holds a
+ * Windows file number exactly, some network filesystems report none, and a file
+ * with several names can carry both spellings.
+ */
+function isNumbered(
+  stats: fs.Stats | fs.BigIntStats,
+): stats is fs.BigIntStats {
+  return (
+    typeof stats.ino === "bigint" &&
+    stats.ino !== 0n &&
+    (stats.nlink === 1n || stats.isDirectory())
+  );
+}
+
+function isSameEntry(
+  left: fs.BigIntStats,
+  right: fs.Stats | fs.BigIntStats,
+): boolean {
+  return left.ino === right.ino && left.dev === right.dev;
 }
 
 function alternateCase(value: string): string {

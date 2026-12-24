@@ -43,11 +43,14 @@ export function createFilesystemPathIdentityContext(
   const pathApi = platform === "win32" ? path.win32 : path.posix;
   const throwOnRealpathError = operations.throwOnRealpathError ?? true;
   const realpath = operations.realpath ?? physicalRealpath;
-  const lstat = operations.lstat ?? fs.lstatSync;
-  const readdir = operations.readdir ?? fs.readdirSync;
   const caseSensitive =
     operations.caseSensitive ??
-    createCaseSensitivityObservations({ lstat, platform, readdir, realpath });
+    createCaseSensitivityObservations({
+      lstat: operations.lstat,
+      platform,
+      readdir: operations.readdir,
+      realpath,
+    });
 
   const resolveNormalized = (normalized: string): CachedIdentity => {
     const cached = identities.get(normalized);
