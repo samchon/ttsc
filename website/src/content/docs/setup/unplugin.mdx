@@ -386,7 +386,7 @@ Missing files and resolution candidates remain tracked, so adding a declaration 
 - Vite: `server.watch.usePolling` or `CHOKIDAR_USEPOLLING`.
 - webpack and Next.js: `WATCHPACK_POLLING`.
 
-On macOS, native watching requires the optional `fsevents` dependency. Without it, `TTSC_FSEVENTS_MISSING` is reported once, cached generations use snapshot validation, and Vite compiler-input watches poll.
+On macOS, native watching requires the optional `fsevents` dependency. Without it, `TTSC_FSEVENTS_MISSING` is reported once, cached generations use snapshot validation, and Vite compiler-input watches poll. npm can leave the package out of a first install. To get it back, keep `package-lock.json` and run `npm install` once more, without omitting optional dependencies.
 
 ### Narrowing by declared completeness
 

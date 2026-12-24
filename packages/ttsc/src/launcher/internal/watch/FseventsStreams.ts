@@ -40,8 +40,9 @@ export class FseventsStreams {
 
   /**
    * The registry every macOS directory watch of this thread joins, or
-   * `undefined` where the optional binding is absent and directory watches go
-   * through `fs.watch`, which can lose events there without notice.
+   * `undefined` where the optional binding is absent. Directory watches then
+   * join a registry over `fs.watch` (`RecursiveFsWatchBinding`), which cannot
+   * tell every loss.
    *
    * @evidence contracts/common.md#principled-implementation Whether directory watches report what they lose follows from the binding that serves them, so the backend choice and its consequence share one answer.
    * @evidence contracts/common.md#clear-and-simple-design One lazily loaded registry answers the selecting dispatcher and the owner deciding whether a second source is needed.
@@ -82,10 +83,14 @@ export class FseventsStreams {
       ) {
         throw new TypeError("fsevents does not expose watch()");
       }
-      return new FseventsStreams(loaded as FseventsBinding);
+      const native = loaded as FseventsPackage;
+      // Its own third parameter means something else.
+      return new FseventsStreams({
+        watch: (root, handler) => native.watch(root, handler),
+      });
     } catch {
       process.emitWarning(
-        "the optional `fsevents` package could not be loaded, so `ttsc --watch` watches through `fs.watch`, which on macOS can lose events without notice. Reinstall ttsc without omitting optional dependencies.",
+        "the optional `fsevents` package could not be loaded, so `ttsc --watch` watches through `fs.watch`, which on macOS can lose events without notice. npm can drop the package from a first install. Keep `package-lock.json`, do not omit optional dependencies, and run `npm install` once more.",
         { code: "TTSC_WATCH_FSEVENTS_UNAVAILABLE" },
       );
       return null;
@@ -148,8 +153,10 @@ export class FseventsStreams {
       watches: new Map(),
     };
     // The old streams still serve their watches if opening this one fails.
-    stream.stop = this.binding.watch(directory, (file, flags) =>
-      deliver(stream, file, flags),
+    stream.stop = this.binding.watch(
+      directory,
+      (file, flags) => deliver(stream, file, flags),
+      (error) => this.fail(stream, error),
     );
     const transferred = new Set<Watch>();
     for (const old of displaced) {
@@ -187,11 +194,25 @@ export class FseventsStreams {
     const stream = watch.stream;
     const watches = stream.watches.get(watch.directory);
     watches?.delete(watch);
-    if (watches?.size === 0) stream.watches.delete(watch.directory);
-    if (stream.watches.size !== 0) return;
+    if (watches?.size === 0) {
+      stream.watches.delete(watch.directory);
+      stream.covering = undefined;
+    }
+    // One that failed left the registry already.
+    if (stream.watches.size !== 0 || !stream.active) return;
     stream.active = false;
     this.unregisterStream(stream);
     stopStream(stream);
+  }
+
+  /** Retire a stream the binding ended, and tell each of its watches. */
+  private fail(stream: Stream, error: Error): void {
+    if (!stream.active) return;
+    stream.active = false;
+    this.unregisterStream(stream);
+    stopStream(stream);
+    for (const watch of [...stream.watches.values()].flatMap((set) => [...set]))
+      if (watch.active) watch.emitter.emit("error", error);
   }
 
   private registerStream(stream: Stream): void {
@@ -213,8 +234,18 @@ export class FseventsStreams {
   }
 }
 
-/** The part of the `fsevents` binding used for directory observation. */
+/** What opens one recursive stream (`load`, `RecursiveFsWatchBinding`). */
 type FseventsBinding = {
+  watch(
+    root: string,
+    handler: (file: string, flags: number) => void,
+    /** Tells that the stream ended; the `fsevents` package never does. */
+    onFailure: (error: Error) => void,
+  ): () => unknown;
+};
+
+/** The part of the `fsevents` package used for directory observation. */
+type FseventsPackage = {
   watch(
     root: string,
     handler: (file: string, flags: number) => void,
@@ -237,6 +268,12 @@ type Watch = {
 type Stream = {
   active: boolean;
 
+  /**
+   * Every directory at or above a watched one, built when an event first asks
+   * for it and dropped when a watched directory joins or leaves.
+   */
+  covering?: Set<string>;
+
   /** When the stream opened; nothing born before it was created in it. */
   openedAt: number;
   root: string;
@@ -256,10 +293,34 @@ const MOVED = 0x200 | 0x800;
 const DIRECTORY = 0x20000;
 
 function addWatch(stream: Stream, watch: Watch): void {
-  const watches = stream.watches.get(watch.directory) ?? new Set<Watch>();
+  let watches = stream.watches.get(watch.directory);
+  if (watches === undefined) {
+    stream.watches.set(watch.directory, (watches = new Set()));
+    stream.covering = undefined;
+  }
   watches.add(watch);
   watch.stream = stream;
-  stream.watches.set(watch.directory, watches);
+}
+
+/**
+ * Whether a watched directory lies at or below a path. A removed tree can name
+ * each of its files, so the answer must not visit every watch.
+ */
+function covers(stream: Stream, location: string): boolean {
+  if (stream.covering === undefined) {
+    const covering = new Set<string>();
+    for (const watched of stream.watches.keys())
+      for (
+        let directory = watched;
+        !covering.has(directory);
+        directory = path.dirname(directory)
+      ) {
+        covering.add(directory);
+        if (directory === stream.root) break;
+      }
+    stream.covering = covering;
+  }
+  return stream.covering.has(location);
 }
 
 function stopStream(stream: Stream): void {
@@ -325,7 +386,11 @@ function deliver(stream: Stream, file: string, flags: number): void {
   }
   // A removed or moved tree is reported by its top alone. Every watch opened on
   // it or below lost its own directory, which `fs.watch` tells by its name.
-  if ((flags & MOVED) !== 0 && (flags & DIRECTORY) !== 0)
+  if (
+    (flags & MOVED) !== 0 &&
+    (flags & DIRECTORY) !== 0 &&
+    covers(stream, target)
+  )
     for (const [lost, watches] of stream.watches)
       if (isPathWithin(lost, target))
         for (const watch of watches)

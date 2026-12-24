@@ -12,9 +12,9 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies every member has a watcher of its own exactly where directory
- * watches can lose events without notice, and that the watcher follows the
- * member when another file takes its place.
+ * Verifies each file of the project has a watcher of its own exactly where
+ * directory watches can lose events without notice, and that the watcher
+ * follows the member when another file takes its place.
  *
  * MacOS without event streams is such a place. A file watcher stays with the
  * file it was opened on, so an editor that saves by renaming leaves a watcher
@@ -22,7 +22,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * watch.
  *
  * 1. Watch the same project under each platform's watches: only macOS without
- *    streams opens one watcher per member.
+ *    streams opens one watcher per member, and none for an installed one, whose
+ *    open files a large Program could not afford (samchon/ttsc#2962).
  * 2. Replace a member and let its directory name it: the change is reported once
  *    and the member's watcher is opened anew.
  * 3. Replace it with equal bytes and let only its own watcher hear it: nothing is
@@ -30,8 +31,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Edit it and let only the new watcher hear it: the edit is reported.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual topology opens recorded watchers over real files; the watchers it holds and the changes it reports are observed.
- * @evidence contracts/testing.md#independent-expectations The two authored members fix the expected watchers, and each authored replacement fixes whether bytes moved.
- * @evidence contracts/testing.md#distinguishing-cases A lossy backend against three that announce their losses, a replacement heard through the directory against one heard through the file, and moved against equal bytes.
+ * @evidence contracts/testing.md#independent-expectations The three authored members fix the expected watchers, and each authored replacement fixes whether bytes moved.
+ * @evidence contracts/testing.md#distinguishing-cases A lossy backend against three that announce their losses, a file of the project against an installed one, a replacement heard through the directory against one heard through the file, and moved against equal bytes.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; no compiler or OS subscription starts.
  */
 export async function test_watch_topology_watches_each_member_where_directories_lose_events(): Promise<void> {
@@ -47,8 +48,12 @@ export async function test_watch_topology_watches_each_member_where_directories_
     const source = path.join(root, "src");
     const main = path.join(source, "main.ts");
     const peer = path.join(source, "peer.ts");
-    fs.mkdirSync(source);
-    for (const file of [main, peer]) fs.writeFileSync(file, "export {};\n");
+    const installed = path.join(root, "node_modules", "pkg", "index.d.ts");
+    const members = [main, peer, installed];
+    for (const file of members) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "export {};\n");
+    }
     fs.writeFileSync(
       path.join(root, "tsconfig.json"),
       JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
@@ -72,7 +77,7 @@ export async function test_watch_topology_watches_each_member_where_directories_
       recorder.openDirectoryWatch,
       recorder.openFileWatch,
       fs.readdirSync,
-      () => [main, peer],
+      () => members,
       undefined,
       undefined,
       undefined,
@@ -101,8 +106,8 @@ export async function test_watch_topology_watches_each_member_where_directories_
       await topology.whenIdle();
       const lossy = platform === "darwin" && !streams;
       assert.deepEqual(
-        [main, peer].map((file) => watching(file).length),
-        lossy ? [1, 1] : [0, 0],
+        members.map((file) => watching(file).length),
+        lossy ? [1, 1, 0] : [0, 0, 0],
         `${platform}, streams ${streams}`,
       );
       if (!lossy) continue;

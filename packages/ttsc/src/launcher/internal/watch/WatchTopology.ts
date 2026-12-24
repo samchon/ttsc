@@ -77,6 +77,7 @@ import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHo
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { reportedLookups } from "./reportedLookups";
+import { secondSourceMembers } from "./secondSourceMembers";
 import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
@@ -410,6 +411,13 @@ export class WatchTopology {
   private memberAncestorKeys:
     | { files: ReadonlyMap<string, string>; keys: ReadonlySet<string> }
     | undefined;
+  /** What `secondSourceMembers` selected of a membership. */
+  private secondSource:
+    | {
+        files: ReadonlyMap<string, string>;
+        members: ReadonlyMap<string, string>;
+      }
+    | undefined;
   private trackedIndex:
     | {
         files: ReadonlyMap<string, string>;
@@ -718,8 +726,9 @@ export class WatchTopology {
    * stream finds a change it already told in the file's stamp, so the change is
    * reported once.
    *
-   * Without the binding every file has a watch of its own (`watchedFiles`), and
-   * other systems deliver at once, so nothing is opened there.
+   * Without the binding the directories are watched through Node already, and the
+   * project's own files have watches of their own (`watchedFiles`). Other
+   * systems deliver at once. So nothing is opened there.
    *
    * @param open Opens each recursive watch; the watches of this thread by
    *   default.
@@ -2609,13 +2618,22 @@ export class WatchTopology {
    * directory is watched and hears its edits, replacement and removal, so only
    * a link needs one, whose target may lie where no directory watcher reaches
    * (samchon/ttsc#2230, samchon/ttsc#2268). Where directory watchers can lose
-   * events without notice, every file has one as a second source.
+   * events without notice, the project's own files have one as a second source
+   * (`secondSourceMembers`).
    */
   private watchedFiles(): ReadonlyMap<string, string> {
-    if (this.backend.platform === "darwin" && !this.backend.streams())
-      return this.files;
     this.settleLinks();
-    return this.linkedFiles;
+    if (this.backend.platform !== "darwin" || this.backend.streams())
+      return this.linkedFiles;
+    if (this.secondSource?.files !== this.files)
+      this.secondSource = {
+        files: this.files,
+        members: secondSourceMembers(this.files),
+      };
+    const { members } = this.secondSource;
+    return this.linkedFiles.size === 0
+      ? members
+      : new Map([...members, ...this.linkedFiles]);
   }
 
   /**
@@ -3410,8 +3428,13 @@ export class WatchTopology {
       return;
     }
     if (changed === undefined) {
-      this.memberLinks.hear();
-      this.unresolvedImports.hear();
+      // A backend that lost events tells every directory it watched, and the
+      // places are the same for all of them.
+      if (batch.asked !== true) {
+        batch.asked = true;
+        this.memberLinks.hear();
+        this.unresolvedImports.hear();
+      }
       this.recoverLostNames(location);
       return;
     }
@@ -6260,6 +6283,8 @@ type ProjectInputBatch = {
       matches: (location: string) => boolean;
     };
   };
+  /** Whether lost names already asked every place that is waited at. */
+  asked?: true;
 };
 
 /**

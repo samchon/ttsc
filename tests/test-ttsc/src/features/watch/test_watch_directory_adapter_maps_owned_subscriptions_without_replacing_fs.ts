@@ -19,9 +19,8 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
  *    normalized names, a rename for the unrecognized kind and a gap flag only
  *    for the nameless event.
  * 3. Close the handle and require one close and the original fs.watch untouched.
- * 4. Open a directory as each platform does: macOS through its streams, or through
- *    the watch function when the optional binding is missing, and the others
- *    through the watch function alone.
+ * 4. Open a directory as each platform does: macOS through its streams alone, and
+ *    the others through the watch function alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored adapter forwards location and recursion to one observer, normalizes events and absent filenames, and returns the same closable handle without replacing the global filesystem operation.
  * @evidence contracts/testing.md#independent-expectations Literal subscription options and event tuples establish the expected protocol independently of the adapter; the fixture retains the callback and a distinct handle identity.
@@ -78,26 +77,22 @@ export function test_watch_directory_adapter_maps_owned_subscriptions_without_re
   }
 
   // 4.
-  for (const [platform, bound, opened] of [
-    ["darwin", true, "streams"],
-    ["darwin", false, "watch"],
-    ["linux", true, "watch"],
-    ["win32", true, "watch"],
+  for (const [platform, opened] of [
+    ["darwin", "streams"],
+    ["linux", "watch"],
+    ["win32", "watch"],
   ] as const) {
     const asked: unknown[] = [];
     const handle = { close() {}, on() {} };
     const listener = () => {};
     const actual = watchDirectory("owned-directory", true, listener, {
       platform,
-      streams: () =>
-        bound
-          ? {
-              open: (...request) => {
-                asked.push("streams", ...request);
-                return handle;
-              },
-            }
-          : undefined,
+      streams: () => ({
+        open: (...request) => {
+          asked.push("streams", ...request);
+          return handle;
+        },
+      }),
       watch: ((location: string, options: unknown) => {
         asked.push("watch", location, options);
         return handle;
@@ -109,7 +104,7 @@ export function test_watch_directory_adapter_maps_owned_subscriptions_without_re
       opened === "streams"
         ? ["streams", "owned-directory", true, listener]
         : ["watch", "owned-directory", { persistent: true, recursive: true }],
-      `${platform} ${bound}`,
+      platform,
     );
   }
 }

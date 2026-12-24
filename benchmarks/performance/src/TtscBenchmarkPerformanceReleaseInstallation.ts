@@ -122,7 +122,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ]
         .map((spec) => this.shell.quote(spec.replaceAll("\\", "/")))
         .join(" ");
-      // No package here needs an install script. npm 11 takes the one of
+      // No package here needs an install script. npm takes the one of
       // fsevents from the registry, which names a build that its tarball cannot
       // do, and then removes the package without a word.
       this.shell.shell(
