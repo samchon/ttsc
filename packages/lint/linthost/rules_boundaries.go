@@ -10,7 +10,6 @@ import (
   "regexp"
   "strconv"
   "strings"
-  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -767,13 +766,19 @@ func boundaryPatternMatch(pattern, candidate string) bool {
 // boundaryPatterns memoizes the compiled form of each normalized boundary glob.
 // A project reuses the same few patterns for every import of every file, so the
 // translation to a regular expression is done once per distinct pattern. A
-// pattern that does not compile is cached as nil and never matches.
-var boundaryPatterns sync.Map
+// pattern that does not compile is cached as nil and never matches. The bound
+// drops the patterns of configurations that a resident host has replaced.
+var boundaryPatterns = newBoundedMap[string, *regexp.Regexp](boundaryPatternLimit)
+
+const boundaryPatternLimit = 4096
 
 func boundaryPatternRegexp(pattern string) *regexp.Regexp {
-  if cached, ok := boundaryPatterns.Load(pattern); ok {
-    return cached.(*regexp.Regexp)
-  }
+  return boundaryPatterns.getOrCompute(pattern, func() *regexp.Regexp {
+    return compileBoundaryPattern(pattern)
+  })
+}
+
+func compileBoundaryPattern(pattern string) *regexp.Regexp {
   var expr strings.Builder
   segments := strings.Split(pattern, "/")
   for index, segment := range segments {
@@ -794,9 +799,8 @@ func boundaryPatternRegexp(pattern string) *regexp.Regexp {
   }
   re, err := regexp.Compile("^" + expr.String() + "$")
   if err != nil {
-    re = nil
+    return nil
   }
-  boundaryPatterns.Store(pattern, re)
   return re
 }
 

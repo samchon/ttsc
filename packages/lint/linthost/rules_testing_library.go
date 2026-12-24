@@ -764,10 +764,15 @@ func reportInconsistentDataTestIDs(ctx *Context) {
   if err != nil || decoded.testIDPattern == "" {
     return
   }
-  // A route file such as `[id].tsx` has a name that is itself a pattern.
-  fileName := regexp.QuoteMeta(testingLibraryFileName(string(ctx.File.FileName())))
-  pattern := strings.ReplaceAll(decoded.testIDPattern, "{fileName}", fileName)
-  re, err := ctx.compileUserPattern(pattern)
+  pattern, compile := decoded.testIDPattern, ctx.compileUserPattern
+  if strings.Contains(pattern, "{fileName}") {
+    // A route file such as `[id].tsx` has a name that is itself a pattern.
+    fileName := regexp.QuoteMeta(testingLibraryFileName(string(ctx.File.FileName())))
+    pattern = strings.ReplaceAll(pattern, "{fileName}", fileName)
+    // The cache of the configuration would keep one pattern for each file.
+    compile = regexp.Compile
+  }
+  re, err := compile(pattern)
   if err != nil {
     return
   }

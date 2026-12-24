@@ -482,7 +482,7 @@ func (storybookPreferPascalCase) Check(ctx *Context, node *shimast.Node) {
   if storybookHasStoriesOfImport(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(ctx, storybookDefaultMeta(ctx.File))
+  filters := storybookStoryFilters(storybookDefaultMeta(ctx.File))
   if filters.Unread {
     return
   }
@@ -509,7 +509,7 @@ func (storybookStoryExports) Check(ctx *Context, node *shimast.Node) {
   if meta == nil || storybookHasStoriesOfImport(ctx.File) || storybookExportsWholeModule(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(ctx, meta)
+  filters := storybookStoryFilters(meta)
   if filters.Unread {
     return
   }
@@ -923,7 +923,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
   return exports
 }
 
-func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStoryFiltersInfo {
+func storybookStoryFilters(meta *storybookMetaInfo) storybookStoryFiltersInfo {
   filters := storybookStoryFiltersInfo{}
   if meta == nil || meta.Object == nil {
     return filters
@@ -933,7 +933,7 @@ func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStory
     if !ok {
       return nil
     }
-    descriptors, ok := storybookDescriptors(ctx, meta.File, value)
+    descriptors, ok := storybookDescriptors(meta.File, value)
     filters.Unread = filters.Unread || !ok
     return descriptors
   }
@@ -944,7 +944,7 @@ func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStory
 
 // storybookDescriptors reads a story filter: one text or pattern, or a list of
 // them. It returns false for a value written in another way.
-func storybookDescriptors(ctx *Context, file *shimast.SourceFile, node *shimast.Node) ([]storybookDescriptor, bool) {
+func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) ([]storybookDescriptor, bool) {
   node = unwrapReferenceExpression(node)
   if node == nil {
     return nil, false
@@ -963,7 +963,9 @@ func storybookDescriptors(ctx *Context, file *shimast.SourceFile, node *shimast.
     if item.Kind != shimast.KindRegularExpressionLiteral {
       return nil, false
     }
-    pattern, err := ctx.compileUserPattern(storybookRegexpPattern(nodeText(file, item)))
+    // The pattern stands in the source, so the cache of the configuration would
+    // keep every version of it.
+    pattern, err := regexp.Compile(storybookRegexpPattern(nodeText(file, item)))
     if err != nil {
       return nil, false
     }
