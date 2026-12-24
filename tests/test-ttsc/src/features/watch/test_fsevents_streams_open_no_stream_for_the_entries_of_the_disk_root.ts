@@ -10,7 +10,7 @@ import { FakeFseventsBinding } from "../../internal/FakeFseventsBinding";
  *
  * A plugin named through a link such as `/var` has the directory of that link
  * watched, which is the root of the disk. A stream there hears every change on
- * the disk, and it took over the project's own stream (samchon/ttsc#2962).
+ * the disk, and it took over the project's own stream.
  *
  * 1. Watch a project, then the disk's root without what lies deeper: one native
  *    stream serves the project, and nothing took it over.
