@@ -117,11 +117,15 @@ export interface TtscTransformHooks {
    * carries the project's root-file membership: one input for the project root,
    * of kind `membership` (samchon/ttsc#1419), which a dev server's watcher
    * observes by walking the project again when a membership snapshot is
-   * available. A host that already re-keys on the whole project walk, as
-   * `@ttsc/metro` does, leaves it out. A build host's record ({@link project})
-   * carries captured membership or an explicit null when it is unavailable.
+   * available. A build host's record ({@link project}) carries captured
+   * membership or an explicit null when it is unavailable.
+   *
+   * With `true` the membership replaces any other registration of the project
+   * root, because one watch answers for both. A host that compares evidence
+   * instead of watching, as `@ttsc/metro` does, asks for `"apart"` and gets the
+   * two side by side (samchon/ttsc#2921).
    */
-  membership?: boolean;
+  membership?: boolean | "apart";
 
   /**
    * Whether the delivered id is already a bare filesystem path, as esbuild, Bun

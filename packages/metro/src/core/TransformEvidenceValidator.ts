@@ -1,5 +1,8 @@
 import type { TtscTransformFilesystemOperations } from "@ttsc/unplugin/api";
-import { WatchInputWitnesses } from "@ttsc/unplugin/api";
+import {
+  WatchInputWitnesses,
+  projectMembershipMatches,
+} from "@ttsc/unplugin/api";
 
 import {
   type TransformEvidence,
@@ -23,7 +26,7 @@ import {
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No verdict outlives its round, and no time window extends one.
  * @evidence contracts/common.md#meaningful-documentation The comment states when a round starts, who joins it and why its facts are current.
  * @evidence contracts/portability.md#os-neutral-implementation Grouping uses the event loop alone.
- * @evidence contracts/performance.md#efficient-algorithms A round observes its distinct inputs once, whatever the number of results that name them.
+ * @evidence contracts/performance.md#efficient-algorithms A round observes its distinct inputs once, and walks the directories of each distinct project once, whatever the number of results that name them.
  * @evidence contracts/performance.md#reuse-equivalent-work Rounds share the witnesses that let an unchanged input answer without a content read.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One pending round and one witness per distinct input; the pending turn ends by itself.
  */
@@ -39,7 +42,7 @@ export class TransformEvidenceValidator {
     private readonly runExternalCode: boolean | undefined,
 
     /** View the inputs are observed in; the host's own when omitted. */
-    filesystem?: TtscTransformFilesystemOperations,
+    private readonly filesystem?: TtscTransformFilesystemOperations,
 
     /** Environment recorded reads are compared with. */
     private readonly environment: NodeJS.ProcessEnv = process.env,
@@ -65,6 +68,8 @@ export class TransformEvidenceValidator {
         this.pending = undefined;
         resolve({
           environment: new Map(),
+          membership: (root, state) =>
+            projectMembershipMatches(root, state, this.filesystem),
           observe: this.witnesses.round(),
           variables: this.environment,
           verdicts: new Map(),

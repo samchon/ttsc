@@ -4,6 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ITtscCompilerTransformation } from "ttsc";
 
+import type { MetroCacheStore } from "../../../../../packages/metro/src/core/MetroCacheStore";
+import { wrapCacheStores } from "../../../../../packages/metro/src/core/cacheStores";
 import {
   computeProjectFingerprint,
   prepareSnapshot,
@@ -11,6 +13,7 @@ import {
 } from "../../../../../packages/metro/src/core/fingerprint";
 import {
   type TransformEvidence,
+  WORKER_TRANSFORM_EVIDENCE_KEY,
   runWithTransformEvidence,
 } from "../../../../../packages/metro/src/core/transformEvidence";
 import type { transform } from "../../../../../packages/metro/src/transformer";
@@ -28,17 +31,20 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *
  * 1. Deliver two modules from one generation with an input, an environment read
  *    and a source map of their own, then again in another worker.
- * 2. Deliver volatile modules, a module without output and a refused answer.
- * 3. Fail a compile, and deliver after its repair.
+ * 2. Store a result before a root file joins the project and one after it. Edit
+ *    another module, then remove the root file, and ask for both each time.
+ * 3. Deliver volatile modules, a module without output and a refused answer.
+ * 4. Fail a compile, and deliver after its repair.
  *
  * @evidence contracts/testing.md#behavioral-verification The transformer runs whole over a real project, snapshot and upstream module; only the compile is supplied through the cache it delivers from.
  * @evidence contracts/testing.md#independent-expectations Delivered text is the literal marker and the source, the authored location comes from a hand-encoded map, and each recorded path and digest is authored beside the answer that names it.
- * @evidence contracts/testing.md#distinguishing-cases A module with an input of its own contrasts with its sibling, a first worker with a second, one volatile module with a volatile generation, and an absent output with a refusal, a failure and its repair.
+ * @evidence contracts/testing.md#distinguishing-cases A module with an input of its own contrasts with its sibling, a first worker with a second, an edited module with an added and a removed one, one volatile module with a volatile generation, and an absent output with a refusal, a failure and its repair.
  * @evidence contracts/testing.md#execution-ownership One in-process unit. No compiler, Metro process or native watch starts.
  */
 export async function test_transformer_delivers_and_records_what_each_answer_depends_on(): Promise<void> {
   const ledger = new TestFailureLedger();
   await ledger.rowAsync("two workers", assertRecords);
+  await ledger.rowAsync("a root file joins and leaves", assertRootFiles);
   await assertAnswers(ledger);
   await ledger.rowAsync("a failure and its repair", assertFailure);
   ledger.throwIfFailed("a worker delivered or recorded wrongly");
@@ -189,6 +195,56 @@ async function assertRecords(): Promise<void> {
     });
     assert.equal(run.documents(), 2, "a worker records what it was served");
     assert.deepEqual(readSnapshotState(project.root), recorded);
+  } finally {
+    project.release();
+  }
+}
+
+/**
+ * One run keeps one static key. A root file that joins during the run is part
+ * of the results stored after it, and of none stored before.
+ */
+async function assertRootFiles(): Promise<void> {
+  const run = createRun();
+  const { project } = run;
+  const entries = new Map<string, string>();
+  const [store] = wrapCacheStores(
+    [
+      {
+        get: (key: Buffer) =>
+          JSON.parse(entries.get(key.toString("hex")) ?? "null"),
+        set: (key: Buffer, value: unknown) =>
+          void entries.set(key.toString("hex"), JSON.stringify(value)),
+      },
+    ],
+    project.root,
+  ) as MetroCacheStore[];
+  const held = async (): Promise<string[]> => {
+    const names: string[] = [];
+    for (const name of ["before", "after"])
+      if ((await store!.get(Buffer.from(name))) !== null) names.push(name);
+    return names;
+  };
+  try {
+    await run.worker(async (deliver) => {
+      const keep = async (name: string): Promise<void> => {
+        const { evidence } = await deliver("a.ts");
+        await store!.set(Buffer.from(name), {
+          [WORKER_TRANSFORM_EVIDENCE_KEY]: evidence,
+        });
+      };
+      await keep("before");
+      assert.deepEqual(await held(), ["before"]);
+      project.write("b.ts", "export const b = 22;\n");
+      assert.deepEqual(await held(), ["before"], "an edit moves no root file");
+
+      project.write("c.ts", "export const c = 1;\n");
+      assert.deepEqual(await held(), [], "a root file joined");
+      await keep("after");
+      assert.deepEqual(await held(), ["after"]);
+      fs.rmSync(project.file("c.ts"));
+      assert.deepEqual(await held(), ["before"], "the root file left again");
+    });
   } finally {
     project.release();
   }

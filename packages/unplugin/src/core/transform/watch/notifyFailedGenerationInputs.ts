@@ -195,7 +195,7 @@ export function notifyFailedGenerationInputs(
   // A root file the tsconfig includes, such as the global declaration the
   // failed compile was missing, can repair it too (samchon/ttsc#1419).
   const membership =
-    hooks.membership === true ? projectMembershipInput(cached) : undefined;
+    hooks.membership ? projectMembershipInput(cached) : undefined;
   handWatchInputs(
     hooks,
     membership === undefined ? inputs : [...inputs, membership],

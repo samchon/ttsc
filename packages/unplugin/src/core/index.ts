@@ -25,6 +25,7 @@ export { collectExternalInputHashes } from "./transform/project/collectExternalI
 export { collectProjectInputHashes } from "./transform/project/collectProjectInputHashes";
 export { collectProjectInputHashSnapshot } from "./transform/project/collectProjectInputHashSnapshot";
 export { isProjectWalkPath } from "./transform/project/isProjectWalkPath";
+export { projectMembershipMatches } from "./transform/project/projectMembershipMatches";
 export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProjectInputHashSnapshot";
 export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";

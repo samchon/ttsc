@@ -21,13 +21,14 @@ import { handWatchInputs } from "../../../../packages/unplugin/src/core/transfor
  *    file with evidence, and a second evidence for that file, through a
  *    batching hook.
  * 2. Assert the root kept its membership, the file kept its first evidence, and
- *    the derived order survived.
+ *    the derived order survived. A host that asks for the membership apart gets
+ *    it beside the root's own evidence.
  * 3. Repeat through a per-file hook and assert the same registrations; when both
  *    hooks exist, require only the batch and its failed-generation flag.
  *
  * @evidence contracts/testing.md#behavioral-verification handWatchInputs hands membership over a plain root and the first evidence over a plain file, preserving first-seen path order through both host hooks.
  * @evidence contracts/testing.md#independent-expectations The independently authored root/membership and file/first pairs pin the precedence and tie contract exactly; second evidence must not replace the first.
- * @evidence contracts/testing.md#distinguishing-cases Plain/evidenced duplicates, ordinary root evidence versus membership, lower-ranked entries after membership and two tied file proofs exercise upgrade, no downgrade and tie decisions. Batch and single channels must agree, while a host offering both receives only the batch with its failure flag; an empty batch remains empty.
+ * @evidence contracts/testing.md#distinguishing-cases Plain/evidenced duplicates, ordinary root evidence versus membership, lower-ranked entries after membership and two tied file proofs exercise upgrade, no downgrade and tie decisions. Batch and single channels must agree, while a host offering both receives only the batch with its failure flag; an empty batch remains empty. Membership that replaces the root's evidence contrasts with membership apart from it.
  * @evidence contracts/testing.md#execution-ownership Calls handWatchInputs with captured addWatchFiles and addWatchFile callbacks; this entry owns the full registration list and literal callback trace without a host.
  */
 export async function test_hand_watch_inputs_keeps_the_registration_that_says_most_about_a_path(): Promise<void> {
@@ -76,6 +77,20 @@ export async function test_hand_watch_inputs_keeps_the_registration_that_says_mo
       [file, first],
     ],
     "the membership and the first evidence win, in the derived order",
+  );
+
+  handWatchInputs(
+    { addWatchFiles: (handed) => (batched = handed), membership: "apart" },
+    inputs,
+  );
+  assert.deepEqual(
+    batched?.map((input) => [input.file, input.evidence]),
+    [
+      [root, first],
+      [file, first],
+      [root, membership],
+    ],
+    "a comparing host keeps what else the root proves",
   );
 
   const single: [string, unknown][] = [];
