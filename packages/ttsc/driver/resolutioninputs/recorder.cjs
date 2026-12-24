@@ -1282,7 +1282,7 @@ function createResolutionInputRecorder(options = {}) {
       const searches = [];
       const token = {
         at,
-        conditions: conditions && new Set(conditions),
+        conditions,
         parentFile,
         searches,
         specifier,
@@ -1352,10 +1352,12 @@ function createResolutionInputRecorder(options = {}) {
      *   file URL, or `undefined` when the resolution failed.
      * @param {unknown} [error] What a failed resolution threw. Its `code` tells
      *   whether the searches explain the failure.
+     * @param {Iterable<string>} [conditions] The conditions of a resolver that
+     *   selects them by the package it finds, and so tells them only here.
      */
-    endResolution(token, resolved, error) {
+    endResolution(token, resolved, error, conditions = token.conditions) {
       leaveStep();
-      const { at, conditions, searches } = token;
+      const { at, searches } = token;
       const file = asFile(resolved);
       const selected = selectedFile(resolved, realpathWitness);
       const reached =
@@ -1380,7 +1382,7 @@ function createResolutionInputRecorder(options = {}) {
         explained &&
         searches.length !== 0 &&
         (typeof resolved === "string"
-          ? gives(searches[0], conditions, (answer) =>
+          ? gives(searches[0], conditions && new Set(conditions), (answer) =>
               file === undefined
                 ? answer === builtinName(resolved)
                 : selectedFile(answer, realpathWitness) === selected,

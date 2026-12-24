@@ -61,6 +61,7 @@ import { pluginLabel } from "./pluginLabel";
 import { readProjectHostInputSnapshot } from "./readProjectHostInputSnapshot";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 import { rejectJsTransformFunctions } from "./rejectJsTransformFunctions";
+import { requireConditions } from "./requireConditions";
 import { requirePluginSource } from "./requirePluginSource";
 import { resolvePluginSourcePath } from "./resolvePluginSourcePath";
 import { validatePluginContributors } from "./validatePluginContributors";
@@ -435,11 +436,14 @@ export namespace loadProjectPlugins {
         specifier,
         path.join(baseDir, "package.json"),
       );
-      const request = PluginPackageResolution.resolvePluginRequest(
-        specifier,
-        baseDir,
+      const { conditions, request } =
+        PluginPackageResolution.selectPluginRequest(specifier, baseDir);
+      recorder.endResolution(
+        resolution,
+        request,
+        undefined,
+        conditions ?? requireConditions(),
       );
-      recorder.endResolution(resolution, request);
       recorder.verify();
       const found = { inputs: recorder.takeInputs(), request };
       lookups.set(key, found);

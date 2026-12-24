@@ -88,12 +88,14 @@ export namespace createResolutionInputRecorder {
     /**
      * Settle the resolution {@link beginResolution} began with the module it
      * selected, a path or a file URL, or `undefined` when it failed. The error
-     * of a failure tells whether the recorded state explains it.
+     * of a failure tells whether the recorded state explains it. The conditions
+     * are for a resolver that selects them by the package it finds.
      */
     endResolution(
       resolution: object,
       resolved: string | undefined,
       error?: unknown,
+      conditions?: Iterable<string>,
     ): void;
 
     /** Observe a module that is about to be loaded, a path or a file URL. */

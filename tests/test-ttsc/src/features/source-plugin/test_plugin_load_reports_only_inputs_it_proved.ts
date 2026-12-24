@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import Module from "node:module";
 import path from "node:path";
 
 import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
@@ -27,12 +28,14 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * 2. Give a plugin a config file, and let discovery read the project manifest.
  * 3. Edit the config during the load. Edit it, add a nearer manifest and move the
  *    folder behind a link between the two observations of the selection, and
- *    edit it at every one. Make one manifest candidate a link to nowhere.
+ *    edit it at every one. Look packages with `exports` up while other writes
+ *    move both folders above a missing candidate. Make one manifest candidate a
+ *    link to nowhere.
  * 4. Break Go's settings file, and refuse the handoffs of the load.
  *
  * @evidence contracts/testing.md#behavioral-verification The loader runs whole with a real project, record store and binary cache; the case reads only its result, its handoffs and its errors.
  * @evidence contracts/testing.md#independent-expectations Digests are computed here from authored bytes, and which input keeps a proof is a literal per row.
- * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved during the load, once during the selection and at every observation of it, a named against an unnamed manifest, and a handoff that failed against a build that failed.
+ * @evidence contracts/testing.md#distinguishing-cases Each malformed member beside its valid form, an agreeing against a contradicting claim, a file that stood still against one that moved during the load, once during the selection and at every observation of it, a map read by Node's conditions against one read by those of ttsc, a named against an unnamed manifest, and a handoff that failed against a build that failed.
  * @evidence contracts/testing.md#execution-ownership A unit over one private project; Go and the descriptor runtime are answered here, so no process starts.
  */
 export function test_plugin_load_reports_only_inputs_it_proved(): void {
@@ -394,6 +397,54 @@ export function test_plugin_load_reports_only_inputs_it_proved(): void {
     [restless.hostInputHashes, restless.hostInputRealpaths],
     [{}, {}],
   );
+
+  // Other writes in the folders above a missing candidate cost no proof of it,
+  // since the map alone gives the answer (#2885). Node reads the map by its own
+  // conditions, and ttsc by its own where a package opts in.
+  TestProject.writeFiles(root, {
+    "node_modules/opted/index.cjs": "",
+    "node_modules/opted/package.json":
+      '{"exports":{"ttsc":"./plugin.cjs","require":"./index.cjs"}}',
+    "node_modules/opted/plugin.cjs": "",
+    "node_modules/plain/index.cjs": "",
+    "node_modules/plain/other.cjs": "",
+    "node_modules/plain/package.json":
+      '{"exports":{"import":"./other.cjs","require":"./index.cjs"}}',
+    "outer/app/tsconfig.json": '{"files":[]}',
+  });
+  AuthoredGoTool.settle();
+  const resolver = Module as unknown as {
+    _resolveFilename: (request: string, ...rest: unknown[]) => string;
+  };
+  const resolveFilename = resolver._resolveFilename;
+  for (const name of ["opted", "plain"]) {
+    let writes = 0;
+    resolver._resolveFilename = function (request, ...rest) {
+      if (request.startsWith(name) && writes++ === 0)
+        for (const folder of ["outer", "outer/app"])
+          fs.writeFileSync(file(`${folder}/beside-${name}.txt`), "");
+      return resolveFilename.call(this, request, ...rest);
+    };
+    let found: ReturnType<typeof load>;
+    try {
+      found = load(
+        {},
+        {
+          entries: [{ transform: name }],
+          tsconfig: file("outer/app/tsconfig.json"),
+        },
+      );
+    } finally {
+      resolver._resolveFilename = resolveFilename;
+    }
+    assert.ok(writes > 0, `${name}: the folders moved during the lookup`);
+    for (const missing of ["outer/app", "outer"].map((folder) =>
+      file(`${folder}/node_modules/${name}`),
+    )) {
+      assert.ok(found.hostInputs.includes(missing), missing);
+      assert.equal(found.hostInputHashes[missing], null, missing);
+    }
+  }
 
   fs.symlinkSync(file("nowhere"), nearer, junction);
   const broken = load({}, nested);
