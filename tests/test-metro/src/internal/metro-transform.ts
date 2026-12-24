@@ -121,6 +121,30 @@ export async function assertMissingUpstreamThrows(): Promise<void> {
 }
 
 /**
+ * The key that two workers of these options share.
+ *
+ * A withdrawn key is a digest too and differs from every other key, so one that
+ * has to move proves a changed input only when it repeats.
+ */
+async function reusableKey(
+  options: Record<string, unknown>,
+  args: Record<string, unknown>,
+  environment?: NodeJS.ProcessEnv,
+): Promise<string> {
+  const keyForRun = () =>
+    TestMetroRuntime.withTransformerEnv(
+      options,
+      (mod) => mod.getCacheKey(args),
+      undefined,
+      { environment },
+    );
+  const key = await keyForRun();
+  assert.match(key, /^[0-9a-f]{64}$/);
+  assert.equal(await keyForRun(), key, "equal workers must share their key");
+  return key;
+}
+
+/**
  * Asserts `getCacheKey` is a stable 64-char hex digest, equal across calls for
  * the same options and different when the options or the compiler arguments the
  * worker inherited differ. The project carries a prepared snapshot: key
@@ -130,32 +154,16 @@ export async function assertMissingUpstreamThrows(): Promise<void> {
 export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise<void> {
   const root = createBareProject();
   await prepareSnapshot(root);
-  const fake = TestMetroRuntime.fakeUpstreamPathOnDisk();
-  const first = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake, exclude: ["a"] },
-    (mod) => mod.getCacheKey({ projectRoot: root }),
-  );
-  const repeat = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake, exclude: ["a"] },
-    (mod) => mod.getCacheKey({ projectRoot: root }),
-  );
-  const other = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake, exclude: ["b"] },
-    (mod) => mod.getCacheKey({ projectRoot: root }),
-  );
-  const inherited = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake, exclude: ["a"] },
-    (mod) => mod.getCacheKey({ projectRoot: root }),
-    undefined,
-    { environment: { TTSC_TSGO_ARGS: '["--strict"]' } },
-  );
-  assert.equal(typeof first, "string");
-  assert.equal(first.length, 64);
-  assert.match(first, /^[0-9a-f]{64}$/);
-  assert.equal(first, repeat);
-  assert.notEqual(first, other);
-  assert.match(inherited, /^[0-9a-f]{64}$/);
-  assert.notEqual(first, inherited);
+  const upstreamTransformer = TestMetroRuntime.fakeUpstreamPathOnDisk();
+  const args = { projectRoot: root };
+  const keys = [
+    await reusableKey({ upstreamTransformer, exclude: ["a"] }, args),
+    await reusableKey({ upstreamTransformer, exclude: ["b"] }, args),
+    await reusableKey({ upstreamTransformer, exclude: ["a"] }, args, {
+      TTSC_TSGO_ARGS: '["--strict"]',
+    }),
+  ];
+  assert.equal(new Set(keys).size, keys.length, "each input has its own key");
 }
 
 /**
@@ -168,31 +176,19 @@ export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise
 export async function assertCacheKeyForwardsAndFoldsUpstreamKey(): Promise<void> {
   const root = createBareProject();
   await prepareSnapshot(root);
-  const fake = TestMetroRuntime.fakeUpstreamPathOnDisk();
-  const keyA = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake },
-    (mod) => mod.getCacheKey({ projectRoot: root, enableBabelRCLookup: true }),
-  );
-  const keyB = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: fake },
-    (mod) => mod.getCacheKey({ projectRoot: root, enableBabelRCLookup: false }),
-  );
+  const keyFor = (upstreamTransformer: string, enableBabelRCLookup: boolean) =>
+    reusableKey(
+      { upstreamTransformer },
+      { projectRoot: root, enableBabelRCLookup },
+    );
   // Forwarded args reach the upstream getCacheKey → different inputs, different key.
-  assert.notEqual(keyA, keyB);
+  const fake = TestMetroRuntime.fakeUpstreamPathOnDisk();
+  assert.notEqual(await keyFor(fake, true), await keyFor(fake, false));
 
-  // An upstream without getCacheKey still yields a valid key (no-upstream branch).
+  // An upstream without getCacheKey still yields a key that later runs share,
+  // and the lookup flag it never hears moves nothing.
   const noKey = TestMetroRuntime.fakeUpstreamWithoutCacheKeyOnDisk();
-  const keyC = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: noKey },
-    (mod) => mod.getCacheKey({ projectRoot: root, enableBabelRCLookup: true }),
-  );
-  assert.equal(typeof keyC, "string");
-  assert.equal(keyC.length, 64);
-  const keyCRepeat = await TestMetroRuntime.withTransformerEnv(
-    { upstreamTransformer: noKey },
-    (mod) => mod.getCacheKey({ projectRoot: root, enableBabelRCLookup: true }),
-  );
-  assert.equal(keyC, keyCRepeat, "an absent optional callback retains reuse");
+  assert.equal(await keyFor(noKey, true), await keyFor(noKey, false));
 }
 
 /**
