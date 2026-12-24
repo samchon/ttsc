@@ -284,7 +284,8 @@ func genericTransformSource(source string, plugins []genericPluginDescriptor, ts
 				return "", err
 			}
 		case "await-release":
-			if err := genericAwaitRelease(plugin.Config); err != nil {
+			pause := func() { time.Sleep(10 * time.Millisecond) }
+			if err := genericAwaitRelease(plugin.Config, pause); err != nil {
 				return "", err
 			}
 		case "go-uppercase":
@@ -325,7 +326,8 @@ func genericCountRun(config map[string]any) error {
 // scenario can change the disk while a compile is known to be running.
 // The caller releases in finally and joins the original delivery. Withdrawing
 // its published barrier cancels the hold; filesystem failures remain failures.
-func genericAwaitRelease(config map[string]any) error {
+// It calls pause between two looks at the disk.
+func genericAwaitRelease(config map[string]any, pause func()) error {
 	barrier := genericStringValue(config, "barrier")
 	release := genericStringValue(config, "release")
 	if barrier == "" || release == "" {
@@ -350,7 +352,7 @@ func genericAwaitRelease(config map[string]any) error {
 		if _, err := os.Stat(barrier); err != nil {
 			if !refused && errors.Is(err, os.ErrPermission) {
 				refused = true
-				time.Sleep(10 * time.Millisecond)
+				pause()
 				continue
 			}
 			return fmt.Errorf("await-release barrier unavailable: %w", err)
@@ -371,7 +373,7 @@ func genericAwaitRelease(config map[string]any) error {
 		} else if !os.IsNotExist(err) {
 			return err
 		}
-		time.Sleep(10 * time.Millisecond)
+		pause()
 	}
 }
 
